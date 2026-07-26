@@ -129,17 +129,7 @@ enum ProtocolMessage {
 
 #[cfg(windows)]
 struct PlatformContainment {
-    job: windows_sys::Win32::Foundation::HANDLE,
-}
-
-#[cfg(windows)]
-impl Drop for PlatformContainment {
-    fn drop(&mut self) {
-        // SAFETY: the manager exclusively owns this live job handle.
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.job);
-        }
-    }
+    _job: std::os::windows::io::OwnedHandle,
 }
 
 #[cfg(not(windows))]
@@ -148,7 +138,7 @@ struct PlatformContainment;
 #[cfg(windows)]
 fn contain_child(child: &Child) -> Result<PlatformContainment, DesktopRuntimeError> {
     use std::mem::size_of;
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -182,7 +172,12 @@ fn contain_child(child: &Child) -> Result<PlatformContainment, DesktopRuntimeErr
                 "The desktop server could not be assigned to parent-lifetime containment",
             ));
         }
-        Ok(PlatformContainment { job })
+        // SAFETY: CreateJobObjectW returned this unique non-null handle. The
+        // successful assignment above is the final pre-transfer operation, so
+        // PlatformContainment becomes its sole owner and closes it on drop.
+        Ok(PlatformContainment {
+            _job: OwnedHandle::from_raw_handle(job),
+        })
     }
 }
 

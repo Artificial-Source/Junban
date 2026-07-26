@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,17 +8,20 @@ import {
   MAX_PROTOCOL_BYTES,
 } from "../../scripts/desktop-server-early-eof-diagnostic.mjs";
 
-const manifest = { protocol: 2, appVersion: "2.0.4" };
+const APP_VERSION = JSON.parse(
+  readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
+).version;
+const manifest = { protocol: 2, appVersion: APP_VERSION };
 
 function line(value: object): Buffer {
   return Buffer.from(`${JSON.stringify(value)}\n`);
 }
 
-const ready = { kind: "ready", protocol: 2, buildVersion: "2.0.4", port: 4822 };
+const ready = { kind: "ready", protocol: 2, buildVersion: APP_VERSION, port: 4822 };
 const error = {
   kind: "error",
   protocol: 2,
-  buildVersion: "2.0.4",
+  buildVersion: APP_VERSION,
   code: "STARTUP_FAILED",
 };
 
@@ -48,7 +52,7 @@ describe("desktop-server early-EOF diagnostics", () => {
   });
 
   it("redacts untrusted process and stdout data and bounds the JSON detail", () => {
-    const secret = "token=/private/path/build-2.0.4";
+    const secret = `token=/private/path/build-${APP_VERSION}`;
     const detail = formatEarlyEofDiagnostic({
       exit: { code: secret, signal: "SIGNOTREAL" },
       stdout: Buffer.from(`${secret}\n`),

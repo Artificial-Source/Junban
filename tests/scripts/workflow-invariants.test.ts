@@ -184,8 +184,59 @@ describe("privileged release workflow invariants", () => {
       ],
       ["          architecture: x64", "          architecture: arm64"],
       [
-        "          architecture: x64\n          cache: pnpm\n      - run: pnpm install --frozen-lockfile",
-        "          architecture: x64\n          cache: pnpm\n      - run: pnpm install",
+        "          components: rustfmt, clippy\n      - run: pnpm install --frozen-lockfile",
+        "          components: rustfmt, clippy\n      - run: pnpm install",
+      ],
+    ] as const) {
+      const directory = workflowFixture();
+      mutateCi(directory, from, to);
+
+      const result = runChecker(directory);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("must keep the exact pinned setup");
+    }
+  });
+
+  it("rejects removal, weakening, or reordering of Windows target-native Rust gates", () => {
+    const rustToolchain =
+      "      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # action commit reviewed 2026-07-12\n" +
+      "        with:\n" +
+      "          toolchain: 1.93.0\n" +
+      "          targets: x86_64-pc-windows-msvc\n" +
+      "          components: rustfmt, clippy";
+    const rustGates =
+      "      - name: Run target-native Rust gates\n" +
+      "        shell: bash\n" +
+      "        run: |\n" +
+      "          set -euo pipefail\n" +
+      "          cargo fmt --check --manifest-path src-tauri/Cargo.toml\n" +
+      "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml\n" +
+      "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings\n" +
+      "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml";
+
+    for (const [from, to] of [
+      [rustToolchain, "      - name: Rust toolchain removed"],
+      [
+        "          toolchain: 1.93.0\n          targets: x86_64-pc-windows-msvc",
+        "          toolchain: 1.92.0\n          targets: x86_64-pc-windows-msvc",
+      ],
+      ["          targets: x86_64-pc-windows-msvc", "          targets: aarch64-pc-windows-msvc"],
+      ["          components: rustfmt, clippy", "          components: rustfmt"],
+      [
+        "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+        "          cargo build --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+      ],
+      [
+        "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings",
+        "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml",
+      ],
+      [
+        "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+        "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml --no-run",
+      ],
+      [
+        `      - run: pnpm test:packaged-runtime\n${rustGates}`,
+        `${rustGates}\n      - run: pnpm test:packaged-runtime`,
       ],
     ] as const) {
       const directory = workflowFixture();

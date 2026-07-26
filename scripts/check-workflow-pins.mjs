@@ -128,6 +128,13 @@ const expectedWindowsNativeSmokeSteps = [
     "          architecture: x64",
     "          cache: pnpm",
   ],
+  [
+    "      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # action commit reviewed 2026-07-12",
+    "        with:",
+    "          toolchain: 1.93.0",
+    "          targets: x86_64-pc-windows-msvc",
+    "          components: rustfmt, clippy",
+  ],
   ["      - run: pnpm install --frozen-lockfile"],
   ["      - run: pnpm build"],
   [
@@ -144,6 +151,16 @@ const expectedWindowsNativeSmokeSteps = [
   ["      - run: pnpm test:desktop-server"],
   ["      - run: pnpm test:unified-desktop-runtime"],
   ["      - run: pnpm test:packaged-runtime"],
+  [
+    "      - name: Run target-native Rust gates",
+    "        shell: bash",
+    "        run: |",
+    "          set -euo pipefail",
+    "          cargo fmt --check --manifest-path src-tauri/Cargo.toml",
+    "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+    "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings",
+    "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+  ],
 ];
 const actualWindowsNativeSmokeSteps = workflowStepBlocks(windowsNativeSmoke).map((step) => {
   while (step.at(-1) === "") step.pop();

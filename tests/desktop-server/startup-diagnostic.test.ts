@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createErrorMessage,
@@ -8,6 +10,10 @@ import {
   DESKTOP_SERVER_STARTUP_DIAGNOSTIC_MAX_CAUSES,
   serializeDesktopServerStartupDiagnostic,
 } from "../../src/desktop-server/startup-diagnostic.js";
+
+const APP_VERSION = JSON.parse(
+  readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
+).version;
 
 describe("desktop-server startup diagnostics", () => {
   it("emits one bounded JSON line with only protocol and allowlisted errno fields", () => {
@@ -98,8 +104,8 @@ describe("desktop-server startup diagnostics", () => {
   });
 
   it("does not alter the stdout protocol error line", () => {
-    expect(serializeDesktopServerMessage(createErrorMessage("2.0.4", "STARTUP_FAILED"))).toBe(
-      '{"kind":"error","protocol":2,"buildVersion":"2.0.4","code":"STARTUP_FAILED"}\n',
+    expect(serializeDesktopServerMessage(createErrorMessage(APP_VERSION, "STARTUP_FAILED"))).toBe(
+      `{"kind":"error","protocol":2,"buildVersion":"${APP_VERSION}","code":"STARTUP_FAILED"}\n`,
     );
   });
 });

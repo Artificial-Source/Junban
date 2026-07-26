@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "asf-junban"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "getrandom 0.4.3",
  "hex",

@@ -7,15 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.4] — 2026-07-26
+## [2.0.5] — 2026-07-26
 
 ### Breaking changes and migration
 
-- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.4` remains the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
+- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.5` remains the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
 - Plugin API remains exactly `2.0.0`; the application patch version does not change plugin compatibility authority.
 
 ### Fixed
 
+- Replaced Windows `PlatformContainment` raw Job `HANDLE` ownership with `std::os::windows::io::OwnedHandle`. The unique successful Job handle transfers exactly once after assignment, closes through `OwnedHandle` drop semantics, and now keeps Tauri state and the monitor thread `Send`/`Sync` without an unsafe implementation, cast, duplication, leak, or containment change. Made the durable-persistence `File` import non-Windows-only so Windows Clippy has no unused import.
+- Made the permanent `Windows Native Desktop Runtime Smoke` install the exact release-pinned Rust 1.93.0 `x86_64-pc-windows-msvc` toolchain with `rustfmt` and `clippy`. After its existing packaged-runtime gate, it now runs the exact release format, locked check, warning-denying Clippy, and test commands; workflow authority and mutation tests reject removal, reordering, target/component changes, omitted check/test, or weakened warning denial.
 - Centralized the Node fsync platform policy. Migration restore-lock and live-connection-lease directory fsync is omitted only on Windows; POSIX keeps directory fsync and propagates injected durability failures. Explicit desktop recovery, storage authority, changed Markdown transaction files, and staged Markdown-to-SQLite databases keep ordinary-file fsync active, using writable handles only on Windows and retaining read-only no-follow POSIX handles. Sync-only numeric opens never create or truncate, and no global `EPERM` swallowing was added.
 - Added a bounded privacy-safe desktop-sidecar startup diagnostic: one JSON stderr line within the existing 1,024-byte protocol bound, containing only constant fields, the protocol error code, and up to four narrow errno `code`/`syscall` pairs. Stdout's protocol error line is unchanged, and staged smoke reports the validated protocol error kind/code without appending server output.
 - Replaced the one-turn desktop-server startup yield with wire protocol v2's exact contained-parent admission frame. Node now waits before owner acquisition, recovery, storage authority, bootstrap, plugins, or listener creation; pre-admission EOF/shutdown and malformed, oversized, mismatched, or unknown first frames have no owner/database/listener effects. The first complete exact admit line is irrevocable startup authority regardless of chunk boundaries or trailing bytes. Later shutdown is terminal and graceful, while duplicate or malformed post-admission control fails closed without claiming that already-authorized startup had zero effects. Rust normal and recovery launch establishes parent containment and redacted readers before writing/flushing admission, and write failure kills and waits.
@@ -35,8 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Protected PR run `30198018901` passed all seven required checks on implementation SHA `1df18455`, including the first complete green native Windows x64 context: WIN-FSYNC-001, artifact verification, staged admission/early-EOF smoke, unified runtime, and all 72 packaged-runtime tests passed. Final PR-head run `30198432920` then passed all seven checks; PR #153 merged as `fbafe68d`.
 - Merged-SHA run `30198820591` passed Windows Native Desktop Runtime Smoke, Rust, lint/unit, Playwright, and performance. Coverage executed all 4,789 tests successfully, but Coverage Gate failed on exactly two `EnvironmentTeardownError` unhandled rejections from late `Project` dynamic imports in the project recovery tests; Build Web App was skipped.
 - CI-COV-025's `vi.dynamicImportSettled()` settlement fix passed all seven protected checks on implementation SHA `33e17745` in PR #154 run `30199619669`, including Coverage Gate and the native Windows context. The final documentation-only PR head and merged `developer` SHA must repeat all seven checks before tagging; publication remains pending.
-- The immutable `v2.0.0` through `v2.0.3` tags remain not published and have no packages. `v2.0.4` is the first public v2 candidate, but no native Windows, complete five-row matrix, package, or trust claim exists until the protected CI/release evidence and exact public release page establish it.
-- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.4` asset or trust artifact exists unless the exact public release page lists it.
+- The immutable annotated `v2.0.4` tag object `d171d9c147e431a0a70d1d7e0d8ea914521665f0` peels to developer SHA `8c19f24a88814188bb4f5fd5f3c8edfa645e10cb`. Run `30200946520` passed Verify Release Candidate, CLI Package, Linux x64, macOS Intel, and macOS ARM64, but both Windows rows failed at `Run target-native Rust gates` with `cargo check` E0277 from raw Windows Job `HANDLE` ownership; a Windows-only unused `File` warning was also present. Signing, assembly, staging, and publication were skipped. The four internal partial artifact IDs `8631754130`, `8631932003`, `8631876018`, and `8631821389` are non-reusable CLI/unsigned Linux/macOS inputs; no draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata exists.
+- The immutable `v2.0.0` through `v2.0.4` tags remain not published and have no packages. `v2.0.5` is the first public v2 candidate, but no native Windows Rust, complete five-row matrix, package, or trust claim exists until protected CI/release evidence and the exact public release page establish it.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates, but no `v2.0.5` asset or trust artifact exists unless the exact public release page lists it.
+
+## [2.0.4] — 2026-07-26 (tagged, not published; no packages)
+
+### Release and trust state
+
+- Immutable tag object `d171d9c147e431a0a70d1d7e0d8ea914521665f0` peels to `8c19f24a88814188bb4f5fd5f3c8edfa645e10cb`. Run `30200946520` passed Verify Release Candidate, CLI Package, Linux x64, macOS Intel, and macOS ARM64; both Windows rows failed at `Run target-native Rust gates` on raw Job `HANDLE` E0277/non-`Send` containment state. Signing, assembly, staging, and publication were skipped. IDs `8631754130`, `8631932003`, `8631876018`, and `8631821389` are non-reusable internal partial inputs only; no draft, release, package, checksum, SBOM, attestation, or updater metadata exists.
 
 ## [2.0.3] — 2026-07-26
 
@@ -321,7 +330,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.5...HEAD
+[2.0.5]: https://github.com/Artificial-Source/Junban/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/Artificial-Source/Junban/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/Artificial-Source/Junban/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...v2.0.2

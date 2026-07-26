@@ -150,6 +150,7 @@ jobs:
         with:
           toolchain: 1.93.0
           targets: ${{ matrix.rust_target }}
+          components: rustfmt, clippy
 
       - name: Install system dependencies (Ubuntu)
         if: matrix.artifact == 'linux-x86_64'
@@ -693,7 +694,7 @@ jobs:
           PACKAGE_TGZ=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'asf-junban-*.tgz' -print -quit)
           test -n "$PACKAGE_TGZ"
           cp "$PACKAGE_TGZ" release-output/junban-cli.tgz
-          npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" release-output/junban-cli.tgz
+          npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" ./release-output/junban-cli.tgz
           PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban --help
           DB_PATH="$RUNNER_TEMP/junban-cli-smoke.db" STORAGE_MODE=sqlite PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban list --json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

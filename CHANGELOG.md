@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.1] — 2026-07-26
+## [2.0.2] — 2026-07-26
 
 ### Breaking changes and migration
 
@@ -22,14 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Made the CLI package smoke test install the packed archive through the unambiguous local spec `./release-output/junban-cli.tgz`; workflow invariants enforce that exact command and reject removal of `./`.
+- Made every target-native Rust 1.93.0 matrix row explicitly install the `rustfmt` and `clippy` components for its matrix target before the unchanged format, check, Clippy, and test gates; workflow invariants reject either component's omission.
+- Made desktop-server artifact manifests derive canonical modes from executable roles: known executable payloads are `0755` and every other payload is `0644`. POSIX verification still rejects world-writable files and actual/manifest mode mismatches; Windows ignores only host-emulated POSIX bits while retaining canonical manifest-role, exact path/type/file-set, size, SHA-256, native-binary, and application-compatibility checks. Invalid manifest modes fail on every platform.
 - Moved only release verification and the canonical Markdown performance job to fixed Ubuntu 24.04 runners. Ubuntu 24.04's modern 7-Zip is the canonical verifier for the unchanged synthetic zip-backed `.exe` fixture that legacy Ubuntu 22.04/p7zip rejected.
 - Made the Markdown transaction measurement pipeline enable `pipefail`, so producer failure cannot be masked by `tee`; workflow invariants reject either runner downgrade or a multiline real `| tee` pipeline without prior pipefail. The newly honest gate exposed a formerly masked baseline defect, not a Markdown production regression: 37 historical 15,000-file artifacts had a 1,199.1 ms median, 1,345.6 ms P95, and 1,354.1 ms maximum, while the fixed Ubuntu 24.04 PR job failed twice at 1,028.5 and 1,058.3 ms. The evidence-calibrated canonical CI policy now uses five task and five renewal samples per size, a 1,500 ms inclusive median limit, and an exact 15,000/5,000 task-transaction growth ratio below 4.0 while retaining all structural, read, journal, history, hard-cap, and bounded-state gates. Protected PR run `30183597345` passed the exact policy with a 1,055.8 ms 15,000-task median, 1,055.5 ms renewal median, 2.886x canonical growth, one parsed/hashed file, and unchanged reminder history.
 - Gave only the two identified fsync-heavy durability regressions explicit 30-second per-test bounds; global test timeouts and storage behavior are unchanged.
 
 ### Release and trust state
 
-- The immutable `v2.0.0` tag exists, but its workflow run `30180314841` failed before producing any artifact or draft. It was **not published**, has no GitHub Release or packages, will not be rerun as a publication attempt, and will never be moved, deleted, or reused. `v2.0.1` is the first published-v2 candidate.
-- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.1` asset or trust artifact exists unless the exact public release page lists it.
+- The immutable `v2.0.0` tag's run `30180314841` failed during release verification, and the immutable `v2.0.1` tag's run `30184760081` passed verification but failed CLI packaging and all five native builds. Neither version was published; both produced zero packages, artifacts, drafts, or GitHub Releases and will never be moved, deleted, reused, or rerun as publication attempts. `v2.0.2` is the first public v2 candidate.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.2` asset or trust artifact exists unless the exact public release page lists it. The five-row native matrix has not yet passed.
 
 ## [2.0.0] — 2026-07-25 (tagged, not published; no packages)
 
@@ -276,8 +279,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...HEAD
-[2.0.1]: https://github.com/Artificial-Source/Junban/compare/v2.0.0...v2.0.1
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...v2.0.2
 [2.0.0]: https://github.com/Artificial-Source/Junban/compare/v1.0.19...v2.0.0
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0
 [1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11

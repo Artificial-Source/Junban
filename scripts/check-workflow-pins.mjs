@@ -455,6 +455,7 @@ function jobBlock(name) {
 }
 
 const unsignedBuild = jobBlock("build-desktop-unsigned");
+const buildCli = jobBlock("build-cli");
 const signingJob = jobBlock("sign-desktop");
 const releaseMatrixRows = [
   ["ubuntu-24.04", "linux-x86_64", "x86_64-unknown-linux-gnu"],
@@ -472,6 +473,17 @@ for (const [platform, artifact, target] of releaseMatrixRows) {
     failures.push(`release.yml: missing required native signing matrix row ${artifact}`);
   }
 }
+const targetNativeToolchain = [
+  "          toolchain: 1.93.0",
+  "          targets: ${{ matrix.rust_target }}",
+  "          components: rustfmt, clippy",
+].join("\n");
+if (!unsignedBuild.includes(targetNativeToolchain)) {
+  failures.push(
+    "release.yml: target-native Rust 1.93.0 toolchain must install the exact rustfmt and clippy components for the matrix target",
+  );
+}
+
 for (const gate of [
   "pnpm test:desktop-server",
   "pnpm test:unified-desktop-runtime",
@@ -533,9 +545,18 @@ if (
     "release.yml: final package verifier must receive the exact target and deterministic bundle path",
   );
 }
+const cliSmokeCommand =
+  'npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" ./release-output/junban-cli.tgz';
+if (!buildCli.split(/\r?\n/).some((line) => line.trim() === cliSmokeCommand)) {
+  failures.push(
+    "release.yml: CLI smoke must install the exact ./release-output/junban-cli.tgz local tarball",
+  );
+}
+
 const stagingJob = jobBlock("stage-draft");
 const publicationJob = jobBlock("publish");
 if (!unsignedBuild) failures.push("release.yml: missing secretless build-desktop-unsigned job");
+if (!buildCli) failures.push("release.yml: missing build-cli job");
 if (!signingJob) failures.push("release.yml: missing protected sign-desktop job");
 if (!stagingJob) failures.push("release.yml: missing protected stage-draft job");
 if (!publicationJob) failures.push("release.yml: missing protected publish job");

@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-config-schema/schema.json",
   "productName": "Junban",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "identifier": "com.asf.junban",
   "build": {
     "beforeDevCommand": "pnpm dev:tauri",
@@ -29,9 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "resources": [
-      "resources/desktop-server/"
-    ],
+    "resources": ["resources/desktop-server/"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,10 +39,7 @@
     ],
     "linux": {
       "deb": {
-        "depends": [
-          "libwebkit2gtk-4.1-0",
-          "libayatana-appindicator3-1"
-        ]
+        "depends": ["libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"]
       },
       "appimage": {
         "bundleMediaFramework": true

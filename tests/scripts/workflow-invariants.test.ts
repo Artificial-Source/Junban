@@ -100,6 +100,39 @@ describe("privileged release workflow invariants", () => {
     expect(result.stderr).toContain("release.yml: verify-release must run on exactly ubuntu-24.04");
   });
 
+  it.each(["rustfmt", "clippy"])(
+    "rejects omission of the %s target-native Rust component",
+    (component) => {
+      const directory = workflowFixture();
+      mutateRelease(
+        directory,
+        "          components: rustfmt, clippy\n",
+        `          components: ${component === "rustfmt" ? "clippy" : "rustfmt"}\n`,
+      );
+
+      const result = runChecker(directory);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "target-native Rust 1.93.0 toolchain must install the exact rustfmt and clippy components",
+      );
+    },
+  );
+
+  it("rejects removal of the explicit local prefix from the CLI smoke tarball", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      'npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" ./release-output/junban-cli.tgz',
+      'npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" release-output/junban-cli.tgz',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "CLI smoke must install the exact ./release-output/junban-cli.tgz local tarball",
+    );
+  });
+
   it("rejects downgrading the canonical performance runner", () => {
     const directory = workflowFixture();
     mutateCi(

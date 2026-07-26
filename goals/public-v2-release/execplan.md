@@ -1,10 +1,10 @@
-# ASF Junban v2.0.1 Public Release Recovery
+# ASF Junban v2.0.2 Native-Matrix Release Recovery
 
 This ExecPlan is a living document. Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, validation evidence, reviewer findings, and `Outcomes & Retrospective` current while the release proceeds.
 
 ## Purpose / Big Picture
 
-Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented v2 release. The immutable `v2.0.0` tag failed before producing any package or draft, so the first public v2 target is now fix-forward `v2.0.1`. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
+Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented v2 release. The immutable `v2.0.0` and `v2.0.1` tags failed without producing any package or draft, so the first public v2 target is now fix-forward `v2.0.2`. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
 
 This is a SemVer-major release because the accumulated work intentionally changes public authentication, API response/status, idempotency, plugin-management, and storage downgrade contracts. Apple Developer ID/notarization and Windows Authenticode are not available; those channels will be explicitly labeled **UNSIGNED**. Tauri updater signatures remain mandatory.
 
@@ -70,14 +70,14 @@ This addendum supersedes every still-pending `v2.0.0` command or publication ref
 
 ## Target Acceptance Contract
 
-1. **SemVer and documentation truth.** Every application version authority is `2.0.1` while Plugin API v2 remains `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2.0.1 page and `releases/latest`; until that exact page is public, `v1.0.19` remains the prior stable release. The immutable `v2.0.0` tag is labeled tagged/not-published with no packages. Stable `v2.0.1` package/trust claims are activated only after assets exist.
+1. **SemVer and documentation truth.** Every application version authority is `2.0.2` while Plugin API v2 remains `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2.0.2 page and `releases/latest`; until that exact page is public, `v1.0.19` remains the prior stable release. The immutable `v2.0.0` and `v2.0.1` tags are labeled not-published with no packages. Stable `v2.0.2` package/trust claims are activated only after assets exist.
 2. **Protected authority.** `release-signing` and `release-staging` have no required human reviewers and admit only `branch:developer` and `tag:v*`; signing/staging run automatically after their upstream gates. `production-release` admits only `branch:developer` and requires only `g0dxn4`, with Prevent self-review false, for deliberate solo-maintainer final confirmation. This is not independent review. Two active `refs/tags/v*` rulesets separate authority: creation ruleset `19737250` admits `OrganizationAdmin` as its sole bypass actor (currently only `g0dxn4`), while no-bypass update/deletion ruleset `19737251` remains unchanged. Creation authority therefore cannot bypass tag immutability.
 3. **Immutable publication.** GitHub immutable releases are enabled and verified by API before activation variables are set. Only `g0dxn4` retains write/release authority; access, automation, deploy keys, apps, and Environment configuration are recorded. No independent co-maintainer is currently configured; add one as a required reviewer when Junban has a confirmed active release maintainer.
 4. **Updater continuity.** Every updater payload has a detached signature verified against the exact public key embedded in the tagged source. The existing repository-scoped updater secrets may be used only as a bounded continuity exception because their original values cannot be moved. The fixed post-build signer job, its Environment/ref policy, and its no-checkout/no-dependency-build design isolate the only workflow steps that reference them. No workflow change may expose or print them. Create a tracked post-release key-custody/rotation follow-up; do not rotate in a way that strands `v1.0.19` clients.
 5. **Unsigned OS honesty.** `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` remain absent/false. Release notes, README, Setup, and generated candidate metadata explicitly state that macOS and Windows lack OS code-signing/notarization while updater signatures, SHA-256 checksums, SBOM, and attestations remain verified.
 6. **Five-row native evidence.** Linux x64, macOS Intel, macOS ARM64, Windows x64, and Windows ARM64 preview each pass artifact preparation, target-native runtime/ABI checks, unified and packaged runtime gates, Rust gates, unsigned packaging, bundle-resource verification, updater signing, and candidate assembly.
 7. **Two-pass solo-maintainer authority.** A tag-triggered run automatically signs/stages only a draft and cannot publish. Publication requires a fresh manual dispatch for the same immutable tag; signing/staging repeat automatically; exact remote-byte/provenance and manual evidence are then required before `g0dxn4` confirms `production-release`. This confirmation is not independent review.
-8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After `v2.0.1` publication, any correction must fix forward as a newer patch release.
+8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After `v2.0.2` publication, any correction must fix forward as a newer patch release.
 
 ## Progress
 
@@ -94,10 +94,13 @@ This addendum supersedes every still-pending `v2.0.0` command or publication ref
 - [x] Implement D8/PERF-BASELINE-012 locally with the typed five-sample/1,500 ms/exact-growth policy, complete pre-assertion JSON, focused boundary tests, and a passing pipefail-protected local measurement.
 - [x] Close PERF-BASELINE-013 by requiring exactly one canonical 5,000 row and one canonical 15,000 row before evaluating the growth gate.
 - [x] Obtain specialist review and pass protected PR CI, including the fail-closed Ubuntu 24.04 performance budget.
-- [ ] Merge the protected recovery PR into `developer`.
-- [ ] Push immutable annotated `v2.0.1` and complete the first target-native candidate run.
-- [ ] Inspect/smoke-test the staged `v2.0.1` draft and record exact asset evidence.
-- [ ] Run the fresh `v2.0.1` manual-dispatch candidate and publish through protected maintainer confirmation.
+- [x] Merge the protected `v2.0.1` recovery PR into `developer`.
+- [x] Push immutable annotated `v2.0.1`; run `30184760081` established the three bounded native-matrix failures and produced zero artifacts or draft.
+- [x] Implement REL-MATRIX-014 through REL-MATRIX-016 and prepare application version `2.0.2` locally without broadening timeouts or gates.
+- [ ] Pass protected PR CI on the exact `v2.0.2` recovery commit and merge it into `developer`.
+- [ ] Push immutable annotated `v2.0.2` and complete the first successful target-native candidate run.
+- [ ] Inspect/smoke-test the staged `v2.0.2` draft and record exact asset evidence.
+- [ ] Run the fresh `v2.0.2` manual-dispatch candidate and publish through protected maintainer confirmation.
 - [ ] Verify immutable publication, updater metadata, assets, checksums, attestations, and stable documentation.
 
 ### Current external configuration evidence — maintainer-authorized solo-policy update
@@ -215,12 +218,12 @@ The host must use Node 22/pnpm 10.29.1 and keep `/usr/bin` before `~/.local/bin`
 
 ### Phase 4 — Fresh rebuild and immutable publication
 
-1. Dispatch `release.yml` from protected `developer` with `tag=v2.0.1`.
+1. Dispatch `release.yml` from protected `developer` with `tag=v2.0.2`.
 2. Confirm signing and staging automatically repeat and that this same run rebuilds and replaces the draft from its own immutable candidate.
 3. Re-download exact dispatch-run remote bytes; verify `SHA256SUMS`, updater signatures, SBOM, signing labels, and `gh attestation verify` for every asset.
 4. Repeat the required manual platform install/runtime matrix against the dispatch run's exact staged asset IDs and SHA-256 values. The earlier tag-run draft is not publication evidence because its bytes were replaced. Record clean install/launch/relaunch, retained data, complete backup, hosted access, updater target selection, trust state, and uninstall preservation for these exact bytes.
 5. Have `g0dxn4` confirm `production-release` only after all dispatch-run automated and manual evidence is recorded. Confirm logs show candidate digest binding, exact remote byte/provenance matches, ETag snapshots, final 304 checks, and immutable publication.
-6. Verify the release response reports immutable, `releases/latest` is `v2.0.1`, `latest.json` resolves, every advertised asset downloads, and attempts to edit published assets/tag are rejected without destructively testing the production tag.
+6. Verify the release response reports immutable, `releases/latest` is `v2.0.2`, `latest.json` resolves, every advertised asset downloads, and attempts to edit published assets/tag are rejected without destructively testing the production tag.
 7. Merge the prepared post-publication README/Setup update and rerun protected CI.
 
 ## Concrete Commands
@@ -228,7 +231,7 @@ The host must use Node 22/pnpm 10.29.1 and keep `/usr/bin` before `~/.local/bin`
 ```bash
 export PATH="/usr/bin:$HOME/.nvm/versions/node/v22.22.0/bin:$PATH"
 pnpm install --frozen-lockfile
-pnpm release:prepare 2.0.1
+pnpm release:prepare 2.0.2
 pnpm check:ci
 pnpm build
 pnpm test:desktop-server
@@ -255,7 +258,7 @@ Publication:
 ```bash
 pnpm release:tag
 gh workflow run release.yml --repo Artificial-Source/Junban \
-  --ref developer -f tag=v2.0.1
+  --ref developer -f tag=v2.0.2
 ```
 
 ## Validation and Acceptance
@@ -280,11 +283,19 @@ Fix-forward implementation evidence on 2026-07-26 (Node v22.23.1, pnpm 10.29.1, 
 - `pnpm check:ci` passed: 383 unit/integration test files with 4,737 passing and 5 skipped in both ordinary and coverage runs; coverage gates; 36/36 Playwright smoke/accessibility scenarios; production and full audits with no known vulnerabilities; and the production build. After adding the false-positive workflow regression, `pnpm check` passed all 383 files with 4,738 passing and 5 skipped. After D8, the current `pnpm check` passed all 384 files with 4,748 passing and 5 skipped, including lint, format, documentation, workflow, migration, type, and unit/integration gates. `pnpm rust:audit` passed with zero vulnerabilities and 17 individually reviewed warnings under policy through 2026-10-12.
 - CI-PIPE-011 narrow-recheck closure passed all 16 focused workflow invariant mutations, `pnpm workflow:check`, `pnpm format:check`, `pnpm docs:check`, targeted workflow-test lint, and `git diff --check`. The generic ordered pipefail/heredoc scan remains for future pipelines, while the named performance step now fails closed unless its run body is exactly the consecutive enable, directory creation, and producer pipeline commands; the exact `if set +o pipefail; then :; fi` bypass mutation is rejected by this authority.
 - Protected PR run `30183597345` passed all six required checks on exact head `044129d5`, including the now-honest Ubuntu 24.04 performance artifact: 5,000/15,000 task medians 365.8/1,055.8 ms (2.886x), 1,055.5 ms renewal median, 964.6 ms refresh median, one parsed/hashed file, and unchanged reminder history.
-- Still external: merge, all five target-native rows, signing/staging, draft/manual package evidence, and publication remain open.
+- At the `v2.0.1` preparation checkpoint, merge, all five target-native rows, signing/staging, draft/manual package evidence, and publication remained open. The merge and failed immutable run are now recorded above; `v2.0.2` protected/native evidence remains pending.
+
+Native-matrix recovery implementation evidence on 2026-07-26:
+
+- `pnpm release:prepare 2.0.2` completed; a direct assertion confirmed package, Tauri, `APP_VERSION`, Cargo manifest/lock, installer, and MCP authorities at `2.0.2`; Plugin API authority remains `2.0.0`. Release-facing documentation names `v2.0.2` as the first public v2 candidate without claiming native success.
+- Focused artifact, workflow-mutation, package-resource, release-asset, source-installer, version/config, and Plugin API validation passed 9 files and 90 tests. Direct platform-seam coverage accepts Windows-emulated `0666` actual bits only with canonical `0644`/`0755` manifest roles, rejects invalid manifest modes on Windows and POSIX, and retains POSIX world-write/mismatch rejection. Workflow mutations reject removal of the CLI `./` prefix and omission of either Rust component.
+- The exact local CLI flow built and packed `asf-junban@2.0.2`, installed `./release-output/junban-cli.tgz` under Node 22.22.0/ABI 127 with lifecycle scripts enabled, ran `junban --help`, initialized a disposable SQLite database, and returned `[]` from `junban list --json`.
+- `pnpm check` passed lint, format, 46-document checks, workflow/migration/type gates, and 384 test files with 4,756 passing and 5 skipped. `pnpm build` passed. `cargo fmt --check`, locked Cargo check, warning-denying Clippy, and 30 Rust tests passed; `pnpm rust:audit` reported zero vulnerabilities and 17 individually reviewed warnings through 2026-10-12. Final workflow/format/docs/diff checks passed.
+- Protected PR CI and all five target-native rows remain future gates; local controlled-platform tests do not claim native Windows matrix success.
 
 Required before the tag:
 
-- version authorities and tests agree on `2.0.1`;
+- version authorities and tests agree on `2.0.2`;
 - changelog and migration docs are SemVer-honest;
 - docs, formatting, lint, typecheck, unit/integration, build, desktop-server, unified-runtime, packaged-runtime, Rust, audit, and browser smoke checks pass;
 - all six protected GitHub CI jobs pass on the exact merged SHA;
@@ -339,10 +350,13 @@ Finding ledger:
 | REL-RUNNER-007    | fixed-locally         | Ubuntu 22.04/p7zip 16.02 deterministically rejects the bounded synthetic `.exe` verifier fixture                                                                     | Release verification is pinned to Ubuntu 24.04/modern 7-Zip and the exact runner is mutation-tested; actual release-workflow evidence remains pending                                                                                                                                                                                   |
 | CI-PIPE-008       | fixed                 | Markdown performance producer failure was masked by `tee` and the slow runner exceeded the declared budget                                                           | Canonical performance is pinned to Ubuntu 24.04, pipefail precedes the measurement pipeline, both invariants are mutation-tested, and protected run `30183597345` passed the honest producer                                                                                                                                            |
 | TEST-TIMEOUT-009  | fixed-locally         | Two fsync-heavy durability tests exceeded implicit 5-second bounds on the slow release runner without domain assertion failure                                       | Only those two tests have explicit 30-second bounds; focused and complete local suites pass with the global timeout unchanged                                                                                                                                                                                                           |
-| REL-VERSION-010   | fixed-locally         | Immutable `v2.0.0` cannot receive required source fixes and produced no releasable artifacts                                                                         | It remains tagged/not-published with no packages; application authorities and self-contained release notes now target first-public-v2 candidate `v2.0.1`                                                                                                                                                                                |
+| REL-VERSION-010   | fixed                 | Immutable `v2.0.0` cannot receive required source fixes and produced no releasable artifacts                                                                         | It remains tagged/not-published with no packages; the completed `v2.0.1` fix-forward is preserved as immutable historical evidence and is superseded by `v2.0.2`                                                                                                                                                                                |
 | CI-PIPE-011       | fixed                 | Pipefail state/heredoc parsing was unsound, and narrow recheck bypassed the generic event regex with `if set +o pipefail; then :; fi` before the producer            | Retain ordered generic scanning for future pipelines, but fail closed unless the privileged named performance step has exactly the reviewed consecutive enable, directory creation, and producer pipeline commands; adversarial exact-structure and generic heredoc/opening-line mutations pass, and protected run `30183597345` passed |
 | PERF-BASELINE-012 | fixed                 | The inherited 1000 ms claim was not a real CI baseline: fail-closed Ubuntu 24.04 failed twice and 37 historical artifacts had median 1199.1/P95 1345.6/max 1354.1 ms | Typed policy and boundary tests enforce 1500 ms with five samples and a <4.0 exact 15k/5k growth bound; complete JSON precedes assertions, all structural/read/journal/history gates remain, and protected run `30183597345` passed the exact policy                                                                                    |
 | PERF-BASELINE-013 | fixed                 | Numeric custom-size measurement runs could omit or duplicate a canonical row and exit successfully while reporting the exact-growth budget                           | Require exactly one 5,000 row and one 15,000 row before budget evaluation, report observed cardinalities precisely, preserve complete pre-assertion JSON, and test missing/duplicate rows for each canonical size                                                                                                                       |
+| REL-MATRIX-014    | fixed-locally; protected evidence pending | The CLI smoke passed a bare slash-containing tarball spec that npm interpreted as a GitHub shorthand                                                                  | Use and machine-check exactly `./release-output/junban-cli.tgz`; mutation coverage rejects removal of `./`, and a local packed-tarball install reproduces the corrected path                                                                                                                    |
+| REL-MATRIX-015    | fixed-locally; protected evidence pending | Target-native Rust 1.93.0 setup omitted `rustfmt` and `clippy`, so native Cargo gates could not run                                                                    | Install exactly `rustfmt, clippy` with each matrix target; mutation coverage rejects omission of either component; all five target-native rows remain the protected evidence gate                                                                                                                |
+| REL-MATRIX-016    | fixed-locally; protected evidence pending | Windows-emulated `0666` mode bits caused otherwise valid desktop-server artifacts to reject                                                                           | Derive canonical `0755`/`0644` manifest modes from executable roles, ignore only actual emulated bits on Windows, retain POSIX actual-mode/world-write enforcement and all cross-platform file/type/hash/native compatibility checks; direct platform-seam tests pass; native Windows rows remain pending |
 
 ## Outcomes & Retrospective
 

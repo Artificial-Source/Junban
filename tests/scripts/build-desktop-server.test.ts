@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,6 +50,35 @@ describe("desktop-server artifact validation", () => {
     expect(rustTargetsForRuntime("win32", "arm64")).toEqual(["aarch64-pc-windows-msvc"]);
   });
 
+  it("accepts Windows-emulated modes only when executable roles have canonical modes", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "junban-windows-mode-test-"));
+    cleanup.push(directory);
+    const relative = "bin/junban-desktop-server-x86_64-pc-windows-msvc.exe";
+    const executable = path.join(directory, ...relative.split("/"));
+    const contents = "windows executable fixture\n";
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, contents);
+    await chmod(executable, 0o666);
+    const manifest = {
+      target: "x86_64-pc-windows-msvc",
+      files: [
+        {
+          path: relative,
+          sha256: createHash("sha256").update(contents).digest("hex"),
+          size: Buffer.byteLength(contents),
+          mode: 0o755,
+        },
+      ],
+    };
+    await writeFile(path.join(directory, "manifest.json"), "{}\n");
+
+    await expect(verifyManifestFiles(directory, manifest, "win32")).resolves.toEqual([relative]);
+    manifest.files[0].mode = 0o644;
+    await expect(verifyManifestFiles(directory, manifest, "win32")).rejects.toThrowError(
+      /manifest mode is invalid/,
+    );
+  });
+
   it("detects manifest payload tampering and unexpected files", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "junban-artifact-manifest-test-"));
     cleanup.push(directory);
@@ -58,6 +87,7 @@ describe("desktop-server artifact validation", () => {
     await writeFile(payload, contents);
     await chmod(payload, 0o644);
     const manifest = {
+      target: "x86_64-unknown-linux-gnu",
       files: [
         {
           path: "payload.txt",
@@ -77,13 +107,27 @@ describe("desktop-server artifact validation", () => {
       await unlink(link);
     }
     await chmod(payload, 0o666);
-    await expect(verifyManifestFiles(directory, manifest)).rejects.toThrowError(/World-writable/);
-    await chmod(payload, 0o644);
-    manifest.files[0].mode = 0o600;
-    await expect(verifyManifestFiles(directory, manifest)).rejects.toThrowError(
+    await expect(verifyManifestFiles(directory, manifest, "win32")).resolves.toEqual([
+      "payload.txt",
+    ]);
+    await expect(verifyManifestFiles(directory, manifest, "linux")).rejects.toThrowError(
+      /World-writable/,
+    );
+
+    manifest.files[0].mode = 0o666;
+    await expect(verifyManifestFiles(directory, manifest, "win32")).rejects.toThrowError(
+      /manifest mode is invalid/,
+    );
+    await expect(verifyManifestFiles(directory, manifest, "linux")).rejects.toThrowError(
+      /manifest mode is invalid/,
+    );
+
+    manifest.files[0].mode = 0o644;
+    await chmod(payload, 0o600);
+    await expect(verifyManifestFiles(directory, manifest, "linux")).rejects.toThrowError(
       /checksum mismatch/,
     );
-    manifest.files[0].mode = 0o644;
+    await chmod(payload, 0o644);
     await writeFile(payload, "tampered\n");
     await expect(verifyManifestFiles(directory, manifest)).rejects.toThrowError(
       /checksum mismatch/,

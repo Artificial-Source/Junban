@@ -317,6 +317,25 @@ describe("Tauri hardening configuration", () => {
     expect(config.app.security.csp).toContain("https://api.openai.com");
   });
 
+  it("serializes filesystem-heavy packaged runtime suites", () => {
+    const packageJson = readJson<{ scripts: Record<string, string> }>("package.json");
+    const packagedRuntime = packageJson.scripts["test:packaged-runtime"];
+
+    expect(packagedRuntime).toContain("--maxWorkers=1");
+    for (const suite of [
+      "tests/desktop-server/storage-authority.test.ts",
+      "tests/desktop-server/explicit-recovery.test.ts",
+      "tests/desktop-server/owner-lock.test.ts",
+      "tests/desktop-server/renderer-cutover.test.ts",
+      "tests/desktop-server/shared-served-authority.test.ts",
+      "tests/ui/desktop-runtime-config.test.ts",
+      "tests/ui/api/helpers.desktop-runtime.test.ts",
+      "tests/ui/api/complete-backup-operation.test.ts",
+    ]) {
+      expect(packagedRuntime).toContain(suite);
+    }
+  });
+
   it("runs pnpm tauri:dev with the dev profile, backend, and development-only CSP", () => {
     const packageJson = readJson<{ scripts: Record<string, string> }>("package.json");
     const config = readJson<{ build: { beforeDevCommand: string } }>("src-tauri/tauri.conf.json");

@@ -5,20 +5,22 @@ import {
   access,
   chmod,
   copyFile,
-  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultRustTarget, rustTargetsForRuntime } from "./build-desktop-server.mjs";
+import {
+  defaultRustTarget,
+  rustTargetsForRuntime,
+  verifyManifestFiles,
+} from "./build-desktop-server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_PROTOCOL_BYTES = 1_024;
@@ -48,48 +50,6 @@ async function unusedPort() {
       server.close((error) => (error ? reject(error) : resolve(port)));
     });
   });
-}
-
-async function verifyArtifactManifest(artifact, manifest) {
-  const actual = [];
-  async function visit(directory) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const absolute = path.join(directory, entry.name);
-      const relative = path.relative(artifact, absolute).split(path.sep).join("/");
-      const details = await lstat(absolute);
-      if (details.isSymbolicLink())
-        throw new Error(`Staged artifact contains symlink: ${relative}`);
-      if (details.isDirectory()) await visit(absolute);
-      else if (details.isFile() && relative !== "manifest.json") actual.push(relative);
-      else if (!details.isFile()) throw new Error(`Unexpected staged artifact entry: ${relative}`);
-    }
-  }
-  await visit(artifact);
-  actual.sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
-  const listed = manifest.files.map((entry) => entry.path);
-  if (
-    actual.length !== listed.length ||
-    actual.some((entry, index) => entry !== listed[index]) ||
-    new Set(listed).size !== listed.length
-  ) {
-    throw new Error("Staged artifact does not match its sorted manifest inventory");
-  }
-  for (const entry of manifest.files) {
-    const absolute = path.join(artifact, ...entry.path.split("/"));
-    const details = await stat(absolute);
-    const digest = createHash("sha256")
-      .update(await readFile(absolute))
-      .digest("hex");
-    const mode = details.mode & 0o777;
-    if (
-      (mode & 0o002) !== 0 ||
-      mode !== entry.mode ||
-      details.size !== entry.size ||
-      digest !== entry.sha256
-    ) {
-      throw new Error(`Staged artifact verification failed: ${entry.path}`);
-    }
-  }
 }
 
 async function privateDisposableDirectory() {
@@ -530,7 +490,7 @@ async function exerciseProtocolMismatch(executable, resources, manifest, dataDir
 
 const artifact = artifactDirectory();
 const manifest = JSON.parse(await readFile(path.join(artifact, "manifest.json"), "utf8"));
-await verifyArtifactManifest(artifact, manifest);
+await verifyManifestFiles(artifact, manifest);
 const executableEntry = manifest.files.find((entry) =>
   entry.path.startsWith("bin/junban-desktop-server-"),
 );

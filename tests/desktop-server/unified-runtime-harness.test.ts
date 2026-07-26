@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   exactFlatRecord,
@@ -77,6 +78,20 @@ describe("unified desktop runtime harness helpers", () => {
           "HTTP response exceeded the acceptance-harness bound",
         );
       },
+    );
+  });
+
+  it("uses native file paths for Node sql.js fixture assets", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "tests", "desktop-server", "unified-runtime-fixture.ts"),
+      "utf8",
+    );
+
+    expect(source).toContain('import { fileURLToPath } from "node:url";');
+    expect(source).toContain("fileURLToPath(new URL(");
+    expect(source).not.toContain(".pathname");
+    expect(fileURLToPath(new URL("file:///C:/junban/sql-wasm.wasm"), { windows: true })).toBe(
+      String.raw`C:\junban\sql-wasm.wasm`,
     );
   });
 

@@ -185,6 +185,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Windows Markdown Storage Durability (WIN-FSYNC-001)
+        timeout-minutes: 5
+        run: pnpm test:windows-storage-durability
       - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc
       - run: pnpm verify:tauri-sidecar
         env:

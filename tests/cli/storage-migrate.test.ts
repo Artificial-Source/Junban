@@ -342,6 +342,28 @@ function openDestination(destination: string): { sqlite: Database.Database; stor
 }
 
 describe("dedicated Markdown-to-SQLite migration", { timeout: 20_000 }, () => {
+  it("Windows storage durability migrates a real Markdown vault into SQLite", () => {
+    const root = temporaryDirectory("junban-windows-storage-migrate-");
+    const vault = path.join(root, "vault");
+    const destination = path.join(root, "sqlite", "junban.db");
+    const source = new MarkdownBackend(vault);
+    source.initialize();
+    source.setAppSetting("windows-storage-durability", "verified");
+
+    const report = migrateMarkdownToSqlite({ source: vault, destination });
+
+    expect(report.status).toBe("migrated");
+    expect(report.validation.directorySync).toBe(
+      process.platform === "win32" ? "unsupported" : "confirmed",
+    );
+    const { sqlite, storage } = openDestination(destination);
+    try {
+      expect(storage.getAppSetting("windows-storage-durability")?.value).toBe("verified");
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("round-trips every persisted category with relations, timestamps, and checksums intact", () => {
     const root = temporaryDirectory("junban-storage-migrate-");
     const vault = path.join(root, "vault");

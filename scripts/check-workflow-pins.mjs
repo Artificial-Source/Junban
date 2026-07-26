@@ -59,6 +59,14 @@ for (const name of workflowFiles) {
 
 const releaseWorkflow = fs.readFileSync(path.join(workflowDir, "release.yml"), "utf8");
 const ciWorkflow = fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const windowsStorageDurabilityCommand =
+  'vitest run tests/utils/fsync-policy.test.ts tests/storage/markdown-backend.test.ts tests/cli/storage-migrate.test.ts --testNamePattern "Node fsync platform policy|Windows storage durability"';
+if (packageJson.scripts?.["test:windows-storage-durability"] !== windowsStorageDurabilityCommand) {
+  failures.push(
+    "package.json: test:windows-storage-durability must keep the exact focused policy/transaction/migration command",
+  );
+}
 
 function workflowJobBlock(workflow, name) {
   const match = workflow.match(
@@ -122,6 +130,11 @@ const expectedWindowsNativeSmokeSteps = [
   ],
   ["      - run: pnpm install --frozen-lockfile"],
   ["      - run: pnpm build"],
+  [
+    "      - name: Windows Markdown Storage Durability (WIN-FSYNC-001)",
+    "        timeout-minutes: 5",
+    "        run: pnpm test:windows-storage-durability",
+  ],
   ["      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc"],
   [
     "      - run: pnpm verify:tauri-sidecar",
@@ -140,7 +153,7 @@ if (
   JSON.stringify(actualWindowsNativeSmokeSteps) !== JSON.stringify(expectedWindowsNativeSmokeSteps)
 ) {
   failures.push(
-    "ci.yml: windows-native-desktop-runtime-smoke must keep the exact pinned setup and ordered release-preparation/runtime commands",
+    "ci.yml: windows-native-desktop-runtime-smoke must keep the exact pinned setup and ordered storage-durability/release-preparation/runtime commands",
   );
 }
 

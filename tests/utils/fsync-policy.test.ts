@@ -1,7 +1,12 @@
+import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { directoryFsyncSupported, fileFsyncOpenFlag } from "../../src/utils/fsync-policy.js";
+import {
+  directoryFsyncSupported,
+  fileFsyncOpenFlag,
+  fileFsyncOpenFlags,
+} from "../../src/utils/fsync-policy.js";
 
 function functionBody(source: string, name: string): string {
   const match = source.match(
@@ -24,6 +29,18 @@ describe("Node fsync platform policy", () => {
     expect(fileFsyncOpenFlag("darwin")).toBe("r");
   });
 
+  it("uses safe numeric sync flags without truncate or create semantics", () => {
+    const windowsFlags = fileFsyncOpenFlags("win32");
+    const posixFlags = fileFsyncOpenFlags("linux");
+
+    expect(windowsFlags).toBe(fs.constants.O_RDWR);
+    expect(windowsFlags & fs.constants.O_CREAT).toBe(0);
+    expect(windowsFlags & fs.constants.O_TRUNC).toBe(0);
+    expect(posixFlags).toBe(fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    expect(posixFlags & fs.constants.O_RDWR).toBe(0);
+    expect(fileFsyncOpenFlags("darwin")).toBe(posixFlags);
+  });
+
   it("keeps every affected durability caller on the shared policy", async () => {
     const root = process.cwd();
     const migration = await readFile(path.join(root, "src/db/migration-backup.ts"), "utf8");
@@ -33,6 +50,14 @@ describe("Node fsync platform policy", () => {
     );
     const authority = await readFile(
       path.join(root, "src/desktop-server/storage-authority.ts"),
+      "utf8",
+    );
+    const markdownMigration = await readFile(
+      path.join(root, "src/storage/markdown-to-sqlite-migration.ts"),
+      "utf8",
+    );
+    const markdownRecovery = await readFile(
+      path.join(root, "src/storage/markdown/recovery.ts"),
       "utf8",
     );
 
@@ -59,5 +84,19 @@ describe("Node fsync platform policy", () => {
       expect(fileSync).not.toContain("process.platform");
       expect(fileSync).not.toContain('open(filePath, "r")');
     }
+
+    expect(markdownMigration).toContain(
+      'import { fileFsyncOpenFlags } from "../utils/fsync-policy.js";',
+    );
+    const databaseSync = functionBody(markdownMigration, "fsyncPrivateDatabase");
+    expect(databaseSync).toContain("fs.openSync(databasePath, fileFsyncOpenFlags())");
+    expect(databaseSync).not.toContain("fs.constants.O_RDONLY");
+
+    expect(markdownRecovery).toContain(
+      'import { fileFsyncOpenFlags } from "../../utils/fsync-policy.js";',
+    );
+    const regularFileSync = functionBody(markdownRecovery, "syncRegularFile");
+    expect(regularFileSync).toContain("fs.openSync(targetPath, fileFsyncOpenFlags())");
+    expect(regularFileSync).not.toContain("fs.constants.O_RDONLY");
   });
 });

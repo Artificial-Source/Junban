@@ -16,9 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Centralized the Node fsync platform policy. Migration restore-lock and live-connection-lease directory fsync is omitted only on Windows; POSIX keeps directory fsync and propagates injected durability failures. Explicit desktop recovery and storage authority keep ordinary-file fsync active, using writable handles only on Windows and retaining read-only POSIX handles. No global `EPERM` swallowing was added.
+- Centralized the Node fsync platform policy. Migration restore-lock and live-connection-lease directory fsync is omitted only on Windows; POSIX keeps directory fsync and propagates injected durability failures. Explicit desktop recovery, storage authority, changed Markdown transaction files, and staged Markdown-to-SQLite databases keep ordinary-file fsync active, using writable handles only on Windows and retaining read-only no-follow POSIX handles. Sync-only numeric opens never create or truncate, and no global `EPERM` swallowing was added.
 - Added a bounded privacy-safe desktop-sidecar startup diagnostic: one JSON stderr line within the existing 1,024-byte protocol bound, containing only constant fields, the protocol error code, and up to four narrow errno `code`/`syscall` pairs. Stdout's protocol error line is unchanged, and staged smoke reports the validated protocol error kind/code without appending server output.
-- Added the permanent `Windows Native Desktop Runtime Smoke` CI context on `windows-2025` x64 with Node 22.22.2, frozen pnpm installation, exact target-specific desktop-server preparation/verification, and the staged, unified, and packaged runtime suites. Native Windows success remains pending protected PR evidence.
+- Added the permanent `Windows Native Desktop Runtime Smoke` CI context on `windows-2025` x64 with Node 22.22.2, frozen pnpm installation, a named five-minute WIN-FSYNC-001 gate for focused policy/caller regressions plus real Markdown commit/rollback and Markdown-to-SQLite migration operations, exact target-specific desktop-server preparation/verification, and the staged, unified, and packaged runtime suites. Native Windows success remains pending protected PR evidence.
 
 ### Release and trust state
 

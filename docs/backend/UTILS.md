@@ -200,11 +200,11 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `fsync-policy.ts`
 
 **Path:** `src/utils/fsync-policy.ts`
-**Purpose:** Central Node-only platform policy for durability handles. Directory fsync is supported on POSIX and omitted only on Windows, where Node cannot provide a usable directory handle. Ordinary-file fsync remains enabled everywhere: Windows opens a read/write sync handle for `FlushFileBuffers`, while POSIX keeps a read-only handle. The pure helpers accept an optional platform for direct policy tests; callers do not duplicate `process.platform` branches.
+**Purpose:** Central Node-only platform policy for durability handles. Directory fsync is supported on POSIX and omitted only on Windows, where Node cannot provide a usable directory handle. Ordinary-file fsync remains enabled everywhere: Windows opens a read/write sync handle for `FlushFileBuffers`, while POSIX keeps a read-only handle. The string helper serves promise-based `open`; the numeric helper serves synchronous `openSync`, retaining POSIX `O_NOFOLLOW` and selecting only Windows `O_RDWR` without `O_CREAT` or `O_TRUNC`. The pure helpers accept an optional platform for direct policy tests; callers do not duplicate `process.platform` branches.
 
-**Key Exports:** `directoryFsyncSupported(platform?)`, `fileFsyncOpenFlag(platform?)`
+**Key Exports:** `directoryFsyncSupported(platform?)`, `fileFsyncOpenFlag(platform?)`, `fileFsyncOpenFlags(platform?)`
 
-**Used By:** SQLite restore/live-connection coordination and packaged desktop storage-authority/explicit-recovery durability helpers.
+**Used By:** SQLite restore/live-connection coordination, packaged desktop storage-authority/explicit-recovery, Markdown transaction commit/rollback, and Markdown-to-SQLite migration durability helpers.
 
 ---
 

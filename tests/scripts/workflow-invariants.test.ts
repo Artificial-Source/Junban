@@ -24,6 +24,7 @@ function workflowFixture(): string {
     path.join(ROOT, "src-tauri", "tauri.release.conf.json"),
     path.join(directory, "src-tauri", "tauri.release.conf.json"),
   );
+  fs.copyFileSync(path.join(ROOT, "package.json"), path.join(directory, "package.json"));
   return directory;
 }
 
@@ -45,6 +46,13 @@ function mutateRelease(directory: string, from: string, to: string): void {
 
 function mutateCi(directory: string, from: string, to: string): void {
   mutateWorkflow(directory, "ci.yml", from, to);
+}
+
+function mutatePackage(directory: string, from: string, to: string): void {
+  const file = path.join(directory, "package.json");
+  const manifest = fs.readFileSync(file, "utf8");
+  expect(manifest).toContain(from);
+  fs.writeFileSync(file, manifest.replace(from, to));
 }
 
 function runChecker(directory: string) {
@@ -192,8 +200,8 @@ describe("privileged release workflow invariants", () => {
   it("rejects changing Windows native build, preparation, or verification", () => {
     for (const [from, to] of [
       [
-        "      - run: pnpm build\n      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc",
-        "      - run: pnpm build:desktop-server\n      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc",
+        "      - run: pnpm build\n      - name: Windows Markdown Storage Durability (WIN-FSYNC-001)",
+        "      - run: pnpm build:desktop-server\n      - name: Windows Markdown Storage Durability (WIN-FSYNC-001)",
       ],
       [
         "      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc",
@@ -209,7 +217,48 @@ describe("privileged release workflow invariants", () => {
 
       const result = runChecker(directory);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("ordered release-preparation/runtime commands");
+      expect(result.stderr).toContain(
+        "ordered storage-durability/release-preparation/runtime commands",
+      );
+    }
+  });
+
+  it("rejects broadening the focused Windows storage durability command", () => {
+    const directory = workflowFixture();
+    mutatePackage(
+      directory,
+      '"test:windows-storage-durability": "vitest run tests/utils/fsync-policy.test.ts tests/storage/markdown-backend.test.ts tests/cli/storage-migrate.test.ts --testNamePattern \\"Node fsync platform policy|Windows storage durability\\""',
+      '"test:windows-storage-durability": "vitest run"',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "test:windows-storage-durability must keep the exact focused policy/transaction/migration command",
+    );
+  });
+
+  it("rejects changing or reordering the bounded Windows storage durability gate", () => {
+    const step =
+      "      - name: Windows Markdown Storage Durability (WIN-FSYNC-001)\n" +
+      "        timeout-minutes: 5\n" +
+      "        run: pnpm test:windows-storage-durability";
+    for (const [from, to] of [
+      [step, step.replace("pnpm test:windows-storage-durability", "pnpm test")],
+      [step, step.replace("timeout-minutes: 5", "timeout-minutes: 10")],
+      [
+        `${step}\n      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc`,
+        `      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc\n${step}`,
+      ],
+    ] as const) {
+      const directory = workflowFixture();
+      mutateCi(directory, from, to);
+
+      const result = runChecker(directory);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "ordered storage-durability/release-preparation/runtime commands",
+      );
     }
   });
 
@@ -226,7 +275,9 @@ describe("privileged release workflow invariants", () => {
 
       const result = runChecker(directory);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("ordered release-preparation/runtime commands");
+      expect(result.stderr).toContain(
+        "ordered storage-durability/release-preparation/runtime commands",
+      );
     }
   });
 

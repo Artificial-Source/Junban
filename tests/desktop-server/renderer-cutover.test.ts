@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+function normalizeSourceNewlines(source: string): string {
+  return source.replace(/\r\n?/g, "\n");
+}
+
 function staticSpecifiers(source: string): string[] {
   return [
     ...source.matchAll(/(?:^|\n)\s*import(?:\s+type)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["'];?/g),
@@ -88,7 +92,9 @@ describe("packaged renderer authority gate", () => {
     expect(capability.permissions).not.toContain("allow-desktop-restore-pre-cutover-backup");
     expect(capability.permissions).not.toContain("allow-desktop-runtime-request-restart");
 
-    const rust = await readFile(path.join(ROOT, "src-tauri/src/desktop_runtime.rs"), "utf8");
+    const rust = normalizeSourceNewlines(
+      await readFile(path.join(ROOT, "src-tauri/src/desktop_runtime.rs"), "utf8"),
+    );
     const mainConfigStart = rust.indexOf("pub(crate) fn desktop_runtime_config(");
     const mainConfigCommand = rust.slice(
       mainConfigStart,

@@ -21,6 +21,21 @@ afterEach(async () => {
 });
 
 describe("desktop-server artifact validation", () => {
+  it("makes staged smoke use the shared manifest verifier", async () => {
+    const smokeSource = await readFile(
+      path.join(process.cwd(), "scripts", "test-desktop-server.mjs"),
+      "utf8",
+    );
+
+    expect(smokeSource).toMatch(
+      /import\s*\{[\s\S]*?verifyManifestFiles,[\s\S]*?\}\s*from "\.\/build-desktop-server\.mjs"/,
+    );
+    expect(smokeSource).toMatch(/await verifyManifestFiles\(artifact, manifest\);/);
+    expect(smokeSource).not.toMatch(/async function verifyArtifactManifest/);
+    expect(smokeSource).not.toMatch(/mode\s*!==\s*entry\.mode/);
+    expect(smokeSource).not.toMatch(/details\.mode/);
+  });
+
   it("rejects a Node ABI or platform that does not match the Rust target", () => {
     expect(() =>
       validateRuntimeMetadata(

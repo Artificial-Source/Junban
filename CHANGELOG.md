@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] — 2026-07-26
+
+### Fixed
+
+- Removed the stale desktop-server smoke-local artifact verifier. Smoke now delegates exactly to the builder's exported `verifyManifestFiles`, retaining canonical executable-role validation, exact inventory/type/size/SHA-256 checks, and shared Windows/POSIX mode policy without a smoke-specific platform bypass.
+
+### Release and trust state
+
+- The immutable `v2.0.0` and `v2.0.1` tags were not published and produced no packages, artifacts, drafts, or GitHub Releases. The immutable `v2.0.2` tag run `30186830760` passed release verification, CLI packaging, Linux x64, macOS Intel, and macOS ARM64, but both Windows rows failed before Rust/package gates. It produced exactly four internal partial Actions artifacts—CLI and unsigned Linux/macOS build inputs—without a draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata. None of those artifacts may be reused or published. `v2.0.3` is the first public v2 candidate; native Windows smoke recovery and the complete target-native matrix remain pending.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.3` asset or trust artifact exists unless the exact public release page lists it.
+
 ## [2.0.2] — 2026-07-26
 
 ### Breaking changes and migration
@@ -31,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release and trust state
 
-- The immutable `v2.0.0` tag's run `30180314841` failed during release verification, and the immutable `v2.0.1` tag's run `30184760081` passed verification but failed CLI packaging and all five native builds. Neither version was published; both produced zero packages, artifacts, drafts, or GitHub Releases and will never be moved, deleted, reused, or rerun as publication attempts. `v2.0.2` is the first public v2 candidate.
-- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.2` asset or trust artifact exists unless the exact public release page lists it. The five-row native matrix has not yet passed.
+- `v2.0.2` is immutable, not published, and must never be moved, deleted, reused, rerun as a publication attempt, or attached to a GitHub Release. Run `30186830760` produced exactly four internal partial Actions artifacts—CLI and unsigned Linux/macOS build inputs—after both Windows rows failed before Rust/package gates. It produced no draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata; its artifacts must not be reused or published.
+- macOS and Windows remain intentionally OS-unsigned. The attempted v2.0.2 run produced no public or signed trust asset; the fresh v2.0.3 candidate retains Tauri updater signatures, `SHA256SUMS`, SPDX SBOM, and GitHub-attestation publication gates.
 
 ## [2.0.0] — 2026-07-25 (tagged, not published; no packages)
 
@@ -279,7 +290,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/Artificial-Source/Junban/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...v2.0.2
 [2.0.0]: https://github.com/Artificial-Source/Junban/compare/v1.0.19...v2.0.0
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0

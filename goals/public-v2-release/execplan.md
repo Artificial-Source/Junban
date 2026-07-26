@@ -24,6 +24,22 @@ Historical baseline observed on 2026-07-25:
 - Repository secrets named `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist. Their values are not locally recoverable. No Apple or Windows OS-signing credentials exist.
 - The maintainer then delegated the safest release decisions: use `v2.0.0`, publish OS-unsigned packages, and configure independent approval from existing read-only collaborators. This historical approval model is superseded by D6.
 
+## Immutable `v2.0.2` Partial-Matrix Failure and `v2.0.3` Fix-Forward Addendum
+
+The annotated `v2.0.2` tag object `8763a6cb291388a1e097530415bb68b9164deff7` peels to merged commit `137dcdf46b48ed7b7bef34e358246f5e237b0ccd`. Tag run `30186830760` passed release verification, CLI packaging, Linux x64, macOS Intel, and macOS ARM64. Both Windows rows failed before Rust/package gates because `scripts/test-desktop-server.mjs` retained a second obsolete manifest verifier that still compared Windows-emulated physical POSIX mode bits to the new canonical manifest mode. Signing, assembly, staging, and publication were skipped. The run retained four internal Actions artifacts—CLI and unsigned Linux/macOS build inputs—but produced no draft, GitHub Release, public packages, signed assets, checksums, SBOM, attestations, or updater metadata. Internal partial artifacts are not release candidates and must not be published or reused.
+
+Debugger review confirmed the canonical exported `verifyManifestFiles` already preserves sorted unique exact inventory, symlink/special-entry rejection, canonical executable-role modes, size, and SHA-256 on every host, plus actual mode equality/world-write rejection on POSIX. The stale smoke-local implementation duplicated only a weaker subset and omitted the Windows policy. No later Windows verifier retains the same unconditional mode assertion.
+
+Fix-forward contract for `v2.0.3`:
+
+1. Delete the smoke-local duplicate verifier and delegate staged smoke verification to exported `verifyManifestFiles(artifact, manifest)` so preparation, smoke, and final bundle validation share one authority.
+2. Add a source regression that requires the desktop-server smoke to call the shared verifier and rejects reintroduction of its old local physical-mode comparison; retain the existing direct Windows/POSIX semantic tests.
+3. Run `pnpm release:prepare 2.0.3`; keep Plugin API `2.0.0`; update release-facing truth so `v2.0.0` through `v2.0.2` remain immutable unpublished attempts and `v2.0.3` is the first public v2 candidate.
+4. Pass focused/full local validation, integrated release-integrity review, protected PR CI, and merge before creating a new immutable annotated tag.
+5. Never move/delete/reuse or rerun `v2.0.2` as a publication attempt. Never promote its partial Actions artifacts. Only `v2.0.3` may execute a fresh complete two-pass native draft/publication sequence.
+
+This addendum supersedes every still-pending `v2.0.2` command or publication reference below; completed earlier evidence remains historical.
+
 ## Immutable `v2.0.1` Failure and `v2.0.2` Native-Matrix Fix-Forward Addendum
 
 The annotated `v2.0.1` tag object `a65f99e35ecf33c07334be355a87c0380298834a` peels to merged commit `5f577293063871fc5dacae372acd1f8452f8cfe4`. Tag run `30184760081` passed its 16m52s release-verification gate, then failed independently in CLI packaging and all five target-native desktop rows. Signing, assembly, staging, and publication were skipped. The run produced zero Actions artifacts and no GitHub Release or draft. The immutable tag must never be moved, deleted, reused, rerun as a publication attempt, or given a GitHub Release.
@@ -168,6 +184,10 @@ Accepted after narrow review found that numeric custom-size runs could omit eith
 ### D10 / REL-MATRIX-014 through REL-MATRIX-016 — Fix real target-native packaging contracts in `v2.0.2`
 
 Accepted. The first `v2.0.1` matrix proved three independent setup/portability defects before any signing or staging: npm package-spec ambiguity, omitted Rust components, and meaningless Windows POSIX mode enforcement. Fix exactly those boundaries without weakening checksum/type/path authority, update the application version to `2.0.2`, and require a new protected PR plus immutable tag. Rejected: rerunning `v2.0.1`, deleting/moving either failed tag, skipping native gates, removing mode validation globally, or manually publishing partial artifacts.
+
+### D11 / REL-MATRIX-017 — Use one staged-artifact verification authority in `v2.0.3`
+
+Accepted. The `v2.0.2` Windows rows exposed a stale smoke-local copy of the mode verifier after the canonical builder verifier had already passed. Remove the duplicate and route smoke verification through exported `verifyManifestFiles`; this strengthens smoke checks by adding canonical role validation while preserving every inventory/type/size/hash boundary. Reject platform-specific bypasses in the smoke script, global removal of POSIX enforcement, reuse of partial Actions artifacts, or rerun/mutation of `v2.0.2`.
 
 ## Context and Orientation
 

@@ -58,8 +58,9 @@ async function writeSyntheticArtifact(
   binaryTarget: "linux" | "windows",
 ) {
   const artifact = path.join(root, "resources", "desktop-server", "artifact");
+  const executable = `bin/junban-desktop-server-${target}${binaryTarget === "windows" ? ".exe" : ""}`;
   const files = [
-    ["bin/junban-desktop-server-test", fakeNativeBinary(binaryTarget)],
+    [executable, fakeNativeBinary(binaryTarget)],
     [
       "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
       fakeNativeBinary(binaryTarget),

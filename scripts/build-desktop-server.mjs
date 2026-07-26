@@ -264,7 +264,7 @@ async function normalizeArtifact(directory, executablePaths) {
   }
 }
 
-async function createManifest(outputDirectory, metadata) {
+async function createManifest(outputDirectory, metadata, executablePaths) {
   const files = await listFiles(outputDirectory);
   const payloadFiles = files.filter((file) => file !== MANIFEST_NAME);
   const records = [];
@@ -275,7 +275,7 @@ async function createManifest(outputDirectory, metadata) {
       path: relative,
       sha256: await sha256(absolute),
       size: details.size,
-      mode: details.mode & 0o777,
+      mode: executablePaths.has(relative) ? 0o755 : 0o644,
     });
   }
   const manifest = {
@@ -298,7 +298,26 @@ async function createManifest(outputDirectory, metadata) {
   return manifest;
 }
 
-export async function verifyManifestFiles(outputDirectory, manifest) {
+function manifestExecutablePaths(manifest) {
+  const target = targetRuntime(manifest.target);
+  const executableSuffix = target.platform === "win32" ? ".exe" : "";
+  return new Set([
+    `bin/junban-desktop-server-${manifest.target}${executableSuffix}`,
+    "resources/desktop-server/server.mjs",
+    "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+    ...manifest.files
+      .map((entry) => entry.path)
+      .filter((entryPath) =>
+        /^resources\/desktop-server\/plugins\/builtin\/[^/]+\/index\.mjs$/.test(entryPath),
+      ),
+  ]);
+}
+
+export async function verifyManifestFiles(
+  outputDirectory,
+  manifest,
+  platform = process.platform,
+) {
   const listed = manifest.files.map((entry) => entry.path);
   const sorted = [...listed].sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
   if (
@@ -313,13 +332,21 @@ export async function verifyManifestFiles(outputDirectory, manifest) {
     throw new Error("Desktop-server artifact contains missing or unexpected files");
   }
 
+  const executablePaths = manifestExecutablePaths(manifest);
   for (const entry of manifest.files) {
+    const expectedMode = executablePaths.has(entry.path) ? 0o755 : 0o644;
+    if (entry.mode !== expectedMode) {
+      throw new Error(`Desktop-server artifact manifest mode is invalid: ${entry.path}`);
+    }
+
     const absolute = path.join(outputDirectory, ...entry.path.split("/"));
     const details = await stat(absolute);
     const mode = details.mode & 0o777;
-    if ((mode & 0o002) !== 0) throw new Error(`World-writable runtime file: ${entry.path}`);
+    if (platform !== "win32" && (mode & 0o002) !== 0) {
+      throw new Error(`World-writable runtime file: ${entry.path}`);
+    }
     if (
-      mode !== entry.mode ||
+      (platform !== "win32" && mode !== entry.mode) ||
       details.size !== entry.size ||
       (await sha256(absolute)) !== entry.sha256
     ) {
@@ -329,7 +356,7 @@ export async function verifyManifestFiles(outputDirectory, manifest) {
   return listed;
 }
 
-export async function verifyDesktopServerArtifact(outputDirectory) {
+export async function verifyDesktopServerArtifact(outputDirectory, platform = process.platform) {
   const manifestPath = path.join(outputDirectory, MANIFEST_NAME);
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   if (manifest.format !== "junban-desktop-server-artifact" || manifest.version !== 1) {
@@ -354,7 +381,7 @@ export async function verifyDesktopServerArtifact(outputDirectory) {
     manifest.target,
   );
 
-  const listed = await verifyManifestFiles(outputDirectory, manifest);
+  const listed = await verifyManifestFiles(outputDirectory, manifest, platform);
   const executable = listed.find((file) => file.startsWith("bin/junban-desktop-server-"));
   const addon =
     "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node";
@@ -545,13 +572,17 @@ export async function buildDesktopServerArtifact(options = {}) {
     "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
   );
   await normalizeArtifact(outputDirectory, executablePaths);
-  await createManifest(outputDirectory, {
-    target,
-    nodeVersion: runtime.metadata.version,
-    nodeAbi: runtime.metadata.modules,
-    addonAbi: runtime.addonAbi,
-    appVersion: packageJson.version,
-  });
+  await createManifest(
+    outputDirectory,
+    {
+      target,
+      nodeVersion: runtime.metadata.version,
+      nodeAbi: runtime.metadata.modules,
+      addonAbi: runtime.addonAbi,
+      appVersion: packageJson.version,
+    },
+    executablePaths,
+  );
   await verifyDesktopServerArtifact(outputDirectory);
   return { outputDirectory, target };
 }

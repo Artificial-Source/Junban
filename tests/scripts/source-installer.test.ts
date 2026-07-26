@@ -168,7 +168,7 @@ async function writeSyntheticArtifact(root: string, target: string): Promise<voi
   nativeBinary[5] = 1;
   nativeBinary.writeUInt16LE(62, 18);
   const files = [
-    ["bin/junban-desktop-server-test", nativeBinary],
+    [`bin/junban-desktop-server-${target}`, nativeBinary],
     [
       "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
       nativeBinary,

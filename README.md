@@ -14,7 +14,7 @@ No account, tracking, or mandatory cloud. Your tasks stay on your machine.
 
 </div>
 
-> **Source and release status:** this source is **v2.0.1**. The exact [v2.0.1 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.1) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` tag was not published and has no packages; do not infer package availability from a tag or the source tree.
+> **Source and release status:** this source is **v2.0.2**, the first public v2 candidate. The exact [v2.0.2 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.2) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` and `v2.0.1` tags were not published and have no packages; do not infer package availability from a tag or the source tree.
 
 <a href="screenshots/today-light.png"><img src="screenshots/today-light.png" alt="Junban Today view in light theme showing prioritized work, projects, tags, and scheduled tasks" width="100%" /></a>
 
@@ -50,11 +50,11 @@ Junban pairs fast daily task management with optional power when you need it:
 
 ### Official desktop packages
 
-Use the exact [v2.0.1 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.1) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.1 package and architecture matrix](docs/guides/SETUP.md#v201-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
+Use the exact [v2.0.2 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.2) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.2 package and architecture matrix](docs/guides/SETUP.md#v202-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
 
 When listed on the live release page, `junban-cli.tgz` is the separately installable terminal client. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
 
-**v2.0.1 trust policy:** the macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified Tauri updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.1 release page publishes them; verify the live inventory before relying on any trust claim.
+**v2.0.2 trust policy:** the macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified Tauri updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.2 release page publishes them; verify the live inventory before relying on any trust claim.
 
 ### Linux source installer
 
@@ -113,7 +113,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.1 changelog](CHANGELOG.md#201--2026-07-26) when integrating with Junban.
+The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.2 changelog](CHANGELOG.md#202--2026-07-26) when integrating with Junban.
 
 ## Docs, community, and security
 

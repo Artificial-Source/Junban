@@ -14,10 +14,16 @@ import {
 import { serializeTaskFile, taskFilename } from "../src/storage/markdown-utils.js";
 import { setDefaultLogLevel } from "../src/utils/logger.js";
 import { MARKDOWN_RECOGNIZED_FILE_CEILING } from "../src/storage/markdown/capacity.js";
+import { REMINDER_TERMINAL_AUDIT_MAX_ROWS } from "../src/storage/reminder-retention.js";
 import {
-  MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
-  REMINDER_TERMINAL_AUDIT_MAX_ROWS,
-} from "../src/storage/reminder-retention.js";
+  assertMarkdownTransactionBudgets,
+  MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS,
+  MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS,
+  MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO,
+  MARKDOWN_TRANSACTION_MEDIAN_LIMIT_MS,
+  MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE,
+  type MarkdownTransactionBudgetResult,
+} from "./markdown-transaction-budgets.js";
 
 setDefaultLogLevel("error");
 const { MarkdownBackend } = await import("../src/storage/markdown-backend.js");
@@ -110,93 +116,9 @@ function parseSizes(): number[] {
   return values.length > 0 ? values : DEFAULT_SIZES;
 }
 
-function assertBudgets(results: Array<Record<string, number>>): void {
-  for (const result of results) {
-    // The stress fixture intentionally adds the two fixed reminder aggregates to the requested
-    // task count. These existing-path writes remain legal even when 15,000 task files alone fill
-    // the ordinary creator ceiling.
-    if (result.recognizedFiles > result.tasks + 3) {
-      throw new Error(`unexpected recognized Markdown files: ${result.recognizedFiles}`);
-    }
-    if (result.journalEntries > 4) {
-      throw new Error(
-        `journal entry regression at ${result.tasks} tasks: ${result.journalEntries}`,
-      );
-    }
-    if (result.journalPayloadBytes > result.targetTaskBytes * 1.25) {
-      throw new Error(
-        `journal payload regression at ${result.tasks} tasks: ${result.journalPayloadBytes} bytes`,
-      );
-    }
-    if (result.maxRefreshParsedFiles > 1 || result.maxRefreshHashedFiles > 1) {
-      throw new Error(
-        `changed-file cache regression at ${result.tasks} tasks: parsed=${result.maxRefreshParsedFiles} hashed=${result.maxRefreshHashedFiles}`,
-      );
-    }
-    if (
-      result.medianSingleTaskReadUs > 250 ||
-      result.medianCreationIdentityReadUs > 250 ||
-      result.medianOperationReceiptReadUs > 250 ||
-      result.medianListTasksMs > 100
-    ) {
-      throw new Error(
-        `indexed read budget exceeded at ${result.tasks} tasks: target=${result.medianSingleTaskReadUs} us creation=${result.medianCreationIdentityReadUs} us receipt=${result.medianOperationReceiptReadUs} us list=${result.medianListTasksMs} ms`,
-      );
-    }
-    if (result.medianTransactionMs > 1_000) {
-      throw new Error(
-        `single-task transaction latency exceeds 1,000 ms at ${result.tasks} tasks: ${result.medianTransactionMs} ms`,
-      );
-    }
-    if (result.reminderAggregateBytes > MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES) {
-      throw new Error(`reminder aggregate exceeded its hard byte bound at ${result.tasks} tasks`);
-    }
-    if (result.reminderHistoryRewriteCount !== 0) {
-      throw new Error(`lease renewal rewrote reminder history at ${result.tasks} tasks`);
-    }
-    if (result.renewalJournalEntries > 4) {
-      throw new Error(
-        `lease renewal journal entry regression at ${result.tasks} tasks: ${result.renewalJournalEntries}`,
-      );
-    }
-    if (result.renewalJournalPayloadBytes > result.reminderLeaseBytes * 1.25) {
-      throw new Error(
-        `lease renewal copied history-sized payload at ${result.tasks} tasks: ${result.renewalJournalPayloadBytes} bytes`,
-      );
-    }
-    if (result.medianRenewalMs > 1_000) {
-      throw new Error(
-        `30-second lease renewal exceeds 1,000 ms at ${result.tasks} tasks: ${result.medianRenewalMs} ms`,
-      );
-    }
-  }
-  const stateBytes = results.map((result) => result.journalStateBytes);
-  const smallest = Math.min(...stateBytes);
-  const largest = Math.max(...stateBytes);
-  if (largest > smallest * 1.25 + 256) {
-    throw new Error(
-      `journal state scales with vault size: smallest=${smallest} bytes largest=${largest} bytes`,
-    );
-  }
-  if (new Set(results.map((result) => result.journalEntries)).size !== 1) {
-    throw new Error(`journal entry count changed with vault size`);
-  }
+type MeasurementResult = MarkdownTransactionBudgetResult & Record<string, number>;
 
-  if (results.length > 1) {
-    const smallest = results.reduce((left, right) => (left.tasks < right.tasks ? left : right));
-    const largest = results.reduce((left, right) => (left.tasks > right.tasks ? left : right));
-    const taskGrowth = largest.tasks / smallest.tasks;
-    const latencyGrowth = largest.medianTransactionMs / Math.max(smallest.medianTransactionMs, 1);
-    const allowedLatencyGrowth = Math.max(4, Math.sqrt(taskGrowth) * 2);
-    if (latencyGrowth >= allowedLatencyGrowth) {
-      throw new Error(
-        `single-task refresh latency is not sublinear enough: tasks grew ${taskGrowth.toFixed(1)}x, latency grew ${latencyGrowth.toFixed(1)}x (budget ${allowedLatencyGrowth.toFixed(1)}x)`,
-      );
-    }
-  }
-}
-
-const results: Array<Record<string, number>> = [];
+const results: MeasurementResult[] = [];
 for (const size of parseSizes()) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `junban-md-amplification-${size}-`));
   const state = fs.mkdtempSync(path.join(os.tmpdir(), `junban-md-amplification-state-${size}-`));
@@ -285,7 +207,7 @@ for (const size of parseSizes()) {
     refreshes.length = 0;
     const renewalSamples: number[] = [];
     const renewalMetrics: Metrics[] = [];
-    for (let sample = 1; sample <= 3; sample += 1) {
+    for (let sample = 1; sample <= MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE; sample += 1) {
       const renewalNow = new Date(Date.parse(NOW) + sample * 30_000).toISOString();
       const renewalExpiry = new Date(Date.parse(renewalNow) + 90_000).toISOString();
       observed.length = 0;
@@ -327,7 +249,7 @@ for (const size of parseSizes()) {
     const samples: number[] = [];
     const transactionMetrics: Metrics[] = [];
     const refreshMetrics: MarkdownRefreshMetrics[] = [];
-    for (let sample = 0; sample < 3; sample += 1) {
+    for (let sample = 0; sample < MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE; sample += 1) {
       observed.length = 0;
       refreshes.length = 0;
       const started = performance.now();
@@ -394,27 +316,34 @@ for (const size of parseSizes()) {
   }
 }
 
-assertBudgets(results);
-console.log(
-  JSON.stringify(
-    {
-      measuredAt: new Date().toISOString(),
-      platform: `${process.platform}-${process.arch}`,
-      node: process.version,
-      samplesPerSize: 3,
-      readSamplesPerSize: 25,
-      operation:
-        "update one task, perform indexed task/creation/receipt reads, and renew a constant-size owner lease every 30 seconds with 2,000 retained terminal reminder audits",
-      accounting:
-        "authenticated touched-path journal, split lease/history bytes, and recognized-file generation cache parse/hash counts",
-      supportedRecognizedFileCeiling: MARKDOWN_RECOGNIZED_FILE_CEILING,
-      budgets:
-        "at 15,000 tasks plus reminder and receipt state: history unchanged by renewal, <=4 renewal journal entries, lease-sized renewal payload, <=1 changed file parsed/hashed, <=250 us task/creation-identity/receipt indexed read, <=100 ms list read, <=1000 ms median task/renewal transaction, <=2*sqrt(task-growth) latency growth, bounded journal state",
-      regression:
-        "passed: long-lived reminder history stays bounded and 30-second lease renewals write only constant-size lease state",
-      results,
+const diagnostic = {
+  measuredAt: new Date().toISOString(),
+  platform: `${process.platform}-${process.arch}`,
+  node: process.version,
+  samplesPerSize: MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE,
+  taskSamplesPerSize: MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE,
+  renewalSamplesPerSize: MARKDOWN_TRANSACTION_SAMPLES_PER_SIZE,
+  readSamplesPerSize: 25,
+  operation:
+    "update one task, perform indexed task/creation/receipt reads, and renew a constant-size owner lease every 30 seconds with 2,000 retained terminal reminder audits",
+  accounting:
+    "authenticated touched-path journal, split lease/history bytes, and recognized-file generation cache parse/hash counts",
+  supportedRecognizedFileCeiling: MARKDOWN_RECOGNIZED_FILE_CEILING,
+  budgets: {
+    taskAndRenewalMedianMs: MARKDOWN_TRANSACTION_MEDIAN_LIMIT_MS,
+    exactTaskGrowthRatio: {
+      fromTasks: MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS,
+      toTasks: MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS,
+      mustBeBelow: MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO,
     },
-    null,
-    2,
-  ),
-);
+    retained:
+      "history unchanged by renewal, <=4 renewal journal entries, lease-sized renewal payload, <=1 changed file parsed/hashed, <=250 us task/creation-identity/receipt indexed read, <=100 ms list read, reminder aggregate hard cap, bounded journal state",
+  },
+  regression:
+    "long-lived reminder history must stay bounded and 30-second lease renewals must write only constant-size lease state",
+  results,
+};
+
+// Emit every result before budget assertions so a failed CI artifact remains diagnostic.
+console.log(JSON.stringify(diagnostic, null, 2));
+assertMarkdownTransactionBudgets(results);

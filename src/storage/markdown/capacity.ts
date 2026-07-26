@@ -8,10 +8,12 @@ import type { MarkdownIndexes } from "./types.js";
  * validated, journaled, and disk-bounded, but cannot consume the final user slot
  * needed to dispatch a true deletion.
  *
- * A 20,000-task measurement used about 783 ms of the 1,000 ms locked-mutation
- * budget. Capping user-recognized files at 15,000 reserves at least 25% of that
- * measured scan population for project, chat, task-metadata, and aggregate files,
- * plus substantially more timing headroom. SQLite has no equivalent ceiling.
+ * A 20,000-task measurement used about 783 ms; 50,000 used about 1.95 seconds
+ * and exceeds the evidence-calibrated 1,500 ms CI limit. The canonical gate uses
+ * five samples and an exact 15,000/5,000 ratio below 4.0. Its calibration fixed a
+ * formerly pipefail-masked baseline defect, not storage behavior. Capping user-
+ * recognized files at 15,000 preserves the production safety and capacity contract.
+ * SQLite has no equivalent ceiling.
  */
 export const MARKDOWN_RECOGNIZED_FILE_CEILING = 15_000;
 

@@ -431,10 +431,6 @@ async function exerciseAbruptParent(artifact, rootDirectory) {
   controller.kill(process.platform === "win32" ? undefined : "SIGKILL");
   await waitForExit(controller, "abrupt-parent controller");
   await assertClosed(port);
-  await poll(
-    "SQLite owner lease release",
-    async () => !(await fileExists(path.join(data, "server", "owner.lock"))),
-  );
   const relaunch = await start(artifact, { data, port: await unusedPort(), apiToken: token() });
   await stop(relaunch, artifact.manifest.protocol);
   if (ready.pid <= 0) throw new Error("Abrupt-parent controller reported an invalid child PID");

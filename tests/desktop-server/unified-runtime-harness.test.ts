@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import http from "node:http";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   exactFlatRecord,
@@ -76,5 +78,21 @@ describe("unified desktop runtime harness helpers", () => {
         );
       },
     );
+  });
+
+  it("proves abrupt-parent guard release by relaunch rather than diagnostic-marker removal", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "scripts", "test-unified-desktop-runtime.mjs"),
+      "utf8",
+    );
+    const abruptParent = source.match(
+      /async function exerciseAbruptParent\([\s\S]*?\n}\n\nasync function exerciseHostedAndClients/,
+    )?.[0];
+
+    expect(abruptParent).toContain("await assertClosed(port);");
+    expect(abruptParent).toContain("const relaunch = await start(");
+    expect(abruptParent).toContain("await stop(relaunch, artifact.manifest.protocol);");
+    expect(abruptParent).not.toContain("SQLite owner lease release");
+    expect(abruptParent).not.toContain('"owner.lock"');
   });
 });

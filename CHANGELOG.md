@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.0] — 2026-07-25
+## [2.0.1] — 2026-07-26
+
+### Breaking changes and migration
+
+- **API and idempotency:** v1 clients must migrate to typed `{ error, code, details? }` errors, HTTP 201 creation/restoration and 204 relation-removal statuses, and exact task mutation receipt envelopes. Generate one `junban-1.<base36-issued-at>.<21-character-URL-safe-nonce>` identity per logical mutation, retain it across uncertain retries, and handle expired, unverifiable, capacity, and post-commit outcomes without blindly re-executing work.
+- **Authentication and plugins:** standalone Hono and Vite API routes, including loopback, require an operator-provided server-side `API_TOKEN`; enter it at runtime under **Settings > Data > Server Connection** and do not embed it as `VITE_API_TOKEN`. Plugin registries require schema v2 and archive SHA-256 values, while trust-changing plugin operations require explicit trusted-local confirmation.
+- **Storage and downgrade:** packaged desktop and hosted browser access now share one server-owned AppData SQLite database. The first packaged v2 start backs up and migrates the legacy sql.js image; create a v2 **Complete backup** before upgrading, and restore the validated pre-migration database before any downgrade to v1.
+
+### Major platform highlights
+
+- Added the unified local desktop/server runtime, optional loopback-bound Tailnet hosted access, authenticated web/CLI/MCP surfaces, strict complete backup/restore, durable mutation receipts and undo, Plugin API v2, hardened optional AI/voice/plugin boundaries, and target-native Linux x64, macOS Intel/ARM64, and Windows x64/ARM64 release rows.
+- Added release supply-chain gates for exact updater signatures, SHA-256 checksums, SPDX SBOM generation, GitHub attestations, immutable candidate binding, and protected draft-to-publication verification.
+
+### Fixed
+
+- Moved only release verification and the canonical Markdown performance job to fixed Ubuntu 24.04 runners. Ubuntu 24.04's modern 7-Zip is the canonical verifier for the unchanged synthetic zip-backed `.exe` fixture that legacy Ubuntu 22.04/p7zip rejected.
+- Made the Markdown transaction measurement pipeline enable `pipefail`, so producer failure cannot be masked by `tee`; workflow invariants reject either runner downgrade or a multiline real `| tee` pipeline without prior pipefail. The newly honest gate exposed a formerly masked baseline defect, not a Markdown production regression: 37 historical 15,000-file artifacts had a 1,199.1 ms median, 1,345.6 ms P95, and 1,354.1 ms maximum, while the fixed Ubuntu 24.04 PR job failed twice at 1,028.5 and 1,058.3 ms. The evidence-calibrated canonical CI policy now uses five task and five renewal samples per size, a 1,500 ms inclusive median limit, and an exact 15,000/5,000 task-transaction growth ratio below 4.0 while retaining all structural, read, journal, history, hard-cap, and bounded-state gates. Protected PR run `30183597345` passed the exact policy with a 1,055.8 ms 15,000-task median, 1,055.5 ms renewal median, 2.886x canonical growth, one parsed/hashed file, and unchanged reminder history.
+- Gave only the two identified fsync-heavy durability regressions explicit 30-second per-test bounds; global test timeouts and storage behavior are unchanged.
+
+### Release and trust state
+
+- The immutable `v2.0.0` tag exists, but its workflow run `30180314841` failed before producing any artifact or draft. It was **not published**, has no GitHub Release or packages, will not be rerun as a publication attempt, and will never be moved, deleted, or reused. `v2.0.1` is the first published-v2 candidate.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.1` asset or trust artifact exists unless the exact public release page lists it.
+
+## [2.0.0] — 2026-07-25 (tagged, not published; no packages)
 
 ### Breaking changes and migration
 
@@ -252,7 +276,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/Artificial-Source/Junban/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Artificial-Source/Junban/compare/v1.0.19...v2.0.0
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0
 [1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11

@@ -58,6 +58,215 @@ for (const name of workflowFiles) {
 }
 
 const releaseWorkflow = fs.readFileSync(path.join(workflowDir, "release.yml"), "utf8");
+const ciWorkflow = fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+
+function workflowJobBlock(workflow, name) {
+  const match = workflow.match(
+    new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-zA-Z0-9_-]+:\\n|(?![\\s\\S]))`, "m"),
+  );
+  return match?.[0] ?? "";
+}
+
+for (const [workflow, file, job] of [
+  [releaseWorkflow, "release.yml", "verify-release"],
+  [ciWorkflow, "ci.yml", "performance"],
+]) {
+  const block = workflowJobBlock(workflow, job);
+  if (!/^    runs-on:\s*ubuntu-24\.04\s*$/m.test(block)) {
+    failures.push(`${file}: ${job} must run on exactly ubuntu-24.04`);
+  }
+}
+
+function workflowStepBlocks(jobBlock) {
+  const steps = [];
+  let step;
+  for (const line of jobBlock.split(/\r?\n/)) {
+    if (line.startsWith("      - ")) {
+      if (step) steps.push(step);
+      step = [line];
+    } else if (step) {
+      step.push(line);
+    }
+  }
+  if (step) steps.push(step);
+  return steps;
+}
+
+const markdownMeasurementSteps = workflowStepBlocks(
+  workflowJobBlock(ciWorkflow, "performance"),
+).filter((step) => step[0] === "      - name: Measure Markdown transaction amplification");
+const markdownMeasurementCommands = [
+  "          set -euo pipefail",
+  "          mkdir -p performance-results",
+  "          pnpm measure:markdown-transactions 2>&1 | tee performance-results/markdown-transactions.txt",
+];
+const markdownMeasurementRun = markdownMeasurementSteps[0]?.indexOf("        run: |") ?? -1;
+if (
+  markdownMeasurementSteps.length !== 1 ||
+  markdownMeasurementRun === -1 ||
+  markdownMeasurementSteps[0].slice(markdownMeasurementRun + 1).join("\n") !==
+    markdownMeasurementCommands.join("\n")
+) {
+  failures.push(
+    "ci.yml: performance Measure Markdown transaction amplification run body must use the exact pipefail-protected three-command sequence",
+  );
+}
+
+function unquotedShellCode(line) {
+  let code = "";
+  let quote = "";
+  let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      code += " ";
+      escaped = false;
+      continue;
+    }
+    if (character === "\\" && quote !== "'") {
+      code += " ";
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      code += " ";
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      code += " ";
+      quote = character;
+      continue;
+    }
+    if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
+      return code.padEnd(line.length);
+    }
+    code += character;
+  }
+  return code;
+}
+
+function shellEvents(line) {
+  const code = unquotedShellCode(line);
+  const events = [];
+  const pipefail =
+    /(?:^|[;&])\s*set\s+(?:(?:[+-][A-Za-z]+)\s+)*([+-][A-Za-z]*o)\s+pipefail(?=\s*(?:[;&]|$))/g;
+  let match;
+  while ((match = pipefail.exec(code))) {
+    events.push({ index: match.index + match[0].indexOf("set"), pipefail: match[1][0] === "-" });
+  }
+
+  const tee = /\|(?!\|)\s*tee(?=\s|$)/g;
+  while ((match = tee.exec(code))) {
+    if (match.index === 0 || code[match.index - 1] !== "|") {
+      events.push({ index: match.index, tee: true });
+    }
+  }
+  return events.sort((left, right) => left.index - right.index);
+}
+
+function heredocOpeners(line) {
+  const openers = [];
+  let quote = "";
+  let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "\\" && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) break;
+    if (character !== "<" || line[index + 1] !== "<" || line[index + 2] === "<") continue;
+
+    let cursor = index + 2;
+    const stripTabs = line[cursor] === "-";
+    if (stripTabs) cursor += 1;
+    while (/\s/.test(line[cursor] ?? "")) cursor += 1;
+
+    let delimiter = "";
+    const delimiterQuote = line[cursor];
+    if (delimiterQuote === "'" || delimiterQuote === '"') {
+      const end = line.indexOf(delimiterQuote, cursor + 1);
+      if (end === -1) continue;
+      delimiter = line.slice(cursor + 1, end);
+      cursor = end + 1;
+    } else {
+      const delimiterMatch = line.slice(cursor).match(/^[^\s;&|<>()]+/);
+      if (!delimiterMatch) continue;
+      delimiter = delimiterMatch[0];
+      cursor += delimiter.length;
+    }
+    if (delimiter) openers.push({ delimiter, stripTabs });
+    index = cursor - 1;
+  }
+  return openers;
+}
+
+for (const name of workflowFiles) {
+  const lines = fs.readFileSync(path.join(workflowDir, name), "utf8").split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const run = lines[index].match(/^(\s*)(?:-\s+)?run:\s*[>|][+-]?\s*(?:#.*)?$/);
+    if (!run) continue;
+
+    const baseIndent = run[1].length;
+    const block = [];
+    let blockIndent;
+    let cursor = index + 1;
+    while (cursor < lines.length) {
+      const line = lines[cursor];
+      const indentation = line.match(/^\s*/)?.[0].length ?? 0;
+      if (line.trim() !== "") {
+        if (blockIndent === undefined) {
+          if (indentation <= baseIndent) break;
+          blockIndent = indentation;
+        } else if (indentation < blockIndent) {
+          break;
+        }
+      }
+      block.push({ line, lineNumber: cursor + 1 });
+      cursor += 1;
+    }
+
+    let pipefailEnabled = false;
+    const heredocs = [];
+    for (const entry of block) {
+      const shellLine = entry.line.slice(blockIndent ?? 0);
+      if (heredocs.length > 0) {
+        const { delimiter, stripTabs } = heredocs[0];
+        const candidate = stripTabs ? shellLine.replace(/^\t+/, "") : shellLine;
+        if (candidate === delimiter) heredocs.shift();
+        continue;
+      }
+
+      let unsafePipeline = false;
+      for (const event of shellEvents(shellLine)) {
+        if ("pipefail" in event) pipefailEnabled = event.pipefail;
+        if (event.tee && !pipefailEnabled) unsafePipeline = true;
+      }
+      if (unsafePipeline) {
+        failures.push(
+          `${name}:${entry.lineNumber}: multiline run block with a real | tee pipeline must enable pipefail before the pipeline`,
+        );
+        break;
+      }
+      heredocs.push(...heredocOpeners(shellLine));
+    }
+    index = cursor - 1;
+  }
+}
+
 for (const [fragment, minimum, message] of [
   [
     "environment: release-signing",
@@ -242,10 +451,7 @@ for (const [fragment, minimum, message] of [
 }
 
 function jobBlock(name) {
-  const match = releaseWorkflow.match(
-    new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-zA-Z0-9_-]+:\\n|(?![\\s\\S]))`, "m"),
-  );
-  return match?.[0] ?? "";
+  return workflowJobBlock(releaseWorkflow, name);
 }
 
 const unsignedBuild = jobBlock("build-desktop-unsigned");

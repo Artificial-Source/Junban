@@ -1817,6 +1817,7 @@ describe("MarkdownBackend", () => {
           expect(fs.existsSync(path.join(tmpDir, "_task_meta", metadataFilename(id)))).toBe(true);
         }
       },
+      30_000,
     );
 
     it.skipIf(process.platform === "win32" || process.platform === "darwin")(

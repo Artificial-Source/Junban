@@ -126,7 +126,7 @@ Akiflow-inspired timeblocking as a first-class plugin. Validates plugin React re
 
 ## v2.0 — Unified Local Platform (current source line)
 
-The SemVer-major release aligns the desktop, hosted browser, API, storage, plugin, backup, and release-security contracts. GitHub Releases remains the authority for whether v2.0.0 packages are public.
+The SemVer-major source line aligns the desktop, hosted browser, API, storage, plugin, backup, and release-security contracts. The immutable v2.0.0 tag was not published and has no packages; v2.0.1 is the first published-v2 candidate, and GitHub Releases remains the package authority.
 
 - [x] One server-owned AppData SQLite authority for packaged desktop and hosted browser clients
 - [x] Safe one-way legacy sql.js cutover with backup, recovery, and downgrade protection

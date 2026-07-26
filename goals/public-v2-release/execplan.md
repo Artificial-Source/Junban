@@ -24,6 +24,27 @@ Historical baseline observed on 2026-07-25:
 - Repository secrets named `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist. Their values are not locally recoverable. No Apple or Windows OS-signing credentials exist.
 - The maintainer then delegated the safest release decisions: use `v2.0.0`, publish OS-unsigned packages, and configure independent approval from existing read-only collaborators. This historical approval model is superseded by D6.
 
+## Immutable `v2.0.1` Failure and `v2.0.2` Native-Matrix Fix-Forward Addendum
+
+The annotated `v2.0.1` tag object `a65f99e35ecf33c07334be355a87c0380298834a` peels to merged commit `5f577293063871fc5dacae372acd1f8452f8cfe4`. Tag run `30184760081` passed its 16m52s release-verification gate, then failed independently in CLI packaging and all five target-native desktop rows. Signing, assembly, staging, and publication were skipped. The run produced zero Actions artifacts and no GitHub Release or draft. The immutable tag must never be moved, deleted, reused, rerun as a publication attempt, or given a GitHub Release.
+
+Root-cause evidence is bounded to three cross-platform release-contract defects:
+
+1. The CLI smoke command passed `release-output/junban-cli.tgz` to npm without `./`; npm interpreted the bare slash-containing spec as a GitHub shorthand and attempted `ssh://git@github.com/release-output/junban-cli.tgz.git`, failing with exit 128. The packed tarball itself completed.
+2. The target-native Rust toolchain setup installed toolchain 1.93.0 and each target but omitted `rustfmt` and `clippy`. Linux and both macOS rows therefore reached the real gate and failed because `cargo-fmt` was absent. The components must be explicitly installed and mutation-tested before any target-native Cargo gate.
+3. Windows reports compatibility POSIX mode bits such as `0666` even after `chmod`; the artifact builder recorded those host-emulated bits and immediately rejected its own otherwise regular checksum-bound executable as world-writable. POSIX mode authority must remain exact on POSIX hosts, while Windows must validate canonical manifest modes plus exact regular-file set, size, and SHA-256 without pretending emulated mode bits are ACL evidence.
+
+Fix-forward contract for `v2.0.2`:
+
+1. Use the explicit local tarball spec `./release-output/junban-cli.tgz` and machine-check that exact release command.
+2. Install `rustfmt` and `clippy` in the target-native toolchain action and machine-check their presence before the Cargo gate.
+3. Generate canonical manifest modes from the known executable-path authority; accept only canonical `0644`/`0755` manifest values; on POSIX continue to reject actual world-write and actual/manifest mismatch; on Windows ignore emulated actual mode bits while retaining symlink/type/path/size/hash/executable-role checks. Directly test both platform policies and tampering.
+4. Run `pnpm release:prepare 2.0.2`; keep Plugin API `2.0.0`; make the self-contained release notes state that immutable `v2.0.0` and `v2.0.1` produced no packages and that `v2.0.2` is the first public v2 candidate.
+5. Pass focused workflow/artifact tests, full local validation, one integrated review, protected PR CI, and merge before creating a new immutable annotated `v2.0.2` tag.
+6. Never rerun either failed tag as a publication attempt. Only `v2.0.2` may execute the original two-pass draft/manual-dispatch/native-evidence/publication sequence.
+
+This addendum supersedes every still-pending `v2.0.1` command or publication reference below; completed `v2.0.0`/`v2.0.1` evidence remains historical.
+
 ## Immutable `v2.0.0` Failure and `v2.0.1` Fix-Forward Addendum
 
 The annotated `v2.0.0` tag object `b69b52875b6bc24805e0c1e20b5f21632d0cfdd8` peels to merged commit `af17aacd6a34de3fde8ee73d0bab13128ffcb3b7`. Tag run `30180314841` failed in `Verify Release Candidate`; all downstream build, signing, assembly, staging, and publication jobs were skipped. No draft, installer, CLI archive, updater metadata, checksum file, SBOM, attestation, or public release was produced. The tag is immutable and must never be moved, deleted, reused, rerun as a publication attempt, or given a GitHub Release.
@@ -140,6 +161,10 @@ Implemented locally on 2026-07-26: the policy is a directly unit-tested typed mo
 ### D9 / PERF-BASELINE-013 — Fail closed when canonical growth rows are absent or ambiguous
 
 Accepted after narrow review found that numeric custom-size runs could omit either canonical row, emit a nominal 15,000/5,000 budget, and exit successfully without evaluating it. The typed assertion now requires exactly one 5,000 row and exactly one 15,000 row before any row budget or ratio evaluation and reports both observed cardinalities on rejection. Missing and duplicate cases for either canonical size are directly tested. The measurement entry point still emits complete JSON before calling the assertion, so rejected custom runs remain diagnostic; callers needing custom subsets must include both canonical rows exactly once.
+
+### D10 / REL-MATRIX-014 through REL-MATRIX-016 — Fix real target-native packaging contracts in `v2.0.2`
+
+Accepted. The first `v2.0.1` matrix proved three independent setup/portability defects before any signing or staging: npm package-spec ambiguity, omitted Rust components, and meaningless Windows POSIX mode enforcement. Fix exactly those boundaries without weakening checksum/type/path authority, update the application version to `2.0.2`, and require a new protected PR plus immutable tag. Rejected: rerunning `v2.0.1`, deleting/moving either failed tag, skipping native gates, removing mode validation globally, or manually publishing partial artifacts.
 
 ## Context and Orientation
 

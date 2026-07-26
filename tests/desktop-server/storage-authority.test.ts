@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,9 @@ import {
 import { DESKTOP_SERVER_PROTOCOL_VERSION } from "../../src/desktop-server/protocol.js";
 
 const BUILD_VERSION = "1.0.19";
+const CURRENT_APP_VERSION = JSON.parse(
+  readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
+).version;
 const roots: string[] = [];
 
 async function fixture(): Promise<{ root: string; legacy: string; server: string }> {
@@ -158,7 +162,7 @@ describe("desktop storage authority cutover", () => {
       prepareDesktopStorageAuthority({
         legacyDirectory: legacy,
         serverDirectory: server,
-        buildVersion: "2.0.4",
+        buildVersion: CURRENT_APP_VERSION,
       }),
     ).resolves.toMatchObject({ status: "existing" });
 

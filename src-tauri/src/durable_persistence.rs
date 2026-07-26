@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, Metadata, OpenOptions};
+#[cfg(not(windows))]
+use std::fs::File;
+use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use tauri::{ipc::InvokeBody, AppHandle, Manager, Runtime, WebviewWindow};

@@ -7,16 +7,16 @@ import {
   MAX_PROTOCOL_BYTES,
 } from "../../scripts/desktop-server-early-eof-diagnostic.mjs";
 
-const manifest = { protocol: 1, appVersion: "2.0.4" };
+const manifest = { protocol: 2, appVersion: "2.0.4" };
 
 function line(value: object): Buffer {
   return Buffer.from(`${JSON.stringify(value)}\n`);
 }
 
-const ready = { kind: "ready", protocol: 1, buildVersion: "2.0.4", port: 4822 };
+const ready = { kind: "ready", protocol: 2, buildVersion: "2.0.4", port: 4822 };
 const error = {
   kind: "error",
-  protocol: 1,
+  protocol: 2,
   buildVersion: "2.0.4",
   code: "STARTUP_FAILED",
 };
@@ -54,6 +54,7 @@ describe("desktop-server early-EOF diagnostics", () => {
       stdout: Buffer.from(`${secret}\n`),
       manifest,
       databaseAbsent: false,
+      ownerAbsent: false,
       listenerClosed: true,
     });
 
@@ -64,6 +65,7 @@ describe("desktop-server early-EOF diagnostics", () => {
       signal: "invalid",
       stdout: "invalid",
       databaseAbsent: false,
+      ownerAbsent: false,
       listenerClosed: true,
     });
   });
@@ -76,6 +78,7 @@ describe("desktop-server early-EOF diagnostics", () => {
           stdout: Buffer.alloc(0),
           manifest,
           databaseAbsent: true,
+          ownerAbsent: true,
           listenerClosed: true,
         }),
       ),
@@ -90,11 +93,13 @@ describe("desktop-server early-EOF diagnostics", () => {
     const databaseCheck = source.indexOf(
       "const databaseAbsent = await pathIsAbsent(run.database);",
     );
+    const ownerCheck = source.indexOf("const ownerAbsent =");
     const listenerCheck = source.indexOf("const listenerClosed = await listenerIsClosed(port);");
     const failure = source.indexOf("formatEarlyEofDiagnostic({");
 
     expect(databaseCheck).toBeGreaterThan(-1);
-    expect(listenerCheck).toBeGreaterThan(databaseCheck);
+    expect(ownerCheck).toBeGreaterThan(databaseCheck);
+    expect(listenerCheck).toBeGreaterThan(ownerCheck);
     expect(failure).toBeGreaterThan(listenerCheck);
   });
 });

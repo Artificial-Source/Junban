@@ -188,8 +188,8 @@ async function writeSyntheticArtifact(root: string, target: string): Promise<voi
     node: { version: "22.0.0", moduleAbi: "127" },
     addon: { moduleAbi: "127" },
     appVersion: APP_VERSION,
-    protocol: 1,
-    compatibility: { strategy: "exact-app-version", protocol: 1 },
+    protocol: 2,
+    compatibility: { strategy: "exact-app-version", protocol: 2 },
     files: files.map(([relative, content]) => ({
       path: relative,
       sha256: createHash("sha256").update(content).digest("hex"),

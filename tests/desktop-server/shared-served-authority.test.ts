@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -91,6 +91,17 @@ describe("served web desktop storage authority", () => {
       '"format":"junban-desktop-owner"',
     );
 
+    const createdResponse = await fetch(`http://127.0.0.1:${port}/api/tasks`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer shared-authority-test-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ title: "Protocol-one shared authority fixture" }),
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()) as { id: string };
+
     const contender = start();
     let contenderError = "";
     contender.stderr?.on("data", (chunk) => {
@@ -107,5 +118,23 @@ describe("served web desktop storage authority", () => {
       code: "ENOENT",
     });
     await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow();
+
+    const authorityPath = path.join(serverDirectory, "storage-authority.json");
+    const authority = JSON.parse(await readFile(authorityPath, "utf8")) as Record<string, unknown>;
+    const literalProtocolOne = `${JSON.stringify({ ...authority, protocol: 1 })}\n`;
+    await writeFile(authorityPath, literalProtocolOne, { mode: 0o600 });
+    const restarted = start();
+    await waitForHealth(port);
+    const preserved = await fetch(`http://127.0.0.1:${port}/api/tasks/${created.id}`, {
+      headers: { Authorization: "Bearer shared-authority-test-token" },
+    });
+    expect(preserved.status).toBe(200);
+    expect((await preserved.json()) as { title: string }).toMatchObject({
+      title: "Protocol-one shared authority fixture",
+    });
+    expect(await readFile(authorityPath, "utf8")).toBe(literalProtocolOne);
+    restarted.kill("SIGTERM");
+    expect(await waitForExit(restarted)).toBe(0);
+    children.delete(restarted);
   }, 20_000);
 });

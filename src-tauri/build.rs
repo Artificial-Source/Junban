@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 const DESKTOP_ARTIFACT: &str = "resources/desktop-server/artifact";
 const DESKTOP_MANIFEST: &str = "resources/desktop-server/artifact/manifest.json";
-const DESKTOP_PROTOCOL: u64 = 1;
+const DESKTOP_PROTOCOL: u64 = 2;
 const NODE_MODULE_ABI: &str = "127";
 
 const APP_COMMANDS: &[&str] = &[

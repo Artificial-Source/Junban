@@ -50,10 +50,6 @@ function desktopShutdownExitCode(reason: string | undefined): 0 | 1 {
   return reason === "PARENT_SHUTDOWN" || reason === "PARENT_EOF" ? 0 : 1;
 }
 
-async function yieldForParentControl(): Promise<void> {
-  await new Promise<void>((resolve) => setImmediate(resolve));
-}
-
 function sharedDesktopStoragePaths(): {
   legacyDirectory: string;
   serverDirectory: string;
@@ -91,12 +87,6 @@ async function startServer(): Promise<void> {
     desktopServerBuildVersion,
   );
 
-  const operation = desktopContract ? desktopServerOperation(process.env) : "serve";
-  const recoveryOptions =
-    desktopContract && operation === "recover-pre-cutover"
-      ? desktopExplicitRecoveryOptionsFromEnvironment(process.env, desktopContract.buildVersion)
-      : null;
-
   const desktopShutdown = createDeferredDesktopShutdown();
   const desktopControl = desktopContract
     ? createDesktopServerControlChannel({
@@ -109,14 +99,18 @@ async function startServer(): Promise<void> {
     : null;
 
   if (desktopControl) {
-    // Give an already-closed parent pipe a turn before any storage bootstrap.
-    await yieldForParentControl();
-    if (desktopControl.shutdownRequested) {
+    const admitted = await desktopControl.waitForAdmission();
+    if (!admitted || desktopControl.shutdownRequested) {
       process.exitCode = desktopShutdownExitCode(desktopControl.shutdownReason);
       return;
     }
   }
 
+  const operation = desktopContract ? desktopServerOperation(process.env) : "serve";
+  const recoveryOptions =
+    desktopContract && operation === "recover-pre-cutover"
+      ? desktopExplicitRecoveryOptionsFromEnvironment(process.env, desktopContract.buildVersion)
+      : null;
   const sharedDesktopStorage = desktopContract ? null : sharedDesktopStoragePaths();
   let desktopOwnerLock: DesktopOwnerLock | null = null;
   if (desktopContract) {

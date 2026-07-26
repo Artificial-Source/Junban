@@ -53,6 +53,7 @@ describe("Tauri desktop-server preparation", () => {
     const buildScript = await readFile(path.join(root, "src-tauri", "build.rs"), "utf8");
     expect(buildScript).toContain('env::var("PROFILE").as_deref() == Ok("release")');
     expect(buildScript).toContain("verify_desktop_artifact()");
+    expect(buildScript).toContain("const DESKTOP_PROTOCOL: u64 = 2;");
     expect(buildScript).toContain("manifest.target != target");
     expect(buildScript).toContain("sha256(&absolute)? != entry.sha256");
   });

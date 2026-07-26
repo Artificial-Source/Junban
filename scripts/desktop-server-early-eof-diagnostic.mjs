@@ -126,6 +126,7 @@ export function formatEarlyEofDiagnostic({
   manifest,
   oversized,
   databaseAbsent,
+  ownerAbsent,
   listenerClosed,
 }) {
   const detail = JSON.stringify({
@@ -133,6 +134,7 @@ export function formatEarlyEofDiagnostic({
     signal: safeSignal(exit?.signal),
     ...classifyEarlyEofStdout(stdout, manifest, oversized),
     databaseAbsent: databaseAbsent === true,
+    ownerAbsent: ownerAbsent === true,
     listenerClosed: listenerClosed === true,
   });
   return detail;

@@ -99,7 +99,7 @@ describe("desktop-server startup diagnostics", () => {
 
   it("does not alter the stdout protocol error line", () => {
     expect(serializeDesktopServerMessage(createErrorMessage("2.0.4", "STARTUP_FAILED"))).toBe(
-      '{"kind":"error","protocol":1,"buildVersion":"2.0.4","code":"STARTUP_FAILED"}\n',
+      '{"kind":"error","protocol":2,"buildVersion":"2.0.4","code":"STARTUP_FAILED"}\n',
     );
   });
 });

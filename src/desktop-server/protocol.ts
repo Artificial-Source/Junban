@@ -1,6 +1,7 @@
-export const DESKTOP_SERVER_PROTOCOL_VERSION = 1 as const;
+export const DESKTOP_SERVER_PROTOCOL_VERSION = 2 as const;
 export const DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES = 1_024;
 export const DESKTOP_SERVER_CONTROL_MAX_LINE_BYTES = 1_024;
+export const DESKTOP_SERVER_ADMIT_FRAME = '{"kind":"admit","protocol":2}\n' as const;
 
 export const DESKTOP_SERVER_ENV = Object.freeze({
   mode: "JUNBAN_DESKTOP_SIDECAR",
@@ -50,10 +51,17 @@ export interface DesktopServerRecoveryCompleteMessage {
   buildVersion: string;
 }
 
+export interface DesktopServerAdmitControl {
+  kind: "admit";
+  protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
+}
+
 export interface DesktopServerShutdownControl {
   kind: "shutdown";
   protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
 }
+
+export type DesktopServerControl = DesktopServerAdmitControl | DesktopServerShutdownControl;
 
 export type DesktopServerMessage =
   DesktopServerReadyMessage | DesktopServerErrorMessage | DesktopServerRecoveryCompleteMessage;
@@ -233,19 +241,21 @@ export function parseDesktopServerMessage(line: string): DesktopServerMessage {
   throw new DesktopServerProtocolError("CONTROL_INVALID");
 }
 
-export function parseDesktopServerControl(line: string): DesktopServerShutdownControl {
+export function parseDesktopServerControl(line: string): DesktopServerControl {
   const value = parseBoundedJson(line, DESKTOP_SERVER_CONTROL_MAX_LINE_BYTES);
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ["kind", "protocol"]) ||
-    value.kind !== "shutdown" ||
+    (value.kind !== "admit" && value.kind !== "shutdown") ||
     value.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION
   ) {
     throw new DesktopServerProtocolError(
-      isRecord(value) && value.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION
+      isRecord(value) &&
+        Object.hasOwn(value, "protocol") &&
+        value.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION
         ? "PROTOCOL_MISMATCH"
         : "CONTROL_INVALID",
     );
   }
-  return value as unknown as DesktopServerShutdownControl;
+  return value as unknown as DesktopServerControl;
 }

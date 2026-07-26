@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const desktopRuntime = vi.hoisted(() => ({
-  protocol: 1 as const,
+  protocol: 2 as const,
   buildVersion: "1.0.19",
   port: 4822,
   apiBase: "http://127.0.0.1:4822/api",

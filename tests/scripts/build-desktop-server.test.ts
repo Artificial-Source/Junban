@@ -41,6 +41,9 @@ describe("desktop-server artifact validation", () => {
     expect(smokeSource).toContain("Desktop-server protocol error ${message.kind}/${message.code}");
     expect(smokeSource).toContain('from "./desktop-server-early-eof-diagnostic.mjs"');
     expect(diagnosticSource).toContain("PROTOCOL_ERROR_CODES.has(value.code)");
+    expect(smokeSource).toContain(
+      `const DESKTOP_SERVER_ADMIT_FRAME = '{"kind":"admit","protocol":2}\\n'`,
+    );
     expect(smokeSource).not.toContain("run.stderr()");
     expect(smokeSource).not.toMatch(/One-shot recovery[^\n]*\$\{stderr\}/);
   });

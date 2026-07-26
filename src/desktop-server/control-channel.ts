@@ -21,8 +21,10 @@ export interface DesktopServerControlChannelOptions {
 }
 
 export interface DesktopServerControlChannel {
+  readonly admitted: boolean;
   readonly shutdownRequested: boolean;
   readonly shutdownReason: DesktopServerShutdownReason | undefined;
+  waitForAdmission: () => Promise<boolean>;
   close: () => void;
 }
 
@@ -57,8 +59,8 @@ export function createDeferredDesktopShutdown(): DeferredDesktopShutdown {
 }
 
 /**
- * Own the desktop parent's private stdin liveness channel. The first shutdown
- * cause wins; malformed, oversized, and mismatched input all fail closed.
+ * Own the desktop parent's private stdin admission and liveness channel. The
+ * first terminal cause wins; every buffered line remains within the wire bound.
  */
 export function createDesktopServerControlChannel({
   input,
@@ -67,8 +69,20 @@ export function createDesktopServerControlChannel({
 }: DesktopServerControlChannelOptions): DesktopServerControlChannel {
   let buffered = Buffer.alloc(0);
   let stopped = false;
+  let admitted = false;
   let shutdownRequested = false;
   let shutdownReason: DesktopServerShutdownReason | undefined;
+  let settleAdmission!: (value: boolean) => void;
+  let admissionSettled = false;
+  const admission = new Promise<boolean>((resolve) => {
+    settleAdmission = resolve;
+  });
+
+  const resolveAdmission = (value: boolean): void => {
+    if (admissionSettled) return;
+    admissionSettled = true;
+    settleAdmission(value);
+  };
 
   const removeHandlers = (): void => {
     input.off("data", onData);
@@ -83,6 +97,7 @@ export function createDesktopServerControlChannel({
     shutdownReason = reason;
     removeHandlers();
     input.pause();
+    resolveAdmission(admitted && reason === "PARENT_SHUTDOWN");
     if (errorCode) onProtocolError(errorCode);
     onShutdown(reason);
   };
@@ -99,9 +114,15 @@ export function createDesktopServerControlChannel({
     stop(reason, code);
   };
 
-  const consumeLine = (line: Buffer): void => {
+  const consumeLine = (line: Buffer, hasTrailingInput: boolean): void => {
     try {
-      parseDesktopServerControl(line.toString("utf8"));
+      const control = parseDesktopServerControl(line.toString("utf8"));
+      if (control.kind === "admit") {
+        if (admitted) throw new DesktopServerProtocolError("CONTROL_INVALID");
+        admitted = true;
+        return;
+      }
+      if (hasTrailingInput) throw new DesktopServerProtocolError("CONTROL_INVALID");
       stop("PARENT_SHUTDOWN");
     } catch (error) {
       fail(error);
@@ -111,22 +132,28 @@ export function createDesktopServerControlChannel({
   function onData(chunk: Buffer | string): void {
     if (stopped) return;
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (bytes.byteLength > DESKTOP_SERVER_CONTROL_MAX_LINE_BYTES - buffered.byteLength) {
-      fail(new DesktopServerProtocolError("CONTROL_TOO_LARGE"));
-      return;
-    }
-    buffered = Buffer.concat([buffered, bytes]);
+    let offset = 0;
 
-    const newline = buffered.indexOf(0x0a);
-    if (newline < 0) return;
+    while (!stopped && offset < bytes.byteLength) {
+      const newline = bytes.indexOf(0x0a, offset);
+      const end = newline < 0 ? bytes.byteLength : newline;
+      const segment = bytes.subarray(offset, end);
+      if (segment.byteLength > DESKTOP_SERVER_CONTROL_MAX_LINE_BYTES - buffered.byteLength) {
+        fail(new DesktopServerProtocolError("CONTROL_TOO_LARGE"));
+        return;
+      }
+      if (segment.byteLength > 0) {
+        buffered =
+          buffered.byteLength === 0 ? Buffer.from(segment) : Buffer.concat([buffered, segment]);
+      }
+      if (newline < 0) return;
 
-    const line = buffered.subarray(0, newline);
-    const trailing = buffered.subarray(newline + 1);
-    if (trailing.byteLength > 0) {
-      fail(new DesktopServerProtocolError("CONTROL_INVALID"));
-      return;
+      const line = buffered;
+      buffered = Buffer.alloc(0);
+      offset = newline + 1;
+      consumeLine(line, offset < bytes.byteLength);
     }
-    consumeLine(line);
+    if (admitted && buffered.byteLength === 0) resolveAdmission(true);
   }
 
   function onEnd(): void {
@@ -148,17 +175,22 @@ export function createDesktopServerControlChannel({
   input.resume();
 
   return {
+    get admitted() {
+      return admitted;
+    },
     get shutdownRequested() {
       return shutdownRequested;
     },
     get shutdownReason() {
       return shutdownReason;
     },
+    waitForAdmission: () => admission,
     close: () => {
       if (stopped) return;
       stopped = true;
       removeHandlers();
       input.pause();
+      resolveAdmission(false);
     },
   };
 }

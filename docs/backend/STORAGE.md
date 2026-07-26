@@ -88,6 +88,12 @@ The contract makes returned `TaskRow.description` a hydrated value for every tas
 - Potentially large results are conservatively estimated from task/tag/join/recurrence/reminder/cascade growth. Compact completion, update, and delete candidates are serialized inside their domain storage transactions. Completion undo also rebuilds and serializes the exact transaction-local restored `Task[]` after all conflict checks but before its first delete/update, closing body-growth races between preflight and dispatch. Rejection rolls all domain writes back, clears the pending identity, emits no task event, and cannot become a post-commit oversize path.
 - SQLite, sql.js, and Markdown enforce the same state/reservation combinations. Migration `0017_retryable_receipt_reservations` converts legacy retryable reservations to zero and deterministically removes stale, excessive, or over-capacity legacy authority while advancing the cutoff. Pending rows that survive migration remain fully reserved.
 
+## Packaged desktop storage admission
+
+Bundled desktop-server wire protocol `2` is a process-lifecycle contract, not durable storage schema authority. Rust contains the Node child and sends the exact `{"kind":"admit","protocol":2}` frame before Node may acquire the shared owner guard, inspect or publish storage authority, resolve explicit recovery, bootstrap services/plugins, or bind. Pre-admission EOF or valid shutdown therefore leaves owner state, database files, recovery markers, and listeners untouched. Source Vite/Hono and shared served-web startup have no sidecar contract and remain ungated.
+
+`storage-authority.json` and an interrupted `explicit-recovery.json` independently retain durable marker protocol `1`. Their readers and writers use `DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION`, not the wire constant. Existing packaged and shared-served authority opens without marker rewrite, and pending protocol-1 transitions deterministically complete verified backup publication or restore the archived generation.
+
 ## SQLite Backend
 
 `sqlite-backend.ts` wraps the `createQueries()` function from `src/db/queries.ts`. Each IStorage method maps directly to a Drizzle query. This is the default backend and handles all complex filtering via SQL.

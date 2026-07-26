@@ -4,7 +4,7 @@ This ExecPlan is a living document. Keep `Progress`, `Surprises & Discoveries`, 
 
 ## Purpose / Big Picture
 
-Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented `v2.0.0` release. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
+Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented v2 release. The immutable `v2.0.0` tag failed before producing any package or draft, so the first public v2 target is now fix-forward `v2.0.1`. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
 
 This is a SemVer-major release because the accumulated work intentionally changes public authentication, API response/status, idempotency, plugin-management, and storage downgrade contracts. Apple Developer ID/notarization and Windows Authenticode are not available; those channels will be explicitly labeled **UNSIGNED**. Tauri updater signatures remain mandatory.
 
@@ -24,9 +24,30 @@ Historical baseline observed on 2026-07-25:
 - Repository secrets named `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist. Their values are not locally recoverable. No Apple or Windows OS-signing credentials exist.
 - The maintainer then delegated the safest release decisions: use `v2.0.0`, publish OS-unsigned packages, and configure independent approval from existing read-only collaborators. This historical approval model is superseded by D6.
 
+## Immutable `v2.0.0` Failure and `v2.0.1` Fix-Forward Addendum
+
+The annotated `v2.0.0` tag object `b69b52875b6bc24805e0c1e20b5f21632d0cfdd8` peels to merged commit `af17aacd6a34de3fde8ee73d0bab13128ffcb3b7`. Tag run `30180314841` failed in `Verify Release Candidate`; all downstream build, signing, assembly, staging, and publication jobs were skipped. No draft, installer, CLI archive, updater metadata, checksum file, SBOM, attestation, or public release was produced. The tag is immutable and must never be moved, deleted, reused, rerun as a publication attempt, or given a GitHub Release.
+
+Root-cause evidence:
+
+- Release verification used Ubuntu 22.04/p7zip 16.02. That tool deterministically returns exit 2 for the synthetic zip-backed `.exe` verifier fixture, requesting a nonexistent same-base `.zip`; Ubuntu 24.04/7-Zip 23.01 accepts the same bounded fixture. Ordinary CI on the same commit passed on Ubuntu 24.04.
+- The slow release runner made two fsync-heavy Markdown durability tests exceed Vitest's implicit 5-second timeout (9.116 seconds and 5.352 seconds). Both pass isolated in under 400 ms and have no demonstrated domain failure; nearby durability coverage already uses explicit 30-second bounds.
+- Developer CI run `30179920820` masked a real Markdown performance command failure because `pnpm measure:markdown-transactions 2>&1 | tee ...` lacked `pipefail`. The command reported median single-task latency 1182.9 ms above the declared 1000 ms budget, but `tee` returned zero.
+
+Fix-forward contract for `v2.0.1`:
+
+1. Pin release verification and the canonical Markdown performance job to `ubuntu-24.04`; add `set -euo pipefail` to the measurement pipeline without widening its 1000 ms budget.
+2. Enforce both runner pins and fail-closed tee pipelines in workflow invariants and mutation tests.
+3. Add only per-test 30-second bounds to the two identified durability tests; do not increase Vitest's global timeout or change storage behavior.
+4. Run `pnpm release:prepare 2.0.1`; preserve Plugin API `2.0.0`; make `v2.0.1` release notes contain concise v1 migration/breaking guidance plus the release-gate correction because the workflow extracts only the current changelog section. Retain `v2.0.0` as tagged/not-published history with no packages.
+5. Require protected PR CI to prove the now-fail-closed Ubuntu 24.04 performance command stays within the existing budget before creating `v2.0.1`.
+6. After merge, create a new immutable annotated `v2.0.1` tag and execute the original two-pass draft/manual-dispatch/publication evidence sequence against only that tag and its exact bytes.
+
+This addendum supersedes every still-pending `v2.0.0` command or publication reference below; completed `v2.0.0` preparation/tag evidence remains historical.
+
 ## Target Acceptance Contract
 
-1. **SemVer and documentation truth.** Every version authority is `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2 page and `releases/latest`; until the exact page is public, `v1.0.19` remains the prior stable release. Stable `v2.0.0` package/trust claims are activated only after assets exist.
+1. **SemVer and documentation truth.** Every application version authority is `2.0.1` while Plugin API v2 remains `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2.0.1 page and `releases/latest`; until that exact page is public, `v1.0.19` remains the prior stable release. The immutable `v2.0.0` tag is labeled tagged/not-published with no packages. Stable `v2.0.1` package/trust claims are activated only after assets exist.
 2. **Protected authority.** `release-signing` and `release-staging` have no required human reviewers and admit only `branch:developer` and `tag:v*`; signing/staging run automatically after their upstream gates. `production-release` admits only `branch:developer` and requires only `g0dxn4`, with Prevent self-review false, for deliberate solo-maintainer final confirmation. This is not independent review. Two active `refs/tags/v*` rulesets separate authority: creation ruleset `19737250` admits `OrganizationAdmin` as its sole bypass actor (currently only `g0dxn4`), while no-bypass update/deletion ruleset `19737251` remains unchanged. Creation authority therefore cannot bypass tag immutability.
 3. **Immutable publication.** GitHub immutable releases are enabled and verified by API before activation variables are set. Only `g0dxn4` retains write/release authority; access, automation, deploy keys, apps, and Environment configuration are recorded. No independent co-maintainer is currently configured; add one as a required reviewer when Junban has a confirmed active release maintainer.
 4. **Updater continuity.** Every updater payload has a detached signature verified against the exact public key embedded in the tagged source. The existing repository-scoped updater secrets may be used only as a bounded continuity exception because their original values cannot be moved. The fixed post-build signer job, its Environment/ref policy, and its no-checkout/no-dependency-build design isolate the only workflow steps that reference them. No workflow change may expose or print them. Create a tracked post-release key-custody/rotation follow-up; do not rotate in a way that strands `v1.0.19` clients.
@@ -44,10 +65,12 @@ Historical baseline observed on 2026-07-25:
 - [x] Obtained independent planning approval after correcting REL-TAG-001, REL-ARTIFACT-002, REL-DOC-003, and REL-REVIEW-004.
 - [x] Configured and verified GitHub release Environments, immutable releases, split tag rulesets, metadata, Actions SHA pinning, activation variables, and access review.
 - [x] Prepared the reversible `v2.0.0` version, changelog, publication-safe documentation, policy, and version-sensitive test changes in an isolated worktree.
-- [ ] Commit, review, and merge the `v2.0.0` release-preparation PR.
-- [ ] Push the immutable annotated `v2.0.0` tag and complete the first target-native candidate run.
-- [ ] Inspect/smoke-test the staged draft and record exact asset evidence.
-- [ ] Run the fresh manual-dispatch candidate and publish through protected maintainer confirmation.
+- [x] Committed, reviewed, passed protected CI, and merged the `v2.0.0` release-preparation PR #149 as `af17aacd`.
+- [x] Pushed immutable annotated `v2.0.0`; tag run `30180314841` failed before builds/draft and established the fix-forward evidence above.
+- [ ] Implement, review, validate, and merge the bounded `v2.0.1` recovery.
+- [ ] Push immutable annotated `v2.0.1` and complete the first target-native candidate run.
+- [ ] Inspect/smoke-test the staged `v2.0.1` draft and record exact asset evidence.
+- [ ] Run the fresh `v2.0.1` manual-dispatch candidate and publish through protected maintainer confirmation.
 - [ ] Verify immutable publication, updater metadata, assets, checksums, attestations, and stable documentation.
 
 ### Current external configuration evidence — maintainer-authorized solo-policy update
@@ -96,6 +119,10 @@ Accepted. The release-preparation PR names source version `v2.0.0` and links bot
 ### D6 / REL-SOLO-006 — Replace the artificial solo-project approval blocker with authorized maintainer confirmation
 
 Accepted and fixed. The maintainer explicitly authorized a solo-maintainer model: `release-signing` and `release-staging` have no required human reviewer and run automatically under their exact branch/tag policies; `production-release` requires only `g0dxn4`, with Prevent self-review false, after the exact dispatch-run draft and manual evidence. This is final publication confirmation, not independent review. Preserve internal specialist documentation and test/CI review gates where useful, but do not describe them as GitHub Environment human approval. Add an independent co-maintainer as a required reviewer later when Junban has a confirmed active release maintainer.
+
+### D7 — Preserve failed `v2.0.0`; publish fix-forward `v2.0.1`
+
+Accepted. Run `30180314841` deterministically requires source/workflow corrections and produced no candidate artifacts or draft. Never rerun it as a publication attempt, move/delete `v2.0.0`, or attach a GitHub Release to that tag. Apply the bounded runner, timeout, fail-closed pipeline, version, and documentation corrections through protected PR CI. Only a new immutable `v2.0.1` tag may enter the native release sequence.
 
 ## Context and Orientation
 
@@ -252,6 +279,10 @@ Finding ledger:
 | DOC-V2-002 | fixed | Roadmap presented obsolete v1.2/v1.5 and future-mobile v2 labels | Record actual v2 scope, make future milestones unversioned, update current status, and remove the residual plugin-idea v1.2 label |
 | DOC-V2-003 | fixed | v2 changelog claimed Setup currently listed v1 packages | Describe the publication-safe v2 workflow matrix and v1.0.19 upgrade baseline |
 | TEST-VERSION-001 | fixed | AppImage finalization fixtures failed current manifest compatibility before reaching their intended assertions | Derive the fixture app version from package metadata; focused and complete reruns pass |
+| REL-RUNNER-007 | open | Ubuntu 22.04/p7zip 16.02 deterministically rejects the bounded synthetic `.exe` verifier fixture | Pin release verification to Ubuntu 24.04/modern 7-Zip and enforce the runner in workflow invariants |
+| CI-PIPE-008 | open | Markdown performance producer failure was masked by `tee` and the slow runner exceeded the declared budget | Pin canonical performance to Ubuntu 24.04, enable pipefail, enforce both invariants, and require protected CI budget evidence |
+| TEST-TIMEOUT-009 | open | Two fsync-heavy durability tests exceeded implicit 5-second bounds on the slow release runner without domain assertion failure | Add explicit per-test 30-second bounds consistent with adjacent durable tests; retain global timeout |
+| REL-VERSION-010 | open | Immutable `v2.0.0` cannot receive required source fixes and produced no releasable artifacts | Preserve it as tagged/not-published and prepare `v2.0.1` as the first public v2 with self-contained migration notes |
 
 ## Outcomes & Retrospective
 

@@ -134,7 +134,24 @@ describe("privileged release workflow invariants", () => {
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain("exact pipefail-protected three-command sequence");
     expect(result.stderr).toContain(
+      "multiline run block with a real | tee pipeline must enable pipefail before the pipeline",
+    );
+  });
+
+  it("rejects a control-flow pipefail disable before the measurement pipeline", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "          mkdir -p performance-results\n          if set +o pipefail; then :; fi\n          pnpm measure:markdown-transactions",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("exact pipefail-protected three-command sequence");
+    expect(result.stderr).not.toContain(
       "multiline run block with a real | tee pipeline must enable pipefail before the pipeline",
     );
   });
@@ -143,8 +160,8 @@ describe("privileged release workflow invariants", () => {
     const directory = workflowFixture();
     mutateCi(
       directory,
-      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
-      "          set +o pipefail\n          cat <<-'PIPEFAIL_PROSE'\n          PIPEFAIL_PROSE is prose containing | tee, not the exact delimiter\n          \tPIPEFAIL_PROSE\n          set -o pipefail\n          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "      - name: Measure Markdown transaction amplification",
+      "      - name: Exercise heredoc scanner\n        run: |\n          set +o pipefail\n          cat <<-'PIPEFAIL_PROSE'\n          PIPEFAIL_PROSE is prose containing | tee, not the exact delimiter\n          \tPIPEFAIL_PROSE\n          set -o pipefail\n      - name: Measure Markdown transaction amplification",
     );
 
     const result = runChecker(directory);
@@ -156,8 +173,8 @@ describe("privileged release workflow invariants", () => {
     const directory = workflowFixture();
     mutateCi(
       directory,
-      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
-      "          set +o pipefail\n          cat <<'PIPEFAIL_PROSE' | tee performance-results/heredoc.txt\n          body text\n          PIPEFAIL_PROSE\n          set -o pipefail\n          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "      - name: Measure Markdown transaction amplification",
+      "      - name: Exercise heredoc scanner\n        run: |\n          set +o pipefail\n          cat <<'PIPEFAIL_PROSE' | tee performance-results/heredoc.txt\n          body text\n          PIPEFAIL_PROSE\n          set -o pipefail\n      - name: Measure Markdown transaction amplification",
     );
 
     const result = runChecker(directory);

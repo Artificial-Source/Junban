@@ -77,6 +77,41 @@ for (const [workflow, file, job] of [
   }
 }
 
+function workflowStepBlocks(jobBlock) {
+  const steps = [];
+  let step;
+  for (const line of jobBlock.split(/\r?\n/)) {
+    if (line.startsWith("      - ")) {
+      if (step) steps.push(step);
+      step = [line];
+    } else if (step) {
+      step.push(line);
+    }
+  }
+  if (step) steps.push(step);
+  return steps;
+}
+
+const markdownMeasurementSteps = workflowStepBlocks(
+  workflowJobBlock(ciWorkflow, "performance"),
+).filter((step) => step[0] === "      - name: Measure Markdown transaction amplification");
+const markdownMeasurementCommands = [
+  "          set -euo pipefail",
+  "          mkdir -p performance-results",
+  "          pnpm measure:markdown-transactions 2>&1 | tee performance-results/markdown-transactions.txt",
+];
+const markdownMeasurementRun = markdownMeasurementSteps[0]?.indexOf("        run: |") ?? -1;
+if (
+  markdownMeasurementSteps.length !== 1 ||
+  markdownMeasurementRun === -1 ||
+  markdownMeasurementSteps[0].slice(markdownMeasurementRun + 1).join("\n") !==
+    markdownMeasurementCommands.join("\n")
+) {
+  failures.push(
+    "ci.yml: performance Measure Markdown transaction amplification run body must use the exact pipefail-protected three-command sequence",
+  );
+}
+
 function unquotedShellCode(line) {
   let code = "";
   let quote = "";

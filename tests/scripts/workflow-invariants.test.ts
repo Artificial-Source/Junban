@@ -27,11 +27,24 @@ function workflowFixture(): string {
   return directory;
 }
 
-function mutateRelease(directory: string, from: string, to: string): void {
-  const file = path.join(directory, ".github", "workflows", "release.yml");
+function mutateWorkflow(
+  directory: string,
+  name: "ci.yml" | "release.yml",
+  from: string,
+  to: string,
+): void {
+  const file = path.join(directory, ".github", "workflows", name);
   const workflow = fs.readFileSync(file, "utf8");
   expect(workflow).toContain(from);
   fs.writeFileSync(file, workflow.replace(from, to));
+}
+
+function mutateRelease(directory: string, from: string, to: string): void {
+  mutateWorkflow(directory, "release.yml", from, to);
+}
+
+function mutateCi(directory: string, from: string, to: string): void {
+  mutateWorkflow(directory, "ci.yml", from, to);
 }
 
 function runChecker(directory: string) {
@@ -70,6 +83,56 @@ describe("privileged release workflow invariants", () => {
 
   it("accepts the checked-in release trust boundaries", () => {
     const result = runChecker(workflowFixture());
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("rejects downgrading the release verifier runner", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "  verify-release:\n    name: Verify Release Candidate\n    runs-on: ubuntu-24.04",
+      "  verify-release:\n    name: Verify Release Candidate\n    runs-on: ubuntu-22.04",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("release.yml: verify-release must run on exactly ubuntu-24.04");
+  });
+
+  it("rejects downgrading the canonical performance runner", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "  performance:\n    name: Browser & Markdown Storage Performance Budgets\n    runs-on: ubuntu-24.04",
+      "  performance:\n    name: Browser & Markdown Storage Performance Budgets\n    runs-on: ubuntu-22.04",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ci.yml: performance must run on exactly ubuntu-24.04");
+  });
+
+  it("rejects a tee pipeline that can mask the producer failure", () => {
+    const directory = workflowFixture();
+    mutateCi(directory, "          set -euo pipefail\n", "");
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "multiline run block with a real | tee pipeline must enable pipefail before the pipeline",
+    );
+  });
+
+  it("ignores tee text in comments, quoted prose, and ordinary YAML fields", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "      - run: pnpm build\n",
+      '      - name: Explain | tee artifact capture\n        run: |\n          # pnpm build | tee comment-only.txt\n          echo "documentation says | tee is captured"\n          pnpm build\n',
+    );
+
+    const result = runChecker(directory);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
   });

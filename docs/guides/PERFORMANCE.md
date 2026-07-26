@@ -99,7 +99,7 @@ The benchmark suite currently records and budgets:
 - settings open latency (`junban:settings-open`) below 500 ms
 - route transition latency (`junban:route-change`) below 250 ms
 
-Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI's pinned Ubuntu 22.04 performance job runs both `pnpm measure:markdown-transactions` (20-minute timeout with captured text artifact) and `pnpm test:perf`.
+Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI's exact Ubuntu 24.04 performance job is the canonical Markdown baseline and runs both `pnpm measure:markdown-transactions` (20-minute timeout with captured text artifact) and `pnpm test:perf`. The multiline measurement step enables `set -euo pipefail` before its `tee` pipeline, so the producer's unchanged 1,000 ms budget—not the artifact-capture command's exit status—is authoritative.
 
 ### Markdown changed-file refresh and transaction amplification
 

@@ -58,6 +58,101 @@ for (const name of workflowFiles) {
 }
 
 const releaseWorkflow = fs.readFileSync(path.join(workflowDir, "release.yml"), "utf8");
+const ciWorkflow = fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+
+function workflowJobBlock(workflow, name) {
+  const match = workflow.match(
+    new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-zA-Z0-9_-]+:\\n|(?![\\s\\S]))`, "m"),
+  );
+  return match?.[0] ?? "";
+}
+
+for (const [workflow, file, job] of [
+  [releaseWorkflow, "release.yml", "verify-release"],
+  [ciWorkflow, "ci.yml", "performance"],
+]) {
+  const block = workflowJobBlock(workflow, job);
+  if (!/^    runs-on:\s*ubuntu-24\.04\s*$/m.test(block)) {
+    failures.push(`${file}: ${job} must run on exactly ubuntu-24.04`);
+  }
+}
+
+function containsRealTeePipeline(line) {
+  let quote = "";
+  let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "\\" && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) break;
+    if (character === "|" && line[index + 1] !== "|") {
+      const command = line.slice(index + 1).match(/^\s*tee(?=\s|$)/);
+      if (command) return true;
+    }
+  }
+  return false;
+}
+
+function enablesPipefail(line) {
+  const code = line.replace(/\s+#.*$/, "");
+  return /^\s*set\s+(?:-[A-Za-z]*o\s+pipefail|(?:-[A-Za-z]+\s+)*-o\s+pipefail)(?:\s*(?:;|$))/.test(
+    code,
+  );
+}
+
+for (const name of workflowFiles) {
+  const lines = fs.readFileSync(path.join(workflowDir, name), "utf8").split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const run = lines[index].match(/^(\s*)(?:-\s+)?run:\s*[>|][+-]?\s*(?:#.*)?$/);
+    if (!run) continue;
+
+    const baseIndent = run[1].length;
+    const block = [];
+    let blockIndent;
+    let cursor = index + 1;
+    while (cursor < lines.length) {
+      const line = lines[cursor];
+      const indentation = line.match(/^\s*/)?.[0].length ?? 0;
+      if (line.trim() !== "") {
+        if (blockIndent === undefined) {
+          if (indentation <= baseIndent) break;
+          blockIndent = indentation;
+        } else if (indentation < blockIndent) {
+          break;
+        }
+      }
+      block.push({ line, lineNumber: cursor + 1 });
+      cursor += 1;
+    }
+
+    let pipefailEnabled = false;
+    for (const entry of block) {
+      if (enablesPipefail(entry.line)) pipefailEnabled = true;
+      if (containsRealTeePipeline(entry.line) && !pipefailEnabled) {
+        failures.push(
+          `${name}:${entry.lineNumber}: multiline run block with a real | tee pipeline must enable pipefail before the pipeline`,
+        );
+        break;
+      }
+    }
+    index = cursor - 1;
+  }
+}
+
 for (const [fragment, minimum, message] of [
   [
     "environment: release-signing",
@@ -242,10 +337,7 @@ for (const [fragment, minimum, message] of [
 }
 
 function jobBlock(name) {
-  const match = releaseWorkflow.match(
-    new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-zA-Z0-9_-]+:\\n|(?![\\s\\S]))`, "m"),
-  );
-  return match?.[0] ?? "";
+  return workflowJobBlock(releaseWorkflow, name);
 }
 
 const unsignedBuild = jobBlock("build-desktop-unsigned");

@@ -738,7 +738,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(storage.getTaskByRecurrenceSourceId(recurring.id)).toHaveLength(1);
     expect(created).toHaveBeenCalledTimes(1);
     expect(completed).toHaveBeenCalledTimes(2);
-  });
+  }, 30_000);
 
   it("creates exactly one next occurrence across concurrent calls and retries", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);

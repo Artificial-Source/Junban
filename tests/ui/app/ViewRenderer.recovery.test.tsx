@@ -80,7 +80,7 @@ describe("ViewRenderer project recovery", () => {
     expect(retryProjects).toHaveBeenCalledTimes(1);
   });
 
-  it("distinguishes a project load failure from a confirmed missing project", () => {
+  it("distinguishes a project load failure from a confirmed missing project", async () => {
     const retryProjects = vi.fn();
     renderView(
       makeState({
@@ -88,6 +88,7 @@ describe("ViewRenderer project recovery", () => {
         retryProjects,
       }),
     );
+    await vi.dynamicImportSettled();
 
     expect(screen.getByRole("alert")).toHaveTextContent("has not been confirmed missing");
     expect(screen.queryByText("Project not found.")).not.toBeInTheDocument();
@@ -95,8 +96,9 @@ describe("ViewRenderer project recovery", () => {
     expect(retryProjects).toHaveBeenCalledTimes(1);
   });
 
-  it("shows project not found only after a successful project response", () => {
+  it("shows project not found only after a successful project response", async () => {
     renderView(makeState({}));
+    await vi.dynamicImportSettled();
 
     expect(screen.getByText("Project not found.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

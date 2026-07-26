@@ -75,7 +75,7 @@ describe("packaged desktop runtime config", () => {
     expect(Object.isFrozen(config.hostnames)).toBe(true);
 
     for (const invalid of [
-      { ...VALID, protocol: 2 },
+      { ...VALID, protocol: 1 },
       { ...VALID, buildVersion: "1.0.18" },
       { ...VALID, apiBase: "http://localhost:4822/api" },
       { ...VALID, apiBase: `http://127.0.0.1:4822/api?token=${VALID.apiToken}` },

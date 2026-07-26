@@ -29,6 +29,8 @@ describe("desktop-server packaged activation", () => {
       readFile(path.resolve("src/ui/api/helpers.ts"), "utf8"),
     ]);
     expect(rust).toContain('"JUNBAN_DESKTOP_SIDECAR", "1"');
+    expect(rust).toContain("pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 2;");
+    expect(rust).toContain(`b"{\\"kind\\":\\"admit\\",\\"protocol\\":2}\\n"`);
     expect(rust).toContain("pub(crate) fn verify_desktop_artifact");
     expect(runtime).toContain("verify_desktop_artifact(app)?");
     expect(JSON.parse(ordinaryConfig).build.beforeBuildCommand).toBe(
@@ -39,5 +41,16 @@ describe("desktop-server packaged activation", () => {
     expect(main).toContain("await loadPackagedDesktopRuntimeConfig()");
     expect(main).toContain('await import("./start-application.js")');
     expect(helpers).toContain("if (isPackagedTauriRuntime()) return false");
+
+    const server = await readFile(path.resolve("src/server.ts"), "utf8");
+    expect(server).toContain("await desktopControl.waitForAdmission()");
+    expect(server).not.toContain("yieldForParentControl");
+    expect(server).not.toContain("setImmediate");
+    const containment = rust.indexOf("let containment = match contain_child(&child)");
+    const readers = rust.indexOf('drain_redacted(stderr, log.clone(), "stderr")');
+    const admission = rust.indexOf("write_admission(&mut stdin)");
+    expect(containment).toBeGreaterThan(-1);
+    expect(readers).toBeGreaterThan(containment);
+    expect(admission).toBeGreaterThan(readers);
   });
 });

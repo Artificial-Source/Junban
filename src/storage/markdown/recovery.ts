@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { StorageError } from "../../core/errors.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
+import { fileFsyncOpenFlags } from "../../utils/fsync-policy.js";
 import { createLogger } from "../../utils/logger.js";
 import {
   PRIVATE_DIRECTORY_MODE,
@@ -753,7 +754,7 @@ function removeFileDurably(targetPath: string): void {
 function syncRegularFile(targetPath: string): void {
   let descriptor: number | undefined;
   try {
-    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
+    descriptor = fs.openSync(targetPath, fileFsyncOpenFlags());
     const opened = fs.fstatSync(descriptor);
     if (!opened.isFile()) throw new StorageError(`refuse to sync non-file ${targetPath}`);
     fs.fsyncSync(descriptor);

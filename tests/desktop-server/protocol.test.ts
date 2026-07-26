@@ -5,6 +5,7 @@ import {
   createRecoveryCompleteMessage,
   desktopServerOperation,
   DESKTOP_RECOVERY_OPERATION,
+  DESKTOP_SERVER_ADMIT_FRAME,
   DESKTOP_SERVER_ENV,
   DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES,
   DESKTOP_SERVER_PROTOCOL_VERSION,
@@ -48,7 +49,9 @@ describe("desktop-server protocol", () => {
     ).toThrowError("PROTOCOL_MISMATCH");
     expect(() =>
       validateDesktopServerContract(
-        sidecarEnvironment({ [DESKTOP_SERVER_ENV.protocol]: "2" }),
+        sidecarEnvironment({
+          [DESKTOP_SERVER_ENV.protocol]: String(DESKTOP_SERVER_PROTOCOL_VERSION + 1),
+        }),
         buildVersion,
       ),
     ).toThrowError("PROTOCOL_MISMATCH");
@@ -82,7 +85,13 @@ describe("desktop-server protocol", () => {
     ).toThrowError("CONTROL_INVALID");
   });
 
-  it("accepts only one exact shutdown control shape", () => {
+  it("accepts only the exact admission and shutdown control shapes", () => {
+    expect(DESKTOP_SERVER_PROTOCOL_VERSION).toBe(2);
+    expect(DESKTOP_SERVER_ADMIT_FRAME).toBe('{"kind":"admit","protocol":2}\n');
+    expect(parseDesktopServerControl(DESKTOP_SERVER_ADMIT_FRAME.trimEnd())).toEqual({
+      kind: "admit",
+      protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+    });
     expect(
       parseDesktopServerControl(
         JSON.stringify({ kind: "shutdown", protocol: DESKTOP_SERVER_PROTOCOL_VERSION }),

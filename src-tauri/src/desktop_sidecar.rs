@@ -15,7 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 1;
+pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 2;
+const DESKTOP_SERVER_ADMIT_FRAME: &[u8] = b"{\"kind\":\"admit\",\"protocol\":2}\n";
 const MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const PROTOCOL_MAX_BYTES: usize = 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -821,6 +822,11 @@ fn terminate_child(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn write_admission<W: Write>(output: &mut W) -> std::io::Result<()> {
+    output.write_all(DESKTOP_SERVER_ADMIT_FRAME)?;
+    output.flush()
+}
+
 fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeError> {
     if !port_is_available(spec.config.port) {
         return Err(DesktopRuntimeError::new(
@@ -845,7 +851,7 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
             return Err(error);
         }
     };
-    let stdin = match child.stdin.take() {
+    let mut stdin = match child.stdin.take() {
         Some(stdin) => stdin,
         None => {
             terminate_child(&mut child);
@@ -865,9 +871,17 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
             ));
         }
     };
-    if let Some(stderr) = child.stderr.take() {
-        drain_redacted(stderr, log.clone(), "stderr");
-    }
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_SPAWN_FAILED",
+                "The desktop server diagnostic pipe is unavailable",
+            ));
+        }
+    };
+    drain_redacted(stderr, log.clone(), "stderr");
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let stdout_log = log.clone();
     thread::spawn(move || {
@@ -875,6 +889,13 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
         let _ = sender.send(line);
         drain_redacted(stdout, stdout_log, "unexpected-stdout");
     });
+    if write_admission(&mut stdin).is_err() {
+        terminate_child(&mut child);
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_ADMISSION_FAILED",
+            "The contained desktop server could not be admitted",
+        ));
+    }
     let line = match receiver.recv_timeout(STARTUP_TIMEOUT) {
         Ok(Ok(line)) => line,
         Ok(Err(error)) => {
@@ -982,7 +1003,7 @@ pub(crate) fn recover_pre_cutover_backup(
             return Err(error);
         }
     };
-    let stdin = match child.stdin.take() {
+    let mut stdin = match child.stdin.take() {
         Some(stdin) => stdin,
         None => {
             terminate_child(&mut child);
@@ -1002,9 +1023,17 @@ pub(crate) fn recover_pre_cutover_backup(
             ));
         }
     };
-    if let Some(stderr) = child.stderr.take() {
-        drain_redacted(stderr, log.clone(), "recovery-stderr");
-    }
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_SPAWN_FAILED",
+                "The recovery diagnostic pipe is unavailable",
+            ));
+        }
+    };
+    drain_redacted(stderr, log.clone(), "recovery-stderr");
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let stdout_log = log.clone();
     thread::spawn(move || {
@@ -1012,6 +1041,13 @@ pub(crate) fn recover_pre_cutover_backup(
         let _ = sender.send(line);
         drain_redacted(stdout, stdout_log, "unexpected-recovery-stdout");
     });
+    if write_admission(&mut stdin).is_err() {
+        terminate_child(&mut child);
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_ADMISSION_FAILED",
+            "The contained recovery process could not be admitted",
+        ));
+    }
     let line = match receiver.recv_timeout(RECOVERY_TIMEOUT) {
         Ok(Ok(line)) => line,
         Ok(Err(error)) => {
@@ -1473,12 +1509,12 @@ mod tests {
     #[test]
     fn protocol_parser_rejects_unknown_fields_and_mismatches() {
         let ready: ProtocolMessage = serde_json::from_str(
-            r#"{"kind":"ready","protocol":1,"buildVersion":"1.0.19","port":4822}"#,
+            r#"{"kind":"ready","protocol":2,"buildVersion":"1.0.19","port":4822}"#,
         )
         .expect("ready");
         assert!(matches!(ready, ProtocolMessage::Ready { port: 4822, .. }));
         let recovered: ProtocolMessage = serde_json::from_str(
-            r#"{"kind":"recovery-complete","protocol":1,"buildVersion":"1.0.19"}"#,
+            r#"{"kind":"recovery-complete","protocol":2,"buildVersion":"1.0.19"}"#,
         )
         .expect("recovery complete");
         assert!(matches!(
@@ -1486,9 +1522,36 @@ mod tests {
             ProtocolMessage::RecoveryComplete { .. }
         ));
         assert!(serde_json::from_str::<ProtocolMessage>(
-            r#"{"kind":"ready","protocol":1,"buildVersion":"1.0.19","port":4822,"token":"secret"}"#
+            r#"{"kind":"ready","protocol":2,"buildVersion":"1.0.19","port":4822,"token":"secret"}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn admission_frame_is_exact_and_flush_failure_is_reported() {
+        assert_eq!(DESKTOP_SERVER_PROTOCOL_VERSION, 2);
+        let mut admitted = Vec::new();
+        write_admission(&mut admitted).expect("admission write");
+        assert_eq!(admitted, b"{\"kind\":\"admit\",\"protocol\":2}\n");
+
+        struct FlushFailure(Vec<u8>);
+        impl Write for FlushFailure {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "fixture flush failure",
+                ))
+            }
+        }
+
+        let mut failure = FlushFailure(Vec::new());
+        assert!(write_admission(&mut failure).is_err());
+        assert_eq!(failure.0, DESKTOP_SERVER_ADMIT_FRAME);
     }
 
     #[test]

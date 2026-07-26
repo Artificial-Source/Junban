@@ -1,4 +1,4 @@
-export const DESKTOP_RUNTIME_PROTOCOL_VERSION = 1 as const;
+export const DESKTOP_RUNTIME_PROTOCOL_VERSION = 2 as const;
 export const DESKTOP_RUNTIME_DATABASE_LOCATION = "AppData/ASF Junban/server/junban.db" as const;
 const DESKTOP_RUNTIME_LOG_LOCATION = "AppData/desktop-runtime/logs/sidecar.log" as const;
 const MAX_HOSTNAMES = 8;

@@ -1,6 +1,6 @@
 {
   "name": "asf-junban",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Local-first task management for desktop, web, CLI, MCP, and optional AI, voice, and plugins",
   "license": "MIT",
   "author": "AI Strategic Forum (ASF)",
@@ -60,6 +60,7 @@
     "test:tauri-bundle-resources": "vitest run tests/scripts/verify-tauri-bundle-resources.test.ts",
     "test:desktop-server": "node scripts/test-desktop-server.mjs",
     "test:unified-desktop-runtime": "node scripts/test-unified-desktop-runtime.mjs",
+    "test:windows-storage-durability": "vitest run tests/utils/fsync-policy.test.ts tests/storage/markdown-backend.test.ts tests/cli/storage-migrate.test.ts --testNamePattern \"Node fsync platform policy|Windows storage durability\"",
     "start": "vite preview",
     "lint": "eslint src/ tests/",
     "lint:fix": "eslint src/ tests/ --fix",

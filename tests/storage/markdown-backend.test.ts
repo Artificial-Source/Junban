@@ -2553,22 +2553,28 @@ describe("MarkdownBackend", () => {
       ]);
     });
 
-    it("restores index and files when a transaction fails", () => {
+    it("Windows storage durability commits and rolls back changed Markdown files", () => {
       backend.insertTask(makeTask({ id: "existing", title: "Existing" }));
 
       expect(() =>
         backend.runInTransaction(() => {
+          backend.updateTask("existing", { priority: 3 });
           backend.insertTask(makeTask({ id: "transient", title: "Transient" }));
           throw new Error("boom");
         }),
       ).toThrow(/boom/);
 
-      expect(backend.getTask("existing")).toHaveLength(1);
+      expect(backend.getTask("existing")).toEqual([expect.objectContaining({ priority: null })]);
       expect(backend.getTask("transient")).toHaveLength(0);
       expect(fs.existsSync(tmpDir)).toBe(true);
       expect(
         fs.readdirSync(path.join(tmpDir, "inbox")).filter((f) => f.endsWith(".md")),
       ).toHaveLength(1);
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.getTask("existing")).toEqual([expect.objectContaining({ priority: null })]);
+      expect(reloaded.getTask("transient")).toHaveLength(0);
     });
 
     it.each(["create", "update", "delete", "rename", "metadata"] as const)(

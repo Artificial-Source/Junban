@@ -15,6 +15,7 @@ import {
   preparePrivateSqlitePathSync,
   repairPrivateFileSync,
 } from "../utils/private-fs.js";
+import { fileFsyncOpenFlags } from "../utils/fsync-policy.js";
 import { MarkdownBackend, type MarkdownBackendOptions } from "./markdown-backend.js";
 import {
   assertMarkdownMigrationRecoveryClear,
@@ -577,7 +578,7 @@ function fsyncPrivateDatabase(databasePath: string): void {
   repairPrivateFileSync(databasePath);
   let descriptor: number | undefined;
   try {
-    descriptor = fs.openSync(databasePath, fs.constants.O_RDONLY);
+    descriptor = fs.openSync(databasePath, fileFsyncOpenFlags());
     fs.fsyncSync(descriptor);
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);

@@ -197,6 +197,28 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `fsync-policy.ts`
+
+**Path:** `src/utils/fsync-policy.ts`
+**Purpose:** Central Node-only platform policy for durability handles. Directory fsync is supported on POSIX and omitted only on Windows, where Node cannot provide a usable directory handle. Ordinary-file fsync remains enabled everywhere: Windows opens a read/write sync handle for `FlushFileBuffers`, while POSIX keeps a read-only handle. The string helper serves promise-based `open`; the numeric helper serves synchronous `openSync`, retaining POSIX `O_NOFOLLOW` and selecting only Windows `O_RDWR` without `O_CREAT` or `O_TRUNC`. The pure helpers accept an optional platform for direct policy tests; callers do not duplicate `process.platform` branches.
+
+**Key Exports:** `directoryFsyncSupported(platform?)`, `fileFsyncOpenFlag(platform?)`, `fileFsyncOpenFlags(platform?)`
+
+**Used By:** SQLite restore/live-connection coordination, packaged desktop storage-authority/explicit-recovery, Markdown transaction commit/rollback, and Markdown-to-SQLite migration durability helpers.
+
+---
+
+### `desktop-server/protocol.ts` and `control-channel.ts`
+
+**Paths:** `src/desktop-server/protocol.ts`, `src/desktop-server/control-channel.ts`
+**Purpose:** Exact 1,024-byte-bounded bundled desktop-server wire protocol v2. The protocol module validates application compatibility and ready/error/recovery/control messages. The control-channel module owns the stateful stdin parser for chunked or coalesced admission/shutdown frames. A sidecar must consume the first complete exact admission line before startup effects; that line immediately and irrevocably authorizes startup across chunk boundaries. EOF/valid shutdown or invalid input before that line guarantees a clean no-op, while later shutdown is terminal and duplicate or malformed post-admission control fails closed without revoking prior authority.
+
+**Key Exports:** `DESKTOP_SERVER_PROTOCOL_VERSION`, `DESKTOP_SERVER_ADMIT_FRAME`, protocol message parsers/writers, `createDesktopServerControlChannel`
+
+**Used By:** packaged Node startup, Rust sidecar/recovery controllers through their exact mirrored frame/version constants, staged/unified runtime harnesses, and artifact compatibility tests. Durable storage/recovery markers deliberately use the separate protocol-1 constant in `storage-authority.ts`.
+
+---
+
 ### `private-fs.js`
 
 **Path:** `src/utils/private-fs.js`

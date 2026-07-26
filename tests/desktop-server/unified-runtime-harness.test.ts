@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
 import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   exactFlatRecord,
@@ -76,5 +79,35 @@ describe("unified desktop runtime harness helpers", () => {
         );
       },
     );
+  });
+
+  it("uses native file paths for Node sql.js fixture assets", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "tests", "desktop-server", "unified-runtime-fixture.ts"),
+      "utf8",
+    );
+
+    expect(source).toContain('import { fileURLToPath } from "node:url";');
+    expect(source).toContain("fileURLToPath(new URL(");
+    expect(source).not.toContain(".pathname");
+    expect(fileURLToPath(new URL("file:///C:/junban/sql-wasm.wasm"), { windows: true })).toBe(
+      String.raw`C:\junban\sql-wasm.wasm`,
+    );
+  });
+
+  it("proves abrupt-parent guard release by relaunch rather than diagnostic-marker removal", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "scripts", "test-unified-desktop-runtime.mjs"),
+      "utf8",
+    );
+    const abruptParent = source.match(
+      /async function exerciseAbruptParent\([\s\S]*?\n}\n\nasync function exerciseHostedAndClients/,
+    )?.[0];
+
+    expect(abruptParent).toContain("await assertClosed(port);");
+    expect(abruptParent).toContain("const relaunch = await start(");
+    expect(abruptParent).toContain("await stop(relaunch, artifact.manifest.protocol);");
+    expect(abruptParent).not.toContain("SQLite owner lease release");
+    expect(abruptParent).not.toContain('"owner.lock"');
   });
 });

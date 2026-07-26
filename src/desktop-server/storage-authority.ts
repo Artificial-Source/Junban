@@ -13,10 +13,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { DESKTOP_SERVER_ENV, DESKTOP_SERVER_PROTOCOL_VERSION } from "./protocol.js";
+import { directoryFsyncSupported, fileFsyncOpenFlag } from "../utils/fsync-policy.js";
+import { DESKTOP_SERVER_ENV } from "./protocol.js";
 
 export const DESKTOP_STORAGE_AUTHORITY_FORMAT = "junban-desktop-storage-authority" as const;
 export const DESKTOP_STORAGE_AUTHORITY_VERSION = 1 as const;
+export const DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION = 1 as const;
 export const DESKTOP_STORAGE_AUTHORITY_MAX_MARKER_BYTES = 16 * 1024;
 export const DESKTOP_STORAGE_DATABASE_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 
@@ -75,7 +77,7 @@ interface LegacySaveMarker {
 interface DesktopStorageAuthorityMarker {
   format: typeof DESKTOP_STORAGE_AUTHORITY_FORMAT;
   version: typeof DESKTOP_STORAGE_AUTHORITY_VERSION;
-  protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
+  protocol: typeof DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION;
   createdByBuildVersion: string;
   source: "fresh" | "legacy-final" | "legacy-temp" | "legacy-backup";
   sourceSha256: string | null;
@@ -211,7 +213,7 @@ async function ensurePrivateDirectory(directory: string): Promise<void> {
 }
 
 async function syncFile(filePath: string): Promise<void> {
-  const handle = await open(filePath, "r");
+  const handle = await open(filePath, fileFsyncOpenFlag());
   try {
     await handle.sync();
   } finally {
@@ -220,7 +222,7 @@ async function syncFile(filePath: string): Promise<void> {
 }
 
 async function syncDirectory(directory: string): Promise<void> {
-  if (process.platform === "win32") return;
+  if (!directoryFsyncSupported()) return;
   const handle = await open(directory, "r");
   try {
     await handle.sync();
@@ -370,7 +372,7 @@ function parseAuthorityMarker(value: unknown): DesktopStorageAuthorityMarker {
     ]) ||
     value.format !== DESKTOP_STORAGE_AUTHORITY_FORMAT ||
     value.version !== DESKTOP_STORAGE_AUTHORITY_VERSION ||
-    value.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION ||
+    value.protocol !== DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION ||
     !isBuildVersion(value.createdByBuildVersion) ||
     !["fresh", "legacy-final", "legacy-temp", "legacy-backup"].includes(String(value.source)) ||
     !(
@@ -765,7 +767,7 @@ export async function prepareDesktopStorageAuthority(
   const marker: DesktopStorageAuthorityMarker = {
     format: DESKTOP_STORAGE_AUTHORITY_FORMAT,
     version: DESKTOP_STORAGE_AUTHORITY_VERSION,
-    protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+    protocol: DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
     createdByBuildVersion: options.buildVersion,
     source: candidate?.source ?? "fresh",
     sourceSha256: candidate?.sha256 ?? null,

@@ -5,9 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
   prepareDesktopStorageAuthority,
   type DesktopStorageAuthorityBoundary,
 } from "../../src/desktop-server/storage-authority.js";
+import { DESKTOP_SERVER_PROTOCOL_VERSION } from "../../src/desktop-server/protocol.js";
 
 const BUILD_VERSION = "1.0.19";
 const roots: string[] = [];
@@ -131,6 +133,42 @@ describe("desktop storage authority cutover", () => {
     const guardedDatabase = new Database(path.join(legacy, "junban.db.tmp"), { readonly: true });
     expect(() => guardedDatabase.pragma("quick_check", { simple: true })).toThrow();
     guardedDatabase.close();
+  });
+
+  it("opens literal protocol-1 authority with data intact under wire protocol 2 without rewriting it", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    expect(DESKTOP_SERVER_PROTOCOL_VERSION).toBe(2);
+    expect(DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION).toBe(1);
+
+    const markerPath = path.join(server, "storage-authority.json");
+    const generated = JSON.parse(await readFile(markerPath, "utf8")) as Record<string, unknown>;
+    const literalProtocolOneFixture = Buffer.from(
+      `${JSON.stringify({ ...generated, protocol: 1 })}\n`,
+    );
+    await writeFile(markerPath, literalProtocolOneFixture, { mode: 0o600 });
+    const databaseBefore = await readFile(path.join(server, "junban.db"));
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "2.0.4",
+      }),
+    ).resolves.toMatchObject({ status: "existing" });
+
+    expect(await readFile(markerPath)).toEqual(literalProtocolOneFixture);
+    expect(await readFile(path.join(server, "junban.db"))).toEqual(databaseBefore);
+    const database = new Database(path.join(server, "junban.db"), { readonly: true });
+    expect(database.prepare("SELECT title FROM tasks WHERE id = 'task-1'").pluck().get()).toBe(
+      "Preserved task",
+    );
+    database.close();
   });
 
   it("prefers only a marker-matched current-generation temp over an ordinary backup", async () => {

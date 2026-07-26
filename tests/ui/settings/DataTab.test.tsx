@@ -15,7 +15,7 @@ const operationMocks = vi.hoisted(() => ({
 
 const desktopRuntimeMock = vi.hoisted(() => ({
   authority: null as null | {
-    protocol: 1;
+    protocol: 2;
     buildVersion: string;
     port: number;
     apiBase: string;
@@ -539,7 +539,7 @@ function makeAuthority(
   const port = overrides.port ?? 4822;
   const hostnames = overrides.hostnames ?? [];
   return {
-    protocol: 1 as const,
+    protocol: 2 as const,
     buildVersion: "1.0.19",
     port,
     apiBase: `http://127.0.0.1:${port}/api`,

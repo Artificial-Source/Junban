@@ -11,9 +11,13 @@ import {
   restoreDesktopPreCutoverBackup,
   type DesktopExplicitRecoveryBoundary,
 } from "../../src/desktop-server/explicit-recovery.js";
-import { prepareDesktopStorageAuthority } from "../../src/desktop-server/storage-authority.js";
+import {
+  DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
+  prepareDesktopStorageAuthority,
+} from "../../src/desktop-server/storage-authority.js";
 import {
   DESKTOP_RECOVERY_OPERATION,
+  DESKTOP_SERVER_ADMIT_FRAME,
   DESKTOP_SERVER_ENV,
   DESKTOP_SERVER_PROTOCOL_VERSION,
 } from "../../src/desktop-server/protocol.js";
@@ -99,6 +103,14 @@ async function recoveryMarker(value: Fixture): Promise<{ archiveId: string }> {
   };
 }
 
+async function pinLiteralProtocolOneMarkers(value: Fixture): Promise<void> {
+  for (const name of ["storage-authority.json", "explicit-recovery.json"]) {
+    const markerPath = path.join(value.server, name);
+    const marker = JSON.parse(await readFile(markerPath, "utf8")) as Record<string, unknown>;
+    await writeFile(markerPath, `${JSON.stringify({ ...marker, protocol: 1 })}\n`, { mode: 0o600 });
+  }
+}
+
 async function assertNoRecoveryTemporaries(value: Fixture): Promise<void> {
   for (const name of RECOVERY_TEMPORARY_FILES) {
     await expect(readFile(path.join(value.server, name))).rejects.toMatchObject({ code: "ENOENT" });
@@ -165,6 +177,7 @@ function spawnRecovery(value: Fixture): ChildProcess {
     stdio: ["pipe", "pipe", "pipe"],
   });
   children.add(child);
+  child.stdin?.write(DESKTOP_SERVER_ADMIT_FRAME);
   return child;
 }
 
@@ -336,6 +349,9 @@ describe("desktop explicit pre-cutover recovery", () => {
     await writeFile(path.join(value.server, "junban.db.explicit-recovery.tmp"), "partial stage", {
       mode: 0o600,
     });
+    expect(DESKTOP_SERVER_PROTOCOL_VERSION).toBe(2);
+    expect(DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION).toBe(1);
+    await pinLiteralProtocolOneMarkers(value);
 
     await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBe("completed");
     await assertCompleted(value);
@@ -440,6 +456,7 @@ describe("desktop explicit pre-cutover recovery", () => {
         },
       }),
     ).rejects.toThrow("CRASH:database-published");
+    await pinLiteralProtocolOneMarkers(value);
     await writeFile(value.backup, "corrupted backup");
 
     await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBe(
@@ -468,6 +485,40 @@ describe("desktop explicit pre-cutover recovery", () => {
     }
     expect(await readFile(marker, "utf8")).toBe("{partial");
   });
+
+  it("exits cleanly on pre-admission recovery EOF without owner or database mutation", async () => {
+    const value = await fixture();
+    const protectedPaths = [
+      value.backup,
+      path.join(value.server, "storage-authority.json"),
+      ...["junban.db", "junban.db-wal", "junban.db-shm"].map((name) =>
+        path.join(value.server, name),
+      ),
+    ];
+    const before = new Map<string, string>();
+    for (const filePath of protectedPaths) before.set(filePath, await sha256(filePath));
+    const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
+      cwd: process.cwd(),
+      env: recoveryEnvironment(value),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    children.add(child);
+    let stdout = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => (stdout += String(chunk)));
+    child.stdin?.end();
+
+    expect(await waitForExit(child)).toBe(0);
+    children.delete(child);
+    expect(stdout).toBe("");
+    for (const filePath of protectedPaths)
+      expect(await sha256(filePath)).toBe(before.get(filePath));
+    for (const name of ["owner.lock", "owner.lock.sqlite", "explicit-recovery.json"]) {
+      await expect(readFile(path.join(value.server, name))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  }, 20_000);
 
   it("runs as an exact bounded one-shot protocol without starting the HTTP service graph", async () => {
     const value = await fixture();
@@ -504,6 +555,7 @@ describe("desktop explicit pre-cutover recovery", () => {
       stdio: ["pipe", "pipe", "pipe"],
     });
     children.add(child);
+    child.stdin?.write(DESKTOP_SERVER_ADMIT_FRAME);
     expect(await waitForLine(child)).toMatchObject({ kind: "error", code: "STARTUP_FAILED" });
     expect(await waitForExit(child)).toBe(1);
     children.delete(child);

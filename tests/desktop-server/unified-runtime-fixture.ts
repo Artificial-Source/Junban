@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/sql-js";
 import initSqlJs from "sql.js";
 import * as schema from "../../src/db/schema.js";
@@ -13,7 +14,7 @@ const NOW = "2026-07-25T12:00:00.000Z";
 async function sql(): Promise<Awaited<ReturnType<typeof initSqlJs>>> {
   return initSqlJs({
     locateFile: (file) =>
-      new URL(`../../node_modules/sql.js/dist/${file}`, import.meta.url).pathname,
+      fileURLToPath(new URL(`../../node_modules/sql.js/dist/${file}`, import.meta.url)),
   });
 }
 

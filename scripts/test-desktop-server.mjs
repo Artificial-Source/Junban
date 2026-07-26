@@ -21,10 +21,16 @@ import {
   rustTargetsForRuntime,
   verifyManifestFiles,
 } from "./build-desktop-server.mjs";
+import {
+  classifyEarlyEofStdout,
+  formatEarlyEofDiagnostic,
+  MAX_PROTOCOL_BYTES,
+  parseMessage,
+} from "./desktop-server-early-eof-diagnostic.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MAX_PROTOCOL_BYTES = 1_024;
 const EXIT_TIMEOUT_MS = 15_000;
+const DESKTOP_SERVER_ADMIT_FRAME = '{"kind":"admit","protocol":2}\n';
 
 function artifactDirectory() {
   const targetIndex = process.argv.indexOf("--target");
@@ -82,18 +88,10 @@ function boundedExit(child, label) {
   });
 }
 
-function parseMessage(line, manifest) {
-  if (Buffer.byteLength(line, "utf8") > MAX_PROTOCOL_BYTES) {
-    throw new Error("Desktop-server protocol line exceeded its bound");
+function throwProtocolError(message) {
+  if (message.kind === "error") {
+    throw new Error(`Desktop-server protocol error ${message.kind}/${message.code}`);
   }
-  const value = JSON.parse(line);
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Desktop-server protocol message must be an object");
-  }
-  if (value.protocol !== manifest.protocol || value.buildVersion !== manifest.appVersion) {
-    throw new Error("Desktop-server protocol/build compatibility mismatch");
-  }
-  return value;
 }
 
 function waitForMessage(child, manifest) {
@@ -151,6 +149,7 @@ function spawnServer(
 ) {
   const token = randomBytes(32).toString("hex");
   const database = path.join(dataDirectory, "junban.db");
+  const owner = path.join(dataDirectory, "owner.lock");
   const child = spawn(executable, [path.join(resources, "server.mjs")], {
     cwd: resources,
     stdio: ["pipe", "pipe", "pipe"],
@@ -160,6 +159,7 @@ function spawnServer(
       JUNBAN_DESKTOP_SIDECAR: "1",
       JUNBAN_DESKTOP_SIDECAR_PROTOCOL: String(protocol),
       JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION: manifest.appVersion,
+      JUNBAN_DESKTOP_OWNER_LOCK: owner,
       DB_PATH: database,
       STORAGE_MODE: "sqlite",
       API_HOST: "127.0.0.1",
@@ -172,12 +172,12 @@ function spawnServer(
       LOG_LEVEL: "error",
     },
   });
-  let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    stderr = `${stderr}${chunk}`.slice(-8_192);
-  });
-  return { child, database, token, stderr: () => stderr };
+  child.stderr.resume();
+  return { child, database, owner, token };
+}
+
+function admit(child) {
+  child.stdin.write(DESKTOP_SERVER_ADMIT_FRAME);
 }
 
 async function assertListenerClosed(port) {
@@ -279,7 +279,10 @@ async function exerciseHealthyServer(executable, resources, manifest, dataDirect
   const run = spawnServer(executable, resources, manifest, dataDirectory, port);
   const exitPromise = boundedExit(run.child, `${shutdownMode} desktop server`);
   try {
-    const ready = await waitForMessage(run.child, manifest);
+    const readyPromise = waitForMessage(run.child, manifest);
+    admit(run.child);
+    const ready = await readyPromise;
+    throwProtocolError(ready);
     if (
       ready.kind !== "ready" ||
       ready.port !== port ||
@@ -319,9 +322,25 @@ async function exerciseHealthyServer(executable, resources, manifest, dataDirect
     await assertListenerClosed(port);
   } catch (error) {
     run.child.kill("SIGKILL");
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n${run.stderr()}`.trim(),
-    );
+    throw error;
+  }
+}
+
+async function pathIsAbsent(file) {
+  try {
+    await access(file);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function listenerIsClosed(port) {
+  try {
+    await assertListenerClosed(port);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -329,22 +348,275 @@ async function exerciseEarlyEof(executable, resources, manifest, dataDirectory) 
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const port = await unusedPort();
   const run = spawnServer(executable, resources, manifest, dataDirectory, port);
-  let stdout = "";
-  run.child.stdout.setEncoding("utf8").on("data", (chunk) => {
-    stdout = `${stdout}${chunk}`;
-    if (Buffer.byteLength(stdout) > MAX_PROTOCOL_BYTES) run.child.kill("SIGKILL");
+  let stdout = Buffer.alloc(0);
+  let oversized = false;
+  run.child.stdout.on("data", (chunk) => {
+    if (oversized) return;
+    const remaining = MAX_PROTOCOL_BYTES + 1 - stdout.byteLength;
+    stdout = Buffer.concat([stdout, chunk.subarray(0, Math.max(0, remaining))]);
+    if (stdout.byteLength > MAX_PROTOCOL_BYTES || chunk.byteLength > remaining) {
+      oversized = true;
+      run.child.kill("SIGKILL");
+    }
   });
   const exitPromise = boundedExit(run.child, "early-EOF desktop server");
   run.child.stdin.end();
-  const exit = await exitPromise;
-  if (exit.code !== 0 || exit.signal !== null || stdout !== "") {
-    throw new Error(`Early EOF did not exit cleanly before readiness: ${run.stderr()}`);
-  }
+  let exit = { code: null, signal: null };
   try {
-    await access(run.database);
-    throw new Error("Early EOF created a database before lifecycle creation");
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("before lifecycle")) throw error;
+    exit = await exitPromise;
+  } catch {
+    run.child.kill("SIGKILL");
+  }
+
+  const stdoutState = classifyEarlyEofStdout(stdout, manifest, oversized);
+  const databaseAbsent = await pathIsAbsent(run.database);
+  const ownerAbsent =
+    (await pathIsAbsent(run.owner)) && (await pathIsAbsent(`${run.owner}.sqlite`));
+  const listenerClosed = await listenerIsClosed(port);
+  if (
+    exit.code !== 0 ||
+    exit.signal !== null ||
+    stdoutState.stdout !== "empty" ||
+    !databaseAbsent ||
+    !ownerAbsent ||
+    !listenerClosed
+  ) {
+    throw new Error(
+      formatEarlyEofDiagnostic({
+        exit,
+        stdout,
+        manifest,
+        oversized,
+        databaseAbsent,
+        ownerAbsent,
+        listenerClosed,
+      }),
+    );
+  }
+}
+
+async function exercisePreAdmissionControlExit(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  payload,
+  label,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  let stdout = Buffer.alloc(0);
+  run.child.stdout.on("data", (chunk) => {
+    stdout = Buffer.concat([stdout, chunk.subarray(0, MAX_PROTOCOL_BYTES + 1 - stdout.byteLength)]);
+  });
+  const exitPromise = boundedExit(run.child, label);
+  run.child.stdin.end(payload);
+  const exit = await exitPromise;
+  if (
+    exit.code !== 0 ||
+    exit.signal !== null ||
+    stdout.byteLength !== 0 ||
+    !(await pathIsAbsent(run.database)) ||
+    !(await pathIsAbsent(run.owner)) ||
+    !(await pathIsAbsent(`${run.owner}.sqlite`))
+  ) {
+    throw new Error(`${label} did not terminate cleanly without pre-admission effects`);
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseCoalescedPostAdmissionShutdown(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  shutdown,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  run.child.stdout.resume();
+  const exitPromise = boundedExit(run.child, "coalesced post-admission shutdown");
+  run.child.stdin.end(`${DESKTOP_SERVER_ADMIT_FRAME}${shutdown}`);
+  const exit = await exitPromise;
+  if (exit.code !== 0 || exit.signal !== null) {
+    throw new Error("Coalesced post-admission shutdown did not terminate cleanly");
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseCoalescedPostAdmissionDuplicate(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const messagePromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, "coalesced post-admission duplicate");
+  run.child.stdin.end(`${DESKTOP_SERVER_ADMIT_FRAME}${DESKTOP_SERVER_ADMIT_FRAME}`);
+  const message = await messagePromise;
+  const exit = await exitPromise;
+  if (message.kind !== "error" || message.code !== "CONTROL_INVALID" || exit.code === 0) {
+    throw new Error("Coalesced post-admission duplicate did not fail closed");
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseSplitPostAdmissionControl(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  control,
+  expectedCode,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const readyPromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, "split post-admission control");
+  const boundary = Math.floor(control.length / 2);
+  run.child.stdin.write(`${DESKTOP_SERVER_ADMIT_FRAME}${control.slice(0, boundary)}`);
+  const ready = await readyPromise;
+  if (ready.kind !== "ready") throw new Error("Split post-admission fixture did not become ready");
+
+  if (expectedCode) {
+    const errorPromise = waitForMessage(run.child, manifest);
+    run.child.stdin.end(control.slice(boundary));
+    const message = await errorPromise;
+    const exit = await exitPromise;
+    if (message.kind !== "error" || message.code !== expectedCode || exit.code === 0) {
+      throw new Error(`Split post-admission control did not fail with ${expectedCode}`);
+    }
+  } else {
+    run.child.stdin.end(control.slice(boundary));
+    const exit = await exitPromise;
+    if (exit.code !== 0 || exit.signal !== null) {
+      throw new Error("Split post-admission shutdown did not terminate cleanly");
+    }
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseRejectedPreAdmissionControl(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  payload,
+  expectedCode,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const messagePromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, `rejected ${expectedCode} control`);
+  run.child.stdin.end(payload);
+  const message = await messagePromise;
+  const exit = await exitPromise;
+  if (message.kind !== "error" || message.code !== expectedCode || exit.code === 0) {
+    throw new Error(`Invalid pre-admission control did not fail with ${expectedCode}`);
+  }
+  if (
+    !(await pathIsAbsent(run.database)) ||
+    !(await pathIsAbsent(run.owner)) ||
+    !(await pathIsAbsent(`${run.owner}.sqlite`))
+  ) {
+    throw new Error(`Invalid pre-admission control created owner or database state`);
+  }
+  await assertListenerClosed(port);
+}
+
+async function exercisePostAdmissionInvalidControl(executable, resources, manifest, dataDirectory) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const readyPromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, "post-admission invalid control");
+  admit(run.child);
+  const ready = await readyPromise;
+  if (ready.kind !== "ready") throw new Error("Post-admission fixture did not become ready");
+  const errorPromise = waitForMessage(run.child, manifest);
+  run.child.stdin.end("not-json\n");
+  const message = await errorPromise;
+  const exit = await exitPromise;
+  if (message.kind !== "error" || message.code !== "CONTROL_INVALID" || exit.code === 0) {
+    throw new Error("Post-admission malformed control did not fail closed");
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseRecoveryEarlyEof(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  sourceDatabase,
+) {
+  const legacy = path.join(dataDirectory, "ASF Junban");
+  const server = path.join(legacy, "server");
+  const backupDirectory = path.join(legacy, "backups", "desktop-authority-v1");
+  const backup = path.join(backupDirectory, "junban.db.pre-cutover.db");
+  await mkdir(server, { recursive: true, mode: 0o700 });
+  await mkdir(backupDirectory, { recursive: true, mode: 0o700 });
+  await copyFile(sourceDatabase, backup);
+  const backupBytes = await readFile(backup);
+  const backupSha256 = createHash("sha256").update(backupBytes).digest("hex");
+  await writeFile(
+    path.join(server, "storage-authority.json"),
+    `${JSON.stringify({
+      format: "junban-desktop-storage-authority",
+      version: 1,
+      protocol: 1,
+      createdByBuildVersion: manifest.appVersion,
+      source: "legacy-final",
+      sourceSha256: backupSha256,
+      backup: "junban.db.pre-cutover.db",
+    })}\n`,
+    { mode: 0o600 },
+  );
+  const database = path.join(server, "junban.db");
+  await copyFile(sourceDatabase, database);
+  const databaseBefore = await readFile(database);
+  const port = await unusedPort();
+  const child = spawn(executable, [path.join(resources, "server.mjs")], {
+    cwd: resources,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      JUNBAN_DESKTOP_SIDECAR: "1",
+      JUNBAN_DESKTOP_SIDECAR_PROTOCOL: String(manifest.protocol),
+      JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION: manifest.appVersion,
+      JUNBAN_DESKTOP_SIDECAR_OPERATION: "recover-pre-cutover",
+      JUNBAN_DESKTOP_LEGACY_DB_DIR: legacy,
+      JUNBAN_DESKTOP_SERVER_DB_DIR: server,
+      JUNBAN_DESKTOP_OWNER_LOCK: path.join(server, "owner.lock"),
+      STORAGE_MODE: "sqlite",
+      DB_PATH: database,
+      API_PORT: String(port),
+    },
+  });
+  child.stderr.resume();
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+  const exitPromise = boundedExit(child, "pre-admission recovery EOF");
+  child.stdin.end();
+  const exit = await exitPromise;
+  if (
+    exit.code !== 0 ||
+    exit.signal !== null ||
+    stdout !== "" ||
+    !(await readFile(database)).equals(databaseBefore) ||
+    !(await pathIsAbsent(path.join(server, "owner.lock"))) ||
+    !(await pathIsAbsent(path.join(server, "owner.lock.sqlite"))) ||
+    !(await pathIsAbsent(path.join(server, "explicit-recovery.json")))
+  ) {
+    throw new Error("Pre-admission recovery EOF caused owner or database effects");
   }
   await assertListenerClosed(port);
 }
@@ -364,7 +636,7 @@ async function exerciseRecovery(executable, resources, manifest, dataDirectory, 
     `${JSON.stringify({
       format: "junban-desktop-storage-authority",
       version: 1,
-      protocol: manifest.protocol,
+      protocol: 1,
       createdByBuildVersion: manifest.appVersion,
       source: "legacy-final",
       sourceSha256: backupSha256,
@@ -414,13 +686,13 @@ async function exerciseRecovery(executable, resources, manifest, dataDirectory, 
       API_PORT: String(occupiedAddress.port),
     },
   });
-  let stderr = "";
-  child.stderr.setEncoding("utf8").on("data", (chunk) => {
-    stderr = `${stderr}${chunk}`.slice(-8_192);
-  });
+  child.stderr.resume();
   const exitPromise = boundedExit(child, "one-shot desktop recovery");
   try {
-    const message = await waitForMessage(child, manifest);
+    const messagePromise = waitForMessage(child, manifest);
+    admit(child);
+    const message = await messagePromise;
+    throwProtocolError(message);
     if (
       message.kind !== "recovery-complete" ||
       Object.keys(message).sort().join(",") !== "buildVersion,kind,protocol"
@@ -452,7 +724,7 @@ async function exerciseRecovery(executable, resources, manifest, dataDirectory, 
     }
   } catch (error) {
     child.kill("SIGKILL");
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`.trim());
+    throw error;
   } finally {
     await new Promise((resolve, reject) => {
       occupiedListener.close((error) => (error ? reject(error) : resolve()));
@@ -490,6 +762,9 @@ async function exerciseProtocolMismatch(executable, resources, manifest, dataDir
 
 const artifact = artifactDirectory();
 const manifest = JSON.parse(await readFile(path.join(artifact, "manifest.json"), "utf8"));
+if (manifest.protocol !== 2 || manifest.compatibility?.protocol !== 2) {
+  throw new Error("Desktop-server staged smoke requires wire protocol 2");
+}
 await verifyManifestFiles(artifact, manifest);
 const executableEntry = manifest.files.find((entry) =>
   entry.path.startsWith("bin/junban-desktop-server-"),
@@ -510,6 +785,80 @@ try {
   );
   await exerciseHealthyServer(executable, resources, manifest, path.join(disposable, "eof"), "EOF");
   await exerciseEarlyEof(executable, resources, manifest, path.join(disposable, "early-eof"));
+  const shutdown = `${JSON.stringify({ kind: "shutdown", protocol: manifest.protocol })}\n`;
+  await exercisePreAdmissionControlExit(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "pre-admit-shutdown"),
+    shutdown,
+    "pre-admission shutdown",
+  );
+  await exerciseCoalescedPostAdmissionShutdown(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "coalesced-admit-shutdown"),
+    shutdown,
+  );
+  await exerciseSplitPostAdmissionControl(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "split-admit-shutdown"),
+    shutdown,
+    undefined,
+  );
+  await exerciseCoalescedPostAdmissionDuplicate(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "coalesced-duplicate-admit"),
+  );
+  await exerciseSplitPostAdmissionControl(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "split-duplicate-admit"),
+    DESKTOP_SERVER_ADMIT_FRAME,
+    "CONTROL_INVALID",
+  );
+  for (const [name, payload, code] of [
+    ["malformed", "not-json\n", "CONTROL_INVALID"],
+    [
+      "wrong-protocol",
+      `${JSON.stringify({ kind: "admit", protocol: manifest.protocol + 1 })}\n`,
+      "PROTOCOL_MISMATCH",
+    ],
+    [
+      "unknown",
+      `${JSON.stringify({ kind: "unknown", protocol: manifest.protocol })}\n`,
+      "CONTROL_INVALID",
+    ],
+    ["oversized", "x".repeat(MAX_PROTOCOL_BYTES + 1), "CONTROL_TOO_LARGE"],
+  ]) {
+    await exerciseRejectedPreAdmissionControl(
+      executable,
+      resources,
+      manifest,
+      path.join(disposable, `invalid-${name}`),
+      payload,
+      code,
+    );
+  }
+  await exercisePostAdmissionInvalidControl(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "post-admit-invalid"),
+  );
+  await exerciseRecoveryEarlyEof(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "recovery-early-eof"),
+    path.join(disposable, "explicit", "junban.db"),
+  );
   await exerciseRecovery(
     executable,
     resources,

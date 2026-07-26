@@ -24,6 +24,7 @@ const READY_TIMEOUT_MS = 15_000;
 const EXIT_TIMEOUT_MS = 20_000;
 const POLL_TIMEOUT_MS = 12_000;
 const MAX_PROTOCOL_BYTES = 1_024;
+const DESKTOP_SERVER_ADMIT_FRAME = '{"kind":"admit","protocol":2}\n';
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 12_000;
 
@@ -161,7 +162,12 @@ async function verifyArtifact(artifact) {
     );
   }
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (manifest.format !== "junban-desktop-server-artifact" || !Array.isArray(manifest.files)) {
+  if (
+    manifest.format !== "junban-desktop-server-artifact" ||
+    manifest.protocol !== 2 ||
+    manifest.compatibility?.protocol !== 2 ||
+    !Array.isArray(manifest.files)
+  ) {
     throw new Error("Prepared Tauri desktop-server artifact manifest is invalid");
   }
   for (const entry of manifest.files) {
@@ -252,10 +258,12 @@ async function start(artifact, options) {
     mode: 0o700,
   });
   const run = launch(artifact, options);
-  const ready = await waitForProtocol(run.child, {
+  const readyPromise = waitForProtocol(run.child, {
     protocol: artifact.manifest.protocol,
     buildVersion: artifact.manifest.appVersion,
   });
+  run.child.stdin.write(DESKTOP_SERVER_ADMIT_FRAME);
+  const ready = await readyPromise;
   if (ready.kind !== "ready" || ready.port !== options.port) {
     run.child.kill("SIGKILL");
     throw new Error("Staged sidecar did not report exact readiness");
@@ -409,6 +417,7 @@ async function exerciseAbruptParent(artifact, rootDirectory) {
       cwd: artifact.resources,
       env,
       port,
+      protocol: artifact.manifest.protocol,
     }),
     { mode: 0o600 },
   );
@@ -422,10 +431,6 @@ async function exerciseAbruptParent(artifact, rootDirectory) {
   controller.kill(process.platform === "win32" ? undefined : "SIGKILL");
   await waitForExit(controller, "abrupt-parent controller");
   await assertClosed(port);
-  await poll(
-    "SQLite owner lease release",
-    async () => !(await fileExists(path.join(data, "server", "owner.lock"))),
-  );
   const relaunch = await start(artifact, { data, port: await unusedPort(), apiToken: token() });
   await stop(relaunch, artifact.manifest.protocol);
   if (ready.pid <= 0) throw new Error("Abrupt-parent controller reported an invalid child PID");
@@ -620,10 +625,12 @@ async function exerciseCutoverAndRollback(artifact, rootDirectory) {
     stdio: ["pipe", "pipe", "pipe"],
   });
   recovery.stderr.resume();
-  const result = await waitForProtocol(recovery, {
+  const resultPromise = waitForProtocol(recovery, {
     protocol: artifact.manifest.protocol,
     buildVersion: artifact.manifest.appVersion,
   });
+  recovery.stdin.write(DESKTOP_SERVER_ADMIT_FRAME);
+  const result = await resultPromise;
   const exited = await waitForExit(recovery, "explicit rollback");
   if (result.kind !== "recovery-complete" || exited.code !== 0)
     throw new Error("Explicit rollback did not complete");

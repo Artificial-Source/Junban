@@ -14,14 +14,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { directoryFsyncSupported, fileFsyncOpenFlag } from "../utils/fsync-policy.js";
 import {
+  DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
   DESKTOP_STORAGE_AUTHORITY_FORMAT,
   DESKTOP_STORAGE_AUTHORITY_MAX_MARKER_BYTES,
   DESKTOP_STORAGE_AUTHORITY_VERSION,
   DESKTOP_STORAGE_DATABASE_MAX_BYTES,
 } from "./storage-authority.js";
 import { DESKTOP_OWNER_LOCK_ENV } from "./owner-lock.js";
-import { DESKTOP_SERVER_ENV, DESKTOP_SERVER_PROTOCOL_VERSION } from "./protocol.js";
+import { DESKTOP_SERVER_ENV } from "./protocol.js";
 
 const RECOVERY_FORMAT = "junban-desktop-explicit-recovery" as const;
 const RECOVERY_VERSION = 1 as const;
@@ -66,7 +68,7 @@ interface RecoveryArtifact {
 interface RecoveryMarker {
   format: typeof RECOVERY_FORMAT;
   version: typeof RECOVERY_VERSION;
-  protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
+  protocol: typeof DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION;
   createdByBuildVersion: string;
   backupSha256: string;
   archiveId: string;
@@ -200,7 +202,7 @@ async function ensurePrivateDirectory(directory: string): Promise<void> {
 }
 
 async function syncDirectory(directory: string): Promise<void> {
-  if (process.platform === "win32") return;
+  if (!directoryFsyncSupported()) return;
   const handle = await open(directory, "r");
   try {
     await handle.sync();
@@ -210,7 +212,7 @@ async function syncDirectory(directory: string): Promise<void> {
 }
 
 async function syncFile(filePath: string): Promise<void> {
-  const handle = await open(filePath, "r");
+  const handle = await open(filePath, fileFsyncOpenFlag());
   try {
     await handle.sync();
   } finally {
@@ -380,7 +382,7 @@ async function authorizedBackupSha256(paths: RecoveryPaths): Promise<string> {
     ]) ||
     authority.format !== DESKTOP_STORAGE_AUTHORITY_FORMAT ||
     authority.version !== DESKTOP_STORAGE_AUTHORITY_VERSION ||
-    authority.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION ||
+    authority.protocol !== DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION ||
     !isBuildVersion(authority.createdByBuildVersion) ||
     !["legacy-final", "legacy-temp", "legacy-backup"].includes(String(authority.source)) ||
     !isSha256(authority.sourceSha256) ||
@@ -436,7 +438,7 @@ function parseRecoveryMarker(value: unknown): RecoveryMarker {
     ]) ||
     value.format !== RECOVERY_FORMAT ||
     value.version !== RECOVERY_VERSION ||
-    value.protocol !== DESKTOP_SERVER_PROTOCOL_VERSION ||
+    value.protocol !== DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION ||
     !isBuildVersion(value.createdByBuildVersion) ||
     !isSha256(value.backupSha256) ||
     typeof value.archiveId !== "string" ||
@@ -450,7 +452,7 @@ function parseRecoveryMarker(value: unknown): RecoveryMarker {
   return {
     format: RECOVERY_FORMAT,
     version: RECOVERY_VERSION,
-    protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+    protocol: DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
     createdByBuildVersion: value.createdByBuildVersion,
     backupSha256: value.backupSha256,
     archiveId: value.archiveId,
@@ -814,7 +816,7 @@ export async function restoreDesktopPreCutoverBackup(
   const marker: RecoveryMarker = {
     format: RECOVERY_FORMAT,
     version: RECOVERY_VERSION,
-    protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+    protocol: DESKTOP_DURABLE_MARKER_PROTOCOL_VERSION,
     createdByBuildVersion: options.buildVersion,
     backupSha256,
     archiveId: `recovery-${Date.now()}-${randomBytes(16).toString("hex")}`,

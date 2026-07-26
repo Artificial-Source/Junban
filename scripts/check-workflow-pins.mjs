@@ -77,7 +77,61 @@ for (const [workflow, file, job] of [
   }
 }
 
-function containsRealTeePipeline(line) {
+function unquotedShellCode(line) {
+  let code = "";
+  let quote = "";
+  let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      code += " ";
+      escaped = false;
+      continue;
+    }
+    if (character === "\\" && quote !== "'") {
+      code += " ";
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      code += " ";
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      code += " ";
+      quote = character;
+      continue;
+    }
+    if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
+      return code.padEnd(line.length);
+    }
+    code += character;
+  }
+  return code;
+}
+
+function shellEvents(line) {
+  const code = unquotedShellCode(line);
+  const events = [];
+  const pipefail =
+    /(?:^|[;&])\s*set\s+(?:(?:[+-][A-Za-z]+)\s+)*([+-][A-Za-z]*o)\s+pipefail(?=\s*(?:[;&]|$))/g;
+  let match;
+  while ((match = pipefail.exec(code))) {
+    events.push({ index: match.index + match[0].indexOf("set"), pipefail: match[1][0] === "-" });
+  }
+
+  const tee = /\|(?!\|)\s*tee(?=\s|$)/g;
+  while ((match = tee.exec(code))) {
+    if (match.index === 0 || code[match.index - 1] !== "|") {
+      events.push({ index: match.index, tee: true });
+    }
+  }
+  return events.sort((left, right) => left.index - right.index);
+}
+
+function heredocOpeners(line) {
+  const openers = [];
   let quote = "";
   let escaped = false;
   for (let index = 0; index < line.length; index += 1) {
@@ -99,19 +153,30 @@ function containsRealTeePipeline(line) {
       continue;
     }
     if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) break;
-    if (character === "|" && line[index + 1] !== "|") {
-      const command = line.slice(index + 1).match(/^\s*tee(?=\s|$)/);
-      if (command) return true;
-    }
-  }
-  return false;
-}
+    if (character !== "<" || line[index + 1] !== "<" || line[index + 2] === "<") continue;
 
-function enablesPipefail(line) {
-  const code = line.replace(/\s+#.*$/, "");
-  return /^\s*set\s+(?:-[A-Za-z]*o\s+pipefail|(?:-[A-Za-z]+\s+)*-o\s+pipefail)(?:\s*(?:;|$))/.test(
-    code,
-  );
+    let cursor = index + 2;
+    const stripTabs = line[cursor] === "-";
+    if (stripTabs) cursor += 1;
+    while (/\s/.test(line[cursor] ?? "")) cursor += 1;
+
+    let delimiter = "";
+    const delimiterQuote = line[cursor];
+    if (delimiterQuote === "'" || delimiterQuote === '"') {
+      const end = line.indexOf(delimiterQuote, cursor + 1);
+      if (end === -1) continue;
+      delimiter = line.slice(cursor + 1, end);
+      cursor = end + 1;
+    } else {
+      const delimiterMatch = line.slice(cursor).match(/^[^\s;&|<>()]+/);
+      if (!delimiterMatch) continue;
+      delimiter = delimiterMatch[0];
+      cursor += delimiter.length;
+    }
+    if (delimiter) openers.push({ delimiter, stripTabs });
+    index = cursor - 1;
+  }
+  return openers;
 }
 
 for (const name of workflowFiles) {
@@ -140,14 +205,28 @@ for (const name of workflowFiles) {
     }
 
     let pipefailEnabled = false;
+    const heredocs = [];
     for (const entry of block) {
-      if (enablesPipefail(entry.line)) pipefailEnabled = true;
-      if (containsRealTeePipeline(entry.line) && !pipefailEnabled) {
+      const shellLine = entry.line.slice(blockIndent ?? 0);
+      if (heredocs.length > 0) {
+        const { delimiter, stripTabs } = heredocs[0];
+        const candidate = stripTabs ? shellLine.replace(/^\t+/, "") : shellLine;
+        if (candidate === delimiter) heredocs.shift();
+        continue;
+      }
+
+      let unsafePipeline = false;
+      for (const event of shellEvents(shellLine)) {
+        if ("pipefail" in event) pipefailEnabled = event.pipefail;
+        if (event.tee && !pipefailEnabled) unsafePipeline = true;
+      }
+      if (unsafePipeline) {
         failures.push(
           `${name}:${entry.lineNumber}: multiline run block with a real | tee pipeline must enable pipefail before the pipeline`,
         );
         break;
       }
+      heredocs.push(...heredocOpeners(shellLine));
     }
     index = cursor - 1;
   }

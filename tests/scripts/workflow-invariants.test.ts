@@ -124,6 +124,49 @@ describe("privileged release workflow invariants", () => {
     );
   });
 
+  it("rejects disabling pipefail before the measurement pipeline", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "          mkdir -p performance-results\n          set +o pipefail\n          pnpm measure:markdown-transactions",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "multiline run block with a real | tee pipeline must enable pipefail before the pipeline",
+    );
+  });
+
+  it("ignores tee prose in a quoted, tab-stripping heredoc body", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "          set +o pipefail\n          cat <<-'PIPEFAIL_PROSE'\n          PIPEFAIL_PROSE is prose containing | tee, not the exact delimiter\n          \tPIPEFAIL_PROSE\n          set -o pipefail\n          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+    );
+
+    const result = runChecker(directory);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("still rejects a tee pipeline on a heredoc-opening command line", () => {
+    const directory = workflowFixture();
+    mutateCi(
+      directory,
+      "          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+      "          set +o pipefail\n          cat <<'PIPEFAIL_PROSE' | tee performance-results/heredoc.txt\n          body text\n          PIPEFAIL_PROSE\n          set -o pipefail\n          mkdir -p performance-results\n          pnpm measure:markdown-transactions",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "multiline run block with a real | tee pipeline must enable pipefail before the pipeline",
+    );
+  });
+
   it("ignores tee text in comments, quoted prose, and ordinary YAML fields", () => {
     const directory = workflowFixture();
     mutateCi(

@@ -187,5 +187,22 @@ fn main() {
 
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS));
+
+    #[cfg(target_os = "windows")]
+    let attributes = {
+        let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("windows-app-manifest.xml")
+            .canonicalize()
+            .expect("failed to resolve Windows app manifest path");
+        println!("cargo:rerun-if-changed={}", manifest_path.display());
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTUAC:NO");
+        println!(
+            "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
+            manifest_path.display()
+        );
+        attributes.windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest())
+    };
+
     tauri_build::try_build(attributes).expect("failed to build Tauri command permissions");
 }

@@ -109,6 +109,32 @@ describe("Tauri hardening configuration", () => {
     expect(sidecarSource).not.toContain('.join("desktop-owner.lock")');
   });
 
+  it("embeds Tauri's Common Controls v6 manifest into every Windows Rust artifact", () => {
+    const buildScript = fs.readFileSync(path.join(process.cwd(), "src-tauri/build.rs"), "utf-8");
+    const manifest = fs.readFileSync(
+      path.join(process.cwd(), "src-tauri/windows-app-manifest.xml"),
+      "utf-8",
+    );
+
+    const windowsManifestSetup = buildScript.match(
+      /#\[cfg\(target_os = "windows"\)\][\s\S]*?attributes\.windows_attributes\(tauri_build::WindowsAttributes::new_without_app_manifest\(\)\)/,
+    )?.[0];
+
+    expect(windowsManifestSetup).toBeDefined();
+    expect(windowsManifestSetup).toContain('.join("windows-app-manifest.xml")');
+    expect(windowsManifestSetup).toContain(".canonicalize()");
+    expect(windowsManifestSetup).toContain("cargo:rerun-if-changed={}");
+    expect(windowsManifestSetup).toContain("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    expect(windowsManifestSetup).toContain("cargo:rustc-link-arg=/MANIFESTUAC:NO");
+    expect(windowsManifestSetup).toContain("cargo:rustc-link-arg=/MANIFESTINPUT:{}");
+    expect(buildScript).not.toContain("cargo:rustc-link-arg-bin");
+    expect(manifest.match(/<assemblyIdentity\b/g)).toHaveLength(1);
+    expect(manifest).toMatch(
+      /<assemblyIdentity\s+type="win32"\s+name="Microsoft\.Windows\.Common-Controls"\s+version="6\.0\.0\.0"\s+processorArchitecture="\*"\s+publicKeyToken="6595b64144ccf1df"\s+language="\*"\s*\/>/,
+    );
+    expect(manifest).not.toMatch(/<(?:trustInfo|compatibility|application|requestedPrivileges)\b/);
+  });
+
   it("grants fixed native database durability commands only to the main window", () => {
     const nativeCapability = readJson<{
       windows: string[];

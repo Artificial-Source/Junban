@@ -158,6 +158,7 @@ const expectedWindowsNativeSmokeSteps = [
     "          set -euo pipefail",
     "          cargo fmt --check --manifest-path src-tauri/Cargo.toml",
     "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+    "          cargo check --release --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
     "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings",
     "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
   ],
@@ -565,6 +566,31 @@ if (!unsignedBuild.includes(targetNativeToolchain)) {
     "release.yml: target-native Rust 1.93.0 toolchain must install the exact rustfmt and clippy components for the matrix target",
   );
 }
+const expectedReleaseRustGate = [
+  "      - name: Run target-native Rust gates",
+  "        shell: bash",
+  "        run: |",
+  "          set -euo pipefail",
+  "          cargo fmt --check --manifest-path src-tauri/Cargo.toml",
+  '          cargo check --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml',
+  '          cargo check --release --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml',
+  '          cargo clippy --locked --target "${{ matrix.rust_target }}" --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings',
+  '          cargo test --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml',
+];
+const releaseRustGateSteps = workflowStepBlocks(unsignedBuild)
+  .filter((step) => step[0] === expectedReleaseRustGate[0])
+  .map((step) => {
+    while (step.at(-1) === "") step.pop();
+    return step;
+  });
+if (
+  releaseRustGateSteps.length !== 1 ||
+  JSON.stringify(releaseRustGateSteps[0]) !== JSON.stringify(expectedReleaseRustGate)
+) {
+  failures.push(
+    "release.yml: every native matrix row must keep the exact ordered debug/release/Clippy/test Rust gates for its matrix target and manifest",
+  );
+}
 
 for (const gate of [
   "pnpm test:desktop-server",
@@ -580,6 +606,19 @@ for (const gate of [
   }
 }
 const packageIndex = unsignedBuild.indexOf("pnpm exec tauri build --ci --no-sign");
+const releaseRustGateIndex = unsignedBuild.indexOf(expectedReleaseRustGate.join("\n"));
+const packagedRuntimeIndex = unsignedBuild.indexOf("pnpm test:packaged-runtime");
+if (
+  releaseRustGateIndex === -1 ||
+  packagedRuntimeIndex === -1 ||
+  releaseRustGateIndex < packagedRuntimeIndex ||
+  packageIndex === -1 ||
+  releaseRustGateIndex > packageIndex
+) {
+  failures.push(
+    "release.yml: exact target-native Rust gates must follow prepared runtime gates and precede Tauri packaging",
+  );
+}
 const appImageFinalizationIndex = unsignedBuild.indexOf(
   "node scripts/finalize-source-appimage.mjs",
 );

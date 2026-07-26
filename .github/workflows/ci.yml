@@ -206,5 +206,6 @@ jobs:
           set -euo pipefail
           cargo fmt --check --manifest-path src-tauri/Cargo.toml
           cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+          cargo check --release --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
           cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
           cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml

@@ -2,7 +2,7 @@
 
 > **API Version**: 2.0.0 | **Stability**: Stable
 >
-> The internal packaged desktop-server wire protocol is version 2 and its durable storage/recovery marker protocol is version 1. Neither is the Plugin API version; application 2.0.5 keeps Plugin API compatibility at exactly 2.0.0.
+> The internal packaged desktop-server wire protocol is version 2 and its durable storage/recovery marker protocol is version 1. Neither is the Plugin API version; application 2.0.6 keeps Plugin API compatibility at exactly 2.0.0.
 
 ## 1. Getting Started
 

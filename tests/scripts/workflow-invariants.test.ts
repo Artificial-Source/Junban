@@ -211,6 +211,7 @@ describe("privileged release workflow invariants", () => {
       "          set -euo pipefail\n" +
       "          cargo fmt --check --manifest-path src-tauri/Cargo.toml\n" +
       "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml\n" +
+      "          cargo check --release --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml\n" +
       "          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings\n" +
       "          cargo test --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml";
 
@@ -247,6 +248,47 @@ describe("privileged release workflow invariants", () => {
       expect(result.stderr).toContain("must keep the exact pinned setup");
     }
   });
+
+  it.each([
+    {
+      workflow: "ci.yml" as const,
+      debug:
+        "          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+      release:
+        "          cargo check --release --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+      wrongTarget:
+        "          cargo check --release --locked --target aarch64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+      expected: "must keep the exact pinned setup",
+    },
+    {
+      workflow: "release.yml" as const,
+      debug:
+        '          cargo check --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml',
+      release:
+        '          cargo check --release --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml',
+      wrongTarget:
+        "          cargo check --release --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml",
+      expected: "exact ordered debug/release/Clippy/test Rust gates",
+    },
+  ])(
+    "rejects removal, weakening, reordering, or wrong authority in $workflow release-profile checks",
+    ({ workflow, debug, release, wrongTarget, expected }) => {
+      for (const [from, to] of [
+        [release, ""],
+        [release, release.replace("check --release --locked", "check --locked")],
+        [`${debug}\n${release}`, `${release}\n${debug}`],
+        [release, wrongTarget],
+        [release, release.replace("src-tauri/Cargo.toml", "src-tauri/Cargo.lock")],
+      ] as const) {
+        const directory = workflowFixture();
+        mutateWorkflow(directory, workflow, from, to);
+
+        const result = runChecker(directory);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(expected);
+      }
+    },
+  );
 
   it("rejects changing Windows native build, preparation, or verification", () => {
     for (const [from, to] of [

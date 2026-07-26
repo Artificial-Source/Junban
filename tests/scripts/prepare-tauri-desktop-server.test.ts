@@ -56,5 +56,14 @@ describe("Tauri desktop-server preparation", () => {
     expect(buildScript).toContain("const DESKTOP_PROTOCOL: u64 = 2;");
     expect(buildScript).toContain("manifest.target != target");
     expect(buildScript).toContain("sha256(&absolute)? != entry.sha256");
+
+    const checksumFunction = buildScript.match(
+      /fn sha256\(path: &Path\) -> Result<String, String> \{[\s\S]*?\n\}/,
+    )?.[0];
+    expect(checksumFunction).toBeDefined();
+    expect(checksumFunction).toContain("let mut buffer = vec![0_u8; 1024 * 1024];");
+    expect(checksumFunction).not.toMatch(
+      /let\s+mut\s+buffer\s*=\s*\[0_u8;\s*1024\s*\*\s*1024\s*\];/,
+    );
   });
 });

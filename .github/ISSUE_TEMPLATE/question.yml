@@ -36,7 +36,7 @@ body:
     id: version
     attributes:
       label: Junban version or source commit
-      placeholder: v2.0.5 or abc1234
+      placeholder: v2.0.6 or abc1234
 
   - type: checkboxes
     id: privacy

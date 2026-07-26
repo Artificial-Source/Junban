@@ -211,7 +211,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `desktop-server/protocol.ts` and `control-channel.ts`
 
 **Paths:** `src/desktop-server/protocol.ts`, `src/desktop-server/control-channel.ts`
-**Purpose:** Exact 1,024-byte-bounded bundled desktop-server wire protocol v2. The protocol module validates application compatibility and ready/error/recovery/control messages. The control-channel module owns the stateful stdin parser for chunked or coalesced admission/shutdown frames. A sidecar must receive the exact admission frame before startup effects; EOF/valid shutdown before admission is a clean no-op, while malformed, oversized, unknown, duplicate, extra, or mismatched control fails closed.
+**Purpose:** Exact 1,024-byte-bounded bundled desktop-server wire protocol v2. The protocol module validates application compatibility and ready/error/recovery/control messages. The control-channel module owns the stateful stdin parser for chunked or coalesced admission/shutdown frames. A sidecar must consume the first complete exact admission line before startup effects; that line immediately and irrevocably authorizes startup across chunk boundaries. EOF/valid shutdown or invalid input before that line guarantees a clean no-op, while later shutdown is terminal and duplicate or malformed post-admission control fails closed without revoking prior authority.
 
 **Key Exports:** `DESKTOP_SERVER_PROTOCOL_VERSION`, `DESKTOP_SERVER_ADMIT_FRAME`, protocol message parsers/writers, `createDesktopServerControlChannel`
 

@@ -426,6 +426,82 @@ async function exercisePreAdmissionControlExit(
   await assertListenerClosed(port);
 }
 
+async function exerciseCoalescedPostAdmissionShutdown(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  shutdown,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  run.child.stdout.resume();
+  const exitPromise = boundedExit(run.child, "coalesced post-admission shutdown");
+  run.child.stdin.end(`${DESKTOP_SERVER_ADMIT_FRAME}${shutdown}`);
+  const exit = await exitPromise;
+  if (exit.code !== 0 || exit.signal !== null) {
+    throw new Error("Coalesced post-admission shutdown did not terminate cleanly");
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseCoalescedPostAdmissionDuplicate(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const messagePromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, "coalesced post-admission duplicate");
+  run.child.stdin.end(`${DESKTOP_SERVER_ADMIT_FRAME}${DESKTOP_SERVER_ADMIT_FRAME}`);
+  const message = await messagePromise;
+  const exit = await exitPromise;
+  if (message.kind !== "error" || message.code !== "CONTROL_INVALID" || exit.code === 0) {
+    throw new Error("Coalesced post-admission duplicate did not fail closed");
+  }
+  await assertListenerClosed(port);
+}
+
+async function exerciseSplitPostAdmissionControl(
+  executable,
+  resources,
+  manifest,
+  dataDirectory,
+  control,
+  expectedCode,
+) {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const port = await unusedPort();
+  const run = spawnServer(executable, resources, manifest, dataDirectory, port);
+  const readyPromise = waitForMessage(run.child, manifest);
+  const exitPromise = boundedExit(run.child, "split post-admission control");
+  const boundary = Math.floor(control.length / 2);
+  run.child.stdin.write(`${DESKTOP_SERVER_ADMIT_FRAME}${control.slice(0, boundary)}`);
+  const ready = await readyPromise;
+  if (ready.kind !== "ready") throw new Error("Split post-admission fixture did not become ready");
+
+  if (expectedCode) {
+    const errorPromise = waitForMessage(run.child, manifest);
+    run.child.stdin.end(control.slice(boundary));
+    const message = await errorPromise;
+    const exit = await exitPromise;
+    if (message.kind !== "error" || message.code !== expectedCode || exit.code === 0) {
+      throw new Error(`Split post-admission control did not fail with ${expectedCode}`);
+    }
+  } else {
+    run.child.stdin.end(control.slice(boundary));
+    const exit = await exitPromise;
+    if (exit.code !== 0 || exit.signal !== null) {
+      throw new Error("Split post-admission shutdown did not terminate cleanly");
+    }
+  }
+  await assertListenerClosed(port);
+}
+
 async function exerciseRejectedPreAdmissionControl(
   executable,
   resources,
@@ -718,13 +794,34 @@ try {
     shutdown,
     "pre-admission shutdown",
   );
-  await exercisePreAdmissionControlExit(
+  await exerciseCoalescedPostAdmissionShutdown(
     executable,
     resources,
     manifest,
     path.join(disposable, "coalesced-admit-shutdown"),
-    `${DESKTOP_SERVER_ADMIT_FRAME}${shutdown}`,
-    "coalesced admission and shutdown",
+    shutdown,
+  );
+  await exerciseSplitPostAdmissionControl(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "split-admit-shutdown"),
+    shutdown,
+    undefined,
+  );
+  await exerciseCoalescedPostAdmissionDuplicate(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "coalesced-duplicate-admit"),
+  );
+  await exerciseSplitPostAdmissionControl(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "split-duplicate-admit"),
+    DESKTOP_SERVER_ADMIT_FRAME,
+    "CONTROL_INVALID",
   );
   for (const [name, payload, code] of [
     ["malformed", "not-json\n", "CONTROL_INVALID"],
@@ -738,12 +835,6 @@ try {
       `${JSON.stringify({ kind: "unknown", protocol: manifest.protocol })}\n`,
       "CONTROL_INVALID",
     ],
-    [
-      "duplicate-admit",
-      `${DESKTOP_SERVER_ADMIT_FRAME}${DESKTOP_SERVER_ADMIT_FRAME}`,
-      "CONTROL_INVALID",
-    ],
-    ["extra-shutdown", `${shutdown}${shutdown}`, "CONTROL_INVALID"],
     ["oversized", "x".repeat(MAX_PROTOCOL_BYTES + 1), "CONTROL_TOO_LARGE"],
   ]) {
     await exerciseRejectedPreAdmissionControl(

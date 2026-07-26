@@ -114,15 +114,15 @@ export function createDesktopServerControlChannel({
     stop(reason, code);
   };
 
-  const consumeLine = (line: Buffer, hasTrailingInput: boolean): void => {
+  const consumeLine = (line: Buffer): void => {
     try {
       const control = parseDesktopServerControl(line.toString("utf8"));
       if (control.kind === "admit") {
         if (admitted) throw new DesktopServerProtocolError("CONTROL_INVALID");
         admitted = true;
+        resolveAdmission(true);
         return;
       }
-      if (hasTrailingInput) throw new DesktopServerProtocolError("CONTROL_INVALID");
       stop("PARENT_SHUTDOWN");
     } catch (error) {
       fail(error);
@@ -151,9 +151,8 @@ export function createDesktopServerControlChannel({
       const line = buffered;
       buffered = Buffer.alloc(0);
       offset = newline + 1;
-      consumeLine(line, offset < bytes.byteLength);
+      consumeLine(line);
     }
-    if (admitted && buffered.byteLength === 0) resolveAdmission(true);
   }
 
   function onEnd(): void {

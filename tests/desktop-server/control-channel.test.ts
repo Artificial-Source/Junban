@@ -33,63 +33,65 @@ describe("desktop-server stdin control channel", () => {
     expect(handler).toHaveBeenCalledWith("PARENT_EOF");
   });
 
-  it.each([1, 7, Buffer.byteLength(DESKTOP_SERVER_ADMIT_FRAME) - 1])(
-    "accepts exact admission split at byte %i and keeps the channel for shutdown",
-    async (boundary) => {
+  it("makes the first complete admit authoritative across every admit-plus-shutdown byte split", async () => {
+    const bytes = Buffer.from(`${DESKTOP_SERVER_ADMIT_FRAME}${shutdownFrame}`);
+    const admitLength = Buffer.byteLength(DESKTOP_SERVER_ADMIT_FRAME);
+
+    for (let boundary = 0; boundary <= bytes.byteLength; boundary += 1) {
       const input = new PassThrough();
       const onShutdown = vi.fn();
       const onProtocolError = vi.fn();
       const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
-      const bytes = Buffer.from(DESKTOP_SERVER_ADMIT_FRAME);
+      let admissionResult: boolean | undefined;
+      void channel.waitForAdmission().then((result) => {
+        admissionResult = result;
+      });
 
       input.write(bytes.subarray(0, boundary));
       await settleStream();
-      expect(channel.admitted).toBe(false);
-      input.write(bytes.subarray(boundary));
-      await expect(channel.waitForAdmission()).resolves.toBe(true);
-      expect(channel.admitted).toBe(true);
+      expect(admissionResult).toBe(boundary >= admitLength ? true : undefined);
 
-      input.write(shutdownFrame);
+      input.end(bytes.subarray(boundary));
+      await expect(channel.waitForAdmission()).resolves.toBe(true);
       await settleStream();
-      expect(onProtocolError).not.toHaveBeenCalled();
+
+      expect(channel.admitted).toBe(true);
+      expect(channel.shutdownReason).toBe("PARENT_SHUTDOWN");
       expect(onShutdown).toHaveBeenCalledOnce();
       expect(onShutdown).toHaveBeenCalledWith("PARENT_SHUTDOWN");
-    },
-  );
-
-  it("does not release admission while a coalesced follow-up frame is partial", async () => {
-    const input = new PassThrough();
-    const onShutdown = vi.fn();
-    const onProtocolError = vi.fn();
-    const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
-    let settled = false;
-    void channel.waitForAdmission().then(() => (settled = true));
-
-    input.write(`${DESKTOP_SERVER_ADMIT_FRAME}{"kind":"shutdown"`);
-    await settleStream();
-    expect(channel.admitted).toBe(true);
-    expect(settled).toBe(false);
-
-    input.write(`,"protocol":${DESKTOP_SERVER_PROTOCOL_VERSION}}\n`);
-    await expect(channel.waitForAdmission()).resolves.toBe(true);
-    expect(onProtocolError).not.toHaveBeenCalled();
-    expect(onShutdown).toHaveBeenCalledWith("PARENT_SHUTDOWN");
+      expect(onProtocolError).not.toHaveBeenCalled();
+    }
   });
 
-  it("accepts coalesced admit plus shutdown without starting a second command", async () => {
-    const input = new PassThrough();
-    const onShutdown = vi.fn();
-    const onProtocolError = vi.fn();
-    const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
+  it("makes the first complete admit authoritative across every admit-plus-duplicate byte split", async () => {
+    const bytes = Buffer.from(`${DESKTOP_SERVER_ADMIT_FRAME}${DESKTOP_SERVER_ADMIT_FRAME}`);
+    const admitLength = Buffer.byteLength(DESKTOP_SERVER_ADMIT_FRAME);
 
-    input.end(`${DESKTOP_SERVER_ADMIT_FRAME}${shutdownFrame}`);
-    await expect(channel.waitForAdmission()).resolves.toBe(true);
-    await settleStream();
+    for (let boundary = 0; boundary <= bytes.byteLength; boundary += 1) {
+      const input = new PassThrough();
+      const onShutdown = vi.fn();
+      const onProtocolError = vi.fn();
+      const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
+      let admissionResult: boolean | undefined;
+      void channel.waitForAdmission().then((result) => {
+        admissionResult = result;
+      });
 
-    expect(channel.admitted).toBe(true);
-    expect(channel.shutdownReason).toBe("PARENT_SHUTDOWN");
-    expect(onShutdown).toHaveBeenCalledOnce();
-    expect(onProtocolError).not.toHaveBeenCalled();
+      input.write(bytes.subarray(0, boundary));
+      await settleStream();
+      expect(admissionResult).toBe(boundary >= admitLength ? true : undefined);
+
+      input.end(bytes.subarray(boundary));
+      await expect(channel.waitForAdmission()).resolves.toBe(true);
+      await settleStream();
+
+      expect(channel.admitted).toBe(true);
+      expect(channel.shutdownReason).toBe("CONTROL_INVALID");
+      expect(onShutdown).toHaveBeenCalledOnce();
+      expect(onShutdown).toHaveBeenCalledWith("CONTROL_INVALID");
+      expect(onProtocolError).toHaveBeenCalledOnce();
+      expect(onProtocolError).toHaveBeenCalledWith("CONTROL_INVALID");
+    }
   });
 
   it.each([
@@ -169,24 +171,33 @@ describe("desktop-server stdin control channel", () => {
     },
   );
 
-  it("rejects duplicate admission, extra shutdown frames, and malformed post-admit input", async () => {
-    for (const payload of [
-      `${DESKTOP_SERVER_ADMIT_FRAME}${DESKTOP_SERVER_ADMIT_FRAME}`,
-      `${DESKTOP_SERVER_ADMIT_FRAME}not-json\n`,
-      `${shutdownFrame}${shutdownFrame}`,
-    ]) {
-      const input = new PassThrough();
-      const onShutdown = vi.fn();
-      const onProtocolError = vi.fn();
-      const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
+  it("fails closed on malformed post-admit input without revoking startup authority", async () => {
+    const input = new PassThrough();
+    const onShutdown = vi.fn();
+    const onProtocolError = vi.fn();
+    const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
 
-      input.write(payload);
-      await settleStream();
+    input.end(`${DESKTOP_SERVER_ADMIT_FRAME}not-json\n`);
+    await expect(channel.waitForAdmission()).resolves.toBe(true);
+    await settleStream();
 
-      expect(onProtocolError).toHaveBeenCalledOnce();
-      expect(onProtocolError).toHaveBeenCalledWith("CONTROL_INVALID");
-      expect(onShutdown).toHaveBeenCalledWith("CONTROL_INVALID");
-      await expect(channel.waitForAdmission()).resolves.toBe(false);
-    }
+    expect(onProtocolError).toHaveBeenCalledOnce();
+    expect(onProtocolError).toHaveBeenCalledWith("CONTROL_INVALID");
+    expect(onShutdown).toHaveBeenCalledWith("CONTROL_INVALID");
+  });
+
+  it("ignores bytes after a terminal pre-admission shutdown", async () => {
+    const input = new PassThrough();
+    const onShutdown = vi.fn();
+    const onProtocolError = vi.fn();
+    const channel = createDesktopServerControlChannel({ input, onShutdown, onProtocolError });
+
+    input.end(`${shutdownFrame}not-json\n`);
+    await expect(channel.waitForAdmission()).resolves.toBe(false);
+    await settleStream();
+
+    expect(onProtocolError).not.toHaveBeenCalled();
+    expect(onShutdown).toHaveBeenCalledOnce();
+    expect(onShutdown).toHaveBeenCalledWith("PARENT_SHUTDOWN");
   });
 });

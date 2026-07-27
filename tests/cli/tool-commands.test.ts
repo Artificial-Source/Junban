@@ -56,11 +56,23 @@ describe("CLI tool command helpers", () => {
 
     const input = resolveToolInputFromCli({
       definition: definition!,
-      argv: ["create-task", "--title", "Ship CLI", "--priority", "1", "--isSomeday", "false"],
+      argv: [
+        "create-task",
+        "--title",
+        "Ship CLI",
+        "--priority",
+        "1",
+        "--is-someday",
+        "false",
+        "--remind-at",
+        "2099-01-01T00:00:00.000Z",
+      ],
       commanderOptions: {
+        // Commander stores kebab flags as camelCase option keys.
         title: "Ship CLI",
         priority: "1",
         isSomeday: "false",
+        remindAt: "2099-01-01T00:00:00.000Z",
       },
     });
 
@@ -68,6 +80,7 @@ describe("CLI tool command helpers", () => {
       title: "Ship CLI",
       priority: 1,
       isSomeday: false,
+      remindAt: "2099-01-01T00:00:00.000Z",
     });
   });
 

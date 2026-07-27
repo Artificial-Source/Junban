@@ -12,7 +12,8 @@ import {
   catalogFromRegistry,
   createCliCodedError,
   decideDirectAliases,
-  listTopLevelInputProperties,
+  kebabFlagToCommanderKey,
+  listExposedPropertyFlags,
   mapToolExecutionError,
   mergeToolCommandInput,
   parseAndReserializeToolOutput,
@@ -121,18 +122,19 @@ function definitionByName(
   return definitions.find((definition) => definition.name === rawName);
 }
 
-/** Attach schema-derived property flags plus shared JSON options to a command. */
+/** Attach schema-derived kebab-case property flags plus shared JSON options. */
 export function attachToolInputOptions(command: Command, definition: ToolDefinition): Command {
   command.option("--input-json <object>", "JSON object of tool arguments");
   command.option("--json", "JSON output (always enabled for registry commands)");
 
-  for (const property of listTopLevelInputProperties(definition.parameters)) {
+  for (const property of listExposedPropertyFlags(definition.parameters)) {
     const description =
       typeof property.schema.description === "string" && property.schema.description.length > 0
         ? property.schema.description
-        : `Tool input property ${property.name}`;
+        : `Tool input property ${property.rawName}`;
     // Do not use requiredOption — --input-json may satisfy requirements.
-    command.option(`--${property.name} <value>`, description);
+    // Public contract uses stable kebab-case flags only.
+    command.option(`--${property.flag} <value>`, description);
   }
 
   return command;
@@ -143,21 +145,21 @@ export function resolveToolInputFromCli(options: {
   argv: readonly string[];
   commanderOptions: Record<string, unknown>;
 }): Record<string, unknown> {
-  const properties = listTopLevelInputProperties(options.definition.parameters);
-  const propertyNames = properties.map((property) => property.name);
-  const flagValues: Record<string, unknown> = {};
+  const exposedFlags = listExposedPropertyFlags(options.definition.parameters);
+  const flagValuesByRawName: Record<string, unknown> = {};
 
-  for (const property of properties) {
-    const raw = options.commanderOptions[property.name];
+  for (const property of exposedFlags) {
+    const commanderKey = kebabFlagToCommanderKey(property.flag);
+    const raw = options.commanderOptions[commanderKey];
     if (raw === undefined) continue;
     if (typeof raw !== "string") {
       throw createCliCodedError(
-        `Option --${property.name} must be provided as a string value.`,
+        `Option --${property.flag} must be provided as a string value.`,
         "VALIDATION_ERROR",
       );
     }
-    flagValues[property.name] = parseSchemaPropertyFlagValue(
-      property.name,
+    flagValuesByRawName[property.rawName] = parseSchemaPropertyFlagValue(
+      property.flag,
       raw,
       property.schema,
     );
@@ -175,8 +177,8 @@ export function resolveToolInputFromCli(options: {
   return mergeToolCommandInput({
     argv: options.argv,
     inputJsonRaw,
-    flagValues,
-    propertyNames,
+    flagValuesByRawName,
+    exposedFlags,
   });
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Replace the generic purple-circle data favicon with Junban's branded PNG favicon across source, packaged, and hosted web clients.
+
 ## [2.0.8] — 2026-07-27
 
 ### Breaking changes and migration

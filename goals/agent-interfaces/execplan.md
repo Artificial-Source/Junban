@@ -37,7 +37,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - [x] Confirmed the combined-skill direction and Agent Skills packaging rules.
 - [x] Mapped current CLI, MCP, tool-registry, storage-profile, and hosted-access contracts.
 - [x] Reproduced the favicon cause from `index.html` and compared Shikin's branded-icon declaration.
-- [ ] Replace the generic data favicon and add focused regression coverage.
+- [x] Replaced the generic data favicon with branded Junban PNG declarations and added focused regression coverage.
 - [x] Ran the high-risk planning gate; AIF-001 through AIF-004 required the frozen schema, output, packaging, and lifecycle contracts recorded below.
 - [x] Revised and re-ran the planning gate; AIF-001 through AIF-004 are fixed and the plan is approved for implementation.
 - [ ] Implement shared CLI/MCP tool-catalog parity and contract tests.
@@ -131,6 +131,7 @@ A released-CLI smoke will install `pnpm pack`/the CLI tarball into a disposable 
 Evidence will be recorded here as each gate completes.
 
 - Planning gate: AIF-001 (schema/collision/fallback/catalog), AIF-002 (stdout/error semantics), AIF-003 (packaging/profile truth), and AIF-004 (plugin lifecycle/help behavior) were fixed in the plan; focused re-review returned `APPROVED` with no blocker.
+- Favicon gate: `pnpm exec vitest run tests/config/branding.test.ts` passed 4/4; focused Prettier and `git diff --check` passed. The test rejects data favicons, requires the branded 32px declaration first, and verifies all three PNG signatures/dimensions.
 
 Minimum acceptance:
 

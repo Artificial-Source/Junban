@@ -86,9 +86,14 @@ for (const [workflow, file, job] of [
 }
 
 function workflowStepBlocks(jobBlock) {
+  const lines = jobBlock.split(/\r?\n/);
+  const stepsIndex = lines.findIndex((line) => /^    steps:\s*$/.test(line));
+  const scan = stepsIndex === -1 ? lines : lines.slice(stepsIndex + 1);
   const steps = [];
   let step;
-  for (const line of jobBlock.split(/\r?\n/)) {
+  for (const line of scan) {
+    // A sibling job-level key after steps ends the steps section.
+    if (/^    [a-zA-Z0-9_-]+:/.test(line)) break;
     if (line.startsWith("      - ")) {
       if (step) steps.push(step);
       step = [line];
@@ -98,6 +103,12 @@ function workflowStepBlocks(jobBlock) {
   }
   if (step) steps.push(step);
   return steps;
+}
+
+function normalizeWorkflowJobBlock(jobBlock) {
+  const lines = jobBlock.split(/\r?\n/);
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
 
 const windowsNativeSmoke = workflowJobBlock(ciWorkflow, "windows-native-desktop-runtime-smoke");
@@ -453,9 +464,14 @@ for (const [fragment, minimum, message] of [
     "staging and publication must bind the candidate to the current workflow run",
   ],
   [
-    "python3 - candidate/release-assets",
+    "Upload and byte-bind immutable candidate assets by exact release ID",
     1,
-    "staging must compare the complete remote file set with fixed inline tooling",
+    "staging must upload and byte-bind candidate assets through one exact release-ID step",
+  ],
+  [
+    "Remote bytes differ from immutable candidate",
+    1,
+    "staging must compare every remote asset byte to the immutable candidate",
   ],
   [
     "const remotePath = path.join(approvedAssets, name);",
@@ -867,97 +883,358 @@ function normalizeWorkflowStep(step) {
   return normalized;
 }
 
-function namedStagingSteps(stepName) {
-  return workflowStepBlocks(stagingJob)
-    .filter((step) => step[0] === `      - name: ${stepName}`)
-    .map(normalizeWorkflowStep);
+const expectedStagingJobHeader = [
+  "  stage-draft:",
+  "    name: Stage Verified Draft Release",
+  "    needs: [verify-release, assemble-release]",
+  "    runs-on: ubuntu-22.04",
+  "    environment: release-staging",
+  "    permissions:",
+  "      actions: read",
+  "      contents: write",
+  "    outputs:",
+  "      release_id: ${{ steps.release.outputs.result }}",
+  "    steps:",
+  "      # No checkout: a write-token job must never execute tag-controlled repository code.",
+].join("\n");
+const expectedStagingSteps = [
+  [
+    "      - name: Bind the verified candidate artifact ID to its immutable digest",
+    "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0",
+    "        env:",
+    "          CANDIDATE_ARTIFACT_ID: ${{ needs.assemble-release.outputs.candidate_artifact_id }}",
+    "          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}",
+    "          EXPECTED_ARTIFACT_NAME: release-candidate-${{ needs.verify-release.outputs.tag_name }}",
+    "        with:",
+    "          script: |",
+    "            const artifactId = Number(process.env.CANDIDATE_ARTIFACT_ID);",
+    "            const expectedDigest = process.env.CANDIDATE_DIGEST;",
+    "            if (!Number.isSafeInteger(artifactId) || artifactId <= 0) throw new Error('Candidate artifact ID is invalid');",
+    "            if (!/^[0-9a-f]{64}$/.test(expectedDigest)) throw new Error('Candidate artifact digest is invalid');",
+    "            const artifact = (await github.rest.actions.getArtifact({ ...context.repo, artifact_id: artifactId })).data;",
+    "            if (artifact.expired) throw new Error(`Candidate artifact ${artifactId} is expired`);",
+    "            if (artifact.name !== process.env.EXPECTED_ARTIFACT_NAME) throw new Error(`Candidate artifact name mismatch: ${artifact.name}`);",
+    "            if (artifact.digest !== `sha256:${expectedDigest}`) throw new Error(`Candidate artifact digest mismatch: ${artifact.digest}`);",
+    "            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);",
+  ],
+  [
+    "      - name: Download this run's immutable candidate by artifact ID",
+    "        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1",
+    "        with:",
+    "          artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}",
+    "          path: candidate",
+    "          digest-mismatch: error",
+  ],
+  [
+    "      - name: Verify immutable candidate with fixed inline standard tooling",
+    "        env:",
+    "          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}",
+    "        run: |",
+    "          set -euo pipefail",
+    '          test -n "$CANDIDATE_DIGEST"',
+    "          python3 - <<'PY'",
+    "          import hashlib",
+    "          import re",
+    "          import stat",
+    "          from pathlib import Path",
+    "",
+    '          candidate = Path("candidate")',
+    "          top = {entry.name: entry for entry in candidate.iterdir()}",
+    '          if set(top) != {"release-assets", "release-notes.md"}:',
+    '              raise SystemExit(f"Unexpected candidate artifact contents: {sorted(top)}")',
+    '          if not top["release-assets"].is_dir() or top["release-assets"].is_symlink():',
+    '              raise SystemExit("Candidate release-assets is not a real directory")',
+    '          notes_mode = top["release-notes.md"].lstat().st_mode',
+    '          if not stat.S_ISREG(notes_mode) or top["release-notes.md"].is_symlink():',
+    '              raise SystemExit("Candidate release notes are not a regular file")',
+    "",
+    '          root = top["release-assets"]',
+    "          files = {}",
+    "          for entry in root.iterdir():",
+    "              mode = entry.lstat().st_mode",
+    "              if not stat.S_ISREG(mode) or entry.is_symlink():",
+    '                  raise SystemExit(f"Candidate contains a non-regular asset: {entry.name}")',
+    '              if not re.fullmatch(r"[A-Za-z0-9@._+-]+", entry.name):',
+    '                  raise SystemExit(f"Candidate contains an unsafe asset name: {entry.name}")',
+    "              files[entry.name] = entry",
+    '          manifest = files.get("SHA256SUMS")',
+    "          if manifest is None:",
+    '              raise SystemExit("Candidate has no SHA256SUMS")',
+    "          sums = {}",
+    '          for line in manifest.read_text(encoding="utf-8").splitlines():',
+    '              match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9@._+-]+)", line)',
+    "              if not match or match.group(2) in sums:",
+    '                  raise SystemExit(f"Malformed or duplicate SHA256SUMS line: {line}")',
+    "              sums[match.group(2)] = match.group(1)",
+    '          expected = set(files) - {"SHA256SUMS"}',
+    "          if set(sums) != expected:",
+    '              raise SystemExit("SHA256SUMS does not cover the exact candidate asset set")',
+    "          for name, digest in sums.items():",
+    "              if hashlib.sha256(files[name].read_bytes()).hexdigest() != digest:",
+    '                  raise SystemExit(f"Candidate checksum mismatch: {name}")',
+    '          Path("/tmp/candidate-assets.list").write_text("".join(f"{name}\\n" for name in sorted(files)), encoding="utf-8")',
+    '          print(f"Verified {len(files)} immutable candidate assets")',
+    "          PY",
+  ],
+  [
+    "      - name: Create or update draft release only",
+    "        id: release",
+    "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0",
+    "        env:",
+    "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+    "          EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}",
+    "          APPLE_SIGNING_ENABLED: ${{ vars.APPLE_SIGNING_ENABLED }}",
+    "          WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}",
+    "        with:",
+    "          script: |",
+    "            const fs = require('node:fs');",
+    "            const tag = process.env.TAG_NAME;",
+    "            const baseNotes = fs.readFileSync('candidate/release-notes.md', 'utf8').trim();",
+    "            const apple = process.env.APPLE_SIGNING_ENABLED === 'true'",
+    "              ? 'Apple Developer ID signed, notarized, and workflow-verified.'",
+    "              : '**UNSIGNED macOS channel:** Developer ID/notarization is not activated; Gatekeeper warnings are expected.';",
+    "            const windows = process.env.WINDOWS_SIGNING_ENABLED === 'true'",
+    "              ? 'Windows Authenticode signed and workflow-verified.'",
+    "              : '**UNSIGNED Windows channel:** Authenticode is not activated; SmartScreen warnings are expected.';",
+    "            const body = `${baseNotes}\\n\\n## Artifact trust\\n\\n- Tauri updater signatures: required and verified before staging.\\n- ${apple}\\n- ${windows}\\n- Verify SHA-256 with \\`SHA256SUMS\\`; verify provenance with \\`gh attestation verify\\` as documented.`;",
+    "            const expectedTagSha = process.env.EXPECTED_TAG_SHA;",
+    "            if (!/^[0-9a-f]{40}$/.test(expectedTagSha)) throw new Error('Verified tag SHA is invalid');",
+    "            async function resolveTagCommit(tagName) {",
+    "              const fullRef = `refs/tags/${tagName}`;",
+    "              let object;",
+    "              try {",
+    "                const response = await github.rest.git.getRef({",
+    "                  ...context.repo,",
+    "                  ref: fullRef.slice('refs/'.length),",
+    "                });",
+    "                object = response.data.object;",
+    "              } catch (error) {",
+    "                if (error.status === 404) throw new Error(`Verified release tag ${fullRef} is missing`);",
+    "                throw error;",
+    "              }",
+    "              const seen = new Set();",
+    "              while (object.type === 'tag') {",
+    "                if (seen.has(object.sha)) throw new Error(`Annotated tag cycle while peeling ${fullRef}`);",
+    "                seen.add(object.sha);",
+    "                object = (await github.rest.git.getTag({",
+    "                  ...context.repo,",
+    "                  tag_sha: object.sha,",
+    "                })).data.object;",
+    "              }",
+    "              if (object.type !== 'commit') throw new Error(`${fullRef} does not peel to a commit`);",
+    "              return object.sha;",
+    "            }",
+    "            async function listExactTagReleases(tagName) {",
+    "              const releases = await github.paginate(github.rest.repos.listReleases, {",
+    "                ...context.repo,",
+    "                per_page: 100,",
+    "              });",
+    "              return releases.filter((entry) => entry.tag_name === tagName);",
+    "            }",
+    "            // Enumerate every release; getReleaseByTag does not reliably return drafts.",
+    "            const exactTagReleases = await listExactTagReleases(tag);",
+    "            if (exactTagReleases.length > 1) {",
+    "              throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);",
+    "            }",
+    "            // Resolve the exact GitHub tag ref after candidate verification and immediately before draft mutation.",
+    "            const resolvedTagSha = await resolveTagCommit(tag);",
+    "            if (resolvedTagSha !== expectedTagSha) {",
+    "              throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);",
+    "            }",
+    "            let releaseId;",
+    "            if (exactTagReleases.length === 1) {",
+    "              const existing = exactTagReleases[0];",
+    "              if (!existing.draft) throw new Error(`Refusing to modify already-published release ${tag}`);",
+    "              releaseId = existing.id;",
+    "              if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Existing draft release ID is invalid');",
+    "              await github.rest.repos.updateRelease({",
+    "                ...context.repo,",
+    "                release_id: releaseId,",
+    "                name: `ASF Junban ${tag}`,",
+    "                body,",
+    "                draft: true,",
+    "              });",
+    "            } else {",
+    "              const created = (await github.rest.repos.createRelease({",
+    "                ...context.repo,",
+    "                tag_name: tag,",
+    "                name: `ASF Junban ${tag}`,",
+    "                body,",
+    "                draft: true,",
+    "                prerelease: false,",
+    "              })).data;",
+    "              releaseId = created.id;",
+    "              if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Created draft release ID is invalid');",
+    "            }",
+    "            const confirmed = await listExactTagReleases(tag);",
+    "            if (confirmed.length !== 1) {",
+    "              throw new Error(`Post-mutation exact-tag release count is ${confirmed.length}, expected 1 for ${tag}`);",
+    "            }",
+    "            if (confirmed[0].id !== releaseId) {",
+    "              throw new Error(`Post-mutation release ID ${confirmed[0].id} does not match selected ${releaseId}`);",
+    "            }",
+    "            if (!confirmed[0].draft) throw new Error(`Post-mutation release ${releaseId} is not a draft`);",
+    "            for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, {",
+    "              ...context.repo,",
+    "              release_id: releaseId,",
+    "              per_page: 100,",
+    "            })) {",
+    "              await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: asset.id });",
+    "            }",
+    "            return releaseId;",
+  ],
+  [
+    "      - name: Upload and byte-bind immutable candidate assets by exact release ID",
+    "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0",
+    "        env:",
+    "          RELEASE_ID: ${{ steps.release.outputs.result }}",
+    "        with:",
+    "          script: |",
+    "            const fs = require('node:fs');",
+    "            const path = require('node:path');",
+    "            const releaseId = Number(process.env.RELEASE_ID);",
+    "            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Draft release ID is invalid');",
+    "            const assetsRoot = path.resolve('candidate/release-assets');",
+    "            const names = [];",
+    "            for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {",
+    "              const absolute = path.join(assetsRoot, entry.name);",
+    "              const stat = fs.lstatSync(absolute);",
+    "              if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Candidate contains a non-regular asset: ${entry.name}`);",
+    "              if (!/^[A-Za-z0-9@._+-]+$/.test(entry.name)) throw new Error(`Candidate contains an unsafe asset name: ${entry.name}`);",
+    "              names.push(entry.name);",
+    "            }",
+    "            names.sort();",
+    "            if (names.length === 0) throw new Error('No verified candidate assets to upload');",
+    "            for (const name of names) {",
+    "              let bytes = fs.readFileSync(path.join(assetsRoot, name));",
+    "              await github.rest.repos.uploadReleaseAsset({",
+    "                ...context.repo,",
+    "                release_id: releaseId,",
+    "                name,",
+    "                data: bytes,",
+    "                headers: {",
+    "                  'content-type': 'application/octet-stream',",
+    "                  'content-length': bytes.length,",
+    "                },",
+    "              });",
+    "              bytes = undefined;",
+    "            }",
+    "            const remoteAssets = await github.paginate(github.rest.repos.listReleaseAssets, {",
+    "              ...context.repo,",
+    "              release_id: releaseId,",
+    "              per_page: 100,",
+    "            });",
+    "            if (remoteAssets.length !== names.length) {",
+    "              throw new Error(`Remote asset count ${remoteAssets.length} differs from candidate count ${names.length}`);",
+    "            }",
+    "            const remoteByName = new Map();",
+    "            for (const asset of remoteAssets) {",
+    "              if (remoteByName.has(asset.name)) throw new Error(`Duplicate remote asset name: ${asset.name}`);",
+    "              if (!Number.isSafeInteger(asset.id) || asset.id <= 0) throw new Error(`Remote asset ${asset.name} has an invalid ID`);",
+    "              if (asset.state !== 'uploaded') throw new Error(`Remote asset ${asset.name} is not fully uploaded`);",
+    "              remoteByName.set(asset.name, asset);",
+    "            }",
+    "            for (const name of names) {",
+    "              const asset = remoteByName.get(name);",
+    "              if (!asset) throw new Error(`Remote asset missing after upload: ${name}`);",
+    "              const localSize = fs.statSync(path.join(assetsRoot, name)).size;",
+    "              if (asset.size !== localSize) throw new Error(`Remote asset size differs from candidate: ${name}`);",
+    "            }",
+    "            if ([...remoteByName.keys()].sort().some((name, index) => name !== names[index])) {",
+    "              throw new Error(`Remote asset names differ from candidate set`);",
+    "            }",
+    "            for (const name of names) {",
+    "              const asset = remoteByName.get(name);",
+    "              let localBytes = fs.readFileSync(path.join(assetsRoot, name));",
+    "              const download = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {",
+    "                ...context.repo,",
+    "                asset_id: asset.id,",
+    "                headers: { accept: 'application/octet-stream' },",
+    "              });",
+    "              let remoteBytes = Buffer.from(download.data);",
+    "              if (remoteBytes.length !== localBytes.length || !remoteBytes.equals(localBytes)) {",
+    "                throw new Error(`Remote bytes differ from immutable candidate: ${name}`);",
+    "              }",
+    "              localBytes = undefined;",
+    "              remoteBytes = undefined;",
+    "            }",
+    "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
+  ],
+];
+const actualStagingSteps = workflowStepBlocks(stagingJob).map(normalizeWorkflowStep);
+const expectedStagingCreateStep = expectedStagingSteps[3];
+const expectedStagingUploadByteBindStep = expectedStagingSteps[4];
+const stagingCreateSteps = actualStagingSteps.filter(
+  (step) => step[0] === expectedStagingCreateStep[0],
+);
+const stagingUploadByteBindSteps = actualStagingSteps.filter(
+  (step) => step[0] === expectedStagingUploadByteBindStep[0],
+);
+if (
+  stagingCreateSteps.length !== 1 ||
+  JSON.stringify(stagingCreateSteps[0]) !== JSON.stringify(expectedStagingCreateStep)
+) {
+  failures.push(
+    "release.yml: stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
+  );
 }
+if (
+  stagingUploadByteBindSteps.length !== 1 ||
+  JSON.stringify(stagingUploadByteBindSteps[0]) !==
+    JSON.stringify(expectedStagingUploadByteBindStep)
+) {
+  failures.push(
+    "release.yml: stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
+  );
+}
+if (JSON.stringify(actualStagingSteps) !== JSON.stringify(expectedStagingSteps)) {
+  failures.push(
+    "release.yml: stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
+  );
+}
+const expectedStagingJob = normalizeWorkflowJobBlock(
+  [expectedStagingJobHeader, ...expectedStagingSteps.map((step) => step.join("\n"))].join("\n"),
+);
+if (normalizeWorkflowJobBlock(stagingJob) !== expectedStagingJob) {
+  failures.push(
+    "release.yml: stage-draft job drifted from the exact protected staging job contract",
+  );
+}
+const stagingCreateScript = stagingCreateSteps[0]?.join("\n") ?? "";
+const stagingUploadScript = stagingUploadByteBindSteps[0]?.join("\n") ?? "";
 
-const expectedStagingUploadStep = [
-  "      - name: Upload only the fixed-tooling-verified immutable candidate bytes",
-  "        env:",
-  "          GH_TOKEN: ${{ github.token }}",
-  "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
-  "        run: |",
-  "          set -euo pipefail",
-  "          assets=()",
-  "          while IFS= read -r name; do",
-  '            assets+=("candidate/release-assets/$name")',
-  "          done < /tmp/candidate-assets.list",
-  '          test "${#assets[@]}" -gt 0',
-  '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+const uploadReleaseIdBindings = [
+  "RELEASE_ID: ${{ steps.release.outputs.result }}",
+  "const releaseId = Number(process.env.RELEASE_ID);",
+  "release_id: releaseId",
+  "asset_id: asset.id",
 ];
-const expectedStagingDownloadStep = [
-  "      - name: Re-download and byte-bind every staged draft asset to the immutable candidate",
-  "        env:",
-  "          GH_TOKEN: ${{ github.token }}",
-  "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
-  "        run: |",
-  "          set -euo pipefail",
-  "          mkdir remote-assets",
-  '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
-  "          python3 - candidate/release-assets remote-assets <<'PY'",
-  "          import stat",
-  "          import sys",
-  "          from pathlib import Path",
-  "",
-  "          def regular_files(directory):",
-  "              root = Path(directory)",
-  "              result = {}",
-  "              for entry in root.iterdir():",
-  "                  mode = entry.lstat().st_mode",
-  "                  if not stat.S_ISREG(mode) or entry.is_symlink():",
-  '                      raise SystemExit(f"Non-regular release asset: {entry}")',
-  "                  result[entry.name] = entry",
-  "              return result",
-  "",
-  "          expected = regular_files(sys.argv[1])",
-  "          actual = regular_files(sys.argv[2])",
-  "          if set(expected) != set(actual):",
-  '              raise SystemExit(f"Remote file set differs (expected {sorted(expected)}, actual {sorted(actual)})")',
-  "          for name in sorted(expected):",
-  "              if expected[name].read_bytes() != actual[name].read_bytes():",
-  '                  raise SystemExit(f"Remote bytes differ from immutable candidate: {name}")',
-  '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
-  "          PY",
-];
-const stagingUploadSteps = namedStagingSteps(
-  "Upload only the fixed-tooling-verified immutable candidate bytes",
-);
-const stagingDownloadSteps = namedStagingSteps(
-  "Re-download and byte-bind every staged draft asset to the immutable candidate",
-);
+for (const fragment of uploadReleaseIdBindings) {
+  if (!stagingUploadScript.includes(fragment)) {
+    failures.push(
+      "release.yml: stage-draft upload/list/download must consume the same numeric release ID from the create/update step",
+    );
+    break;
+  }
+}
 if (
-  stagingUploadSteps.length !== 1 ||
-  JSON.stringify(stagingUploadSteps[0]) !== JSON.stringify(expectedStagingUploadStep)
+  (stagingUploadScript.match(/release_id:\s*releaseId/g) || []).length < 2 ||
+  !stagingUploadScript.includes("uploadReleaseAsset") ||
+  !stagingUploadScript.includes("listReleaseAssets") ||
+  !stagingUploadScript.includes("GET /repos/{owner}/{repo}/releases/assets/{asset_id}")
 ) {
   failures.push(
-    "release.yml: stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    "release.yml: stage-draft upload, list, and download operations must all bind to the same numeric release ID",
   );
 }
 if (
-  stagingDownloadSteps.length !== 1 ||
-  JSON.stringify(stagingDownloadSteps[0]) !== JSON.stringify(expectedStagingDownloadStep)
+  /release_id:\s*(?!releaseId\b)/.test(
+    stagingUploadScript.replace(/release_id:\s*releaseId/g, ""),
+  ) ||
+  /tag_name:\s*|\$\{\{\s*needs\.verify-release\.outputs\.tag_name/.test(stagingUploadScript)
 ) {
   failures.push(
-    "release.yml: stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
-  );
-}
-const canonicalStagingReleaseUpload =
-  'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"';
-const canonicalStagingReleaseDownload =
-  'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"';
-const stagingReleaseInvocations = stagingJob
-  .split(/\r?\n/)
-  .filter((line) => /\bgh\s+release\s+(?:upload|download)\b/.test(line))
-  .map((line) => line.trim());
-if (
-  stagingReleaseInvocations.length !== 2 ||
-  stagingReleaseInvocations[0] !== canonicalStagingReleaseUpload ||
-  stagingReleaseInvocations[1] !== canonicalStagingReleaseDownload
-) {
-  failures.push(
-    "release.yml: stage-draft must keep exactly the two canonical repository-bound gh release upload/download invocations and reject noncanonical or additional staging release invocations",
+    "release.yml: stage-draft upload/byte-bind must not fall back to tag-resolved release mutation",
   );
 }
 const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];

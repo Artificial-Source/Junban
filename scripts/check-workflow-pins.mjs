@@ -861,32 +861,87 @@ for (const [job, label] of [
     );
   }
 }
-const stagingReleaseUpload =
-  'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"';
-const stagingReleaseDownload =
-  'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"';
-const stagingJobLines = stagingJob.split(/\r?\n/).map((line) => line.trim());
-if (!stagingJobLines.includes(stagingReleaseUpload)) {
+function normalizeWorkflowStep(step) {
+  const normalized = [...step];
+  while (normalized.at(-1) === "") normalized.pop();
+  return normalized;
+}
+
+function namedStagingSteps(stepName) {
+  return workflowStepBlocks(stagingJob)
+    .filter((step) => step[0] === `      - name: ${stepName}`)
+    .map(normalizeWorkflowStep);
+}
+
+const expectedStagingUploadStep = [
+  "      - name: Upload only the fixed-tooling-verified immutable candidate bytes",
+  "        env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+  "        run: |",
+  "          set -euo pipefail",
+  "          assets=()",
+  "          while IFS= read -r name; do",
+  '            assets+=("candidate/release-assets/$name")',
+  "          done < /tmp/candidate-assets.list",
+  '          test "${#assets[@]}" -gt 0',
+  '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+];
+const expectedStagingDownloadStep = [
+  "      - name: Re-download and byte-bind every staged draft asset to the immutable candidate",
+  "        env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+  "        run: |",
+  "          set -euo pipefail",
+  "          mkdir remote-assets",
+  '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+  "          python3 - candidate/release-assets remote-assets <<'PY'",
+  "          import stat",
+  "          import sys",
+  "          from pathlib import Path",
+  "",
+  "          def regular_files(directory):",
+  "              root = Path(directory)",
+  "              result = {}",
+  "              for entry in root.iterdir():",
+  "                  mode = entry.lstat().st_mode",
+  "                  if not stat.S_ISREG(mode) or entry.is_symlink():",
+  '                      raise SystemExit(f"Non-regular release asset: {entry}")',
+  "                  result[entry.name] = entry",
+  "              return result",
+  "",
+  "          expected = regular_files(sys.argv[1])",
+  "          actual = regular_files(sys.argv[2])",
+  "          if set(expected) != set(actual):",
+  '              raise SystemExit(f"Remote file set differs (expected {sorted(expected)}, actual {sorted(actual)})")',
+  "          for name in sorted(expected):",
+  "              if expected[name].read_bytes() != actual[name].read_bytes():",
+  '                  raise SystemExit(f"Remote bytes differ from immutable candidate: {name}")',
+  '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
+  "          PY",
+];
+const stagingUploadSteps = namedStagingSteps(
+  "Upload only the fixed-tooling-verified immutable candidate bytes",
+);
+const stagingDownloadSteps = namedStagingSteps(
+  "Re-download and byte-bind every staged draft asset to the immutable candidate",
+);
+if (
+  stagingUploadSteps.length !== 1 ||
+  JSON.stringify(stagingUploadSteps[0]) !== JSON.stringify(expectedStagingUploadStep)
+) {
   failures.push(
-    'release.yml: stage-draft must upload draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+    "release.yml: stage-draft upload step body drifted from the exact repository-bound upload sequence",
   );
 }
-if (!stagingJobLines.includes(stagingReleaseDownload)) {
+if (
+  stagingDownloadSteps.length !== 1 ||
+  JSON.stringify(stagingDownloadSteps[0]) !== JSON.stringify(expectedStagingDownloadStep)
+) {
   failures.push(
-    'release.yml: stage-draft must download draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+    "release.yml: stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
   );
-}
-for (const line of stagingJobLines) {
-  if (/^gh release upload\b/.test(line) && line !== stagingReleaseUpload) {
-    failures.push(
-      'release.yml: stage-draft gh release upload must bind exactly --repo "$GITHUB_REPOSITORY"',
-    );
-  }
-  if (/^gh release download\b/.test(line) && line !== stagingReleaseDownload) {
-    failures.push(
-      'release.yml: stage-draft gh release download must bind exactly --repo "$GITHUB_REPOSITORY"',
-    );
-  }
 }
 const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];
 if (publicationSteps.length !== 1) {

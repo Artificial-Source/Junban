@@ -660,7 +660,7 @@ describe("privileged release workflow invariants", () => {
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      'stage-draft must upload draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
     );
   });
 
@@ -675,7 +675,66 @@ describe("privileged release workflow invariants", () => {
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      'stage-draft must download draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
+
+  it("rejects stage-draft upload when the canonical command is hidden in dead control flow", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      [
+        "          if false; then",
+        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+        "          fi",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+  });
+
+  it("rejects stage-draft download when the canonical command is only heredoc-hidden beside an alternate invocation", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+      [
+        "          cat <<'HIDE'",
+        '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+        "          HIDE",
+        '          gh release download "$TAG_NAME" --dir remote-assets',
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
+
+  it("rejects stage-draft upload when the canonical command is only present inside a function body", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      [
+        "          upload_assets() {",
+        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+        "          }",
+        "          upload_assets",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
     );
   });
 });

@@ -987,7 +987,7 @@ jobs:
             assets+=("candidate/release-assets/$name")
           done < /tmp/candidate-assets.list
           test "${#assets[@]}" -gt 0
-          gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
       - name: Re-download and byte-bind every staged draft asset to the immutable candidate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -995,7 +995,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir remote-assets
-          gh release download "$TAG_NAME" --dir remote-assets
+          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"
           python3 - candidate/release-assets remote-assets <<'PY'
           import stat
           import sys

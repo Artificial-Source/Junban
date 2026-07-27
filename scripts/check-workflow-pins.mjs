@@ -943,6 +943,23 @@ if (
     "release.yml: stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
   );
 }
+const canonicalStagingReleaseUpload =
+  'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"';
+const canonicalStagingReleaseDownload =
+  'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"';
+const stagingReleaseInvocations = stagingJob
+  .split(/\r?\n/)
+  .filter((line) => /\bgh\s+release\s+(?:upload|download)\b/.test(line))
+  .map((line) => line.trim());
+if (
+  stagingReleaseInvocations.length !== 2 ||
+  stagingReleaseInvocations[0] !== canonicalStagingReleaseUpload ||
+  stagingReleaseInvocations[1] !== canonicalStagingReleaseDownload
+) {
+  failures.push(
+    "release.yml: stage-draft must keep exactly the two canonical repository-bound gh release upload/download invocations and reject noncanonical or additional staging release invocations",
+  );
+}
 const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];
 if (publicationSteps.length !== 1) {
   failures.push(

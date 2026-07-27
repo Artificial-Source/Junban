@@ -737,4 +737,61 @@ describe("privileged release workflow invariants", () => {
       "stage-draft upload step body drifted from the exact repository-bound upload sequence",
     );
   });
+
+  it.each([
+    {
+      label: "differently named post-verification upload step",
+      extraStep: [
+        "      - name: Overwrite staged draft after byte binding",
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+        "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "        run: |",
+        "          set -euo pipefail",
+        '          gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
+      ].join("\n"),
+    },
+    {
+      label: "command-prefixed post-verification upload step",
+      extraStep: [
+        "      - name: Command-prefixed overwrite after byte binding",
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+        "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "        run: |",
+        "          set -euo pipefail",
+        '          command gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
+      ].join("\n"),
+    },
+  ])("rejects an additional $label", ({ extraStep }) => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
+        "          PY",
+        "",
+        "  publish:",
+      ].join("\n"),
+      [
+        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
+        "          PY",
+        extraStep,
+        "",
+        "  publish:",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "reject noncanonical or additional staging release invocations",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
 });

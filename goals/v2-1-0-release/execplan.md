@@ -11,15 +11,19 @@ The observable completion bar is one immutable, non-draft, non-prerelease `v2.1.
 ## Current Baseline and Evidence
 
 - Date: 2026-07-27.
-- `developer` and `origin/developer` are clean at `2b21dec219834dcd5cb6c7ae44948a5efef63107` (`feat: expand Junban agent interfaces (#170)`).
+- Pre-preparation baseline: `developer` and `origin/developer` were clean at `2b21dec219834dcd5cb6c7ae44948a5efef63107` (`feat: expand Junban agent interfaces (#170)`), with release plan commit `8d034d91` on top.
 - The immutable latest public release is v2.0.8, release ID `360367378`, tagged at commit `81fff27d2a3e6aaac158824d60a2453797fc8042` with 24 assets.
-- Current source is 19 commits ahead of v2.0.8. Package, Tauri, application, MCP, installer, and Cargo version authorities remain 2.0.8.
-- `CHANGELOG.md` `[Unreleased]` contains the complete Agent Skill/CLI/auth/favicon/test-harness feature set.
+- **Preparation (this gate):** `pnpm release:prepare 2.1.0` updated package.json, `src-tauri/tauri.conf.json`, `src/config/defaults.ts`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `install.sh`, and `src/mcp/server.ts` to `2.1.0`. `sources.json` already had `lastUpdated: 2026-07-27` and an empty `plugins` array, so it needed no content change.
+- `CHANGELOG.md` now has empty `[Unreleased]`, section `## [2.1.0] — 2026-07-27` with migration/trust wording plus the Agent Skill/CLI/auth/favicon/test-harness feature set, and footer compare links for `[Unreleased]`/`[2.1.0]`/`[2.0.8]`.
+- README and SETUP exact current-public-release links remain at v2.0.8 until post-publication closure (D4).
+- **Updater public-key continuity (REL-UPDATER-002):** decoded `plugins.updater.pubkey` bytes in candidate `src-tauri/tauri.conf.json` are byte-identical to immutable tag `v2.0.8:src-tauri/tauri.conf.json`. Safe public-key SHA-256 fingerprint of the decoded minisign public-key bytes: `55353eedf788b1b5a972202456311c4c8b5388fd62da5fc56aa4801bdbe101e5`. Equality: true. No private signing material was accessed or printed.
+- Plugin API remains `2.0.0`, desktop wire remains `2`, durable storage/recovery markers remain `1` (unchanged by preparation).
 - Merged-developer CI run `30304199910` passed after PR #170. Local PR evidence recorded in `goals/agent-interfaces/execplan.md` includes `pnpm check`, coverage, build, package/process smoke, skill installation, browser favicon proof, and API-contract closure.
 - GitHub release immutability is enabled. `production-release` has `IMMUTABLE_RELEASES_ENABLED=true` and `RELEASE_ACCESS_REVIEWED=true`, requires maintainer `g0dxn4`, allows self-review, and admits only `branch:developer`.
 - `release-signing` and `release-staging` admit only `branch:developer` and `tag:v*`; both have no required reviewer.
 - Repository variables keep Apple and Windows OS signing disabled. The existing repository-scoped Tauri updater key pair remains the documented continuity exception tracked in issue #148.
 - Active tag rulesets separately restrict `refs/tags/v*` creation and prohibit tag update/deletion without bypass.
+- REL-AUTH-001 and REL-UPDATER-002 remain closed at plan level; public-key byte continuity for REL-UPDATER-002 is now recorded as preparation evidence. Draft payload/signature verification and developer-freeze/dispatch `head_sha` binding remain later-phase gates.
 
 ## Target Acceptance Contract
 
@@ -39,7 +43,7 @@ The observable completion bar is one immutable, non-draft, non-prerelease `v2.1.
 - [x] Audit source, release workflow, v2.0.8 evidence, GitHub Environments, activation variables, tag protection, and current changelog.
 - [x] Choose v2.1.0 as the SemVer-correct target for backward-compatible new CLI and Agent Skill functionality.
 - [x] Pass independent planning review of version, sequence, authority, recovery, and verification. Initial review returned REL-AUTH-001 and REL-UPDATER-002; focused recheck marked both fixed and approved the plan.
-- [ ] Prepare v2.1.0 metadata, changelog, release docs, and this plan on an isolated feature branch.
+- [x] Prepare v2.1.0 metadata, changelog, and this plan on an isolated feature branch (`release/v2.1.0-prep`). README/SETUP public package links intentionally remain v2.0.8 until publication.
 - [ ] Validate release preparation locally and through advisory CI.
 - [ ] Merge the release-prep PR into `developer`.
 - [ ] Create and push the immutable annotated v2.1.0 tag.
@@ -233,6 +237,9 @@ Required after publication:
 
 Record here as the release progresses:
 
+- preparation branch: `release/v2.1.0-prep` (pre-tag source commit pending below)
+- preparation actions: `pnpm release:prepare 2.1.0`; CHANGELOG 2.1.0 section + empty Unreleased + compare links; ExecPlan evidence; decoded updater pubkey byte-equal to v2.0.8 with SHA-256 `55353eedf788b1b5a972202456311c4c8b5388fd62da5fc56aa4801bdbe101e5`
+- preparation local validation (all pass): exact 2.1.0 parity across package/tauri/defaults/Cargo.toml/Cargo.lock/install.sh/mcp; PLUGIN_API_VERSION 2.0.0, desktop wire 2, durable markers 1 unchanged; updater pubkey byte-equal to v2.0.8 (SHA-256 `55353eedf788b1b5a972202456311c4c8b5388fd62da5fc56aa4801bdbe101e5`); README/SETUP public links remain v2.0.8; `pnpm exec prettier --write` on changed text/JSON/TS; `pnpm docs:check` (49 markdown files); focused vitest `tauri-hardening`, `vite-config`, `release-assets`, `AboutTab`, `desktop-runtime-config`, `api-versioning`, `source-installer` (96 tests after better-sqlite3 rebuild); `git diff --check` clean. Full `pnpm check:ci` deferred to parent integrated gates.
 - preparation PR and merged SHA: pending
 - advisory CI run: pending
 - annotated tag object and peeled commit: pending

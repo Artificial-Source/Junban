@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-07-27
+
+### Breaking changes and migration
+
+- Backward-compatible feature release. No new breaking public contract beyond the existing v2 line.
+- **v2.0.8 is the previous release and the automatic in-app updater baseline.** Installed v2.0.8 packages should resolve `releases/latest` after this release is public. **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
+- Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
+- macOS packages remain intentionally **OS-UNSIGNED** (not Apple-signed or notarized); Windows packages remain intentionally **OS-UNSIGNED** (not Authenticode-signed). Tauri updater signatures, release-level `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates and are separate from OS code signing.
+- No v2.1.0 package, updater payload, checksum, SBOM, attestation, or public release evidence exists until the exact immutable public release page lists it. Until then, the current public stable release remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8).
+
 ### Added
 
 - Expose the shared ToolRegistry on the CLI through `junban tools` (`junban-tool-catalog` v1), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr. Catalog v1 now includes the additive `origin: "builtin" | "plugin"` provenance field while retaining raw `source` for the plugin ID.
@@ -411,7 +421,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.8...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Artificial-Source/Junban/compare/v2.0.8...v2.1.0
 [2.0.8]: https://github.com/Artificial-Source/Junban/compare/v2.0.7...v2.0.8
 [2.0.7]: https://github.com/Artificial-Source/Junban/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/Artificial-Source/Junban/compare/v2.0.5...v2.0.6

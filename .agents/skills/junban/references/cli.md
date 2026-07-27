@@ -8,13 +8,13 @@ Canonical maintainer docs: [docs/backend/CLI.md](../../../../docs/backend/CLI.md
 
 ## Surfaces
 
-| Surface                 | Purpose                                                            | Plugin load              |
-| ----------------------- | ------------------------------------------------------------------ | ------------------------ |
-| Human task commands     | `add`, `list`, `done`, `edit`, `delete`                            | No                       |
-| Storage / recovery      | `storage status                                                    | migrate`, `recovery list | restore` | No (no active bootstrap for migrate/recovery paths as documented) |
-| Catalog                 | `junban tools [--json]`                                            | Yes (`plugin-catalog`)   |
-| Exact call              | `junban tool call <raw_name> [--input-json <object>] [--json]`     | Yes                      |
-| Direct built-in aliases | e.g. `create-task`, `update-task`, `complete-task`, `set-reminder` | No (`direct-builtin`)    |
+| Surface                 | Purpose                                                                    | Plugin load                                                       |
+| ----------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Human task commands     | `add`, `list`, `done`, `edit`, `delete`                                    | No                                                                |
+| Storage / recovery      | `storage status` / `storage migrate`; `recovery list` / `recovery restore` | No (no active bootstrap for migrate/recovery paths as documented) |
+| Catalog                 | `junban tools [--json]`                                                    | Yes (`plugin-catalog`)                                            |
+| Exact call              | `junban tool call <raw_name> [--input-json <object>] [--json]`             | Yes                                                               |
+| Direct built-in aliases | e.g. `create-task`, `update-task`, `complete-task`, `set-reminder`         | No (`direct-builtin`)                                             |
 
 `--json` on registry surfaces is accepted as a compatibility no-op; output is
 always JSON for those commands.
@@ -92,8 +92,8 @@ Option aliases never use: `help`, `version`, `json`, `input-json`.
 
 ## Output and stderr
 
-- Registry commands write **exactly one** JSON value to stdout (pretty or
-  compact), then exit.
+- Registry commands write **exactly one** JSON value/document to stdout, then
+  exit.
 - `console.log` / `info` / `warn` from bootstrap and plugins are redirected to
   **stderr** on registry surfaces so agents can `JSON.parse` stdout safely.
 - Transport failures exit nonzero with:
@@ -111,22 +111,29 @@ Option aliases never use: `help`, `version`, `json`, `input-json`.
 - Cleanup/unload failure prevents emitting a buffered success and returns
   nonzero `CLI_ERROR`.
 
-Parse pattern:
-
-```bash
-result="$(junban create-task --title "Demo" --json 2>/tmp/junban-stderr.log)"
-printf '%s\n' "$result" | jq .
-```
-
 ## Executable examples
 
-Use a disposable database for experiments:
+Use a **private** disposable database. Junban rejects world/group-writable SQLite
+parents, so a permissive umask (for example `0002`) will fail closed on a
+`0775` directory. Do not rely on an arbitrary public `/tmp` path remaining
+private:
 
 ```bash
+umask 077
+DEMO_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/junban-agent-demo.XXXXXX")"
+chmod 700 "$DEMO_ROOT"
 export STORAGE_MODE=sqlite
-export DB_PATH="/tmp/junban-agent-demo/junban.db"
-export PLUGIN_DIR="/tmp/junban-agent-demo/plugins"
-mkdir -p "$(dirname "$DB_PATH")" "$PLUGIN_DIR"
+export DB_PATH="$DEMO_ROOT/junban.db"
+export PLUGIN_DIR="$DEMO_ROOT/plugins"
+mkdir -p "$PLUGIN_DIR"
+chmod 700 "$PLUGIN_DIR"
+```
+
+Parse pattern (diagnostics on a private stderr file under the demo root):
+
+```bash
+result="$(junban create-task --title "Demo" --json 2>"$DEMO_ROOT/stderr.log")"
+printf '%s\n' "$result" | jq .
 ```
 
 ### Create, query, complete
@@ -136,7 +143,7 @@ junban create-task --title "Write release notes" --priority 2 --json
 # → { "success": true, "task": { "id": "...", "title": "Write release notes", ... } }
 
 TASK_ID="$(junban query-tasks --status pending --search "Write release notes" --json \
-  | jq -r '.tasks[0].id // .tasks[0].id')"
+  | jq -er '.tasks[0].id')"
 
 junban complete-task --task-id "$TASK_ID"
 ```

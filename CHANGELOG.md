@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and migration
 
-- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.8` is now the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
+- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.8` is now the first public v2 release. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
 - **v1.0.19-to-v2 is a manual download and replacement install, not an in-app updater bridge.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority even though the public v1.0.19 AppImage signature verifies with the historical 4BCB key. Download the appropriate v2 package, replace the installation manually, and verify a Complete backup and retained data before and after replacement.
 - Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
 

@@ -36,15 +36,16 @@ Agent-oriented workflow (CLI vs MCP, discovery, safety) lives in the combined sk
 
 ## Architecture
 
-The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when a task command runs. Help and version output do not initialize storage. Each command handler is lazily imported for fast startup. Task command completion and failure both run bootstrap-owned storage cleanup, closing better-sqlite3 and durably releasing its live-connection lease before the one-shot CLI exits.
+The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when an active-storage action runs. Help and version output do not initialize storage. **Legacy** human task handlers (`add`, `list`, `done`, `edit`, `delete`) are lazily imported for fast startup. **Registry** surfaces differ: static direct-command definitions and the `tools` / `tool call` commands are registered up front from a storage-free default ToolRegistry snapshot (so root help stays complete without opening a database); execution still bootstraps only when those actions run. Task and registry command completion and failure both run bootstrap-owned storage cleanup, closing better-sqlite3 and durably releasing its live-connection lease before the one-shot CLI exits. Catalog and exact-call paths additionally load and dispose plugins around execution.
 
 ```
 CLI Entry (index.ts)
+  |-> Build static registry direct-command plan (storage-free)
   |-> Commander.js parses argv
   |-> getServices() bootstraps storage + services only for active-storage actions
   |-> Storage migration/recovery handlers operate on explicit paths without bootstrap
-  |-> Dispatches to command handler
-  |-> Handler uses services (taskService, projectService, etc.)
+  |-> Legacy handlers: lazy import, then services
+  |-> Registry handlers: static definitions; direct-builtin or plugin-catalog runtime
 ```
 
 ---
@@ -54,7 +55,7 @@ CLI Entry (index.ts)
 ### `index.ts`
 
 **Path:** `src/cli/index.ts`
-**Purpose:** CLI entry point. Registers all commands with Commander.js and lazily bootstraps the application services for command actions. Each command handler is dynamically imported to minimize startup time.
+**Purpose:** CLI entry point. Registers commands with Commander.js and lazily bootstraps application services for active-storage actions. Legacy human task handlers are dynamically imported; registry direct commands are registered statically from the default ToolRegistry without opening storage.
 
 **Key Exports:** None (side-effect: parses process.argv and executes commands)
 

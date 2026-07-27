@@ -861,6 +861,33 @@ for (const [job, label] of [
     );
   }
 }
+const stagingReleaseUpload =
+  'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"';
+const stagingReleaseDownload =
+  'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"';
+const stagingJobLines = stagingJob.split(/\r?\n/).map((line) => line.trim());
+if (!stagingJobLines.includes(stagingReleaseUpload)) {
+  failures.push(
+    'release.yml: stage-draft must upload draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+  );
+}
+if (!stagingJobLines.includes(stagingReleaseDownload)) {
+  failures.push(
+    'release.yml: stage-draft must download draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+  );
+}
+for (const line of stagingJobLines) {
+  if (/^gh release upload\b/.test(line) && line !== stagingReleaseUpload) {
+    failures.push(
+      'release.yml: stage-draft gh release upload must bind exactly --repo "$GITHUB_REPOSITORY"',
+    );
+  }
+  if (/^gh release download\b/.test(line) && line !== stagingReleaseDownload) {
+    failures.push(
+      'release.yml: stage-draft gh release download must bind exactly --repo "$GITHUB_REPOSITORY"',
+    );
+  }
+}
 const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];
 if (publicationSteps.length !== 1) {
   failures.push(

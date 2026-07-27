@@ -648,4 +648,34 @@ describe("privileged release workflow invariants", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("staging write-token job must not checkout repository code");
   });
+
+  it("rejects stage-draft gh release upload without explicit repository binding", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'stage-draft must upload draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+    );
+  });
+
+  it("rejects stage-draft gh release download without explicit repository binding", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+      'gh release download "$TAG_NAME" --dir remote-assets',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'stage-draft must download draft assets with explicit --repo "$GITHUB_REPOSITORY"',
+    );
+  });
 });

@@ -8,6 +8,7 @@ import { createDefaultToolRegistry } from "../ai/tool-registry.js";
 import { createToolContext } from "../ai/tools/context.js";
 import type { ToolDefinition } from "../ai/tools/types.js";
 import {
+  assertNoDuplicateSharedAdapterOptions,
   buildStaticDirectCommandMap,
   catalogFromRegistry,
   createCliCodedError,
@@ -182,7 +183,11 @@ export function resolveToolInputFromCli(options: {
   });
 }
 
-function parseInputJsonOnly(commanderOptions: Record<string, unknown>): Record<string, unknown> {
+function parseInputJsonOnly(
+  commanderOptions: Record<string, unknown>,
+  argv: readonly string[],
+): Record<string, unknown> {
+  assertNoDuplicateSharedAdapterOptions(argv);
   if (commanderOptions.inputJson === undefined) {
     return parseInputJsonOption(undefined);
   }
@@ -212,6 +217,8 @@ export function registerRegistryCommandsWithRuntime(options: {
     .description("List shared agent tools as a deterministic JSON catalog")
     .option("--json", "JSON output (always enabled)")
     .action(async () => {
+      // Reject shared-option duplicates before bootstrap/plugin load.
+      assertNoDuplicateSharedAdapterOptions(getArgv());
       await runRegistry("plugin-catalog", async (handle) =>
         buildCatalogJson(handle, plan.aliasDecisions),
       );
@@ -227,10 +234,10 @@ export function registerRegistryCommandsWithRuntime(options: {
     .option("--input-json <object>", "JSON object of tool arguments")
     .option("--json", "JSON output (always enabled)")
     .action(async (registryName: string, commanderOptions: Record<string, unknown>) => {
-      await runRegistry("plugin-catalog", async (handle) => {
-        const input = parseInputJsonOnly(commanderOptions);
-        return executeRegistryTool({ handle, rawName: registryName, input });
-      });
+      const input = parseInputJsonOnly(commanderOptions, getArgv());
+      await runRegistry("plugin-catalog", async (handle) =>
+        executeRegistryTool({ handle, rawName: registryName, input }),
+      );
     });
 
   for (const [commandName, rawName] of plan.commandToRawName) {
@@ -244,14 +251,14 @@ export function registerRegistryCommandsWithRuntime(options: {
     attachToolInputOptions(command, definition);
 
     command.action(async (commanderOptions: Record<string, unknown>) => {
-      await runRegistry("direct-builtin", async (handle) => {
-        const input = resolveToolInputFromCli({
-          definition,
-          argv: getArgv(),
-          commanderOptions,
-        });
-        return executeRegistryTool({ handle, rawName, input });
+      const input = resolveToolInputFromCli({
+        definition,
+        argv: getArgv(),
+        commanderOptions,
       });
+      await runRegistry("direct-builtin", async (handle) =>
+        executeRegistryTool({ handle, rawName, input }),
+      );
     });
   }
 }

@@ -200,6 +200,36 @@ describe("CLI tool command helpers", () => {
     await cleanupToolRuntime(handle);
   });
 
+  it("attempts dispose after rejected plugin load and leaves storage closable", async () => {
+    const services = createToolTestServices();
+    const loadAll = services.pluginLoader.loadAll as ReturnType<typeof vi.fn>;
+    const dispose = services.pluginLoader.dispose as ReturnType<typeof vi.fn>;
+    loadAll.mockRejectedValue(new Error("load failed"));
+
+    await expect(prepareToolRuntime(() => services, "plugin-catalog")).rejects.toThrow(
+      /load failed/,
+    );
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(services.closeStorage).not.toHaveBeenCalled();
+
+    // Outer caller remains responsible for storage closure after prepare rejection.
+    services.closeStorage();
+    expect(services.closeStorage).toHaveBeenCalledOnce();
+  });
+
+  it("closes storage even when plugin dispose rejects", async () => {
+    const services = createToolTestServices();
+    const loadAll = services.pluginLoader.loadAll as ReturnType<typeof vi.fn>;
+    const dispose = services.pluginLoader.dispose as ReturnType<typeof vi.fn>;
+    loadAll.mockResolvedValue(undefined);
+    dispose.mockRejectedValue(new Error("dispose failed"));
+
+    const handle = await prepareToolRuntime(() => services, "plugin-catalog");
+    await expect(cleanupToolRuntime(handle)).rejects.toThrow(/dispose failed/);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(services.closeStorage).toHaveBeenCalledOnce();
+  });
+
   it("uses private disposable paths only", () => {
     const root = temporaryRoot();
     expect(path.isAbsolute(root)).toBe(true);

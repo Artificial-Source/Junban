@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
 import {
+  assertNoDuplicateSharedAdapterOptions,
   buildPropertyFlagPlan,
   buildToolCatalog,
   catalogFromRegistry,
@@ -263,6 +264,26 @@ describe("CLI tool adapter input parsing", () => {
     expect(
       parseSchemaPropertyFlagValue("maybe", "null", { type: ["string", "null"] }),
     ).toBeNull();
+    expect(
+      parseSchemaPropertyFlagValue("union", '{"kind":"a"}', {
+        anyOf: [{ type: "string" }, { type: "object" }],
+      }),
+    ).toEqual({ kind: "a" });
+    expect(
+      parseSchemaPropertyFlagValue("choice", '"exact"', {
+        oneOf: [{ type: "string" }, { type: "number" }],
+      }),
+    ).toBe("exact");
+    expect(
+      parseSchemaPropertyFlagValue("composed", '{"a":1}', {
+        allOf: [{ type: "object" }, { properties: { a: { type: "number" } } }],
+      }),
+    ).toEqual({ a: 1 });
+    expect(
+      parseSchemaPropertyFlagValue("nullable-union", "null", {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      }),
+    ).toBeNull();
   });
 
   it("rejects invalid scalars and enums with kebab flag names in errors", () => {
@@ -327,6 +348,38 @@ describe("CLI tool adapter input parsing", () => {
         exposedFlags: exposed,
       }),
     ).toThrow(/--task-id cannot be supplied together with --input-json/);
+
+    expect(() =>
+      mergeToolCommandInput({
+        argv: ["create-task", "--input-json", "{}", "--input-json", '{"title":"x"}'],
+        inputJsonRaw: '{"title":"x"}',
+        flagValuesByRawName: {},
+        exposedFlags: exposed,
+      }),
+    ).toThrow(/--input-json cannot be repeated/);
+
+    expect(() =>
+      mergeToolCommandInput({
+        argv: ["create-task", "--json", "--json"],
+        inputJsonRaw: undefined,
+        flagValuesByRawName: { title: "x" },
+        exposedFlags: exposed,
+      }),
+    ).toThrow(/--json cannot be repeated/);
+
+    expect(() =>
+      assertNoDuplicateSharedAdapterOptions([
+        "tool",
+        "call",
+        "create_task",
+        "--input-json={}",
+        "--input-json={\"title\":\"x\"}",
+      ]),
+    ).toThrow(/--input-json cannot be repeated/);
+
+    expect(() => assertNoDuplicateSharedAdapterOptions(["tools", "--json", "--json"])).toThrow(
+      /--json cannot be repeated/,
+    );
   });
 
   it("supports dash-leading values through equals form and input JSON", () => {

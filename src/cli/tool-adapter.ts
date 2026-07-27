@@ -185,6 +185,9 @@ interface JsonSchemaNode {
   required?: string[];
   additionalProperties?: boolean | JsonSchemaNode;
   items?: JsonSchemaNode;
+  anyOf?: JsonSchemaNode[];
+  oneOf?: JsonSchemaNode[];
+  allOf?: JsonSchemaNode[];
 }
 
 function schemaTypes(node: JsonSchemaNode): { types: string[]; nullable: boolean } {
@@ -196,6 +199,15 @@ function schemaTypes(node: JsonSchemaNode): { types: string[]; nullable: boolean
 }
 
 function isJsonDecodedProperty(node: JsonSchemaNode): boolean {
+  // Compositional schemas are never plain scalar flag values.
+  if (
+    (Array.isArray(node.anyOf) && node.anyOf.length > 0) ||
+    (Array.isArray(node.oneOf) && node.oneOf.length > 0) ||
+    (Array.isArray(node.allOf) && node.allOf.length > 0)
+  ) {
+    return true;
+  }
+
   const { types, nullable } = schemaTypes(node);
   if (nullable) return true;
   if (types.length === 0) {
@@ -204,6 +216,33 @@ function isJsonDecodedProperty(node: JsonSchemaNode): boolean {
   if (types.length > 1) return true;
   const primary = types[0];
   return primary === "array" || primary === "object";
+}
+
+/** Shared adapter option names that must never be repeated on registry surfaces. */
+export const SHARED_ADAPTER_OPTION_NAMES = Object.freeze(["input-json", "json"] as const);
+
+/**
+ * Reject repeated shared adapter options (`--input-json`, `--json`), including
+ * separate-token and `--flag=value` spellings. Public error text uses kebab flags.
+ */
+export function assertNoDuplicateSharedAdapterOptions(argv: readonly string[]): void {
+  const shared = new Set<string>(SHARED_ADAPTER_OPTION_NAMES);
+  const seen = new Set<string>();
+
+  for (const arg of argv) {
+    if (arg === "--") break;
+    let optionName: string | null = null;
+    if (arg.startsWith("--") && arg.includes("=")) {
+      optionName = arg.slice(2, arg.indexOf("="));
+    } else if (arg.startsWith("--")) {
+      optionName = arg.slice(2);
+    }
+    if (!optionName || !shared.has(optionName)) continue;
+    if (seen.has(optionName)) {
+      throw createCliCodedError(`Option --${optionName} cannot be repeated.`, "VALIDATION_ERROR");
+    }
+    seen.add(optionName);
+  }
 }
 
 export function listTopLevelInputProperties(
@@ -430,6 +469,8 @@ export function mergeToolCommandInput(options: {
   /** Exposed public flags for this definition. */
   exposedFlags: ReadonlyArray<Pick<ExposedPropertyFlag, "rawName" | "flag">>;
 }): Record<string, unknown> {
+  assertNoDuplicateSharedAdapterOptions(options.argv);
+
   const flagByKebab = new Map(options.exposedFlags.map((entry) => [entry.flag, entry]));
   const seenFlags = new Set<string>();
 

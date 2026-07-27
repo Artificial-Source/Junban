@@ -1,10 +1,10 @@
-# ASF Junban v2.0.7 Updater-Signer Recovery
+# ASF Junban v2.0.8 Host-Neutral Signer Recovery
 
 This ExecPlan is a living document. Keep `Progress`, `Surprises & Discoveries`, `Decision Log`, validation evidence, reviewer findings, and `Outcomes & Retrospective` current while the release proceeds.
 
 ## Purpose / Big Picture
 
-Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented v2 release. The immutable `v2.0.0` through `v2.0.6` tags did not produce a public package or draft, so the first public v2 target is now fix-forward `v2.0.7`. The `v2.0.2` through `v2.0.5` runs each produced four internal partial Actions artifacts; `v2.0.6` produced six complete unsigned build artifacts before all signer rows failed. None may be reused or published. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
+Publish the work accumulated after `v1.0.19` as a secure, reproducible, truthfully documented v2 release. The immutable `v2.0.0` through `v2.0.7` tags did not produce a public package or draft, so the first public v2 target is now fix-forward `v2.0.8`. The `v2.0.2` through `v2.0.5` runs each produced four internal partial Actions artifacts; `v2.0.6` produced six complete unsigned build artifacts before all signer rows failed; `v2.0.7` produced all six unsigned inputs plus two successfully verified signer outputs before three host-tooling signer rows failed. None may be reused or published. The release must preserve one immutable source/tag identity from reviewed preparation through five target-native desktop builds, updater signing, checksums, SBOM, attestations, automatically staged draft creation, manual package inspection, and a separately confirmed immutable publication.
 
 This is a SemVer-major release because the accumulated work intentionally changes public authentication, API response/status, idempotency, plugin-management, and storage downgrade contracts. Apple Developer ID/notarization and Windows Authenticode are not available; those channels will be explicitly labeled **UNSIGNED**. Tauri updater signatures remain mandatory.
 
@@ -23,6 +23,26 @@ Historical baseline observed on 2026-07-25:
 - Only `g0dxn4` has repository write/admin authority; `ClintonEmok`, `percy-raskova`, `Majyasin`, and `sudorest` are read-only collaborators.
 - Repository secrets named `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist. Their values are not locally recoverable. No Apple or Windows OS-signing credentials exist.
 - The maintainer then delegated the safest release decisions: use `v2.0.0`, publish OS-unsigned packages, and configure independent approval from existing read-only collaborators. This historical approval model is superseded by D6.
+
+## Immutable `v2.0.7` Host-Tooling Failure and `v2.0.8` Fix-Forward Addendum
+
+The annotated `v2.0.7` tag object `bd2577f267997957783e62e8f6c6eef431822785` peels to developer SHA `6920ac83e9472768d45a9c02fd77a1da3fa02c4e`. PR #158 final-head run `30228688161`, its merged-SHA run `30229240259`, and docs-evidence merged-SHA run `30230282634` each passed all seven protected contexts. Tag run `30230788946` passed release verification, CLI packaging, and all five complete target-native unsigned desktop rows. Linux x64 and macOS ARM64 then generated and cryptographically verified every expected updater signature against the restored tagged `4BCB` public authority.
+
+Three signer rows exposed two independent host-tooling assumptions. The macOS Intel row generated its updater signature, but the independently pinned official `minisign-0.12-macos.zip` contains only a Mach-O ARM64 executable; the Intel runner failed with `Bad CPU type in executable`. Both Windows rows failed earlier while extracting the separately pinned Tauri CLI/native `.tgz` packages: GNU tar interpreted the `C:`/`D:` drive-letter archive path as a remote-host specification. The v2.0.7 literal-path PowerShell correction was sound but applied only to the later Minisign ZIP extraction, which these Windows jobs never reached. Assembly, staging, and publication were skipped. No draft or GitHub Release exists.
+
+The retained run artifacts are internal and non-reusable: CLI `8640243900`; unsigned macOS ARM64 `8640347455`, macOS Intel `8640446806`, Windows ARM64 `8640467169`, Windows x64 `8640480938`, and Linux x64 `8640509246`; successfully verified but incomplete-run macOS ARM64 `8640515696` and Linux x64 `8640516100`. Never rerun, move, delete, reuse, publish, or attach a release to `v2.0.7`.
+
+Root-cause reproductions are exact. The official macOS Minisign asset hashes correctly but `file` identifies its sole `minisign` member as ARM64. The official checksum-pinned Minisign 0.12 WASM asset executes under Node WASI, verifies the exact retained v2.0.7 ARM64 updater payload/signature with the tagged public key, rejects a missing payload nonzero, and removes native verifier architecture from every signer row. GNU tar reproduces the Windows `Cannot connect to C:` failure for a relative drive-letter path and succeeds on the same bytes with `--force-local`.
+
+Fix-forward contract for `v2.0.8`:
+
+1. Replace all host-native Minisign verifier archives and extraction branches with the one official checksum-pinned `minisign-0.12-wasm.gz` asset. Decompress it with Node, run it through a generated Node WASI wrapper whose sole preopen is a disposable staging directory containing copies of the public artifact, signature, and verification key—never the signing secret or original `release-output` authority—map only Minisign path-valued arguments within that staging root, enable `returnOnExit`, and propagate its exact process result. Keep expected signature counts, fixed-wrong-key rejection, canonical base64 validation, and real tagged-key verification unchanged.
+2. Add GNU tar `--force-local` to both checksum-pinned Tauri signer `.tgz` extraction commands. Preserve exact integrity checks, `--strip-components=1`, fixed destinations, no checkout, no package-manager install/build, and no credential exposure.
+3. Make workflow authority require the one WASM archive/hash/runtime contract and both local-only Tauri archive extractions. Add adversarial mutations that reject native verifier regressions, missing WASI exit propagation/path scoping, and either missing `--force-local` flag.
+4. Run `pnpm release:prepare 2.0.8`; preserve Plugin API `2.0.0`, desktop wire `2`, and durable marker `1`; update all release truth so `v2.0.0` through `v2.0.7` remain immutable unpublished attempts with no reusable artifacts.
+5. Pass focused/full local validation, one integrated security/release review, protected PR CI, and merged-SHA CI. Only then create a fresh immutable annotated `v2.0.8` tag and execute the complete two-pass draft/manual-inspection/publication sequence.
+
+This addendum supersedes every still-pending `v2.0.7` command or publication reference below; historical v2.0.7 evidence remains immutable.
 
 ## Immutable `v2.0.6` Signer Failure and `v2.0.7` Fix-Forward Addendum
 
@@ -156,14 +176,14 @@ This addendum supersedes every still-pending `v2.0.4` command or publication ref
 
 ## Target Acceptance Contract
 
-1. **SemVer and documentation truth.** Every application version authority is `2.0.7` while Plugin API v2 remains `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2.0.7 page and `releases/latest`; until that exact page is public, `v1.0.19` remains the prior stable release. The immutable `v2.0.0` through `v2.0.6` tags are labeled not-published with no packages; every internal partial or unsigned artifact from those runs is never reused or published. Stable `v2.0.7` package/trust claims are activated only after assets exist.
+1. **SemVer and documentation truth.** Every application version authority is `2.0.8` while Plugin API v2 remains `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2.0.8 page and `releases/latest`; until that exact page is public, `v1.0.19` remains the prior stable release. The immutable `v2.0.0` through `v2.0.7` tags are labeled not-published with no packages; every internal partial, unsigned, or incomplete-run signed artifact from those runs is never reused or published. Stable `v2.0.8` package/trust claims are activated only after assets exist.
 2. **Protected authority.** `release-signing` and `release-staging` have no required human reviewers and admit only `branch:developer` and `tag:v*`; signing/staging run automatically after their upstream gates. `production-release` admits only `branch:developer` and requires only `g0dxn4`, with Prevent self-review false, for deliberate solo-maintainer final confirmation. This is not independent review. Two active `refs/tags/v*` rulesets separate authority: creation ruleset `19737250` admits `OrganizationAdmin` as its sole bypass actor (currently only `g0dxn4`), while no-bypass update/deletion ruleset `19737251` remains unchanged. Creation authority therefore cannot bypass tag immutability.
 3. **Immutable publication.** GitHub immutable releases are enabled and verified by API before activation variables are set. Only `g0dxn4` retains write/release authority; access, automation, deploy keys, apps, and Environment configuration are recorded. No independent co-maintainer is currently configured; add one as a required reviewer when Junban has a confirmed active release maintainer.
 4. **Updater authority.** Every updater payload has a detached signature verified against the exact public key embedded in the tagged source. The existing repository-scoped updater secrets may be used only as a bounded custody exception because their original values cannot be moved. The fixed post-build signer job, its Environment/ref policy, and its no-checkout/no-dependency-build design isolate the only workflow steps that reference them. No workflow change may expose or print them. The current secret and public v1.0.19 signatures prove key ID `4BCB`; v2.0.7 restores that exact public key. Because latest v1 source accidentally embeds unavailable key `A774`, documentation must require manual v1.0.19-to-v2 installation and must not claim automatic updater continuity. Create a tracked post-release custody/rotation follow-up without rotating the operational v2 key.
 5. **Unsigned OS honesty.** `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` remain absent/false. Release notes, README, Setup, and generated candidate metadata explicitly state that macOS and Windows lack OS code-signing/notarization while updater signatures, SHA-256 checksums, SBOM, and attestations remain verified.
-6. **Five-row native evidence.** Linux x64, macOS Intel, macOS ARM64, Windows x64, and Windows ARM64 preview each pass artifact preparation, target-native runtime/ABI checks, unified and packaged runtime gates, Rust gates, unsigned packaging, bundle-resource verification, updater signing, and candidate assembly.
+6. **Five-row native evidence.** Linux x64, macOS Intel, macOS ARM64, Windows x64, and Windows ARM64 preview each pass artifact preparation, target-native runtime/ABI checks, unified and packaged runtime gates, Rust gates, unsigned packaging, bundle-resource verification, updater signing, host-neutral WASI verification, and candidate assembly.
 7. **Two-pass solo-maintainer authority.** A tag-triggered run automatically signs/stages only a draft and cannot publish. Publication requires a fresh manual dispatch for the same immutable tag; signing/staging repeat automatically; exact remote-byte/provenance and manual evidence are then required before `g0dxn4` confirms `production-release`. This confirmation is not independent review.
-8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After `v2.0.7` publication, any correction must fix forward as a newer patch release.
+8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After `v2.0.8` publication, any correction must fix forward as a newer patch release.
 
 ## Progress
 
@@ -213,9 +233,13 @@ This addendum supersedes every still-pending `v2.0.4` command or publication ref
 - [x] Fix security review finding REL-DOC-033: the v2.0.7 manual matrix now requires manual v1 replacement/data-retention evidence plus separate metadata/signature checks, and reserves automatic updater testing for a later release from a v2.0.7 baseline.
 - [x] Pass all seven protected contexts for v2.0.7 implementation head `05be902d` in PR #158 run `30228151224`, including permanent native Windows runtime/Rust evidence.
 - [x] Pass all seven contexts on final PR #158 head `bc781aca` in run `30228688161`; merge as developer SHA `d85ea5ad`; pass all seven again in merged-SHA run `30229240259`.
-- [ ] Push immutable annotated `v2.0.7` and complete the first all-green signed target-native draft run.
-- [ ] Inspect/smoke-test the staged `v2.0.7` draft and record exact asset evidence.
-- [ ] Run the fresh `v2.0.7` manual-dispatch candidate and publish through protected maintainer confirmation.
+- [x] Merge docs-evidence PR #159 as `6920ac83`; pass all seven contexts in run `30230282634`; push immutable annotated `v2.0.7`.
+- [x] Preserve failed tag run `30230788946`: verification, CLI, and all five unsigned rows passed; Linux and macOS ARM64 signer rows passed; macOS Intel failed on the ARM64-only verifier asset and both Windows rows failed on Tauri `.tgz` drive-letter extraction; assembly/staging/publication skipped, no release exists, and eight internal artifacts are non-reusable.
+- [ ] Implement and validate the bounded v2.0.8 host-neutral WASI verifier plus `tar --force-local` recovery.
+- [ ] Pass one integrated review, all seven protected PR contexts, merge, and all seven protected merged-SHA contexts for v2.0.8.
+- [ ] Push immutable annotated `v2.0.8` and complete the first all-green signed target-native draft run.
+- [ ] Inspect/smoke-test the staged `v2.0.8` draft and record exact asset evidence.
+- [ ] Run the fresh `v2.0.8` manual-dispatch candidate and publish through protected maintainer confirmation.
 - [ ] Verify immutable publication, updater metadata, assets, checksums, attestations, and stable documentation.
 
 ### Current external configuration evidence — maintainer-authorized solo-policy update
@@ -386,6 +410,12 @@ Implemented locally from clean base `cf7c126f`: `tauri.conf.json` now contains t
 
 Local Node 22.22.0 validation passed lint, format, docs, workflow trust, migration-chain validation, typecheck, production build, locked Rust check, the 47 focused workflow/config tests, and all 4,799 tests with 5 skipped. One aggregate rerun timed out one unrelated Markdown crash-recovery case under load; the exact test immediately passed in isolation and the subsequent complete 4,799-test rerun passed. Security review found REL-DOC-033 in stale manual-matrix wording; the corrected matrix and same-reviewer follow-up passed. PR #158 implementation head `05be902d` then passed all seven protected contexts in run `30228151224`; final head `bc781aca` passed all seven again in run `30228688161`. PR #158 merged as developer SHA `d85ea5addb200d2152ff95894810b1abac150d27`, whose run `30229240259` passed lint/unit, Rust/advisory, native Windows desktop runtime, Playwright, performance, coverage, and production build. Tag, draft/manual-package, and publication evidence remains pending.
 
+### D25 / REL-SIGN-034 and REL-SIGN-035 — Use one host-neutral verifier and explicit local tar authority
+
+Do not add another native verifier package or package-manager trust path. The official Minisign 0.12 macOS release asset is ARM64-only, while the checksum-pinned WASM release asset is architecture-neutral and has been exercised against an exact retained v2.0.7 updater payload/signature. Execute that single pinned WASM binary under the already-pinned Node runtime with one disposable staging-input preopen and exact exit propagation on every signer host; copy only public verification inputs into that boundary, never the secret or original release-output authority. This removes OS/architecture selection and extraction from verifier authority while preserving independent cryptographic verification.
+
+The Windows failure is not the corrected Minisign ZIP seam; it occurs earlier in GNU tar while extracting checksum-pinned Tauri signer `.tgz` packages from GitHub runner drive-letter paths. Keep GNU tar and its exact extraction semantics, but require `--force-local` on both commands so drive letters cannot be parsed as remote hosts. Machine-check and mutation-test both commands. Status is **planned** pending implementation and native tag proof.
+
 ### D19 / CI-COV-025 — Settle intentional project preloads before jsdom teardown
 
 Merged-SHA run `30198820591` passed Windows Native Desktop Runtime Smoke, Rust, lint/unit, Playwright, and performance. Coverage executed all 387 files and all 4,789 tests successfully, but Coverage Gate failed because Vitest reported exactly two `EnvironmentTeardownError` unhandled rejections after test completion; Build Web App was skipped. Both rejections originated in `tests/ui/app/ViewRenderer.recovery.test.tsx`: its two `currentView: "project"` recovery/missing-project tests synchronously render without mounting `Project`, while `ViewRenderer`'s intended effect fire-and-forgets `loadProject()`, leaving the `Project.tsx` → `ProjectHeader.tsx` → `ProjectIcon.tsx` dynamic import unsettled when jsdom closes. The inbox recovery test does not start that preload.
@@ -441,12 +471,12 @@ The host must use Node 22/pnpm 10.29.1 and keep `/usr/bin` before `~/.local/bin`
 
 ### Phase 4 — Fresh rebuild and immutable publication
 
-1. Dispatch `release.yml` from protected `developer` with `tag=v2.0.7`.
+1. Dispatch `release.yml` from protected `developer` with `tag=v2.0.8`.
 2. Confirm signing and staging automatically repeat and that this same run rebuilds and replaces the draft from its own immutable candidate.
 3. Re-download exact dispatch-run remote bytes; verify `SHA256SUMS`, updater signatures, SBOM, signing labels, and `gh attestation verify` for every asset.
 4. Repeat the required manual platform install/runtime matrix against the dispatch run's exact staged asset IDs and SHA-256 values. The earlier tag-run draft is not publication evidence because its bytes were replaced. Record clean install/launch/relaunch, retained data, complete backup, hosted access, updater target selection, trust state, and uninstall preservation for these exact bytes.
 5. Have `g0dxn4` confirm `production-release` only after all dispatch-run automated and manual evidence is recorded. Confirm logs show candidate digest binding, exact remote byte/provenance matches, ETag snapshots, final 304 checks, and immutable publication.
-6. Verify the release response reports immutable, `releases/latest` is `v2.0.7`, `latest.json` resolves, every advertised asset downloads, and attempts to edit published assets/tag are rejected without destructively testing the production tag.
+6. Verify the release response reports immutable, `releases/latest` is `v2.0.8`, `latest.json` resolves, every advertised asset downloads, and attempts to edit published assets/tag are rejected without destructively testing the production tag.
 7. Merge the prepared post-publication README/Setup update and rerun protected CI.
 
 ## Concrete Commands
@@ -454,7 +484,7 @@ The host must use Node 22/pnpm 10.29.1 and keep `/usr/bin` before `~/.local/bin`
 ```bash
 export PATH="/usr/bin:$HOME/.nvm/versions/node/v22.22.0/bin:$PATH"
 pnpm install --frozen-lockfile
-pnpm release:prepare 2.0.7
+pnpm release:prepare 2.0.8
 pnpm check:ci
 pnpm build
 pnpm test:desktop-server
@@ -481,7 +511,7 @@ Publication:
 ```bash
 pnpm release:tag
 gh workflow run release.yml --repo Artificial-Source/Junban \
-  --ref developer -f tag=v2.0.7
+  --ref developer -f tag=v2.0.8
 ```
 
 ## Validation and Acceptance
@@ -555,7 +585,7 @@ Windows-smoke recovery implementation evidence on 2026-07-26 (Node v22.23.1, pnp
 
 Required before the tag:
 
-- version authorities and tests agree on `2.0.7`;
+- version authorities and tests agree on `2.0.8`;
 - changelog and migration docs are SemVer-honest;
 - docs, formatting, lint, typecheck, unit/integration, build, desktop-server, unified-runtime, packaged-runtime, Rust, audit, and browser smoke checks pass;
 - all six existing protected GitHub CI jobs plus exact context `Windows Native Desktop Runtime Smoke` pass on the recovery PR and exact merged SHA, and branch protection requires all seven from GitHub Actions app `15368`;
@@ -575,7 +605,7 @@ Required before publication:
 
 - Preparation commits are reversible until the tag is pushed.
 - Environment/ruleset/metadata settings are audited before and after mutation and can be corrected before any tag.
-- Never rerun `v2.0.0` as a publication attempt or move/delete/reuse it. For a future failed tag, rerun only when no tagged-source correction is required; otherwise fix forward with a new version.
+- Never rerun `v2.0.0` through `v2.0.7` as publication attempts or move/delete/reuse them. For a future failed tag, rerun only when no tagged-source correction is required; otherwise fix forward with a new version.
 - Draft release assets are replaceable only by the guarded fresh-dispatch staging job before publication.
 - Ambiguous publication is resolved by querying the release first; never retry blindly.
 - Immutable publication has no rollback. Correct defects with a new release and preserve the old evidence.
@@ -637,9 +667,11 @@ Finding ledger:
 | REL-SIGN-030      | merged-proven         | Repository secret signs as historical `4BCB`, but v2.0.6 tagged source carried `A774`; latest v1 source also embeds `A774` despite public v1.0.19 signatures using `4BCB`    | Restored exact `4BCB` public key for v2.0.7, added exact decoded-byte source authority, documented manual v1-to-v2 upgrade, and retained native signer verification; all seven contexts passed on final PR and merged SHA; real tag signer evidence remains pending                                                                    |
 | REL-SIGN-031      | merged-proven         | macOS signer verification used Bash-4-only `mapfile` on Bash 3.2                                                                                                           | Exact null-delimited Bash-3.2 `while read` collection retains regular-file filtering, exact counts, and cryptographic checks; checker/mutations reject portability regressions; all seven contexts passed on final PR and merged SHA; native macOS signer evidence remains pending                                                       |
 | REL-SIGN-032      | merged-proven         | Windows GNU tar interpreted the verified Minisign ZIP drive-letter path as a remote host before signing                                                                    | Exported verified archive path and literal-path PowerShell `Expand-Archive` copy only the exact member; checker/mutations reject tar regression; permanent native Windows context passed on final PR and merged SHA; tag signer evidence remains pending                                                                                  |
-| REL-DOC-033       | fixed                 | Release manual matrix still required the impossible v1.0.19 in-app updater path despite unavailable A774 authority                                                         | Require manual v1 replacement and retained-data evidence for v2.0.7, inspect metadata/signatures separately, and resume automatic updater testing from installed v2.0.7 for the next release                                                                                                                                            |
+| REL-DOC-033       | fixed                 | Release manual matrix still required the impossible v1.0.19 in-app updater path despite unavailable A774 authority                                                         | Require manual v1 replacement and retained-data evidence for the first public v2, inspect metadata/signatures separately, and resume automatic updater testing from the first installed v2 for the next release                                                                                                                          |
+| REL-SIGN-034      | open-in-plan          | Official Minisign 0.12 macOS binary asset is ARM64-only, so macOS Intel generated a signature but could not independently verify it                                        | Replace every native verifier with the one checksum-pinned Minisign 0.12 WASM asset under Node WASI with one disposable public-input staging preopen; preserve wrong-key and real-key verification, exact counts, canonical decoding, path confinement, and nonzero failure propagation                                                                                                             |
+| REL-SIGN-035      | open-in-plan          | Windows GNU tar treated drive-letter paths for the pinned Tauri CLI/native `.tgz` inputs as remote hosts before reaching the fixed Minisign ZIP extraction                 | Require `tar --force-local` for both Tauri signer package extractions while preserving exact checksums, strip-components, destinations, and signer-job isolation; mutation-test removal from either command                                                                                                                               |
 | REL-RUST-027-001  | fixed                 | All-artifact `/MANIFEST:EMBED` would otherwise synthesize default `asInvoker` UAC metadata absent from Tauri's source manifest, changing virtualization semantics                           | Emit and test `/MANIFESTUAC:NO`; keep the checked-in manifest byte-equivalent to Tauri 2.6.3's Common Controls-only default and add no `/WX` or privilege metadata                                                        |
-| PLAN-VERSION-021  | fixed-in-plan         | Current execution authority previously retained stale candidate commands and omitted newer recovery coverage                                                               | Current title/purpose/progress/Phase 4/commands/acceptance target only v2.0.7; historical v2.0.0 through v2.0.6 evidence prohibits reuse; require signer portability/key authority plus all seven protected contexts on PR and merged SHA                                                                                                  |
+| PLAN-VERSION-021  | fixed-in-plan         | Current execution authority retained stale v2.0.7 commands after immutable v2.0.7 host-tooling failure                                                                      | Title, purpose, target contract, progress, Phase 4, commands, tag acceptance, and recovery now target only v2.0.8; v2.0.0 through v2.0.7 remain immutable historical evidence with no reusable artifacts; require WASI/local-tar authority plus all seven protected contexts on PR and merged SHA                                            |
 
 ## Outcomes & Retrospective
 

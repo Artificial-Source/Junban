@@ -912,6 +912,41 @@ describe("privileged release workflow invariants", () => {
         '          gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
       ].join("\n"),
     },
+    {
+      label: "differently named post-byte-bind github.request PATCH draft:false",
+      extraStep: [
+        "      - name: Publish staged draft after byte binding",
+        "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0",
+        "        env:",
+        "          RELEASE_ID: ${{ steps.release.outputs.result }}",
+        "        with:",
+        "          script: |",
+        "            await github.request('PATCH /repos/{owner}/{repo}/releases/{release_id}', {",
+        "              ...context.repo,",
+        "              release_id: Number(process.env.RELEASE_ID),",
+        "              draft: false",
+        "            });",
+      ].join("\n"),
+    },
+    {
+      label: "post-byte-bind gh api PATCH release publication",
+      extraStep: [
+        "      - name: Publish staged draft via gh api after byte binding",
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+        "          RELEASE_ID: ${{ steps.release.outputs.result }}",
+        "        run: |",
+        "          set -euo pipefail",
+        '          gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f draft=false',
+      ].join("\n"),
+    },
+    {
+      label: "benign-looking post-byte-bind echo step",
+      extraStep: [
+        "      - name: Record staging complete",
+        "        run: echo staging-complete",
+      ].join("\n"),
+    },
   ])("rejects an additional $label", ({ extraStep }) => {
     const directory = workflowFixture();
     mutateRelease(
@@ -931,14 +966,67 @@ describe("privileged release workflow invariants", () => {
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(
-      /noncanonical or additional staging release mutations|must not use tag-resolved gh release commands/,
+    expect(result.stderr).toContain(
+      "stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
     );
     expect(result.stderr).not.toContain(
       "stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
     );
     expect(result.stderr).not.toContain(
       "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
+    );
+  });
+
+  it("rejects release mutation smuggled into an earlier canonical staging step", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);",
+      ].join("\n"),
+      [
+        "            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);",
+        "            await github.request('PATCH /repos/{owner}/{repo}/releases/{release_id}', {",
+        "              ...context.repo,",
+        "              release_id: Number(process.env.RELEASE_ID),",
+        "              draft: false",
+        "            });",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
+    );
+  });
+
+  it("rejects a benign-looking extra step inserted between canonical staging steps", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);",
+        "      - name: Download this run's immutable candidate by artifact ID",
+      ].join("\n"),
+      [
+        "            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);",
+        "      - name: Record candidate binding",
+        "        run: echo candidate-bound",
+        "      - name: Download this run's immutable candidate by artifact ID",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
     );
   });
 });

@@ -11,6 +11,28 @@ describe("Tauri hardening configuration", () => {
     expect(fs.existsSync(path.join(process.cwd(), "src-tauri/keys/update.key"))).toBe(false);
   });
 
+  it("pins the exact historical 4BCB Minisign updater public authority", () => {
+    const config = readJson<{ plugins: { updater: { pubkey: string } } }>(
+      "src-tauri/tauri.conf.json",
+    );
+    const expectedBase64 =
+      "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCQ0JGQzQ1QkU5OEU3RkUKUldUKzU1aStSZnpMU3poV2pvL2NHOVBXdjBqYUJkODdUTk9NT3lHeFl6Y3hObndmY0czMHBJcTcK";
+    const expectedText =
+      "untrusted comment: minisign public key: 4BCBFC45BE98E7FE\n" +
+      "RWT+55i+RfzLSzhWjo/cG9PWv0jaBd87TNOMOyGxYzcxNnwfcG30pIq7\n";
+    const expectedBytes = Buffer.from(
+      "756e7472757374656420636f6d6d656e743a206d696e697369676e207075626c6963206b65793a20344243424643343542453938453746450a5257542b3535692b52667a4c537a68576a6f2f634739505776306a6142643837544e4f4d4f794778597a63784e6e776663473330704971370a",
+      "hex",
+    );
+    const decoded = Buffer.from(config.plugins.updater.pubkey, "base64");
+
+    expect(config.plugins.updater.pubkey).toBe(expectedBase64);
+    expect(decoded.toString("base64")).toBe(config.plugins.updater.pubkey);
+    expect(decoded.toString("utf8")).toBe(expectedText);
+    expect(decoded).toEqual(expectedBytes);
+    expect(decoded.toString("utf8")).not.toContain("A7747AF2BFB68D56");
+  });
+
   it("limits filesystem scope to app-owned storage", () => {
     const capability = readJson<{
       permissions: Array<string | { identifier?: string; allow?: Array<{ path: string }> }>;

@@ -8,7 +8,7 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | --------------------------- | -------------------------------------------------------- |
 | Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                           |
 | Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                           |
-| Choose a released desktop package | [`guides/SETUP.md#v203-source-and-release-package-matrix`](guides/SETUP.md#v203-source-and-release-package-matrix) |
+| Choose a released desktop package | [`guides/SETUP.md#v207-source-and-release-package-matrix`](guides/SETUP.md#v207-source-and-release-package-matrix) |
 | Install the released CLI    | [`backend/CLI.md#install-the-released-cli`](backend/CLI.md#install-the-released-cli) |
 | Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                     |
 | Recover from storage errors | [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md) |

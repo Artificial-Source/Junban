@@ -410,15 +410,16 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-          export VERIFIER_ARCHIVE VERIFIER_INTEGRITY
+          VERIFIER_ARCHIVE_PATH="$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"
+          export VERIFIER_ARCHIVE_PATH VERIFIER_INTEGRITY
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
             "https://github.com/jedisct1/minisign/releases/download/0.12/$VERIFIER_ARCHIVE" \
-            --output "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"
+            --output "$VERIFIER_ARCHIVE_PATH"
           node <<'NODE'
           const crypto = require("node:crypto");
           const fs = require("node:fs");
-          const path = require("node:path");
-          const archive = path.join(process.env.RUNNER_TEMP, "minisign-verifier-download", process.env.VERIFIER_ARCHIVE);
+          const archive = process.env.VERIFIER_ARCHIVE_PATH;
+          if (!archive) throw new Error("Minisign verifier archive path is missing");
           const actual = crypto.createHash("sha512").update(fs.readFileSync(archive)).digest("base64");
           if (actual !== process.env.VERIFIER_INTEGRITY) throw new Error("Integrity mismatch for Minisign 0.12 verifier archive");
           NODE
@@ -432,7 +433,7 @@ jobs:
               cp minisign-verifier/extract/minisign minisign-verifier/minisign
               ;;
             windows-x86_64|windows-aarch64)
-              tar -xf "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" -C minisign-verifier/extract minisign-win64/x86_64/minisign.exe
+              pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:VERIFIER_ARCHIVE_PATH -DestinationPath "minisign-verifier/extract" -Force'
               cp minisign-verifier/extract/minisign-win64/x86_64/minisign.exe minisign-verifier/minisign.exe
               ;;
           esac
@@ -622,7 +623,10 @@ jobs:
           if (decoded.toString("base64") !== encoded) throw new Error("Updater public key carrier is not canonical base64");
           fs.writeFileSync("minisign-verifier/updater.pub", decoded, { mode: 0o600 });
           NODE
-          mapfile -d '' signatures < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0 | sort -z)
+          signatures=()
+          while IFS= read -r -d '' signature; do
+            signatures+=("$signature")
+          done < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0)
           case "${{ matrix.artifact }}" in
             linux-x86_64) expected=3 ;;
             windows-x86_64|windows-aarch64) expected=2 ;;

@@ -29,7 +29,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - One `skills/junban-cli-mcp/SKILL.md` routes by intent: CLI for one-shot shell/JSON/recovery workflows, MCP for persistent agent sessions/resources/prompts. Detailed CLI and MCP material lives in one-level reference files.
 - The skill is discoverable with `npx skills add . --list`, installable from `Artificial-Source/Junban`, and its local links/frontmatter pass repository validation.
 - Skill/docs teach full IDs, CLI local-day versus MCP UTC-day behavior, source versus released packaging, independent storage profiles, single-owner packaged AppData isolation, destructive-operation confirmation, and stdout/stdio purity.
-- The Tailnet token review states actors, trust boundaries, and residual risks. The default remains fail-closed API authentication unless a separately reviewed cryptographic application identity replaces it.
+- The Tailnet token review states actors, trust boundaries, and residual risks. The default remains fail-closed API authentication unless a separately reviewed cryptographic application identity replaces it. A correct token bypasses and clears an address's invalid-credential throttle so one peer behind a shared Tailscale Serve loopback proxy cannot lock out every authorized client.
 - README, CLI/MCP docs, setup/security guidance, contributor maps, changelog, tests, and this plan agree with shipped behavior.
 
 ## Progress
@@ -42,7 +42,8 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - [x] Revised and re-ran the planning gate; AIF-001 through AIF-004 are fixed and the plan is approved for implementation.
 - [ ] Implement shared CLI/MCP tool-catalog parity and contract tests.
 - [ ] Implement and validate `skills/junban-cli-mcp` with progressive references.
-- [ ] Complete the Tailnet/API-token threat-model review and synchronize security/setup guidance.
+- [x] Completed the Tailnet/API-token threat-model review: mandatory application auth remains required; one medium shared-proxy lockout defect, HA-SEC-001, requires remediation.
+- [ ] Fix HA-SEC-001 and synchronize security/setup guidance.
 - [ ] Run integrated build, package smoke, docs, contract, and specialist review gates.
 - [ ] Merge through an owner-authorized pull request; CI is advisory but remains visible.
 
@@ -52,6 +53,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - Junban's MCP server already uses `services.toolRegistry`; the most maintainable CLI expansion is an adapter over that same registry rather than many new domain handlers.
 - MCP is not part of `junban-cli.tgz`. The skill must not invent `junban mcp` until packaging intentionally changes.
 - MCP `today` resources and prompts use UTC; CLI `--today` uses the process-local calendar day.
+- HA-SEC-001: Hosted Access and the packaged renderer share an immediate loopback socket identity. The invalid-auth limiter previously ran before token validation, allowing any reachable invalid client to lock correct-token requests out after 20 failures.
 
 ## Decision Log With Alternatives Compared
 
@@ -65,6 +67,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - Decision: keep CLI and MCP transport semantics explicit. CLI is ideal for one-shot shell automation, exact JSON, storage migration, and recovery. MCP is ideal for persistent AI clients, live tool discovery, resources, and prompts.
 - Decision: remove the generic data-URI favicon instead of adding another asset. The existing Junban PNGs are correct, production-copied, and visually verified.
 - Decision: retain the API token by default. Tailscale controls network reachability, while Junban's token controls application mutation. Junban currently has no validated Tailnet-user identity boundary and must not trust spoofable proxy headers or infer authorization from reachability.
+- Decision: correct credentials clear and bypass the invalid-auth failure bucket; throttling applies only to invalid credentials. Switching to `X-Forwarded-For` or Tailscale identity headers was rejected because direct loopback callers can spoof them without an explicit trusted-proxy boundary.
 - Decision: do not bundle MCP into the released CLI in this milestone. That changes package/runtime ownership and needs a separate release decision; the skill will state source-checkout MCP truthfully.
 
 ## Outcomes & Retrospective
@@ -103,7 +106,7 @@ Data and authority constraints:
 8. Add installed-tarball smoke outside the checkout with absolute disposable `DB_PATH`/`PLUGIN_DIR`; activate a bundled first-party tool plugin, compare its live catalog to source MCP for the same profile/plugin state, inspect tar contents, and prove packaged AppData remains untouched.
 9. Add `skills/junban-cli-mcp/SKILL.md` plus `references/cli.md`, `references/mcp.md`, and `references/safety.md`. Keep the main skill concise and route reference loading by intent. State repository-script versus raw/installed profile truth exactly.
 10. Extend docs validation to include `skills/` and validate Agent Skills frontmatter/name/reference constraints. Add README/docs installation and usage links.
-11. Record the Tailnet threat model and recommendation. Change auth behavior only if the review demonstrates an equally strong, verifiable application identity path; otherwise retain mandatory token auth and identify UX simplification separately.
+11. Record the Tailnet threat model and recommendation. Retain mandatory token auth, move valid-token handling ahead of invalid-credential throttling to close HA-SEC-001, and document low-risk hosted-browser enrollment/forget/recovery improvements without transferring tokens through URLs or cookies.
 12. Run focused tests first, then CLI build/install smoke, skill discovery/install smoke, docs/build/type/lint/test checks, and one final API-contract review with security conclusions included.
 
 ## Concrete Steps
@@ -143,6 +146,7 @@ Minimum acceptance:
 - source and packaged CLI smokes run outside the checkout with explicit absolute data/plugin paths and do not touch user or packaged data;
 - skill spec/discovery/install/link checks pass;
 - docs and build pass;
+- HA-SEC-001 proves 20 invalid attempts still throttle an invalid 21st request, a correct token immediately succeeds and clears the shared-address bucket, and the next invalid request starts at 401;
 - no open material API-contract or security finding remains.
 
 ## Idempotence And Recovery

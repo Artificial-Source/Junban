@@ -219,6 +219,113 @@ export function listTopLevelInputProperties(
   }));
 }
 
+export type PropertyFlagUnavailableReason =
+  | "reserved-option"
+  | "invalid-alias"
+  | "ambiguous-alias"
+  | null;
+
+/** One top-level schema property and its public direct-command flag decision. */
+export interface PropertyFlagPlanEntry {
+  /** Exact ToolRegistry/JSON Schema property name. */
+  rawName: string;
+  /** Public kebab-case flag without leading dashes, or null when omitted. */
+  flag: string | null;
+  flagUnavailableReason: PropertyFlagUnavailableReason;
+  schema: JsonSchemaNode;
+  required: boolean;
+}
+
+export interface ExposedPropertyFlag {
+  rawName: string;
+  flag: string;
+  schema: JsonSchemaNode;
+  required: boolean;
+}
+
+/**
+ * Convert a public kebab-case flag to the camelCase key Commander stores on options.
+ * Example: task-id → taskId, input-json → inputJson.
+ */
+export function kebabFlagToCommanderKey(flag: string): string {
+  return flag.replace(/-([a-z0-9])/g, (_, char: string) => char.toUpperCase());
+}
+
+/**
+ * Build the per-definition property-flag plan.
+ * Uses the same camel/snake → kebab grammar as direct commands. Flags that are
+ * invalid, reserved (help/version/json/input-json), or ambiguous within the
+ * definition are omitted; those properties remain available via --input-json.
+ */
+export function buildPropertyFlagPlan(
+  parameters: Record<string, unknown>,
+): PropertyFlagPlanEntry[] {
+  const properties = listTopLevelInputProperties(parameters);
+  const reserved = new Set<string>(RESERVED_OPTION_NAMES);
+  const decisions = new Map<
+    string,
+    { flag: string | null; flagUnavailableReason: PropertyFlagUnavailableReason }
+  >();
+  const aliasOwners = new Map<string, string[]>();
+
+  for (const property of properties) {
+    const alias = rawNameToDirectAlias(property.name);
+    if (alias === null) {
+      decisions.set(property.name, { flag: null, flagUnavailableReason: "invalid-alias" });
+      continue;
+    }
+    if (reserved.has(alias)) {
+      decisions.set(property.name, { flag: null, flagUnavailableReason: "reserved-option" });
+      continue;
+    }
+    const owners = aliasOwners.get(alias) ?? [];
+    owners.push(property.name);
+    aliasOwners.set(alias, owners);
+  }
+
+  for (const [alias, owners] of aliasOwners) {
+    if (owners.length === 1) {
+      decisions.set(owners[0], { flag: alias, flagUnavailableReason: null });
+      continue;
+    }
+    for (const owner of owners) {
+      decisions.set(owner, { flag: null, flagUnavailableReason: "ambiguous-alias" });
+    }
+  }
+
+  return properties.map((property) => {
+    const decision = decisions.get(property.name) ?? {
+      flag: null,
+      flagUnavailableReason: "invalid-alias" as const,
+    };
+    return {
+      rawName: property.name,
+      flag: decision.flag,
+      flagUnavailableReason: decision.flagUnavailableReason,
+      schema: property.schema,
+      required: property.required,
+    };
+  });
+}
+
+/** Property flags that Commander should register for a definition. */
+export function listExposedPropertyFlags(
+  parameters: Record<string, unknown>,
+): ExposedPropertyFlag[] {
+  return buildPropertyFlagPlan(parameters).flatMap((entry) =>
+    entry.flag
+      ? [
+          {
+            rawName: entry.rawName,
+            flag: entry.flag,
+            schema: entry.schema,
+            required: entry.required,
+          },
+        ]
+      : [],
+  );
+}
+
 function parseJsonValue(raw: string, label: string): unknown {
   try {
     return JSON.parse(raw);
@@ -227,29 +334,29 @@ function parseJsonValue(raw: string, label: string): unknown {
   }
 }
 
-function parseBooleanFlag(raw: string, propertyName: string): boolean {
+function parseBooleanFlag(raw: string, publicFlag: string): boolean {
   if (raw === "true") return true;
   if (raw === "false") return false;
   throw createCliCodedError(
-    `Option --${propertyName} must be the exact boolean value true or false.`,
+    `Option --${publicFlag} must be the exact boolean value true or false.`,
     "VALIDATION_ERROR",
   );
 }
 
-function parseNumberFlag(raw: string, propertyName: string, integer: boolean): number {
+function parseNumberFlag(raw: string, publicFlag: string, integer: boolean): number {
   if (raw.trim() === "") {
-    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
   }
   const value = Number(raw);
   if (!Number.isFinite(value)) {
-    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
   }
   if (integer && !Number.isInteger(value)) {
-    throw createCliCodedError(`Option --${propertyName} must be an integer.`, "VALIDATION_ERROR");
+    throw createCliCodedError(`Option --${publicFlag} must be an integer.`, "VALIDATION_ERROR");
   }
   // Reject scientific notation / partial parses that Number accepts unevenly by requiring full match.
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim())) {
-    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
   }
   return value;
 }
@@ -260,14 +367,17 @@ function valuesEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
-/** Parse one schema-derived CLI flag value. */
+/**
+ * Parse one schema-derived CLI flag value.
+ * `publicFlag` is the kebab-case option name used in help and error text.
+ */
 export function parseSchemaPropertyFlagValue(
-  propertyName: string,
+  publicFlag: string,
   raw: string,
   schema: JsonSchemaNode,
 ): unknown {
   if (isJsonDecodedProperty(schema)) {
-    return parseJsonValue(raw, `--${propertyName}`);
+    return parseJsonValue(raw, `--${publicFlag}`);
   }
 
   const { types } = schemaTypes(schema);
@@ -275,11 +385,11 @@ export function parseSchemaPropertyFlagValue(
 
   let parsed: unknown;
   if (primary === "boolean") {
-    parsed = parseBooleanFlag(raw, propertyName);
+    parsed = parseBooleanFlag(raw, publicFlag);
   } else if (primary === "integer") {
-    parsed = parseNumberFlag(raw, propertyName, true);
+    parsed = parseNumberFlag(raw, publicFlag, true);
   } else if (primary === "number") {
-    parsed = parseNumberFlag(raw, propertyName, false);
+    parsed = parseNumberFlag(raw, publicFlag, false);
   } else {
     parsed = raw;
   }
@@ -288,7 +398,7 @@ export function parseSchemaPropertyFlagValue(
     const matched = schema.enum.some((candidate) => valuesEqual(candidate, parsed));
     if (!matched) {
       throw createCliCodedError(
-        `Option --${propertyName} must be one of: ${schema.enum.map(String).join(", ")}.`,
+        `Option --${publicFlag} must be one of: ${schema.enum.map(String).join(", ")}.`,
         "VALIDATION_ERROR",
       );
     }
@@ -308,15 +418,19 @@ export function parseInputJsonOption(raw: string | undefined): Record<string, un
 
 /**
  * Merge schema-derived flags with --input-json.
- * Rejects repeated flags and properties supplied through both paths.
+ * Duplicate detection uses public kebab flag spellings (including --flag=value).
+ * Overlap detection with --input-json uses exact raw schema property names.
+ * Returned object keys are always raw ToolRegistry property names.
  */
 export function mergeToolCommandInput(options: {
   argv: readonly string[];
   inputJsonRaw: string | undefined;
-  flagValues: Record<string, unknown>;
-  propertyNames: readonly string[];
+  /** Parsed flag values keyed by exact raw schema property name. */
+  flagValuesByRawName: Record<string, unknown>;
+  /** Exposed public flags for this definition. */
+  exposedFlags: ReadonlyArray<Pick<ExposedPropertyFlag, "rawName" | "flag">>;
 }): Record<string, unknown> {
-  const propertyNameSet = new Set(options.propertyNames);
+  const flagByKebab = new Map(options.exposedFlags.map((entry) => [entry.flag, entry]));
   const seenFlags = new Set<string>();
 
   for (const arg of options.argv) {
@@ -327,7 +441,7 @@ export function mergeToolCommandInput(options: {
     } else if (arg.startsWith("--")) {
       optionName = arg.slice(2);
     }
-    if (!optionName || !propertyNameSet.has(optionName)) continue;
+    if (!optionName || !flagByKebab.has(optionName)) continue;
     if (seenFlags.has(optionName)) {
       throw createCliCodedError(`Option --${optionName} cannot be repeated.`, "VALIDATION_ERROR");
     }
@@ -337,16 +451,17 @@ export function mergeToolCommandInput(options: {
   const fromJson = parseInputJsonOption(options.inputJsonRaw);
   const fromFlags: Record<string, unknown> = {};
 
-  for (const name of options.propertyNames) {
-    const value = options.flagValues[name];
+  for (const entry of options.exposedFlags) {
+    const value = options.flagValuesByRawName[entry.rawName];
     if (value === undefined) continue;
-    fromFlags[name] = value;
+    fromFlags[entry.rawName] = value;
   }
 
-  for (const name of Object.keys(fromFlags)) {
-    if (Object.hasOwn(fromJson, name)) {
+  for (const entry of options.exposedFlags) {
+    if (!Object.hasOwn(fromFlags, entry.rawName)) continue;
+    if (Object.hasOwn(fromJson, entry.rawName)) {
       throw createCliCodedError(
-        `Option --${name} cannot be supplied together with --input-json.`,
+        `Option --${entry.flag} cannot be supplied together with --input-json.`,
         "VALIDATION_ERROR",
       );
     }

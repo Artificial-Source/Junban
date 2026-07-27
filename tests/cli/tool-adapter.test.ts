@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
 import {
+  buildPropertyFlagPlan,
   buildToolCatalog,
   catalogFromRegistry,
   decideDirectAliases,
   isRegistrySurfaceArgv,
+  kebabFlagToCommanderKey,
+  listExposedPropertyFlags,
   mergeToolCommandInput,
   parseAndReserializeToolOutput,
   parseInputJsonOption,
   parseSchemaPropertyFlagValue,
   rawNameToDirectAlias,
   RESERVED_COMMAND_NAMES,
+  RESERVED_OPTION_NAMES,
   TOOL_CATALOG_FORMAT,
   TOOL_CATALOG_VERSION,
 } from "../../src/cli/tool-adapter.js";
@@ -156,6 +160,89 @@ describe("CLI tool adapter catalog", () => {
   });
 });
 
+describe("CLI tool adapter property flags", () => {
+  it("converts camel/snake property names to kebab flags and maps Commander keys", () => {
+    expect(rawNameToDirectAlias("taskId")).toBe("task-id");
+    expect(rawNameToDirectAlias("remindAt")).toBe("remind-at");
+    expect(rawNameToDirectAlias("isSomeday")).toBe("is-someday");
+    expect(kebabFlagToCommanderKey("task-id")).toBe("taskId");
+    expect(kebabFlagToCommanderKey("remind-at")).toBe("remindAt");
+    expect(kebabFlagToCommanderKey("is-someday")).toBe("isSomeday");
+    expect(kebabFlagToCommanderKey("input-json")).toBe("inputJson");
+  });
+
+  it("omits reserved, invalid, and ambiguous property flags while keeping raw names", () => {
+    const plan = buildPropertyFlagPlan({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        taskId: { type: "string" },
+        task_id: { type: "string" },
+        json: { type: "string" },
+        inputJson: { type: "string" },
+        "bad name": { type: "string" },
+        version: { type: "string" },
+        help: { type: "boolean" },
+      },
+      required: ["title"],
+    });
+
+    const byRaw = Object.fromEntries(plan.map((entry) => [entry.rawName, entry]));
+    expect(byRaw.title).toMatchObject({ flag: "title", flagUnavailableReason: null });
+    expect(byRaw.taskId).toMatchObject({ flag: null, flagUnavailableReason: "ambiguous-alias" });
+    expect(byRaw.task_id).toMatchObject({ flag: null, flagUnavailableReason: "ambiguous-alias" });
+    expect(byRaw.json).toMatchObject({ flag: null, flagUnavailableReason: "reserved-option" });
+    expect(byRaw.inputJson).toMatchObject({ flag: null, flagUnavailableReason: "reserved-option" });
+    expect(byRaw.version).toMatchObject({ flag: null, flagUnavailableReason: "reserved-option" });
+    expect(byRaw.help).toMatchObject({ flag: null, flagUnavailableReason: "reserved-option" });
+    expect(byRaw["bad name"]).toMatchObject({
+      flag: null,
+      flagUnavailableReason: "invalid-alias",
+    });
+
+    for (const reserved of RESERVED_OPTION_NAMES) {
+      expect(plan.some((entry) => entry.flag === reserved)).toBe(false);
+    }
+
+    const exposed = listExposedPropertyFlags({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        taskId: { type: "string" },
+        task_id: { type: "string" },
+        json: { type: "string" },
+      },
+    });
+    expect(exposed.map((entry) => entry.flag)).toEqual(["title"]);
+  });
+
+  it("still accepts omitted property keys through --input-json raw names", () => {
+    const exposed = listExposedPropertyFlags({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        taskId: { type: "string" },
+        task_id: { type: "string" },
+        json: { type: "string" },
+      },
+    });
+
+    expect(
+      mergeToolCommandInput({
+        argv: ["demo", "--input-json", '{"taskId":"abc","json":true,"task_id":"x"}'],
+        inputJsonRaw: '{"taskId":"abc","json":true,"task_id":"x","title":"t"}',
+        flagValuesByRawName: {},
+        exposedFlags: exposed,
+      }),
+    ).toEqual({
+      title: "t",
+      taskId: "abc",
+      task_id: "x",
+      json: true,
+    });
+  });
+});
+
 describe("CLI tool adapter input parsing", () => {
   it("parses scalar, enum, boolean, number, and structured JSON values", () => {
     expect(parseSchemaPropertyFlagValue("title", "hello", { type: "string" })).toBe("hello");
@@ -163,10 +250,10 @@ describe("CLI tool adapter input parsing", () => {
       2,
     );
     expect(
-      parseSchemaPropertyFlagValue("estimatedMinutes", "30", { type: "integer" }),
+      parseSchemaPropertyFlagValue("estimated-minutes", "30", { type: "integer" }),
     ).toBe(30);
-    expect(parseSchemaPropertyFlagValue("isSomeday", "true", { type: "boolean" })).toBe(true);
-    expect(parseSchemaPropertyFlagValue("isSomeday", "false", { type: "boolean" })).toBe(false);
+    expect(parseSchemaPropertyFlagValue("is-someday", "true", { type: "boolean" })).toBe(true);
+    expect(parseSchemaPropertyFlagValue("is-someday", "false", { type: "boolean" })).toBe(false);
     expect(
       parseSchemaPropertyFlagValue("tags", '["a","b"]', { type: "array", items: { type: "string" } }),
     ).toEqual(["a", "b"]);
@@ -178,9 +265,9 @@ describe("CLI tool adapter input parsing", () => {
     ).toBeNull();
   });
 
-  it("rejects invalid scalars and enums", () => {
-    expect(() => parseSchemaPropertyFlagValue("isSomeday", "yes", { type: "boolean" })).toThrow(
-      /true or false/,
+  it("rejects invalid scalars and enums with kebab flag names in errors", () => {
+    expect(() => parseSchemaPropertyFlagValue("is-someday", "yes", { type: "boolean" })).toThrow(
+      /--is-someday/,
     );
     expect(() => parseSchemaPropertyFlagValue("priority", "9", { type: "number", enum: [1, 2, 3, 4] })).toThrow(
       /one of/,
@@ -189,51 +276,85 @@ describe("CLI tool adapter input parsing", () => {
     expect(() => parseSchemaPropertyFlagValue("count", "NaN", { type: "number" })).toThrow(/finite/);
   });
 
-  it("merges flags with input JSON and rejects duplicates", () => {
+  it("merges flags with input JSON and rejects duplicates using kebab flags", () => {
+    const exposed = [
+      { rawName: "title", flag: "title" },
+      { rawName: "taskId", flag: "task-id" },
+      { rawName: "priority", flag: "priority" },
+    ];
+
     expect(
       mergeToolCommandInput({
-        argv: ["create-task", "--title", "from-flag"],
+        argv: ["create-task", "--title", "from-flag", "--task-id", "abc"],
         inputJsonRaw: undefined,
-        flagValues: { title: "from-flag" },
-        propertyNames: ["title", "priority"],
+        flagValuesByRawName: { title: "from-flag", taskId: "abc" },
+        exposedFlags: exposed,
       }),
-    ).toEqual({ title: "from-flag" });
+    ).toEqual({ title: "from-flag", taskId: "abc" });
 
     expect(
       mergeToolCommandInput({
         argv: ["create-task", "--input-json", '{"priority":1}'],
         inputJsonRaw: '{"priority":1,"extra":true}',
-        flagValues: { title: "flag" },
-        propertyNames: ["title", "priority"],
+        flagValuesByRawName: { title: "flag" },
+        exposedFlags: exposed,
       }),
     ).toEqual({ priority: 1, extra: true, title: "flag" });
 
     expect(() =>
       mergeToolCommandInput({
-        argv: ["create-task", "--title", "a", "--title", "b"],
+        argv: ["update-task", "--task-id", "a", "--task-id", "b"],
         inputJsonRaw: undefined,
-        flagValues: { title: "b" },
-        propertyNames: ["title"],
+        flagValuesByRawName: { taskId: "b" },
+        exposedFlags: exposed,
       }),
-    ).toThrow(/cannot be repeated/);
+    ).toThrow(/--task-id cannot be repeated/);
 
     expect(() =>
       mergeToolCommandInput({
-        argv: ["create-task", "--title", "a", "--input-json", '{"title":"b"}'],
-        inputJsonRaw: '{"title":"b"}',
-        flagValues: { title: "a" },
-        propertyNames: ["title"],
+        argv: ["update-task", "--task-id=a", "--task-id=b"],
+        inputJsonRaw: undefined,
+        flagValuesByRawName: { taskId: "b" },
+        exposedFlags: exposed,
       }),
-    ).toThrow(/together with --input-json/);
+    ).toThrow(/--task-id cannot be repeated/);
+
+    expect(() =>
+      mergeToolCommandInput({
+        argv: ["update-task", "--task-id", "a", "--input-json", '{"taskId":"b"}'],
+        inputJsonRaw: '{"taskId":"b"}',
+        flagValuesByRawName: { taskId: "a" },
+        exposedFlags: exposed,
+      }),
+    ).toThrow(/--task-id cannot be supplied together with --input-json/);
   });
 
   it("supports dash-leading values through equals form and input JSON", () => {
-    expect(parseSchemaPropertyFlagValue("id", "-abc", { type: "string" })).toBe("-abc");
-    expect(parseInputJsonOption('{"id":"-abc"}')).toEqual({ id: "-abc" });
+    expect(parseSchemaPropertyFlagValue("task-id", "-abc", { type: "string" })).toBe("-abc");
+    expect(parseInputJsonOption('{"taskId":"-abc"}')).toEqual({ taskId: "-abc" });
   });
 
   it("defaults omitted input JSON to an empty object", () => {
     expect(parseInputJsonOption(undefined)).toEqual({});
+  });
+
+  it("exposes kebab flags for create_task core properties", () => {
+    const plan = createStaticToolCommandPlan();
+    const definition = plan.definitions.find((tool) => tool.name === "create_task");
+    expect(definition).toBeDefined();
+    const flags = listExposedPropertyFlags(definition!.parameters).map((entry) => entry.flag);
+    expect(flags).toEqual(
+      expect.arrayContaining([
+        "title",
+        "priority",
+        "due-date",
+        "is-someday",
+        "estimated-minutes",
+        "project-id",
+        "remind-at",
+      ]),
+    );
+    expect(flags).not.toEqual(expect.arrayContaining(["dueDate", "isSomeday", "taskId"]));
   });
 });
 

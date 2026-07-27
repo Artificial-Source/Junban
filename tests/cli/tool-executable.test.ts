@@ -213,16 +213,17 @@ describe("built CLI registry tool surfaces", () => {
     });
 
     const badBool = runCli(
-      ["create-task", "--title", "x", "--isSomeday", "yes"],
+      ["create-task", "--title", "x", "--is-someday", "yes"],
       rootDirectory,
     );
     expect(badBool.status).toBe(1);
     expect(expectSingleJsonDocument(badBool.stdout)).toMatchObject({
       code: "VALIDATION_ERROR",
     });
+    expect(badBool.stdout).toContain("--is-someday");
   }, 60_000);
 
-  it("supports dash-leading option values via equals form", () => {
+  it("supports dash-leading option values via equals form with kebab flags", () => {
     const rootDirectory = temporaryRoot();
     // Create a task whose id we control through normal create, then update with dashed-looking string fields.
     const created = runCli(["create-task", "--title", "dash"], rootDirectory);
@@ -230,12 +231,27 @@ describe("built CLI registry tool surfaces", () => {
     const taskId = (expectSingleJsonDocument(created.stdout) as { task: { id: string } }).task.id;
 
     const updated = runCli(
-      ["update-task", `--taskId=${taskId}`, "--title", "-leading-title"],
+      ["update-task", `--task-id=${taskId}`, "--title", "-leading-title"],
       rootDirectory,
     );
     expect(updated.status, updated.stderr).toBe(0);
     expect(expectSingleJsonDocument(updated.stdout)).toMatchObject({
       task: { title: "-leading-title" },
+    });
+
+    const reminder = runCli(
+      [
+        "set-reminder",
+        `--task-id=${taskId}`,
+        "--remind-at",
+        "2099-06-01T15:00:00.000Z",
+      ],
+      rootDirectory,
+    );
+    expect(reminder.status, reminder.stderr).toBe(0);
+    expect(expectSingleJsonDocument(reminder.stdout)).toMatchObject({
+      success: true,
+      task: { id: taskId, remindAt: "2099-06-01T15:00:00.000Z" },
     });
   }, 60_000);
 
@@ -251,6 +267,12 @@ describe("built CLI registry tool surfaces", () => {
     expect(createHelp.status, createHelp.stderr).toBe(0);
     expect(createHelp.stdout).toContain("create-task");
     expect(createHelp.stdout).toContain("--input-json");
+    expect(createHelp.stdout).toContain("--is-someday");
+    expect(createHelp.stdout).toContain("--due-date");
+    expect(createHelp.stdout).toContain("--remind-at");
+    expect(createHelp.stdout).not.toContain("--isSomeday");
+    expect(createHelp.stdout).not.toContain("--dueDate");
+    expect(createHelp.stdout).not.toContain("--remindAt");
     // Help must not open storage.
     expect(fs.existsSync(path.join(rootDirectory, "junban.db"))).toBe(false);
 

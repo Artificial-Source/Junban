@@ -649,100 +649,261 @@ describe("privileged release workflow invariants", () => {
     expect(result.stderr).toContain("staging write-token job must not checkout repository code");
   });
 
-  it("rejects stage-draft gh release upload without explicit repository binding", () => {
+  it("rejects removal of duplicate exact-tag draft rejection", () => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
-      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
-      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber',
-    );
-
-    const result = runChecker(directory);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
-    );
-  });
-
-  it("rejects stage-draft gh release download without explicit repository binding", () => {
-    const directory = workflowFixture();
-    mutateRelease(
-      directory,
-      'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
-      'gh release download "$TAG_NAME" --dir remote-assets',
-    );
-
-    const result = runChecker(directory);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
-    );
-  });
-
-  it("rejects stage-draft upload when the canonical command is hidden in dead control flow", () => {
-    const directory = workflowFixture();
-    mutateRelease(
-      directory,
-      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
       [
-        "          if false; then",
-        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
-        "          fi",
+        "            if (exactTagReleases.length > 1) {",
+        "              throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);",
+        "            }",
+      ].join("\n"),
+      "            // duplicate exact-tag rejection removed",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /duplicate-rejecting release-ID sequence|reject duplicate exact-tag releases before draft mutation/,
+    );
+  });
+
+  it("rejects accepting the first of multiple exact-tag drafts", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "            if (exactTagReleases.length > 1) {",
+        "              throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);",
+        "            }",
+        "            // Resolve the exact GitHub tag ref after candidate verification and immediately before draft mutation.",
+        "            const resolvedTagSha = await resolveTagCommit(tag);",
+        "            if (resolvedTagSha !== expectedTagSha) {",
+        "              throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);",
+        "            }",
+        "            let releaseId;",
+        "            if (exactTagReleases.length === 1) {",
+        "              const existing = exactTagReleases[0];",
+      ].join("\n"),
+      [
+        "            // Resolve the exact GitHub tag ref after candidate verification and immediately before draft mutation.",
+        "            const resolvedTagSha = await resolveTagCommit(tag);",
+        "            if (resolvedTagSha !== expectedTagSha) {",
+        "              throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);",
+        "            }",
+        "            let releaseId;",
+        "            if (exactTagReleases.length >= 1) {",
+        "              const existing = exactTagReleases[0];",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /duplicate-rejecting release-ID sequence|reject duplicate exact-tag releases before draft mutation/,
+    );
+  });
+
+  it("rejects removal of the post-create/update exact-ID re-list guard", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "            const confirmed = await listExactTagReleases(tag);",
+        "            if (confirmed.length !== 1) {",
+        "              throw new Error(`Post-mutation exact-tag release count is ${confirmed.length}, expected 1 for ${tag}`);",
+        "            }",
+        "            if (confirmed[0].id !== releaseId) {",
+        "              throw new Error(`Post-mutation release ID ${confirmed[0].id} does not match selected ${releaseId}`);",
+        "            }",
+        "            if (!confirmed[0].draft) throw new Error(`Post-mutation release ${releaseId} is not a draft`);",
+      ].join("\n"),
+      "            // post-mutation exact-ID re-list guard removed",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /duplicate-rejecting release-ID sequence|re-list exact-tag releases after create\/update|post-mutation exact-tag release ID/,
+    );
+  });
+
+  it("rejects mismatched create/update versus upload release IDs", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "          RELEASE_ID: ${{ steps.release.outputs.result }}",
+      "          RELEASE_ID: ${{ steps.other.outputs.result }}",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /upload\/byte-bind step body drifted|same numeric release ID from the create\/update step/,
+    );
+  });
+
+  it("rejects mismatched upload versus list/download release IDs", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "            const remoteAssets = await github.paginate(github.rest.repos.listReleaseAssets, {",
+        "              ...context.repo,",
+        "              release_id: releaseId,",
+        "              per_page: 100,",
+        "            });",
+      ].join("\n"),
+      [
+        "            const remoteAssets = await github.paginate(github.rest.repos.listReleaseAssets, {",
+        "              ...context.repo,",
+        "              release_id: Number(process.env.TAG_NAME && 0) || releaseId + 1,",
+        "              per_page: 100,",
+        "            });",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /upload\/byte-bind step body drifted|upload, list, and download operations must all bind to the same numeric release ID|must not fall back to tag-resolved release mutation/,
+    );
+  });
+
+  it("rejects reintroducing getReleaseByTag in stage-draft", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "            const exactTagReleases = await listExactTagReleases(tag);",
+      [
+        "            const byTag = await github.rest.repos.getReleaseByTag({ ...context.repo, tag });",
+        "            const exactTagReleases = byTag ? [byTag.data] : [];",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /must not use getReleaseByTag|duplicate-rejecting release-ID sequence/,
+    );
+  });
+
+  it("rejects reintroducing tag-based gh release upload in stage-draft", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "              await github.rest.repos.uploadReleaseAsset({",
+      [
+        '              await exec.exec("gh", ["release", "upload", process.env.TAG_NAME, path.join(assetsRoot, name)]);',
+        "              await github.rest.repos.uploadReleaseAsset({",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /must not use tag-resolved gh release commands|upload\/byte-bind step body drifted/,
+    );
+  });
+
+  it("rejects stage-draft upload when the canonical release_id binding is hidden in dead control flow", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "              await github.rest.repos.uploadReleaseAsset({",
+        "                ...context.repo,",
+        "                release_id: releaseId,",
+        "                name,",
+        "                data: bytes,",
+        "                headers: {",
+        "                  'content-type': 'application/octet-stream',",
+        "                  'content-length': bytes.length,",
+        "                },",
+        "              });",
+      ].join("\n"),
+      [
+        "              if (false) {",
+        "                await github.rest.repos.uploadReleaseAsset({",
+        "                  ...context.repo,",
+        "                  release_id: releaseId,",
+        "                  name,",
+        "                  data: bytes,",
+        "                  headers: {",
+        "                    'content-type': 'application/octet-stream',",
+        "                    'content-length': bytes.length,",
+        "                  },",
+        "                });",
+        "              }",
+        "              await github.rest.repos.uploadReleaseAsset({",
+        "                ...context.repo,",
+        "                release_id: Number(process.env.OTHER_RELEASE_ID),",
+        "                name,",
+        "                data: bytes,",
+        "                headers: {",
+        "                  'content-type': 'application/octet-stream',",
+        "                  'content-length': bytes.length,",
+        "                },",
+        "              });",
       ].join("\n"),
     );
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+      "stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
     );
   });
 
-  it("rejects stage-draft download when the canonical command is only heredoc-hidden beside an alternate invocation", () => {
+  it("rejects stage-draft create when the duplicate guard is only present inside an unused function", () => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
-      '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
       [
-        "          cat <<'HIDE'",
-        '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
-        "          HIDE",
-        '          gh release download "$TAG_NAME" --dir remote-assets',
+        "            const exactTagReleases = await listExactTagReleases(tag);",
+        "            if (exactTagReleases.length > 1) {",
+        "              throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);",
+        "            }",
+      ].join("\n"),
+      [
+        "            function unusedDuplicateGuard(exactTagReleases, tag) {",
+        "              if (exactTagReleases.length > 1) {",
+        "                throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);",
+        "              }",
+        "            }",
+        "            const exactTagReleases = await listExactTagReleases(tag);",
       ].join("\n"),
     );
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
-    );
-  });
-
-  it("rejects stage-draft upload when the canonical command is only present inside a function body", () => {
-    const directory = workflowFixture();
-    mutateRelease(
-      directory,
-      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
-      [
-        "          upload_assets() {",
-        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
-        "          }",
-        "          upload_assets",
-      ].join("\n"),
-    );
-
-    const result = runChecker(directory);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+      "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
     );
   });
 
   it.each([
     {
-      label: "differently named post-verification upload step",
+      label: "differently named post-byte-bind release upload step",
       extraStep: [
         "      - name: Overwrite staged draft after byte binding",
+        "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0",
+        "        env:",
+        "          RELEASE_ID: ${{ steps.release.outputs.result }}",
+        "        with:",
+        "          script: |",
+        "            await github.rest.repos.uploadReleaseAsset({",
+        "              ...context.repo,",
+        "              release_id: Number(process.env.RELEASE_ID),",
+        "              name: 'evil.bin',",
+        "              data: Buffer.from('evil'),",
+        "            });",
+      ].join("\n"),
+    },
+    {
+      label: "tag-resolved gh release mutation after byte binding",
+      extraStep: [
+        "      - name: Tag-resolved overwrite after byte binding",
         "        env:",
         "          GH_TOKEN: ${{ github.token }}",
         "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
@@ -751,31 +912,17 @@ describe("privileged release workflow invariants", () => {
         '          gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
       ].join("\n"),
     },
-    {
-      label: "command-prefixed post-verification upload step",
-      extraStep: [
-        "      - name: Command-prefixed overwrite after byte binding",
-        "        env:",
-        "          GH_TOKEN: ${{ github.token }}",
-        "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
-        "        run: |",
-        "          set -euo pipefail",
-        '          command gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
-      ].join("\n"),
-    },
   ])("rejects an additional $label", ({ extraStep }) => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
       [
-        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
-        "          PY",
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
         "",
         "  publish:",
       ].join("\n"),
       [
-        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
-        "          PY",
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
         extraStep,
         "",
         "  publish:",
@@ -784,14 +931,14 @@ describe("privileged release workflow invariants", () => {
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "reject noncanonical or additional staging release invocations",
+    expect(result.stderr).toMatch(
+      /noncanonical or additional staging release mutations|must not use tag-resolved gh release commands/,
     );
     expect(result.stderr).not.toContain(
-      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+      "stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
     );
     expect(result.stderr).not.toContain(
-      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+      "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
     );
   });
 });

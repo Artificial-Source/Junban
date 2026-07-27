@@ -955,71 +955,139 @@ jobs:
               if (object.type !== 'commit') throw new Error(`${fullRef} does not peel to a commit`);
               return object.sha;
             }
-            let release = null;
-            try {
-              release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data;
-              if (!release.draft) throw new Error(`Refusing to modify already-published release ${tag}`);
-            } catch (error) {
-              if (error.status !== 404) throw error;
+            async function listExactTagReleases(tagName) {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                ...context.repo,
+                per_page: 100,
+              });
+              return releases.filter((entry) => entry.tag_name === tagName);
+            }
+            // Enumerate every release; getReleaseByTag does not reliably return drafts.
+            const exactTagReleases = await listExactTagReleases(tag);
+            if (exactTagReleases.length > 1) {
+              throw new Error(`Refusing draft mutation: found ${exactTagReleases.length} releases for exact tag ${tag}`);
             }
             // Resolve the exact GitHub tag ref after candidate verification and immediately before draft mutation.
             const resolvedTagSha = await resolveTagCommit(tag);
             if (resolvedTagSha !== expectedTagSha) {
               throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);
             }
-            if (release) {
-              release = (await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, name: `ASF Junban ${tag}`, body, draft: true })).data;
+            let releaseId;
+            if (exactTagReleases.length === 1) {
+              const existing = exactTagReleases[0];
+              if (!existing.draft) throw new Error(`Refusing to modify already-published release ${tag}`);
+              releaseId = existing.id;
+              if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Existing draft release ID is invalid');
+              await github.rest.repos.updateRelease({
+                ...context.repo,
+                release_id: releaseId,
+                name: `ASF Junban ${tag}`,
+                body,
+                draft: true,
+              });
             } else {
-              release = (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, name: `ASF Junban ${tag}`, body, draft: true, prerelease: false })).data;
+              const created = (await github.rest.repos.createRelease({
+                ...context.repo,
+                tag_name: tag,
+                name: `ASF Junban ${tag}`,
+                body,
+                draft: true,
+                prerelease: false,
+              })).data;
+              releaseId = created.id;
+              if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Created draft release ID is invalid');
             }
-            for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id: release.id, per_page: 100 })) {
+            const confirmed = await listExactTagReleases(tag);
+            if (confirmed.length !== 1) {
+              throw new Error(`Post-mutation exact-tag release count is ${confirmed.length}, expected 1 for ${tag}`);
+            }
+            if (confirmed[0].id !== releaseId) {
+              throw new Error(`Post-mutation release ID ${confirmed[0].id} does not match selected ${releaseId}`);
+            }
+            if (!confirmed[0].draft) throw new Error(`Post-mutation release ${releaseId} is not a draft`);
+            for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, {
+              ...context.repo,
+              release_id: releaseId,
+              per_page: 100,
+            })) {
               await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: asset.id });
             }
-            return release.id;
-      - name: Upload only the fixed-tooling-verified immutable candidate bytes
+            return releaseId;
+      - name: Upload and byte-bind immutable candidate assets by exact release ID
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
-        run: |
-          set -euo pipefail
-          assets=()
-          while IFS= read -r name; do
-            assets+=("candidate/release-assets/$name")
-          done < /tmp/candidate-assets.list
-          test "${#assets[@]}" -gt 0
-          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-      - name: Re-download and byte-bind every staged draft asset to the immutable candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
-        run: |
-          set -euo pipefail
-          mkdir remote-assets
-          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"
-          python3 - candidate/release-assets remote-assets <<'PY'
-          import stat
-          import sys
-          from pathlib import Path
-
-          def regular_files(directory):
-              root = Path(directory)
-              result = {}
-              for entry in root.iterdir():
-                  mode = entry.lstat().st_mode
-                  if not stat.S_ISREG(mode) or entry.is_symlink():
-                      raise SystemExit(f"Non-regular release asset: {entry}")
-                  result[entry.name] = entry
-              return result
-
-          expected = regular_files(sys.argv[1])
-          actual = regular_files(sys.argv[2])
-          if set(expected) != set(actual):
-              raise SystemExit(f"Remote file set differs (expected {sorted(expected)}, actual {sorted(actual)})")
-          for name in sorted(expected):
-              if expected[name].read_bytes() != actual[name].read_bytes():
-                  raise SystemExit(f"Remote bytes differ from immutable candidate: {name}")
-          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")
-          PY
+          RELEASE_ID: ${{ steps.release.outputs.result }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const releaseId = Number(process.env.RELEASE_ID);
+            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Draft release ID is invalid');
+            const assetsRoot = path.resolve('candidate/release-assets');
+            const names = [];
+            for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
+              const absolute = path.join(assetsRoot, entry.name);
+              const stat = fs.lstatSync(absolute);
+              if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Candidate contains a non-regular asset: ${entry.name}`);
+              if (!/^[A-Za-z0-9@._+-]+$/.test(entry.name)) throw new Error(`Candidate contains an unsafe asset name: ${entry.name}`);
+              names.push(entry.name);
+            }
+            names.sort();
+            if (names.length === 0) throw new Error('No verified candidate assets to upload');
+            for (const name of names) {
+              let bytes = fs.readFileSync(path.join(assetsRoot, name));
+              await github.rest.repos.uploadReleaseAsset({
+                ...context.repo,
+                release_id: releaseId,
+                name,
+                data: bytes,
+                headers: {
+                  'content-type': 'application/octet-stream',
+                  'content-length': bytes.length,
+                },
+              });
+              bytes = undefined;
+            }
+            const remoteAssets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              ...context.repo,
+              release_id: releaseId,
+              per_page: 100,
+            });
+            if (remoteAssets.length !== names.length) {
+              throw new Error(`Remote asset count ${remoteAssets.length} differs from candidate count ${names.length}`);
+            }
+            const remoteByName = new Map();
+            for (const asset of remoteAssets) {
+              if (remoteByName.has(asset.name)) throw new Error(`Duplicate remote asset name: ${asset.name}`);
+              if (!Number.isSafeInteger(asset.id) || asset.id <= 0) throw new Error(`Remote asset ${asset.name} has an invalid ID`);
+              if (asset.state !== 'uploaded') throw new Error(`Remote asset ${asset.name} is not fully uploaded`);
+              remoteByName.set(asset.name, asset);
+            }
+            for (const name of names) {
+              const asset = remoteByName.get(name);
+              if (!asset) throw new Error(`Remote asset missing after upload: ${name}`);
+              const localSize = fs.statSync(path.join(assetsRoot, name)).size;
+              if (asset.size !== localSize) throw new Error(`Remote asset size differs from candidate: ${name}`);
+            }
+            if ([...remoteByName.keys()].sort().some((name, index) => name !== names[index])) {
+              throw new Error(`Remote asset names differ from candidate set`);
+            }
+            for (const name of names) {
+              const asset = remoteByName.get(name);
+              let localBytes = fs.readFileSync(path.join(assetsRoot, name));
+              const download = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...context.repo,
+                asset_id: asset.id,
+                headers: { accept: 'application/octet-stream' },
+              });
+              let remoteBytes = Buffer.from(download.data);
+              if (remoteBytes.length !== localBytes.length || !remoteBytes.equals(localBytes)) {
+                throw new Error(`Remote bytes differ from immutable candidate: ${name}`);
+              }
+              localBytes = undefined;
+              remoteBytes = undefined;
+            }
+            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);
 
   publish:
     name: Approve & Publish Release

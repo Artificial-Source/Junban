@@ -16,6 +16,10 @@ const BUILD_VERSION = "1.0.19";
 const CURRENT_APP_VERSION = JSON.parse(
   readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
 ).version;
+// Windows GitHub runners can stall filesystem-heavy cutover cases near Vitest's
+// default 5s bound; keep the POSIX budget unchanged and bound only win32 variance.
+const DESKTOP_STORAGE_AUTHORITY_CUTOVER_TEST_TIMEOUT_MS =
+  process.platform === "win32" ? 15_000 : 5_000;
 const roots: string[] = [];
 
 async function fixture(): Promise<{ root: string; legacy: string; server: string }> {
@@ -75,7 +79,15 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-describe("desktop storage authority cutover", () => {
+function describeDesktopStorageAuthorityCutover(factory: () => void): void {
+  describe(
+    "desktop storage authority cutover",
+    { timeout: DESKTOP_STORAGE_AUTHORITY_CUTOVER_TEST_TIMEOUT_MS },
+    factory,
+  );
+}
+
+describeDesktopStorageAuthorityCutover(() => {
   it("migrates the exact legacy image and preserves rich relational and receipt state", async () => {
     const { legacy, server } = await fixture();
     createRichLegacyDatabase(path.join(legacy, "junban.db"));

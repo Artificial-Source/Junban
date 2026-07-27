@@ -342,6 +342,13 @@ describe("Tauri hardening configuration", () => {
   it("serializes filesystem-heavy packaged runtime suites", () => {
     const packageJson = readJson<{ scripts: Record<string, string> }>("package.json");
     const packagedRuntime = packageJson.scripts["test:packaged-runtime"];
+    const storageAuthoritySource = fs.readFileSync(
+      path.join(process.cwd(), "tests/desktop-server/storage-authority.test.ts"),
+      "utf-8",
+    );
+    const cutoverTimeoutConstant = storageAuthoritySource.match(
+      /const\s+([A-Z0-9_]+)\s*=\s*process\.platform\s*===\s*"win32"\s*\?\s*15_000\s*:\s*5_000\s*;/,
+    );
 
     expect(packagedRuntime).toContain("--maxWorkers=1");
     for (const suite of [
@@ -356,6 +363,14 @@ describe("Tauri hardening configuration", () => {
     ]) {
       expect(packagedRuntime).toContain(suite);
     }
+
+    expect(cutoverTimeoutConstant).not.toBeNull();
+    expect(storageAuthoritySource).toMatch(
+      new RegExp(
+        String.raw`describe\(\s*"desktop storage authority cutover"\s*,\s*\{\s*timeout:\s*${cutoverTimeoutConstant![1]}\s*\}\s*,`,
+      ),
+    );
+    expect(storageAuthoritySource).not.toMatch(/\bretry\s*:/);
   });
 
   it("runs pnpm tauri:dev with the dev profile, backend, and development-only CSP", () => {

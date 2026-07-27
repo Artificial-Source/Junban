@@ -26,7 +26,14 @@ import { registerExtractTasksFromTextTool } from "./tools/builtin/extract-tasks-
 
 const logger = createLogger("ai-tool-registry");
 
-export function createDefaultToolRegistry(): ToolRegistry {
+export interface CreateDefaultToolRegistryOptions {
+  /** Suppress initialization logging (e.g. static CLI help/command generation). */
+  quiet?: boolean;
+}
+
+export function createDefaultToolRegistry(
+  options: CreateDefaultToolRegistryOptions = {},
+): ToolRegistry {
   const registry = new ToolRegistry();
   registerTaskCrudTools(registry);
   registerQueryTasksTool(registry);
@@ -48,6 +55,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registerTimeEstimationTools(registry);
   registerWeeklyReviewTool(registry);
   registerExtractTasksFromTextTool(registry);
-  logger.info("Tool registry initialized", { tools: registry.size });
+  if (!options.quiet) {
+    logger.info("Tool registry initialized", { tools: registry.size });
+  }
   return registry;
 }

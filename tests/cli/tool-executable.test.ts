@@ -1,0 +1,327 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+// Cold CLI process suites need more than the default 5s per case.
+import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
+
+const root = path.resolve(".");
+const cliEntry = path.join(root, "dist-node", "cli", "index.js");
+const temporaryRoots: string[] = [];
+
+function temporaryRoot(): string {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-cli-tool-exec-"));
+  temporaryRoots.push(directory);
+  return directory;
+}
+
+function runCli(
+  args: string[],
+  rootDirectory: string,
+  extraEnv: NodeJS.ProcessEnv = {},
+): ReturnType<typeof spawnSync> {
+  return spawnSync(process.execPath, [cliEntry, ...args], {
+    cwd: rootDirectory,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      DB_PATH: path.join(rootDirectory, "junban.db"),
+      PLUGIN_DIR: path.join(rootDirectory, "plugins"),
+      XDG_STATE_HOME: path.join(rootDirectory, "state"),
+      XDG_DATA_HOME: path.join(rootDirectory, "xdg-data"),
+      HOME: path.join(rootDirectory, "home"),
+      ...extraEnv,
+    },
+  });
+}
+
+function expectSingleJsonDocument(stdout: string): unknown {
+  expect(stdout).not.toBe("");
+  const parsed = JSON.parse(stdout);
+  // Ensure exactly one JSON document (no trailing second value)
+  expect(() => JSON.parse(stdout.trim() + "0")).toThrow();
+  return parsed;
+}
+
+beforeAll(() => {
+  execFileSync(process.execPath, ["scripts/build-cli.mjs"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+}, 120_000);
+
+afterAll(() => {
+  for (const rootDirectory of temporaryRoots.splice(0)) {
+    fs.rmSync(rootDirectory, { recursive: true, force: true });
+  }
+});
+
+describe("built CLI registry tool surfaces", () => {
+  // Each case launches one or more cold CLI processes with migrations.
+  it("emits a deterministic 38-tool catalog with direct aliases", () => {
+    const rootDirectory = temporaryRoot();
+    const result = runCli(["tools", "--json"], rootDirectory);
+    expect(result.status, result.stderr).toBe(0);
+    const catalog = expectSingleJsonDocument(result.stdout) as {
+      format: string;
+      version: number;
+      tools: Array<{
+        name: string;
+        command: string | null;
+        commandUnavailableReason: string | null;
+        source: string;
+      }>;
+    };
+
+    expect(catalog.format).toBe("junban-tool-catalog");
+    expect(catalog.version).toBe(1);
+    expect(catalog.tools).toHaveLength(38);
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(
+      [...catalog.tools.map((tool) => tool.name)].sort((left, right) => left.localeCompare(right)),
+    );
+
+    const coreNames = createDefaultToolRegistry({ quiet: true })
+      .getDefinitions()
+      .map((tool) => tool.name)
+      .sort((left, right) => left.localeCompare(right));
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(coreNames);
+
+    for (const entry of catalog.tools) {
+      expect(entry.source).toBe("builtin");
+      expect(entry.command).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      expect(entry.commandUnavailableReason).toBeNull();
+    }
+
+    // Bootstrap/plugin diagnostics must not pollute stdout.
+    expect(result.stdout.trim().startsWith("{")).toBe(true);
+  }, 60_000);
+
+  it("supports exact tool call fallback and direct create-task alias", () => {
+    const rootDirectory = temporaryRoot();
+
+    const viaCall = runCli(
+      ["tool", "call", "create_task", "--input-json", JSON.stringify({ title: "exact call" })],
+      rootDirectory,
+    );
+    expect(viaCall.status, viaCall.stderr).toBe(0);
+    expect(expectSingleJsonDocument(viaCall.stdout)).toMatchObject({
+      success: true,
+      task: { title: "exact call" },
+    });
+
+    const viaDirect = runCli(
+      ["create-task", "--title", "direct alias", "--priority", "2", "--json"],
+      rootDirectory,
+    );
+    expect(viaDirect.status, viaDirect.stderr).toBe(0);
+    expect(expectSingleJsonDocument(viaDirect.stdout)).toMatchObject({
+      success: true,
+      task: { title: "direct alias", priority: 2 },
+    });
+
+    const unknown = runCli(["tool", "call", "missing_tool"], rootDirectory);
+    expect(unknown.status).toBe(1);
+    expect(expectSingleJsonDocument(unknown.stdout)).toMatchObject({
+      code: "TOOL_NOT_FOUND",
+    });
+  }, 60_000);
+
+  it("covers reminders, projects, tags, and planning tools", () => {
+    const rootDirectory = temporaryRoot();
+
+    const project = runCli(
+      ["create-project", "--name", "Agent Project", "--json"],
+      rootDirectory,
+    );
+    expect(project.status, project.stderr).toBe(0);
+    const projectPayload = expectSingleJsonDocument(project.stdout) as {
+      project?: { id: string };
+      id?: string;
+    };
+    const projectId =
+      projectPayload.project?.id ??
+      (projectPayload as { success?: boolean; project?: { id: string } }).project?.id;
+    expect(projectId).toBeTruthy();
+
+    const createdTask = runCli(
+      [
+        "create-task",
+        "--input-json",
+        JSON.stringify({ title: "Plan work", projectId, tags: ["focus"] }),
+      ],
+      rootDirectory,
+    );
+    expect(createdTask.status, createdTask.stderr).toBe(0);
+    const task = expectSingleJsonDocument(createdTask.stdout) as {
+      task: { id: string };
+    };
+
+    const tags = runCli(["list-tags", "--json"], rootDirectory);
+    expect(tags.status, tags.stderr).toBe(0);
+    expect(expectSingleJsonDocument(tags.stdout)).toMatchObject({
+      tags: expect.arrayContaining([expect.objectContaining({ name: "focus" })]),
+    });
+
+    const reminder = runCli(
+      [
+        "set-reminder",
+        "--input-json",
+        JSON.stringify({ taskId: task.task.id, remindAt: "2099-01-01T12:00:00.000Z" }),
+      ],
+      rootDirectory,
+    );
+    expect(reminder.status, reminder.stderr).toBe(0);
+    expectSingleJsonDocument(reminder.stdout);
+
+    const listedReminders = runCli(["list-reminders", "--json"], rootDirectory);
+    expect(listedReminders.status, listedReminders.stderr).toBe(0);
+    expectSingleJsonDocument(listedReminders.stdout);
+
+    const plan = runCli(["plan-my-day", "--json"], rootDirectory);
+    expect(plan.status, plan.stderr).toBe(0);
+    expectSingleJsonDocument(plan.stdout);
+
+    const query = runCli(
+      ["query-tasks", "--status", "pending", "--json"],
+      rootDirectory,
+    );
+    expect(query.status, query.stderr).toBe(0);
+    expectSingleJsonDocument(query.stdout);
+  }, 60_000);
+
+  it("rejects duplicate flags, combined flag/json properties, and invalid booleans", () => {
+    const rootDirectory = temporaryRoot();
+
+    const repeated = runCli(
+      ["create-task", "--title", "a", "--title", "b"],
+      rootDirectory,
+    );
+    expect(repeated.status).toBe(1);
+    expect(expectSingleJsonDocument(repeated.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+
+    const both = runCli(
+      ["create-task", "--title", "a", "--input-json", JSON.stringify({ title: "b" })],
+      rootDirectory,
+    );
+    expect(both.status).toBe(1);
+    expect(expectSingleJsonDocument(both.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+
+    const badBool = runCli(
+      ["create-task", "--title", "x", "--isSomeday", "yes"],
+      rootDirectory,
+    );
+    expect(badBool.status).toBe(1);
+    expect(expectSingleJsonDocument(badBool.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  }, 60_000);
+
+  it("supports dash-leading option values via equals form", () => {
+    const rootDirectory = temporaryRoot();
+    // Create a task whose id we control through normal create, then update with dashed-looking string fields.
+    const created = runCli(["create-task", "--title", "dash"], rootDirectory);
+    expect(created.status, created.stderr).toBe(0);
+    const taskId = (expectSingleJsonDocument(created.stdout) as { task: { id: string } }).task.id;
+
+    const updated = runCli(
+      ["update-task", `--taskId=${taskId}`, "--title", "-leading-title"],
+      rootDirectory,
+    );
+    expect(updated.status, updated.stderr).toBe(0);
+    expect(expectSingleJsonDocument(updated.stdout)).toMatchObject({
+      task: { title: "-leading-title" },
+    });
+  }, 60_000);
+
+  it("keeps help/version human and legacy commands free of plugin activation", () => {
+    const rootDirectory = temporaryRoot();
+
+    const help = runCli(["--help"], rootDirectory);
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain("Usage:");
+    expect(() => JSON.parse(help.stdout)).toThrow();
+
+    const createHelp = runCli(["create-task", "--help"], rootDirectory);
+    expect(createHelp.status, createHelp.stderr).toBe(0);
+    expect(createHelp.stdout).toContain("create-task");
+    expect(createHelp.stdout).toContain("--input-json");
+    // Help must not open storage.
+    expect(fs.existsSync(path.join(rootDirectory, "junban.db"))).toBe(false);
+
+    const version = runCli(["--version"], rootDirectory);
+    expect(version.status, version.stderr).toBe(0);
+    expect(version.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+
+    const add = runCli(["add", "legacy task", "--json"], rootDirectory);
+    expect(add.status, add.stderr).toBe(0);
+    expect(expectSingleJsonDocument(add.stdout)).toMatchObject({ title: "legacy task" });
+
+    // recovery must not bootstrap active storage through registry paths
+    const recovery = runCli(["recovery", "list", "--json"], rootDirectory);
+    expect(recovery.status, recovery.stderr).toBe(0);
+    expectSingleJsonDocument(recovery.stdout);
+  }, 60_000);
+
+  it("packages built-in plugin artifacts next to the CLI build", () => {
+    const builtinRoot = path.join(root, "dist-node", "plugins", "builtin");
+    expect(fs.existsSync(builtinRoot)).toBe(true);
+
+    const timeblockingDir = path.join(builtinRoot, "timeblocking");
+    expect(fs.existsSync(path.join(timeblockingDir, "index.mjs"))).toBe(true);
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(timeblockingDir, "manifest.json"), "utf8"),
+    ) as { main: string };
+    expect(manifest.main).toBe("index.mjs");
+
+    // Ensure package files list includes dist-node (tarball contents).
+    const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
+      files: string[];
+    };
+    expect(packageJson.files).toContain("dist-node");
+  }, 60_000);
+
+  it("loads packaged built-in plugins on tools/catalog and contains plugin console noise", () => {
+    const rootDirectory = temporaryRoot();
+    // Empty community plugin dir; built-ins still load from dist-node/plugins/builtin.
+    fs.mkdirSync(path.join(rootDirectory, "plugins"), { recursive: true });
+
+    const catalog = runCli(["tools"], rootDirectory);
+    expect(catalog.status, catalog.stderr).toBe(0);
+    const payload = expectSingleJsonDocument(catalog.stdout) as {
+      tools: Array<{ name: string; source: string; command: string | null; commandUnavailableReason: string | null }>;
+    };
+
+    // Core tools remain even if some plugins fail; built-ins that register tools appear when activation succeeds.
+    expect(payload.tools.length).toBeGreaterThanOrEqual(38);
+    const pluginTools = payload.tools.filter((tool) => tool.source !== "builtin");
+    for (const tool of pluginTools) {
+      expect(tool.command).toBeNull();
+      expect(tool.commandUnavailableReason).toBe("dynamic-plugin-tool");
+    }
+
+    // stdout must be exactly one JSON document (plugin console redirected).
+    expect(catalog.stdout.trim().startsWith("{")).toBe(true);
+    expect(catalog.stdout).not.toMatch(/\n\{/);
+  }, 60_000);
+
+  it("does not touch packaged AppData paths", () => {
+    const rootDirectory = temporaryRoot();
+    const fakeAppData = path.join(rootDirectory, "appdata-sentinel");
+    fs.mkdirSync(fakeAppData, { recursive: true });
+    const before = fs.readdirSync(fakeAppData);
+
+    runCli(["tools"], rootDirectory, {
+      APPDATA: fakeAppData,
+      HOME: path.join(rootDirectory, "home"),
+      XDG_DATA_HOME: path.join(rootDirectory, "xdg-data"),
+    });
+
+    expect(fs.readdirSync(fakeAppData)).toEqual(before);
+  }, 60_000);
+});

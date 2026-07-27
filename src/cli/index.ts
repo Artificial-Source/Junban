@@ -3,16 +3,40 @@ import { Command, CommanderError } from "commander";
 import { bootstrap, type AppServices } from "../bootstrap.js";
 import { APP_VERSION } from "../config/defaults.js";
 import { NotFoundError } from "../core/errors.js";
+import {
+  cleanupToolRuntime,
+  createStaticToolCommandPlan,
+  prepareToolRuntime,
+  registerRegistryCommandsWithRuntime,
+  type ToolExecutionMode,
+  type ToolRuntimeHandle,
+} from "./tool-commands.js";
+import {
+  createCliCodedError,
+  isRegistrySurfaceArgv,
+  redirectConsoleToStderr,
+  type CliCodedError,
+} from "./tool-adapter.js";
+
+const invocationArgv = process.argv.slice(2);
+const staticToolPlan = createStaticToolCommandPlan();
+
+const restoreConsole = isRegistrySurfaceArgv(invocationArgv, staticToolPlan.directCommands)
+  ? redirectConsoleToStderr()
+  : null;
 
 const program = new Command();
 program.exitOverride((error) => {
   if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
+    restoreConsole?.();
     process.exit(error.exitCode);
   }
   throw error;
 });
 
 let services: AppServices | null = null;
+let toolRuntime: ToolRuntimeHandle | null = null;
+let toolRuntimeClosed = false;
 
 function getServices(): AppServices {
   services ??= bootstrap();
@@ -20,7 +44,62 @@ function getServices(): AppServices {
 }
 
 function closeServices(): void {
-  if (services) services.closeStorage();
+  if (services) {
+    services.closeStorage();
+    services = null;
+  }
+}
+
+async function closeToolRuntime(): Promise<void> {
+  if (!toolRuntime || toolRuntimeClosed) return;
+  toolRuntimeClosed = true;
+  const handle = toolRuntime;
+  toolRuntime = null;
+  // Ownership of storage close moves to cleanupToolRuntime.
+  services = null;
+  await cleanupToolRuntime(handle);
+}
+
+/**
+ * Run registry-backed work: prepare runtime, buffer success JSON, clean up,
+ * then emit exactly one stdout document only if cleanup succeeds.
+ */
+async function runRegistry(
+  mode: ToolExecutionMode,
+  work: (handle: ToolRuntimeHandle) => Promise<string>,
+): Promise<void> {
+  let buffered: string | null = null;
+  try {
+    toolRuntime = await prepareToolRuntime(getServices, mode);
+    toolRuntimeClosed = false;
+    buffered = await work(toolRuntime);
+  } catch (error) {
+    try {
+      await closeToolRuntime();
+    } catch (cleanupError) {
+      throw mapCleanupError(cleanupError, error);
+    }
+    throw error;
+  }
+
+  try {
+    await closeToolRuntime();
+  } catch (cleanupError) {
+    throw mapCleanupError(cleanupError);
+  }
+
+  if (buffered !== null) {
+    process.stdout.write(buffered.endsWith("\n") ? buffered : `${buffered}\n`);
+  }
+}
+
+function mapCleanupError(cleanupError: unknown, primaryError?: unknown): CliCodedError {
+  void primaryError;
+  const message =
+    cleanupError instanceof Error
+      ? `CLI cleanup failed: ${cleanupError.message}`
+      : "CLI cleanup failed.";
+  return createCliCodedError(message, "CLI_ERROR");
 }
 
 program
@@ -134,9 +213,20 @@ recovery
     restoreRecoveryBackup(backup, options);
   });
 
-function isJsonInvocation(argv = process.argv.slice(2)): boolean {
-  if (!argv.includes("--json") || argv.includes("--help") || argv.includes("-h")) return false;
+registerRegistryCommandsWithRuntime({
+  program,
+  plan: staticToolPlan,
+  runRegistry,
+  getArgv: () => invocationArgv,
+});
+
+function isJsonInvocation(argv = invocationArgv): boolean {
+  if (argv.includes("--help") || argv.includes("-h")) return false;
   if (argv.includes("--version") || argv.includes("-V")) return false;
+
+  if (isRegistrySurfaceArgv(argv, staticToolPlan.directCommands)) return true;
+
+  if (!argv.includes("--json")) return false;
 
   const [command, subcommand] = argv;
   if (["add", "list", "done", "edit", "delete"].includes(command)) return true;
@@ -178,5 +268,24 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  closeServices();
+  try {
+    if (toolRuntime && !toolRuntimeClosed) {
+      await closeToolRuntime();
+    } else {
+      closeServices();
+    }
+  } catch (cleanupError) {
+    if (process.exitCode) {
+      // Prefer the original failure; still surface cleanup on stderr diagnostics.
+      process.stderr.write(`${cliErrorBody(mapCleanupError(cleanupError)).error}\n`);
+    } else if (isJsonInvocation()) {
+      process.stdout.write(`${JSON.stringify(cliErrorBody(mapCleanupError(cleanupError)))}\n`);
+      process.exitCode = 1;
+    } else {
+      console.error(cliErrorBody(mapCleanupError(cleanupError)).error);
+      process.exitCode = 1;
+    }
+  } finally {
+    restoreConsole?.();
+  }
 }

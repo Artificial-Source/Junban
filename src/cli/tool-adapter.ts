@@ -1,0 +1,484 @@
+/**
+ * Pure ToolRegistry → CLI contract adapter.
+ * Alias conversion, catalog generation, input decoding, and output validation.
+ */
+
+import type { ToolDefinition, RegisteredTool } from "../ai/tools/types.js";
+import type { ToolRegistry } from "../ai/tools/registry.js";
+
+export const TOOL_CATALOG_FORMAT = "junban-tool-catalog" as const;
+export const TOOL_CATALOG_VERSION = 1 as const;
+
+export const RESERVED_COMMAND_NAMES = Object.freeze([
+  "add",
+  "list",
+  "done",
+  "edit",
+  "delete",
+  "storage",
+  "recovery",
+  "tools",
+  "tool",
+  "help",
+] as const);
+
+export const RESERVED_OPTION_NAMES = Object.freeze([
+  "help",
+  "version",
+  "json",
+  "input-json",
+] as const);
+
+export type CommandUnavailableReason =
+  | "dynamic-plugin-tool"
+  | "reserved-command"
+  | "ambiguous-alias"
+  | "invalid-alias"
+  | null;
+
+export interface ToolCatalogEntry {
+  name: string;
+  source: string;
+  command: string | null;
+  commandUnavailableReason: CommandUnavailableReason;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ToolCatalog {
+  format: typeof TOOL_CATALOG_FORMAT;
+  version: typeof TOOL_CATALOG_VERSION;
+  tools: ToolCatalogEntry[];
+}
+
+export interface AliasDecision {
+  command: string | null;
+  commandUnavailableReason: Exclude<CommandUnavailableReason, "dynamic-plugin-tool">;
+}
+
+export interface CliCodedError extends Error {
+  code: string;
+}
+
+export function createCliCodedError(message: string, code: string): CliCodedError {
+  const error = new Error(message) as CliCodedError;
+  error.code = code;
+  error.name = "CliCodedError";
+  return error;
+}
+
+/** Convert a registry raw name to a kebab-case direct command alias, or null if illegal. */
+export function rawNameToDirectAlias(rawName: string): string | null {
+  const withCamelBoundaries = rawName
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2");
+  const alias = withCamelBoundaries.replace(/_+/g, "-").toLowerCase();
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(alias)) return null;
+  return alias;
+}
+
+/**
+ * Decide direct-command aliases for a set of raw registry names.
+ * Reserved, invalid, and ambiguous aliases are omitted for every affected name.
+ */
+export function decideDirectAliases(rawNames: readonly string[]): Map<string, AliasDecision> {
+  const reserved = new Set<string>(RESERVED_COMMAND_NAMES);
+  const decisions = new Map<string, AliasDecision>();
+  const aliasOwners = new Map<string, string[]>();
+
+  for (const rawName of rawNames) {
+    const alias = rawNameToDirectAlias(rawName);
+    if (alias === null) {
+      decisions.set(rawName, { command: null, commandUnavailableReason: "invalid-alias" });
+      continue;
+    }
+    if (reserved.has(alias)) {
+      decisions.set(rawName, { command: null, commandUnavailableReason: "reserved-command" });
+      continue;
+    }
+    const owners = aliasOwners.get(alias) ?? [];
+    owners.push(rawName);
+    aliasOwners.set(alias, owners);
+  }
+
+  for (const [alias, owners] of aliasOwners) {
+    if (owners.length === 1) {
+      decisions.set(owners[0], { command: alias, commandUnavailableReason: null });
+      continue;
+    }
+    for (const owner of owners) {
+      decisions.set(owner, { command: null, commandUnavailableReason: "ambiguous-alias" });
+    }
+  }
+
+  return decisions;
+}
+
+export function buildStaticDirectCommandMap(
+  definitions: readonly ToolDefinition[],
+): Map<string, string> {
+  const decisions = decideDirectAliases(definitions.map((definition) => definition.name));
+  const commandToRaw = new Map<string, string>();
+  for (const [rawName, decision] of decisions) {
+    if (decision.command) commandToRaw.set(decision.command, rawName);
+  }
+  return commandToRaw;
+}
+
+export function buildToolCatalog(
+  tools: readonly RegisteredTool[],
+  builtinAliasDecisions: ReadonlyMap<string, AliasDecision>,
+): ToolCatalog {
+  const sorted = [...tools].sort((left, right) =>
+    left.definition.name.localeCompare(right.definition.name),
+  );
+
+  return {
+    format: TOOL_CATALOG_FORMAT,
+    version: TOOL_CATALOG_VERSION,
+    tools: sorted.map((tool) => {
+      const name = tool.definition.name;
+      if (tool.source !== "builtin") {
+        return {
+          name,
+          source: tool.source,
+          command: null,
+          commandUnavailableReason: "dynamic-plugin-tool",
+          description: tool.definition.description,
+          inputSchema: tool.definition.parameters,
+        };
+      }
+
+      const decision = builtinAliasDecisions.get(name) ?? {
+        command: null,
+        commandUnavailableReason: "invalid-alias" as const,
+      };
+
+      return {
+        name,
+        source: tool.source,
+        command: decision.command,
+        commandUnavailableReason: decision.commandUnavailableReason,
+        description: tool.definition.description,
+        inputSchema: tool.definition.parameters,
+      };
+    }),
+  };
+}
+
+export function catalogFromRegistry(
+  registry: ToolRegistry,
+  builtinAliasDecisions: ReadonlyMap<string, AliasDecision>,
+): ToolCatalog {
+  const tools: RegisteredTool[] = registry
+    .getDefinitions()
+    .map((definition) => registry.get(definition.name))
+    .filter((tool): tool is RegisteredTool => tool !== undefined);
+  return buildToolCatalog(tools, builtinAliasDecisions);
+}
+
+interface JsonSchemaNode {
+  type?: string | string[];
+  description?: string;
+  enum?: unknown[];
+  properties?: Record<string, JsonSchemaNode>;
+  required?: string[];
+  additionalProperties?: boolean | JsonSchemaNode;
+  items?: JsonSchemaNode;
+}
+
+function schemaTypes(node: JsonSchemaNode): { types: string[]; nullable: boolean } {
+  const rawTypes = Array.isArray(node.type) ? node.type : node.type ? [node.type] : [];
+  return {
+    types: rawTypes.filter((type) => type !== "null"),
+    nullable: rawTypes.includes("null"),
+  };
+}
+
+function isJsonDecodedProperty(node: JsonSchemaNode): boolean {
+  const { types, nullable } = schemaTypes(node);
+  if (nullable) return true;
+  if (types.length === 0) {
+    return Boolean(node.properties || node.additionalProperties || node.items);
+  }
+  if (types.length > 1) return true;
+  const primary = types[0];
+  return primary === "array" || primary === "object";
+}
+
+export function listTopLevelInputProperties(
+  parameters: Record<string, unknown>,
+): Array<{ name: string; schema: JsonSchemaNode; required: boolean }> {
+  const node = parameters as JsonSchemaNode;
+  const properties = node.properties ?? {};
+  const required = new Set(node.required ?? []);
+  return Object.entries(properties).map(([name, schema]) => ({
+    name,
+    schema,
+    required: required.has(name),
+  }));
+}
+
+function parseJsonValue(raw: string, label: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw createCliCodedError(`Invalid JSON for ${label}.`, "VALIDATION_ERROR");
+  }
+}
+
+function parseBooleanFlag(raw: string, propertyName: string): boolean {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw createCliCodedError(
+    `Option --${propertyName} must be the exact boolean value true or false.`,
+    "VALIDATION_ERROR",
+  );
+}
+
+function parseNumberFlag(raw: string, propertyName: string, integer: boolean): number {
+  if (raw.trim() === "") {
+    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value)) {
+    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+  }
+  if (integer && !Number.isInteger(value)) {
+    throw createCliCodedError(`Option --${propertyName} must be an integer.`, "VALIDATION_ERROR");
+  }
+  // Reject scientific notation / partial parses that Number accepts unevenly by requiring full match.
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim())) {
+    throw createCliCodedError(`Option --${propertyName} must be a finite number.`, "VALIDATION_ERROR");
+  }
+  return value;
+}
+
+function valuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left === "number" && typeof right === "number") return left === right;
+  return false;
+}
+
+/** Parse one schema-derived CLI flag value. */
+export function parseSchemaPropertyFlagValue(
+  propertyName: string,
+  raw: string,
+  schema: JsonSchemaNode,
+): unknown {
+  if (isJsonDecodedProperty(schema)) {
+    return parseJsonValue(raw, `--${propertyName}`);
+  }
+
+  const { types } = schemaTypes(schema);
+  const primary = types[0] ?? "string";
+
+  let parsed: unknown;
+  if (primary === "boolean") {
+    parsed = parseBooleanFlag(raw, propertyName);
+  } else if (primary === "integer") {
+    parsed = parseNumberFlag(raw, propertyName, true);
+  } else if (primary === "number") {
+    parsed = parseNumberFlag(raw, propertyName, false);
+  } else {
+    parsed = raw;
+  }
+
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    const matched = schema.enum.some((candidate) => valuesEqual(candidate, parsed));
+    if (!matched) {
+      throw createCliCodedError(
+        `Option --${propertyName} must be one of: ${schema.enum.map(String).join(", ")}.`,
+        "VALIDATION_ERROR",
+      );
+    }
+  }
+
+  return parsed;
+}
+
+export function parseInputJsonOption(raw: string | undefined): Record<string, unknown> {
+  if (raw === undefined) return {};
+  const parsed = parseJsonValue(raw, "--input-json");
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw createCliCodedError("--input-json must be a JSON object.", "VALIDATION_ERROR");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Merge schema-derived flags with --input-json.
+ * Rejects repeated flags and properties supplied through both paths.
+ */
+export function mergeToolCommandInput(options: {
+  argv: readonly string[];
+  inputJsonRaw: string | undefined;
+  flagValues: Record<string, unknown>;
+  propertyNames: readonly string[];
+}): Record<string, unknown> {
+  const propertyNameSet = new Set(options.propertyNames);
+  const seenFlags = new Set<string>();
+
+  for (const arg of options.argv) {
+    if (arg === "--") break;
+    let optionName: string | null = null;
+    if (arg.startsWith("--") && arg.includes("=")) {
+      optionName = arg.slice(2, arg.indexOf("="));
+    } else if (arg.startsWith("--")) {
+      optionName = arg.slice(2);
+    }
+    if (!optionName || !propertyNameSet.has(optionName)) continue;
+    if (seenFlags.has(optionName)) {
+      throw createCliCodedError(`Option --${optionName} cannot be repeated.`, "VALIDATION_ERROR");
+    }
+    seenFlags.add(optionName);
+  }
+
+  const fromJson = parseInputJsonOption(options.inputJsonRaw);
+  const fromFlags: Record<string, unknown> = {};
+
+  for (const name of options.propertyNames) {
+    const value = options.flagValues[name];
+    if (value === undefined) continue;
+    fromFlags[name] = value;
+  }
+
+  for (const name of Object.keys(fromFlags)) {
+    if (Object.hasOwn(fromJson, name)) {
+      throw createCliCodedError(
+        `Option --${name} cannot be supplied together with --input-json.`,
+        "VALIDATION_ERROR",
+      );
+    }
+  }
+
+  return { ...fromJson, ...fromFlags };
+}
+
+/** Parse and reserialize exactly one JSON value from a tool executor string. */
+export function parseAndReserializeToolOutput(output: string): string {
+  const trimmed = output.trim();
+  if (!trimmed) {
+    throw createCliCodedError("Tool output was empty.", "TOOL_OUTPUT_INVALID");
+  }
+
+  // JSON.parse accepts exactly one value plus optional surrounding whitespace.
+  // Concatenated documents and non-JSON text both fail closed here.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw createCliCodedError(
+      "Tool output was not valid JSON or contained multiple JSON values.",
+      "TOOL_OUTPUT_INVALID",
+    );
+  }
+
+  return `${JSON.stringify(parsed)}\n`;
+}
+
+export function mapToolExecutionError(error: unknown): CliCodedError {
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") {
+      return createCliCodedError(
+        error instanceof Error ? error.message : "Command failed.",
+        code,
+      );
+    }
+  }
+
+  if (error instanceof Error) {
+    if (error.message.startsWith("Unknown tool:")) {
+      return createCliCodedError(error.message, "TOOL_NOT_FOUND");
+    }
+    if (error.message.startsWith("Invalid arguments for tool ")) {
+      return createCliCodedError(error.message, "VALIDATION_ERROR");
+    }
+    return createCliCodedError(error.message, "CLI_ERROR");
+  }
+
+  return createCliCodedError("Command failed.", "CLI_ERROR");
+}
+
+export function isHelpOrVersionArgv(argv: readonly string[]): boolean {
+  return argv.some(
+    (argument) =>
+      argument === "--help" ||
+      argument === "-h" ||
+      argument === "--version" ||
+      argument === "-V",
+  );
+}
+
+const VALUELESS_CLI_FLAGS = new Set([
+  "--json",
+  "--today",
+  "--dry-run",
+  "--verify",
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+]);
+
+/** Return argv starting at the first command/positional token. */
+export function stripLeadingCliOptions(argv: readonly string[]): string[] {
+  let index = 0;
+  while (index < argv.length) {
+    const argument = argv[index];
+    if (argument === "--") return argv.slice(index + 1);
+    if (!argument.startsWith("-")) break;
+    if (argument.includes("=") || VALUELESS_CLI_FLAGS.has(argument)) {
+      index += 1;
+      continue;
+    }
+    // Flag with a separate value token.
+    index += argument.startsWith("--") || argument.length === 2 ? 2 : 1;
+  }
+  return argv.slice(index);
+}
+
+/**
+ * True for registry-backed surfaces that must emit JSON and redirect console to stderr.
+ * Help/version paths return false so they stay ordinary human text.
+ */
+export function isRegistrySurfaceArgv(
+  argv: readonly string[],
+  directCommands: ReadonlySet<string>,
+): boolean {
+  if (isHelpOrVersionArgv(argv)) return false;
+
+  const positional = stripLeadingCliOptions(argv);
+  const command = positional[0];
+  if (!command) return false;
+
+  if (command === "tools") return true;
+
+  if (command === "tool") {
+    return stripLeadingCliOptions(positional.slice(1))[0] === "call";
+  }
+
+  return directCommands.has(command);
+}
+
+export function redirectConsoleToStderr(): () => void {
+  const originalLog = console.log;
+  const originalInfo = console.info;
+  const originalWarn = console.warn;
+
+  const write = (...args: unknown[]) => {
+    const line = args.map((value) => (typeof value === "string" ? value : String(value))).join(" ");
+    process.stderr.write(`${line}\n`);
+  };
+
+  console.log = write;
+  console.info = write;
+  console.warn = write;
+
+  return () => {
+    console.log = originalLog;
+    console.info = originalInfo;
+    console.warn = originalWarn;
+  };
+}

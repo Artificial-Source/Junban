@@ -101,14 +101,25 @@ Source development profiles, the source CLI, and MCP do not automatically share 
 
 ## Interfaces and extensions
 
-| Surface            | Role                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| **Desktop app**    | Full local experience and optional hosted access                                      |
-| **Hosted browser** | Authenticated access from allowed Tailnet/MagicDNS hosts                              |
-| **CLI**            | Terminal workflows; see the [CLI guide](docs/backend/CLI.md#install-the-released-cli) |
-| **MCP server**     | Agent integrations                                                                    |
-| **Plugins**        | Trusted local extensions; see the [Plugin API](docs/plugins/API.md)                   |
-| **AI and voice**   | Optional; see the [AI](docs/backend/AI.md) and [voice](docs/backend/VOICE.md) guides  |
+| Surface            | Role                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| **Desktop app**    | Full local experience and optional hosted access                                                                    |
+| **Hosted browser** | Authenticated access from allowed Tailnet/MagicDNS hosts                                                            |
+| **CLI**            | Terminal workflows and shared agent-tool catalog; see the [CLI guide](docs/backend/CLI.md#install-the-released-cli) |
+| **MCP server**     | Persistent agent sessions over the same ToolRegistry; see the [MCP guide](docs/backend/MCP.md)                      |
+| **Agent skill**    | One installable skill that routes CLI vs MCP safely ([`.agents/skills/junban`](.agents/skills/junban/SKILL.md))     |
+| **Plugins**        | Trusted local extensions; see the [Plugin API](docs/plugins/API.md)                                                 |
+| **AI and voice**   | Optional; see the [AI](docs/backend/AI.md) and [voice](docs/backend/VOICE.md) guides                                |
+
+### Agent skill (CLI + MCP)
+
+Install the combined Junban skill for assistants that should choose CLI one-shots or source-checkout MCP without inventing transports:
+
+```bash
+npx skills add Artificial-Source/Junban@junban
+```
+
+From a clone, agents can also load `.agents/skills/junban/` directly. The skill teaches discovery (`junban tools` / MCP `tools/list`), exact IDs, date and reminder rules, and storage/profile isolation. Details: [skill](.agents/skills/junban/SKILL.md) · [CLI](docs/backend/CLI.md) · [MCP](docs/backend/MCP.md).
 
 ## Development
 

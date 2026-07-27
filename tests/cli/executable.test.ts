@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 const root = path.resolve(".");
 const cliEntry = path.join(root, "dist-node", "cli", "index.js");
@@ -42,13 +42,6 @@ function insertDashedTask(rootDirectory: string): void {
     .run(dashedTaskId, "dashed task ID", "pending", now, now);
   database.close();
 }
-
-beforeAll(() => {
-  execFileSync(process.execPath, ["scripts/build-cli.mjs"], {
-    cwd: root,
-    stdio: "inherit",
-  });
-}, 60_000);
 
 afterAll(() => {
   for (const rootDirectory of temporaryRoots.splice(0)) {

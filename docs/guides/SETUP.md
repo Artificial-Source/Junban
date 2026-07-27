@@ -4,11 +4,11 @@ Step-by-step guide to get ASF Junban running on your machine.
 
 ## Prerequisites
 
-| Tool    | Version | Install                                                       |
-| ------- | ------- | ------------------------------------------------------------- |
-| Node.js | 22+ for web-only work; 22.x for desktop/released CLI | [nodejs.org](https://nodejs.org/) or `nvm install 22` |
-| pnpm    | 10+     | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
-| Git     | 2.x     | [git-scm.com](https://git-scm.com/)                           |
+| Tool    | Version                                              | Install                                                       |
+| ------- | ---------------------------------------------------- | ------------------------------------------------------------- |
+| Node.js | 22+ for web-only work; 22.x for desktop/released CLI | [nodejs.org](https://nodejs.org/) or `nvm install 22`         |
+| pnpm    | 10+                                                  | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
+| Git     | 2.x                                                  | [git-scm.com](https://git-scm.com/)                           |
 
 Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binaries usually install automatically, but local compilation requires native build tools:
 
@@ -38,7 +38,7 @@ To enable hosted web access on a packaged desktop install:
 5. After Tailscale is connected on this machine, run the displayed `tailscale serve --bg http://127.0.0.1:<port>` command once in a terminal.
 6. Open the served `https://<hostname>` URL from any device on your Tailnet.
 
-Hosted access stays active while Junban is running (including in the tray) and stops when you explicitly quit the app. The full-admin API token can be revealed, copied, or rotated from the same section; rotation disconnects all remote clients and invalidates the old token. **Launch Junban at login** is an independent toggle that starts Junban hidden in the tray at OS login.
+Hosted access stays active while Junban is running (including in the tray) and stops when you explicitly quit the app. The full-admin API token can be revealed, copied, or rotated from the same section; rotation disconnects all remote clients and invalidates the old token. Enroll the token only in Settings (or the documented source-web / share-host flows)—never append it to a browser URL or store it in cookies for convenience. Tailscale controls network reachability only; the 256-bit application token still authorizes every protected API call. Invalid credentials are rate-limited per client address, but a correct token is checked first and clears that failure bucket so a shared Tailscale Serve loopback address cannot lock authorized clients out. **Launch Junban at login** is an independent toggle that starts Junban hidden in the tray at OS login.
 
 Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
 
@@ -50,25 +50,25 @@ Relative OKLCH color syntax is **not** an additional minimum requirement. The ol
 
 ## v2.0.8 source and release package matrix
 
-This source is **v2.0.8**, the first public v2 candidate. Use the exact [v2.0.8 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) to determine whether v2.0.8 packages are public, and use [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) to identify the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` through `v2.0.7` tags were not published and have no packages. `v2.0.7` run `30230788946` passed Verify, CLI, and all five unsigned native build rows; Linux x64 and macOS ARM64 verified updater signatures against restored `4BCB` authority, then macOS Intel failed because the official Minisign macOS asset is ARM64-only and both Windows rows failed while GNU tar treated Tauri `.tgz` drive-letter paths as remote hosts. Its eight internal artifacts (`8640243900`, `8640347455`, `8640446806`, `8640467169`, `8640480938`, `8640509246`, `8640515696`, and `8640516100`) are non-reusable. No draft, release, package, updater signature, checksum, SBOM, attestation, or updater metadata exists for `v2.0.7`. Source version metadata is not proof that any package has been published.
+**v2.0.8 is the current public stable release** and the first public v2. Exact package authority is the [v2.0.8 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest). Source checkouts (including this tree when it carries Unreleased work) may differ from that published tag. Immutable tags `v2.0.0` through `v2.0.7` remain unpublished and have no packages; failed-tag archaeology belongs in [Releases](RELEASES.md), not here.
 
-The v2 release workflow is configured for the matrix below. An asset is available only when the exact public v2.0.8 page lists it:
+Release run `30257681092` published the verified **24-asset** v2.0.8 set with Tauri updater signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Later releases need their own fresh native/signer/publication proof.
 
-| Platform | Architecture | v2 workflow package | Required installation validation |
-| --- | --- | --- | --- |
-| Windows | x64 | `Junban_2.0.8_x64-setup.exe` | Fresh install; v1.0.19 users must manually replace the install. |
-| Windows | x64 | `Junban_2.0.8_x64_en-US.msi` | Fresh install; v1.0.19 users must manually replace the install. |
-| Windows | ARM64 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| Windows | ARM64 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| macOS | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg` | Fresh install; v1.0.19 users must manually replace the app. |
-| macOS | Intel (x64) | `Junban_2.0.8_x64.dmg` | Fresh install; v1.0.19 users must manually replace the app. |
-| Linux | x64 (amd64) | `Junban_2.0.8_amd64.AppImage` | Portable AppImage fresh install; v1.0.19 users must manually replace it. |
-| Linux | x64 (amd64) | `Junban_2.0.8_amd64.deb` | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it. |
-| Linux | x64 (x86_64) | `Junban-2.0.8-1.x86_64.rpm` | RPM fresh install; v1.0.19 users must manually replace it. |
+The matrix below mirrors the v2.0.8 workflow package names. Confirm each asset on the exact public release page before installing:
+
+| Platform | Architecture          | v2 workflow package            | Required installation validation                                            |
+| -------- | --------------------- | ------------------------------ | --------------------------------------------------------------------------- |
+| Windows  | x64                   | `Junban_2.0.8_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | x64                   | `Junban_2.0.8_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| macOS    | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
+| macOS    | Intel (x64)           | `Junban_2.0.8_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
+| Linux    | x64 (x86_64)          | `Junban-2.0.8-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
 
 **v1.0.19-to-v2 is not an in-app updater path.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority, so their clients cannot verify v2. Download the appropriate v2 package manually, replace the existing installation, and verify a [Complete backup](../backend/COMPLETE_BACKUP.md) plus retained data before and after the replacement.
-
-**v2.0.8 trust policy:** Tauri updater signatures are mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Every published v2 package set must still pass Tauri updater-signature verification and include `SHA256SUMS`, the SPDX SBOM, and GitHub attestations. Do not claim or rely on those assets until the exact public v2.0.8 page lists them; the protected PR/merged-SHA, five-row native, signer, assembly, draft, and manual-package evidence remain pending.
 
 ## Setup
 
@@ -236,26 +236,25 @@ Press Enter. The task is created with:
 
 ## Using the CLI
 
-The CLI companion shares the same database as the web UI.
+`pnpm cli` runs against the repository **dev** profile (alongside other `pnpm` dev backend commands). It does **not** automatically open packaged desktop AppData. The installed release binary `junban` uses daily/`DB_PATH` defaults you configure—see [CLI.md](../backend/CLI.md#install-the-released-cli).
 
 ```bash
-# Add a task
+# Human task commands (dev profile via pnpm cli)
 pnpm cli add "review PR by Friday p2 #dev"
-
-# List tasks
 pnpm cli list
 pnpm cli list --today
 pnpm cli list --project=work
-
-# Complete a task
 pnpm cli done <task-id>
-
-# Edit a task
 pnpm cli edit <task-id> --priority=1
-
-# Delete a task
 pnpm cli delete <task-id>
+
+# Shared ToolRegistry surfaces (JSON on stdout; logs on stderr)
+pnpm cli -- tools --json
+pnpm cli -- create-task --title "Ship docs" --priority 2
+pnpm cli -- tool call query_tasks --input-json '{"status":"pending"}'
 ```
+
+Discover tools with `junban tools` / `pnpm cli -- tools` rather than memorizing counts. Plugin tools are exact-call only after activation. Full grammar, packaging, and storage isolation: [CLI.md](../backend/CLI.md). Combined agent skill: [junban skill](../../.agents/skills/junban/SKILL.md).
 
 ## Development Commands
 
@@ -282,11 +281,12 @@ pnpm format          # Format source/test/root TS, JS, and JSON files
 pnpm format:check    # Check formatting
 pnpm docs:check      # Validate docs ownership targets and markdown links
 pnpm typecheck       # TypeScript type checking
-pnpm test            # Run tests
+pnpm test            # Run all Vitest tests (regular projects, then serial CLI process lane)
+pnpm test:cli-process  # Build CLI once, then run cold CLI process suites serially
 pnpm test:packaged-runtime  # Verify packaged authority, renderer gate, credentials, and restart integration
 pnpm test:direct-runtime  # Characterize the internal direct-service/sql.js harness
-pnpm test:watch      # Run tests in watch mode
-pnpm test:coverage   # Run tests with coverage
+pnpm test:watch      # Watch only unit/ui/plugin-ui (no cold CLI process suites)
+pnpm test:coverage   # CLI process lane first, then coverage for unit/ui/plugin-ui
 pnpm test:e2e        # Run full end-to-end tests with Playwright
 pnpm test:e2e:accessibility # Run the focused axe + semantic accessibility gate
 pnpm test:e2e:smoke  # Run the CI smoke subset, including accessibility
@@ -322,15 +322,18 @@ Install Chromium once with `pnpm exec playwright install chromium` before runnin
 
 Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. `setupPage()` acquires the authenticated local API session before app navigation and calls the test-only loopback reset, which clears E2E-owned tasks/projects/tags, writable settings and saved filters, plugin approvals, plugin settings, and active plugin runtime state. Optional built-in views must then be activated with the plugin approval helpers instead of legacy feature flags. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).
 
-Playwright uses the server-backed `dev:full` path; it does not launch a packaged Tauri binary. Run `pnpm test:packaged-runtime` for authority cutover, exclusive ownership, renderer import gating, runtime credentials, and controlled restart coverage, plus `cargo test --manifest-path src-tauri/Cargo.toml` for the native manager/recovery layer. Release GitHub runners execute those gates natively for Linux x64, macOS Intel/ARM64, and Windows x64/ARM64; the Windows ARM64 runner remains preview. `v2.0.7` run `30230788946` passed all five unsigned native rows and two signer rows, but three host-tooling signer rows failed; a complete all-green signed v2.0.8 matrix remains pending. `pnpm test:direct-runtime` retains the separate internal sql.js direct-service flush/dispose/recreate harness. All use disposable storage and never read repo development or installed desktop data.
+Playwright uses the server-backed `dev:full` path; it does not launch a packaged Tauri binary. Run `pnpm test:packaged-runtime` for authority cutover, exclusive ownership, renderer import gating, runtime credentials, and controlled restart coverage, plus `cargo test --manifest-path src-tauri/Cargo.toml` for the native manager/recovery layer. Release GitHub runners execute those gates natively for Linux x64, macOS Intel/ARM64, and Windows x64/ARM64; the Windows ARM64 runner remains preview. **v2.0.8** release run `30257681092` completed all five target-native unsigned rows, signing, assembly, staging, and immutable publication of the verified 24-asset set; later releases need fresh native proof on that matrix. `pnpm test:direct-runtime` retains the separate internal sql.js direct-service flush/dispose/recreate harness. All use disposable storage and never read repo development or installed desktop data.
 
 ## Using the MCP Server
 
-The MCP server lets external AI agents (Claude Desktop, personal assistants, other apps) manage your tasks over the Model Context Protocol.
+The MCP server lets external AI agents (Claude Desktop, personal assistants, other apps) manage your tasks over the Model Context Protocol. It is **source-checkout launched** (`pnpm mcp`); there is no packaged `junban mcp` command. `pnpm mcp` uses the **dev** profile and does not automatically share packaged AppData or an installed CLI database.
 
 ```bash
 pnpm mcp
+# or: pnpm --dir /absolute/path/to/junban mcp
 ```
+
+Prefer `tools/list` before calling tools. Static today/overdue resources use the **UTC** calendar day. Same ToolRegistry as the CLI catalog—see [MCP.md](../backend/MCP.md) and the [junban skill](../../.agents/skills/junban/SKILL.md).
 
 ### Claude Desktop Integration
 

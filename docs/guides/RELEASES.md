@@ -10,7 +10,7 @@ A release advertises all of the following as one verified set:
 - macOS Apple Silicon and Intel DMGs
 - Windows x64 and ARM64 MSI and NSIS installers
 - Tauri v2 updater payloads, detached Tauri updater signatures, and `latest.json`
-- `junban-cli.tgz`
+- `junban-cli.tgz` (terminal client; bundles only first-party built-ins whose manifest declares exact `ai:tools`, currently timeblocking; plugin tools remain dynamic exact-call via `junban tool call`; MCP is not included—source checkout `pnpm mcp` only)
 - `junban.spdx.json`, an SPDX dependency inventory generated from the pnpm and Cargo lockfiles
 - `SHA256SUMS`, covering every other uploaded asset exactly once
 - GitHub artifact attestations when the repository/plan is eligible

@@ -352,17 +352,22 @@ export function createServerApplication({
     }
 
     const clientAddress = getClientAddress(c);
+
+    // Validate the configured API token before the failure throttle so a correct
+    // credential always clears a collapsed shared address (e.g. Tailscale Serve
+    // loopback) and proceeds. Only invalid credentials are subject to lockout.
+    if (hasValidApiToken(c)) {
+      clearAuthFailure(clientAddress);
+      await next();
+      return;
+    }
+
     if (isAuthRateLimited(clientAddress)) {
       return c.json({ error: "Too many authentication attempts" }, 429);
     }
 
-    if (!hasValidApiToken(c)) {
-      recordAuthFailure(clientAddress, c.req.path);
-      return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
-    }
-
-    clearAuthFailure(clientAddress);
-    await next();
+    recordAuthFailure(clientAddress, c.req.path);
+    return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
   });
 
   app.use("/api/*", async (c, next) => {

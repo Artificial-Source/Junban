@@ -43,7 +43,12 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
-          exclude: ["tests/ui/**", "tests/**/components/**/*.test.tsx"],
+          exclude: [
+            "tests/ui/**",
+            "tests/**/components/**/*.test.tsx",
+            "tests/cli/executable.test.ts",
+            "tests/cli/tool-executable.test.ts",
+          ],
           globals: true,
           restoreMocks: true,
         },

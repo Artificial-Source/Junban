@@ -2,7 +2,7 @@
 
 The MCP (Model Context Protocol) server (`src/mcp/`) exposes Junban's task management capabilities to external AI agents and apps. Any MCP-compatible client — Claude Desktop, personal assistants, other ASF apps, or custom agents — can manage tasks, projects, tags, and get productivity insights over a local stdio connection.
 
-This document describes the MCP surface area and integration model. Exact tool counts should follow the AI tool registry rather than being hardcoded in multiple places.
+This document describes the MCP surface area and integration model. Exact tool counts should follow the live ToolRegistry / `tools/list` rather than being hardcoded in multiple places. The CLI shares that registry through `junban tools` and `junban tool call` ([CLI.md](CLI.md)); transport, discovery naming, resources/prompts, and calendar semantics still differ. Agent workflow guidance lives in the combined skill [`.agents/skills/junban/SKILL.md`](../../.agents/skills/junban/SKILL.md).
 
 ---
 
@@ -29,11 +29,17 @@ The MCP server reuses the exact same `bootstrap()` and `ToolRegistry` as the CLI
 
 ## Running the MCP Server
 
+MCP is **source-checkout launched** today. There is no packaged `junban mcp` command inside `junban-cli.tgz` or the installed `junban` binary.
+
 ```bash
 pnpm mcp
+# or from any working directory:
+pnpm --dir /absolute/path/to/junban mcp
 ```
 
-This starts the server on stdio (JSON-RPC). For Claude Desktop, add to `claude_desktop_config.json`:
+`pnpm mcp` injects the **dev** profile (same helper as `pnpm cli`). That checkout data does not automatically share packaged desktop AppData or an installed CLI `DB_PATH`. Do not point MCP at the single-owner packaged/served AppData database.
+
+This starts the server on stdio (JSON-RPC only on stdout; ordinary logs go to stderr). For Claude Desktop, add to `claude_desktop_config.json`:
 
 ```json
 {
@@ -45,6 +51,20 @@ This starts the server on stdio (JSON-RPC). For Claude Desktop, add to `claude_d
   }
 }
 ```
+
+### Registry parity and discovery-first use
+
+MCP tools are registered by iterating `toolRegistry.getDefinitions()` and executing through `toolRegistry.execute()`—the same definitions and executors the CLI catalog exposes for a given profile and plugin activation set. Prefer **`tools/list`** (and CLI `junban tools`) before calling tools; do not freeze names or counts in client prompts. Plugin tools appear only after plugin load and permissions, with scoped names `<pluginId>__<localName>`, and are ordinary MCP tools (CLI still requires exact `tool call` for plugins).
+
+Transport differences that agents must keep straight:
+
+| Topic         | MCP                                                      | CLI registry surfaces                                       |
+| ------------- | -------------------------------------------------------- | ----------------------------------------------------------- |
+| List          | `tools/list`                                             | `junban tools` → `junban-tool-catalog` v1                   |
+| Call          | raw tool `name`                                          | direct kebab alias and/or `junban tool call <raw>`          |
+| Extras        | resources + prompts                                      | human task/storage/recovery commands                        |
+| Today filters | UTC calendar day for static today/overdue/stats          | process-local calendar for human `--today` / local services |
+| Date shapes   | `YYYY-MM-DD` floating dates; ISO timestamps are instants | same shared tool schemas                                    |
 
 For a custom agent using the MCP SDK:
 
@@ -136,18 +156,27 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 
 ## Tools
 
-All tools from `ToolRegistry` are exposed as MCP tools with identical names, descriptions, and parameters. See [AI.md](AI.md) for full tool documentation. MCP reminder tools edit/query task reminder intent through `TaskService`, which now normalizes and reconciles durable occurrences. The global delivery-owner lease and claim/delivered/failed protocol are intentionally not MCP tools: an AI client must not become a notification delivery worker merely by listing or snoozing reminders.
+All tools from `ToolRegistry` are exposed as MCP tools with identical names, descriptions, and parameters. See [AI.md](AI.md) for full tool documentation and re-list via `tools/list` at runtime. MCP reminder tools edit/query task reminder intent through `TaskService`, which now normalizes and reconciles durable occurrences. The global delivery-owner lease and claim/delivered/failed protocol are intentionally not MCP tools: an AI client must not become a notification delivery worker merely by listing or snoozing reminders.
 
-| Category     | Tools                                                                                                                             |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Task CRUD    | `create_task`, `update_task`, `complete_task`, `delete_task`                                                                      |
-| Task Query   | `query_tasks`                                                                                                                     |
-| Project CRUD | `create_project`, `list_projects`, `get_project`, `update_project`, `delete_project`                                              |
+### Lifecycle
+
+1. Client spawns `pnpm --dir … mcp` (stdio).
+2. Server bootstraps AppServices, loads plugins, registers tools/resources/prompts.
+3. Session serves JSON-RPC until the client closes the transport.
+4. Process exit disposes plugins/runtime/storage; treat each spawn as a fresh session unless the client keeps the process alive.
+
+For one-shot shell automation prefer the CLI; for multi-turn assistants that need resources and continuous discovery prefer MCP.
+
+| Category     | Tools                                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task CRUD    | `create_task`, `update_task`, `complete_task`, `delete_task`                                                                                                               |
+| Task Query   | `query_tasks`                                                                                                                                                              |
+| Project CRUD | `create_project`, `list_projects`, `get_project`, `update_project`, `delete_project`                                                                                       |
 | Reminders    | `list_reminders`, `set_reminder`, `snooze_reminder`, `dismiss_reminder` (`snooze_reminder` uses `max(now, remindAt) + minutes`, so overdue reminders move into the future) |
-| Tags         | `list_tags`, `add_tags_to_task`, `remove_tags_from_task`                                                                          |
-| Organization | `break_down_task`, `check_duplicates`, `suggest_tags`, `find_similar_tasks`                                                       |
-| Analytics    | `analyze_workload`, `check_overcommitment`, `analyze_completion_patterns`, `get_energy_recommendations`, `get_productivity_stats` |
-| Planning     | `plan_my_day`, `daily_review`                                                                                                     |
+| Tags         | `list_tags`, `add_tags_to_task`, `remove_tags_from_task`                                                                                                                   |
+| Organization | `break_down_task`, `check_duplicates`, `suggest_tags`, `find_similar_tasks`                                                                                                |
+| Analytics    | `analyze_workload`, `check_overcommitment`, `analyze_completion_patterns`, `get_energy_recommendations`, `get_productivity_stats`                                          |
+| Planning     | `plan_my_day`, `daily_review`                                                                                                                                              |
 
 ---
 
@@ -187,13 +216,13 @@ All tools from `ToolRegistry` are exposed as MCP tools with identical names, des
 
 Tool execution errors are caught and returned as MCP error content:
 
-| Error Class       | MCP Response                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------- |
-| `NotFoundError`   | `{ isError: true, content: [{ type: "text", text: "Task not found: <id>" }] }`        |
-| `ValidationError` | `{ isError: true, content: [{ type: "text", text: "Validation error: <message>" }] }` |
+| Error Class                  | MCP Response                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `NotFoundError`              | `{ isError: true, content: [{ type: "text", text: "Task not found: <id>" }] }`                                              |
+| `ValidationError`            | `{ isError: true, content: [{ type: "text", text: "Validation error: <message>" }] }`                                       |
 | `MarkdownVaultCapacityError` | `{ isError: true, content: [{ type: "text", text: "MARKDOWN_VAULT_CAPACITY_EXCEEDED: <actionable migration guidance>" }] }` |
-| `StorageError`                 | `{ isError: true, content: [{ type: "text", text: "Storage error: <message>" }] }`                                |
-| Other                          | `{ isError: true, content: [{ type: "text", text: "Error: <message>" }] }`                                        |
+| `StorageError`               | `{ isError: true, content: [{ type: "text", text: "Storage error: <message>" }] }`                                          |
+| Other                        | `{ isError: true, content: [{ type: "text", text: "Error: <message>" }] }`                                                  |
 
 ---
 
@@ -221,6 +250,8 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 4. **stdio transport**: Standard for local MCP servers. Claude Desktop, the MCP CLI inspector, and custom agents all support stdio.
 
 5. **Console redirection**: MCP stdio requires only JSON-RPC on stdout. All console output is redirected to stderr so logging doesn't corrupt the protocol stream.
+
+6. **Shared registry, distinct transports**: CLI catalog/direct/exact surfaces and MCP tools share ToolRegistry execution. Agents still choose CLI vs MCP by session shape (see the [junban skill](../../.agents/skills/junban/SKILL.md)), and must honor UTC-today MCP resources versus process-local CLI calendar behavior.
 
 ## 9+ remediation notes
 

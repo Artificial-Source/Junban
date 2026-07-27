@@ -31,18 +31,18 @@ Junban is a local-first application. By default, no data leaves the user's machi
 
 ### Attack Surfaces
 
-| Surface                  | Threat                                 | Mitigation                                                                                                                                         |
-| ------------------------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin system            | Arbitrary code execution               | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                                |
-| Plugin event bus         | Task data exfiltration                 | Task event access requires task permissions and must be documented as task-data access                                                             |
-| Plugin registry          | Package substitution or malicious code | Required external SHA-256 before extraction, bounded/link-free extraction, manual review; signatures and publisher verification remain future work |
-| Natural language parser  | Input injection                        | Parser produces structured data, no eval                                                                                                           |
-| SQLite database          | SQL injection                          | Drizzle ORM parameterized queries                                                                                                                  |
-| CLI arguments            | Command injection                      | Commander.js argument parsing, no shell exec                                                                                                       |
-| MCP stdio server         | Local process reads/writes all data    | Local-only stdio transport; treat MCP clients as fully trusted                                                                                     |
-| AI tool calling          | Provider returns an unauthorized call  | Execute only tools in the effective advertised set; memory extraction gets a recall/save-only registry facade                                      |
-| Self-hosted API/frontend | Unauthorized task access over network  | Explicit bearer token for all protected routes, exact Host validation including static assets, explicit CORS; no network-derived credential bootstrap |
-| Sync (future)            | MITM, data tampering                   | TLS required, integrity checks                                                                                                                     |
+| Surface                  | Threat                                                                     | Mitigation                                                                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin system            | Arbitrary code execution                                                   | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                                                                |
+| Plugin event bus         | Task data exfiltration                                                     | Task event access requires task permissions and must be documented as task-data access                                                                                             |
+| Plugin registry          | Package substitution or malicious code                                     | Required external SHA-256 before extraction, bounded/link-free extraction, manual review; signatures and publisher verification remain future work                                 |
+| Natural language parser  | Input injection                                                            | Parser produces structured data, no eval                                                                                                                                           |
+| SQLite database          | SQL injection                                                              | Drizzle ORM parameterized queries                                                                                                                                                  |
+| CLI arguments            | Command injection                                                          | Commander.js argument parsing, no shell exec                                                                                                                                       |
+| MCP stdio server         | Local process reads/writes all data                                        | Local-only stdio transport; treat MCP clients as fully trusted                                                                                                                     |
+| AI tool calling          | Provider returns an unauthorized call                                      | Execute only tools in the effective advertised set; memory extraction gets a recall/save-only registry facade                                                                      |
+| Self-hosted API/frontend | Unauthorized task access over network                                      | Explicit bearer token for all protected routes, exact Host validation including static assets, explicit CORS; no network-derived credential bootstrap                              |
+| Sync (future)            | MITM, data tampering                                                       | TLS required, integrity checks                                                                                                                                                     |
 | Tauri desktop shell      | Overbroad filesystem/network reach or native notification markup injection | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist; bounded task titles are XML/Pango-escaped at the Linux notification sink |
 
 ## AI Tool Authorization
@@ -152,13 +152,13 @@ Plugins receive a proxy object with only the methods their permissions allow. At
 
 ### What Junban Stores
 
-| Data                  | Location                         | Encrypted                 |
-| --------------------- | -------------------------------- | ------------------------- |
-| Tasks, projects, tags | Source: `data/junban.db`/`tasks/*.md`; packaged: AppData `ASF Junban/server/junban.db` | No (local files) |
-| Plugin settings       | Active backend database/vault | No |
-| App settings          | Active backend database/vault | No |
-| AI credentials        | Active backend database/vault | `enc:v2` local encryption |
-| Plugin storage        | Active backend database/vault | No |
+| Data                  | Location                                                                               | Encrypted                 |
+| --------------------- | -------------------------------------------------------------------------------------- | ------------------------- |
+| Tasks, projects, tags | Source: `data/junban.db`/`tasks/*.md`; packaged: AppData `ASF Junban/server/junban.db` | No (local files)          |
+| Plugin settings       | Active backend database/vault                                                          | No                        |
+| App settings          | Active backend database/vault                                                          | No                        |
+| AI credentials        | Active backend database/vault                                                          | `enc:v2` local encryption |
+| Plugin storage        | Active backend database/vault                                                          | No                        |
 
 ### What Junban Does NOT Do
 
@@ -229,8 +229,14 @@ Recommended controls:
 - `VITE_API_TOKEN` is unsupported. Remove it from shell/repo env files and rebuild any frontend that previously embedded it.
 - Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Every Tauri runtime hides and ignores arbitrary Remote Server settings. Packaged production instead receives a separately stored 256-bit token from a main-window-only Rust command after its verified loopback server is ready; that token stays in memory and is not placed in URLs, localStorage, assets, diagnostics, Quick Capture, or the line protocol. `tauri dev` is pinned to Vite's proxy and the source dev Hono profile, with a token-only control for that fixed backend.
 - Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
-- Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
+- Use a long random token (packaged hosted access uses a mandatory 256-bit full-admin token even when Tailscale provides reachability).
 - `/api/health` is intentionally unauthenticated for liveness checks, but it returns only `{ ok: true }`; diagnostics remain in authenticated app/support surfaces.
+
+### Tailnet reachability vs application authorization
+
+Tailscale (or another private network) only decides **who can open a TCP path** to Junban's loopback-served UI/API. Junban's **API token** remains the application authorization boundary for every protected mutation and authenticated read. Junban does **not** consume a validated Tailnet-user identity header contract and must never treat spoofable `Forwarded` / `X-Forwarded-*` values, socket peer addresses alone, or "it arrived over Tailscale Serve" as proof of authorization.
+
+Invalid bearer credentials are counted per immediate client address with a short in-memory window (20 failures / 60 seconds) and then answered with HTTP 429. Correct tokens are validated **before** that throttle: a valid credential clears the address bucket and proceeds, so one noisy peer that shares Tailscale Serve's collapsed loopback proxy address cannot lock authorized desktop or hosted clients out. Keep rotating/enrolling tokens through the supported Settings and host-setup flows; do not put tokens in URLs, cookies, query strings, markdown examples, or logs. Rotation invalidates the previous full-admin credential for remote clients.
 
 The Remote Server shares one backend and storage location. `pnpm share:host` configures the same server-owned packaged AppData SQLite path used by the desktop app; close the app before `share:host:start`. A private exclusive SQLite owner guard rejects concurrent desktop/served ownership. The adjacent JSON marker is bounded diagnostics only, so PID reuse or partial marker publication cannot permanently block a later owner after the guard is acquired; symlinked, wrong-type, oversized, or unsafe entries remain fail-closed. Explicit packaged pre-cutover recovery uses a token-free, parent-contained, exact-version one-shot from the verified artifact and must acquire this same guard before any database/archive/transition-marker mutation. This mode does not provide per-user authorization, conflict resolution, or offline multi-device sync.
 

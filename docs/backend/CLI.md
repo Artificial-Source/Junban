@@ -28,6 +28,10 @@ npm uninstall --global --prefix "$JUNBAN_CLI_PREFIX" asf-junban
 
 The released CLI does **not** share a packaged desktop install's AppData database. Do not point it at the packaged desktop server database: that database has a single packaged/hosted owner. Keep the independent per-user CLI path above, or choose another dedicated absolute path that no other Junban process owns.
 
+Source checkout scripts (`pnpm cli`) inject the **dev** profile. The installed `junban` binary uses `loadEnv()` **daily** defaults unless you override `JUNBAN_PROFILE`, `DB_PATH`, and related variables. Neither automatically shares packaged desktop or shared served-web authority storage.
+
+Agent-oriented workflow (CLI vs MCP, discovery, safety) lives in the combined skill at [`.agents/skills/junban/SKILL.md`](../../.agents/skills/junban/SKILL.md).
+
 ---
 
 ## Architecture
@@ -73,6 +77,78 @@ CLI Entry (index.ts)
 - `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker, ownership lock, and live/stale connection leases without bootstrapping application storage
 - `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the locked, durable main/WAL/SHM protocol
 
+### Shared ToolRegistry surfaces
+
+The CLI consumes the same `ToolRegistry` as MCP and in-app AI tools. Prefer live discovery over memorized inventories:
+
+```bash
+junban tools --json
+```
+
+Stdout is exactly one JSON document with `format: "junban-tool-catalog"` and `version: 1`. Each entry includes raw `name`, `source`, direct `command` or `null`, `commandUnavailableReason` (`dynamic-plugin-tool`, `reserved-command`, `ambiguous-alias`, `invalid-alias`, or `null`), `description`, and exact `inputSchema`. Entries are sorted by raw name. Do not hardcode a tool count in docs or agents—re-read the catalog after plugin changes.
+
+| Surface         | Example                                                        | Notes                                                 |
+| --------------- | -------------------------------------------------------------- | ----------------------------------------------------- |
+| Catalog         | `junban tools [--json]`                                        | Loads plugins so dynamic tools appear                 |
+| Exact call      | `junban tool call create_task --input-json '{"title":"Ship"}'` | Always authoritative; works for built-ins and plugins |
+| Direct built-in | `junban create-task --title "Ship" --priority 2`               | Kebab alias when catalog `command` is non-null        |
+
+Direct aliases map `create_task` → `create-task`, `set_reminder` → `set-reminder`, `taskId` → `--task-id`, `remindAt` → `--remind-at`, and so on. Reserved human commands (`add`, `list`, `done`, `edit`, `delete`, `storage`, `recovery`, `tools`, `tool`, `help`) and reserved options (`help`, `version`, `json`, `input-json`) never become schema aliases. Ambiguous aliases are omitted for every colliding name; exact `tool call` remains available.
+
+**Input grammar**
+
+- Direct commands accept schema-derived kebab flags plus `--input-json <object>`.
+- `--input-json` uses exact raw schema property names (`taskId`, not `task-id`).
+- Arrays, objects, unions, and null-capable values belong in `--input-json` (or as JSON text when a flag is still exposed for them).
+- Booleans are the exact tokens `true` / `false`. Do not repeat `--json` or `--input-json`. Do not supply the same property as both a flag and inside `--input-json`.
+- Registry commands always emit JSON; `--json` is a compatibility no-op on those surfaces.
+
+**Output grammar**
+
+- Success: exactly one parsed/reserialized JSON document on **stdout**.
+- Bootstrap, plugin, and diagnostic logs go to **stderr** on registry surfaces so agents can `JSON.parse` stdout.
+- Transport failures exit nonzero with `{ "error": string, "code": string }` (`TOOL_NOT_FOUND`, `VALIDATION_ERROR`, `TOOL_OUTPUT_INVALID`, `CLI_ERROR`, …).
+- A tool body that embeds `{ "error": "..." }` is still transport success (same as MCP); inspect the payload before assuming domain success.
+
+**Examples**
+
+```bash
+# Discover
+junban tools --json
+
+# Direct create + query
+junban create-task --title "Review PR" --priority 2 --json
+junban query-tasks --status pending --json
+
+# Projects, tags, structured arrays via --input-json
+junban create-project --name "Launch" --json
+junban create-task --input-json '{"title":"Plan work","tags":["focus"],"projectId":"<project-id>"}'
+junban list-tags --json
+
+# Reminders (ISO-8601 instants)
+junban set-reminder --task-id '<task-id>' --remind-at '2099-01-01T12:00:00.000Z'
+junban list-reminders --filter upcoming --json
+
+# Exact raw-name fallback (always works)
+junban tool call complete_task --input-json '{"taskId":"<task-id>"}'
+
+# Plugin tools are exact-call only after activation/permissions
+junban tool call timeblocking__timeblocking_list_blocks --input-json '{"date":"2026-07-27"}'
+```
+
+Floating due dates use `YYYY-MM-DD`. Reminder and deadline fields use ISO timestamps. CLI human `--today` and process-local services use the **process-local** calendar day (MCP static today resources use UTC—see [MCP.md](MCP.md)).
+
+**Plugin tools and packaging**
+
+- `tools` and `tool call` await `pluginLoader.loadAll()`, then dispose plugins before closing storage on every path.
+- Direct built-in commands bootstrap services but do **not** activate plugins.
+- Plugin catalog entries report `command: null` and `commandUnavailableReason: "dynamic-plugin-tool"`. Call them only via `junban tool call <scoped_name>`.
+- `pnpm build:cli` / `junban-cli.tgz` bundle only first-party built-in plugins whose manifest declares the exact permission `ai:tools` (currently timeblocking). Community plugins are not shipped in the tarball; set an absolute `PLUGIN_DIR` when you need stable community discovery on the installed CLI.
+
+**Cleanup**
+
+Registry runners buffer success JSON until plugin dispose (when loaded) and storage close succeed. Cleanup failure prevents writing a buffered success document and exits nonzero with `CLI_ERROR`.
+
 ---
 
 ## Local storage permissions
@@ -102,9 +178,10 @@ Repository invocation uses `pnpm cli -- recovery ...`; installed packages use `j
 ## Packaging
 
 - `src/cli/index.ts` includes a Node shebang so the compiled entry can run as the `junban` binary.
-- `pnpm build:cli` compiles the CLI and its imported backend modules to `dist-node/` using `tsconfig.cli.json`, then copies database migrations for packaged use.
+- `pnpm build:cli` compiles the CLI and its imported backend modules to `dist-node/` using `tsconfig.cli.json`, copies database migrations, and bundles only first-party built-ins whose manifest includes exact `ai:tools` under `dist-node/plugins/builtin/<id>/` (Node 22 ESM `index.mjs` + rewritten `main`).
 - `package.json` exposes `bin.junban` at `dist-node/cli/index.js` and includes only `dist-node/` in npm pack output.
 - The release workflow builds, packs, installs, and smoke-tests `junban-cli.tgz` before uploading it to the GitHub release.
+- MCP is **not** packaged inside `junban-cli.tgz`; agents launch it from a source checkout with `pnpm --dir /path/to/junban mcp` (see [MCP.md](MCP.md)).
 
 ---
 

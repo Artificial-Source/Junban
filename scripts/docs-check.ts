@@ -57,7 +57,9 @@ function validateOwnershipDocs(): string[] {
 
   for (const docPath of docPaths) {
     const absolute =
-      docPath.startsWith("docs/") || docPath.startsWith(".github/")
+      docPath.startsWith("docs/") ||
+      docPath.startsWith(".github/") ||
+      docPath.startsWith(".agents/")
         ? path.resolve(ROOT, docPath)
         : !docPath.includes("/")
           ? path.resolve(ROOT, docPath)
@@ -137,9 +139,11 @@ function main() {
     process.exit(1);
   }
 
+  const agentsSkillsRoot = path.join(ROOT, ".agents", "skills");
   const markdownFiles = [
     ...collectMarkdownFiles(path.join(ROOT, "docs")),
     ...collectMarkdownFiles(path.join(ROOT, ".github")),
+    ...(fs.existsSync(agentsSkillsRoot) ? collectMarkdownFiles(agentsSkillsRoot) : []),
     path.join(ROOT, "README.md"),
     path.join(ROOT, "CONTRIBUTING.md"),
     path.join(ROOT, "AGENTS.md"),

@@ -1,35 +1,33 @@
 <div align="center">
 
-<img src="public/images/logo.svg" alt="Junban logo" width="80" />
-
-<em>Junban logo</em>
+<img src="public/images/logo.svg" alt="ASF Junban logo" width="80" />
 
 # ASF Junban
 
 **A local-first task manager for focused work—simple to start, powerful when needed.**
 
-No account, tracking, or mandatory cloud. Your tasks stay on your machine.
+No account, telemetry, or mandatory cloud. Your tasks stay on your machine.
 
-[Install](#install-and-first-run) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Security](.github/SECURITY.md)
+[![Latest release](https://img.shields.io/github/v/release/Artificial-Source/Junban?label=release)](https://github.com/Artificial-Source/Junban/releases/latest)
+[![CI](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml/badge.svg?branch=developer)](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[Download](https://github.com/Artificial-Source/Junban/releases/latest) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Security](.github/SECURITY.md)
 
 </div>
 
-> **Source and release status:** this source is **v2.0.8**, the first public v2 candidate. The exact [v2.0.8 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` through `v2.0.7` tags were not published and have no packages. `v2.0.7` run `30230788946` passed Verify, CLI, and all five unsigned native build rows; Linux x64 and macOS ARM64 verified updater signatures against restored `4BCB` authority, then macOS Intel failed because the official Minisign macOS asset is ARM64-only and both Windows rows failed while GNU tar treated Tauri `.tgz` drive-letter paths as remote hosts. Its eight internal artifacts are non-reusable. Do not infer package availability from a tag or source tree.
-
 <a href="screenshots/today-light.png"><img src="screenshots/today-light.png" alt="Junban Today view in light theme showing prioritized work, projects, tags, and scheduled tasks" width="100%" /></a>
 
-*Today — organize the work that matters now.*
+_Today — organize the work that matters now._
 
-## A task manager that stays yours
-
-Junban pairs fast daily task management with optional power when you need it:
+## Your work, on your machine
 
 - Capture dates, priorities, projects, tags, and recurrence in plain language.
 - Plan in Today, project boards, Calendar, Matrix, and productivity views.
-- Keep data local in SQLite; choose optional AI, voice, and plugins on your terms.
-- Work from the desktop app, a hosted browser on your Tailnet, the CLI, or an MCP server.
+- Keep one local SQLite database; enable optional AI, voice, and plugins only if you want them.
+- Work from the desktop app, an optional hosted browser on your Tailnet, the CLI, or an MCP server.
 
-### A current visual tour
+## See Junban in action
 
 <table>
   <tr>
@@ -42,25 +40,30 @@ Junban pairs fast daily task management with optional power when you need it:
   </tr>
   <tr>
     <td width="50%"><a href="screenshots/stats-dark.png"><img src="screenshots/stats-dark.png" alt="Junban Productivity view in dark theme showing completion trends and task statistics" width="100%" /></a><br /><em>Productivity — review momentum and completed work.</em></td>
-    <td width="50%"><a href="screenshots/hosted-access-dark.png"><img src="screenshots/hosted-access-dark.png" alt="Real packaged Junban Settings Data screen in dark theme showing hosted web access status and a synthetic allowed hostname" width="100%" /></a><br /><em>Hosted access — captured from an isolated packaged desktop runtime, not a Vite simulation.</em></td>
+    <td width="50%"><a href="screenshots/hosted-access-dark.png"><img src="screenshots/hosted-access-dark.png" alt="Junban Settings Data screen in dark theme showing hosted web access status and an allowed hostname" width="100%" /></a><br /><em>Hosted access — optional Tailnet browser access to the same local database.</em></td>
   </tr>
 </table>
 
-## Install and first run
+## Get Junban
 
-### Official desktop packages
+**[v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) is the current release and the first public v2.**
 
-Use the exact [v2.0.8 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.8 package and architecture matrix](docs/guides/SETUP.md#v208-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
+| Resource          | Link                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| Latest release    | [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest)                      |
+| Exact v2.0.8 page | [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)                             |
+| Package matrix    | [v2.0.8 package and architecture matrix](docs/guides/SETUP.md#v208-source-and-release-package-matrix) |
+| Released CLI      | [CLI installation guide](docs/backend/CLI.md#install-the-released-cli)                                |
 
-When listed on the live release page, `junban-cli.tgz` is the separately installable terminal client. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
+Download desktop packages from the release page. `junban-cli.tgz` is the separately installable terminal client—follow the no-sudo CLI guide rather than treating it as a desktop package.
 
-**v2.0.8 trust policy:** Tauri updater signatures are mandatory and are separate from OS code signing. The macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.8 release page publishes them; verify the live inventory before relying on any trust claim.
+**Trust and OS signing.** The v2.0.8 release provides Tauri signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
 
-**v1.0.19-to-v2 is manual replacement, not an in-app update.** The v1.0.11–v1.0.19 tags embed unavailable A774 updater authority, so download the appropriate v2 package, replace the installed app manually, and verify a [Complete backup](docs/backend/COMPLETE_BACKUP.md) and retained data before and after replacement.
+**Upgrading from v1.0.19.** v1.0.19-to-v2 is a manual replacement, not an in-app update: old clients embed unavailable updater authority. Download the appropriate v2 package, replace the installed app, and verify a [Complete backup](docs/backend/COMPLETE_BACKUP.md) and retained data before and after replacement.
 
 ### Linux source installer
 
-If you prefer building from a clone, use the source installer—never a curl-pipe-to-shell command:
+To build from a clone, use the source installer—never a curl-pipe-to-shell command:
 
 ```bash
 git clone https://github.com/Artificial-Source/Junban.git
@@ -70,36 +73,46 @@ cd Junban
 ./install.sh --web     # retains this checkout and serves the built UI plus loopback API
 ```
 
-`--web` keeps private configuration and data and provides `junban-web status` and `junban-web token` for first-run connection. The canonical contract, prerequisites, data locations, and uninstall guidance are in [Setup](docs/guides/SETUP.md#linux-source-installer).
+`--web` keeps private configuration and data and provides `junban-web status` and `junban-web token` for first-run connection. Prerequisites, data locations, and uninstall guidance are in [Setup](docs/guides/SETUP.md#linux-source-installer).
 
-## One local database, optional hosted access
+## Local-first architecture
 
-A packaged desktop install owns one server-backed AppData SQLite database. Its desktop window and an enabled hosted browser both use that same database through authenticated requests to Junban's bundled Hono server.
+A packaged desktop install owns **one** server-backed AppData SQLite database. The desktop window and an enabled hosted browser both use that same database through authenticated requests to Junban's bundled Hono server.
 
-From **Settings > Data** in the main window, you can enable hosted web access, enter exact Tailnet/MagicDNS hostnames, rotate the full-admin token, and copy the displayed `tailscale serve --bg http://127.0.0.1:<port>` command. Junban only shows this guidance: it never installs, configures, or runs Tailscale. The server remains loopback-bound; closing Junban to the tray keeps hosting available, while explicit **Quit** stops it.
+### Optional hosted access
 
-This packaged sharing model does not make source development profiles, the source CLI, or MCP automatically share packaged AppData. Read [Setup](docs/guides/SETUP.md#web-and-desktop-runtime-requirements) before configuring access.
+From **Settings > Data** in the main window you can:
 
-## Data, privacy, and backup
+- Enable hosted web access
+- Enter exact Tailnet/MagicDNS hostnames (explicit allowlist; no wildcards)
+- Rotate the full-admin token
+- Copy the displayed `tailscale serve --bg http://127.0.0.1:<port>` command
 
-- Junban works without an account or mandatory cloud service.
-- AI, voice, and plugins are optional; configure only the providers and extensions you choose.
-- **Complete backup** is a strict, versioned restoration format. It is separate from lossy task import/export, so use the right tool for the job.
-- Read the [security model](docs/guides/SECURITY.md) and [storage/backup documentation](docs/backend/COMPLETE_BACKUP.md) for boundaries and recovery details.
+Junban only displays Tailscale guidance—it never installs, configures, or runs Tailscale. The server remains loopback-bound. Closing Junban to the tray keeps hosting available; explicit **Quit** stops it.
+
+Source development profiles, the source CLI, and MCP do not automatically share packaged AppData. Read [Setup](docs/guides/SETUP.md#web-and-desktop-runtime-requirements) before configuring access.
+
+### Data, privacy, and backup
+
+- No account or mandatory cloud service.
+- AI, voice, and plugins are optional; configure only what you choose.
+- **Complete backup** is a strict, versioned restoration format, separate from lossy task import/export.
+- See the [security model](docs/guides/SECURITY.md) and [Complete backup](docs/backend/COMPLETE_BACKUP.md) for boundaries and recovery.
 
 ## Interfaces and extensions
 
-Use Junban where it fits your workflow:
-
-- **Desktop app** for the complete local experience and optional hosted access.
-- **Hosted browser** for authenticated access from allowed Tailnet/MagicDNS hosts.
-- **CLI** and **MCP server** for terminal and agent workflows; install the released CLI with the [CLI guide](docs/backend/CLI.md#install-the-released-cli).
-- **Plugins** for trusted local extensions; see the [Plugin API](docs/plugins/API.md).
-- **Optional AI and voice** features, documented in the [AI](docs/backend/AI.md) and [voice](docs/backend/VOICE.md) guides.
+| Surface            | Role                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| **Desktop app**    | Full local experience and optional hosted access                                      |
+| **Hosted browser** | Authenticated access from allowed Tailnet/MagicDNS hosts                              |
+| **CLI**            | Terminal workflows; see the [CLI guide](docs/backend/CLI.md#install-the-released-cli) |
+| **MCP server**     | Agent integrations                                                                    |
+| **Plugins**        | Trusted local extensions; see the [Plugin API](docs/plugins/API.md)                   |
+| **AI and voice**   | Optional; see the [AI](docs/backend/AI.md) and [voice](docs/backend/VOICE.md) guides  |
 
 ## Development
 
-Junban web-only development supports Node.js 22+, pnpm 10+, and TypeScript. Desktop/repository desktop work requires Node.js 22.x because its packaged server artifact uses Node ABI 127. Clone the repository, install dependencies, then follow [Setup](docs/guides/SETUP.md) for environment, database, desktop, and API-token configuration.
+Web-only development supports Node.js 22+, pnpm 10+, and TypeScript. Desktop work requires Node.js 22.x because the packaged server artifact uses Node ABI 127.
 
 ```bash
 corepack enable
@@ -115,15 +128,14 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27) when integrating with Junban.
+Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27).
 
-## Docs, community, and security
+## Documentation and community
 
 - [Documentation index](docs/README.md)
-- [Setup](docs/guides/SETUP.md) and [release process](docs/guides/RELEASES.md)
-- [Contributing](CONTRIBUTING.md) and the detailed [contributor guide](docs/guides/CONTRIBUTING.md)
-- [Ask a question or get support](.github/SUPPORT.md)
-- [Report a vulnerability privately](.github/SECURITY.md)
+- [Setup](docs/guides/SETUP.md) · [Release process](docs/guides/RELEASES.md)
+- [Contributing](CONTRIBUTING.md) · [Contributor guide](docs/guides/CONTRIBUTING.md)
+- [Support](.github/SUPPORT.md) · [Security](.github/SECURITY.md)
 - [Roadmap](docs/planning/ROADMAP.md)
 
 ## License

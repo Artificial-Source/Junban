@@ -342,6 +342,10 @@ describe("Tauri hardening configuration", () => {
   it("serializes filesystem-heavy packaged runtime suites", () => {
     const packageJson = readJson<{ scripts: Record<string, string> }>("package.json");
     const packagedRuntime = packageJson.scripts["test:packaged-runtime"];
+    const storageAuthoritySource = fs.readFileSync(
+      path.join(process.cwd(), "tests/desktop-server/storage-authority.test.ts"),
+      "utf-8",
+    );
 
     expect(packagedRuntime).toContain("--maxWorkers=1");
     for (const suite of [
@@ -356,6 +360,17 @@ describe("Tauri hardening configuration", () => {
     ]) {
       expect(packagedRuntime).toContain(suite);
     }
+
+    expect(storageAuthoritySource).toMatch(
+      /const\s+DESKTOP_STORAGE_AUTHORITY_CUTOVER_TEST_TIMEOUT_MS\s*=\s*process\.platform\s*===\s*"win32"\s*\?\s*15_000\s*:\s*5_000\s*;/,
+    );
+    expect(storageAuthoritySource).toMatch(
+      /function\s+describeDesktopStorageAuthorityCutover\s*\(\s*factory:\s*\(\)\s*=>\s*void\s*\)\s*:\s*void\s*\{[\s\S]*?describe\(\s*"desktop storage authority cutover"\s*,\s*\{\s*timeout:\s*DESKTOP_STORAGE_AUTHORITY_CUTOVER_TEST_TIMEOUT_MS\s*\}\s*,\s*factory\s*,?\s*\)/,
+    );
+    expect(storageAuthoritySource).toMatch(
+      /describeDesktopStorageAuthorityCutover\(\s*\(\)\s*=>\s*\{/,
+    );
+    expect(storageAuthoritySource).not.toMatch(/\bretry\s*:/);
   });
 
   it("runs pnpm tauri:dev with the dev profile, backend, and development-only CSP", () => {

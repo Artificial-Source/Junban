@@ -1,11 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
-// Cold CLI process suites need more than the default 5s per case.
+import { afterAll, describe, expect, it } from "vitest";
 import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
 
 const root = path.resolve(".");
@@ -45,13 +43,6 @@ function expectSingleJsonDocument(stdout: string): unknown {
   expect(() => JSON.parse(stdout.trim() + "0")).toThrow();
   return parsed;
 }
-
-beforeAll(() => {
-  execFileSync(process.execPath, ["scripts/build-cli.mjs"], {
-    cwd: root,
-    stdio: "inherit",
-  });
-}, 120_000);
 
 afterAll(() => {
   for (const rootDirectory of temporaryRoots.splice(0)) {

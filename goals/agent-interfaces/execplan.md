@@ -46,6 +46,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - [x] Synchronize README, docs index, CLI/MCP/PLUGINS/RELEASES/SETUP/SECURITY, and CHANGELOG for skill, catalog, packaging, and Tailnet auth guidance.
 - [x] Completed the Tailnet/API-token threat-model review: mandatory application auth remains required; HA-SEC-001 remediated in code and documented.
 - [x] Fixed HA-SEC-001 with valid-token-first admission and shared-address bucket reset; security/setup guidance synchronized.
+- [x] Isolated cold CLI process suites into a serial `pnpm test:cli-process` lane (build once + standalone Vitest config) so full-suite runs no longer race `dist-node` rebuilds or time out healthy Markdown storage suites; focused config/process evidence recorded below. Final broad `pnpm test` / specialist review remain pending.
 - [ ] Run integrated build, package smoke, docs, contract, and specialist review gates.
 - [ ] Merge through an owner-authorized pull request; CI is advisory but remains visible.
 
@@ -122,7 +123,10 @@ Planned commands, updated as implementation settles:
 
 ```bash
 pnpm exec vitest run tests/config/branding.test.ts
-pnpm exec vitest run tests/cli/commands.test.ts tests/cli/executable.test.ts tests/cli/tool-commands.test.ts
+pnpm exec vitest run tests/config/vitest-config.test.ts
+pnpm exec vitest run tests/cli/commands.test.ts tests/cli/tool-commands.test.ts
+pnpm test:cli-process
+pnpm exec vitest run --project unit tests/storage/markdown-backend.test.ts tests/storage/sqlite-backend.test.ts
 pnpm exec vitest run tests/mcp/tools.test.ts tests/mcp/resources.test.ts tests/mcp/prompts.test.ts
 pnpm exec vitest run tests/docs/agent-skill.test.ts
 pnpm build:cli
@@ -147,6 +151,7 @@ Evidence will be recorded here as each gate completes.
 - HA-SEC-001 gate: under Node 22.22.0, `pnpm exec vitest run tests/api/server-app.test.ts` passed 13/13. The regression saturates the shared address bucket, preserves invalid-request 429, admits the correct token, proves bucket reset through the next invalid 401, and preserves per-app isolation. An initial local run under unsupported Node 24 failed before tests because the checked-in native addon is ABI 127; rerunning under the required Node 22 passed unchanged.
 - CLI registry gates: tool-adapter/tool-commands/tool-executable suites and `ai:tools`-only packaging proof landed on the feature branch prior to documentation.
 - Documentation/skill gate (this milestone): under Node 22, focused Prettier on changed markdown/TS, `pnpm exec vitest run tests/docs/agent-skill.test.ts` (3/3), `pnpm docs:check`, optional Agent Skills `quick_validate.py` when present, and `git diff --check` passed for the skill/docs commit. A follow-up docs-accuracy commit corrects the CLI reference table, private disposable demo paths, fail-closed task-id capture, CLI architecture wording, SETUP v2.0.8 public-release truth, CHANGELOG “first public v2 release” phrasing, compact/pretty output wording, and this plan’s packaging step. Broad integrated package smoke, full test matrix, specialist review, and merge remain pending.
+- Full-suite contention diagnosis (harness-only): `tests/cli/executable.test.ts` and `tests/cli/tool-executable.test.ts` each invoked `scripts/build-cli.mjs` from `beforeAll` (destructive `dist-node` delete/rebuild) and together spawned ~46 cold Node CLI processes inside Vitest’s ordinary high-parallel unit pool. Mixed with fsync-heavy Markdown suites, unrelated healthy tests exceeded the 5s default timeout; storage-only and focused runs passed, the minimal mixed repro failed, and `maxWorkers=1` passed. Concurrent builds could also surface `MODULE_NOT_FOUND` from `dist-node` deletion races. Fix: exclude both files from the ordinary `unit` project; add standalone `vitest.cli-process.config.ts` (`maxWorkers: 1`, `fileParallelism: false`, exact include of both suites); remove per-file build hooks; add `pnpm test:cli-process` (`pnpm build:cli && vitest run --config vitest.cli-process.config.ts`); make `pnpm test` run unit/ui/plugin-ui then the serial process lane; keep `test:watch` on the three regular projects only; run `test:cli-process` before coverage over only the three regular projects. Config coverage lives in `tests/config/vitest-config.test.ts`. Focused validation under Node 22.22.0: Prettier on changed files; `pnpm exec vitest run tests/config/vitest-config.test.ts` 3/3; `pnpm test:cli-process` 2 files / 15 tests; ordinary `--project unit` storage mixed files (`markdown-backend`, `sqlite-backend`, `markdown-capacity-accounting`, `cli/storage-migrate`) 4 files / 267 passed / 2 skipped; unit project filter correctly reports no match for the two process suites; `pnpm docs:check`, `pnpm typecheck`, `pnpm lint`, and `git diff --check` passed. Final full `pnpm test`, broad package smoke, specialist review, and merge remain pending.
 
 Minimum acceptance:
 

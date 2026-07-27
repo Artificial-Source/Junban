@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Let a correct hosted-access API token bypass and clear the invalid-credential throttle so a Tailnet peer sharing Tailscale Serve's loopback proxy address cannot lock out authorized desktop or hosted clients.
 - Replace the generic purple-circle data favicon with Junban's branded PNG favicon across source, packaged, and hosted web clients.
+- Isolate cold CLI process suites (`tests/cli/executable.test.ts`, `tests/cli/tool-executable.test.ts`) into a serial `pnpm test:cli-process` lane that builds `dist-node` once, so full `pnpm test` / coverage runs no longer race destructive CLI rebuilds or time out healthy fsync-heavy Markdown suites under the ordinary high-parallel unit pool.
 
 ### Documentation
 

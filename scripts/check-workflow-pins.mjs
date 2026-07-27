@@ -704,17 +704,31 @@ if (!signingJob.includes(portableSignatureCollector)) {
     "release.yml: signer must use the exact Bash-3.2-compatible null-delimited top-level signature collector",
   );
 }
+const windowsOnlyForceLocalGuard = [
+  "          TAR_LOCAL_ARGS=()",
+  '          if [ "${{ runner.os }}" = "Windows" ]; then',
+  "            TAR_LOCAL_ARGS=(--force-local)",
+  "          fi",
+].join("\n");
+if (!signingJob.includes(windowsOnlyForceLocalGuard)) {
+  failures.push(
+    "release.yml: signer must default TAR_LOCAL_ARGS empty and set --force-local only on Windows",
+  );
+}
 const forceLocalTarExtractions = [
-  'tar --force-local -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer',
-  'tar --force-local -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"',
+  'tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer',
+  'tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"',
 ];
 for (const fragment of forceLocalTarExtractions) {
   if (!signingJob.includes(fragment)) {
     failures.push(
-      "release.yml: signer must extract both checksum-pinned Tauri packages with GNU tar --force-local",
+      "release.yml: signer must extract both checksum-pinned Tauri packages through TAR_LOCAL_ARGS",
     );
     break;
   }
+}
+if (/\btar\s+--force-local\b/.test(signingJob)) {
+  failures.push("release.yml: signer must not pass GNU tar --force-local unconditionally");
 }
 const verifiedMinisignArchivePath = [
   '          VERIFIER_ARCHIVE_PATH="$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"',
@@ -753,6 +767,28 @@ for (const fragment of wasiVerifierContract) {
     break;
   }
 }
+const wasiPathArgumentClassification = [
+  "const isMessageFlag =",
+  'arg === "-m" || (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("m"));',
+  'if (isMessageFlag || arg === "-x" || arg === "-p") {',
+  "mapped.push(toGuestPath(argv[i + 1]));",
+];
+if (!wasiPathArgumentClassification.every((fragment) => signingJob.includes(fragment))) {
+  failures.push(
+    "release.yml: WASI verifier must map only path-valued -m/-Vm, -x, and -p arguments",
+  );
+}
+if (
+  /if\s*\([^\n]*arg\s*===\s*["']-P["'][^\n]*\)/.test(signingJob) ||
+  /if\s*\([^\n]*["']-P["']\s*===\s*arg[^\n]*\)/.test(signingJob)
+) {
+  failures.push(
+    "release.yml: WASI verifier must leave inline public-key -P unmapped as a host path",
+  );
+}
+if (/if\s*\(\s*!arg\.startsWith\(["']-["']\)/.test(signingJob)) {
+  failures.push("release.yml: WASI verifier must not map every non-flag argument as a host path");
+}
 if ((signingJob.match(/preopens\s*:/g) || []).length !== 1) {
   failures.push("release.yml: WASI verifier must declare exactly one staging preopen");
 }
@@ -773,6 +809,22 @@ if (
 ) {
   failures.push(
     "release.yml: WASI verifier must not receive original release-output paths as arguments",
+  );
+}
+if (
+  /(?:cp|mv|install|tee|cat|printf|echo|writeFile(?:Sync)?)[^\n]*TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?[^\n]*minisign-verifier\/work/.test(
+    signingJob,
+  ) ||
+  /(?:cp|mv|install|tee|cat|printf|echo|writeFile(?:Sync)?)[^\n]*minisign-verifier\/work[^\n]*TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?/.test(
+    signingJob,
+  ) ||
+  /minisign-verifier\/work\/[^\s"']*[^\n]*\$TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?/.test(
+    signingJob,
+  ) ||
+  /\$TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?[^\n]*minisign-verifier\/work/.test(signingJob)
+) {
+  failures.push(
+    "release.yml: signer must never copy or write TAURI_SIGNING_PRIVATE_KEY material into minisign-verifier/work",
   );
 }
 for (const [pattern, message] of [

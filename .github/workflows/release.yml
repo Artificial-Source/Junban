@@ -387,13 +387,13 @@ jobs:
             .catch((error) => { console.error(error); process.exit(1); });
           NODE
           NATIVE_NAME=$(cat "$RUNNER_TEMP/tauri-signer-download/native-name")
-          TAR_LOCAL_ARGS=()
+          TAURI_TAR=(tar)
           if [ "${{ runner.os }}" = "Windows" ]; then
-            TAR_LOCAL_ARGS=(--force-local)
+            TAURI_TAR=(tar --force-local)
           fi
-          tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer
+          "${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer
           mkdir -p "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
-          tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
+          "${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
           rm -rf "$RUNNER_TEMP/tauri-signer-download"
           test "$(node tauri-signer/tauri.js --version)" = "tauri-cli 2.11.2"
 
@@ -439,8 +439,7 @@ jobs:
               const arg = argv[i];
               // Map only path-valued Minisign flags: -m / combined -Vm, -x, and -p.
               // Inline public-key -P remains unmapped and is never treated as a host path.
-              const isMessageFlag =
-                arg === "-m" || (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("m"));
+              const isMessageFlag = arg === "-m" || arg === "-Vm";
               if (isMessageFlag || arg === "-x" || arg === "-p") {
                 mapped.push(arg);
                 if (i + 1 >= argv.length) {

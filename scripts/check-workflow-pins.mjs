@@ -705,29 +705,29 @@ if (!signingJob.includes(portableSignatureCollector)) {
   );
 }
 const windowsOnlyForceLocalGuard = [
-  "          TAR_LOCAL_ARGS=()",
+  "          TAURI_TAR=(tar)",
   '          if [ "${{ runner.os }}" = "Windows" ]; then',
-  "            TAR_LOCAL_ARGS=(--force-local)",
+  "            TAURI_TAR=(tar --force-local)",
   "          fi",
 ].join("\n");
 if (!signingJob.includes(windowsOnlyForceLocalGuard)) {
   failures.push(
-    "release.yml: signer must default TAR_LOCAL_ARGS empty and set --force-local only on Windows",
+    "release.yml: signer must use a nonempty tar command array and add --force-local only on Windows",
   );
 }
 const forceLocalTarExtractions = [
-  'tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer',
-  'tar "${TAR_LOCAL_ARGS[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"',
+  '"${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer',
+  '"${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"',
 ];
 for (const fragment of forceLocalTarExtractions) {
   if (!signingJob.includes(fragment)) {
     failures.push(
-      "release.yml: signer must extract both checksum-pinned Tauri packages through TAR_LOCAL_ARGS",
+      "release.yml: signer must extract both checksum-pinned Tauri packages through TAURI_TAR",
     );
     break;
   }
 }
-if (/\btar\s+--force-local\b/.test(signingJob)) {
+if (/^\s*tar\s+--force-local\b/m.test(signingJob)) {
   failures.push("release.yml: signer must not pass GNU tar --force-local unconditionally");
 }
 const verifiedMinisignArchivePath = [
@@ -768,8 +768,7 @@ for (const fragment of wasiVerifierContract) {
   }
 }
 const wasiPathArgumentClassification = [
-  "const isMessageFlag =",
-  'arg === "-m" || (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("m"));',
+  'const isMessageFlag = arg === "-m" || arg === "-Vm";',
   'if (isMessageFlag || arg === "-x" || arg === "-p") {',
   "mapped.push(toGuestPath(argv[i + 1]));",
 ];

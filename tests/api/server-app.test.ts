@@ -144,6 +144,54 @@ describe("server application composition", () => {
     await expect(independent.json()).resolves.toEqual({ error: "Unauthorized" });
   });
 
+  it("admits a valid token through a saturated shared-address auth failure bucket and clears it", async () => {
+    const limited = createServerApp({ env, services, logger });
+    const independent = createServerApp({ env, services, logger });
+    fetchApps.push(limited, independent);
+
+    // Collapse all clients onto the same in-process address bucket (no socket).
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await limited.request("http://localhost/api/tasks", {
+        headers: { Host: "localhost" },
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get("WWW-Authenticate")).toBe("Bearer");
+    }
+
+    const rateLimited = await limited.request("http://localhost/api/tasks", {
+      headers: { Host: "localhost" },
+    });
+    expect(rateLimited.status).toBe(429);
+    await expect(rateLimited.json()).resolves.toEqual({
+      error: "Too many authentication attempts",
+    });
+
+    // Valid configured token must succeed even while the shared address is locked out.
+    const authorized = await limited.request("http://localhost/api/tasks", {
+      headers: {
+        Authorization: "Bearer server-app-token",
+        Host: "localhost",
+      },
+    });
+    expect(authorized.status).toBe(200);
+    await expect(authorized.json()).resolves.toEqual([]);
+
+    // Successful auth clears the bucket so the next invalid attempt is 401 again.
+    const afterClear = await limited.request("http://localhost/api/tasks", {
+      headers: { Host: "localhost" },
+    });
+    expect(afterClear.status).toBe(401);
+    expect(afterClear.headers.get("WWW-Authenticate")).toBe("Bearer");
+    await expect(afterClear.json()).resolves.toEqual({ error: "Unauthorized" });
+
+    // Application-instance isolation remains intact after the saturated-bucket path.
+    const otherInstance = await independent.request("http://localhost/api/tasks", {
+      headers: { Host: "localhost" },
+    });
+    expect(otherInstance.status).toBe(401);
+    await expect(otherInstance.json()).resolves.toEqual({ error: "Unauthorized" });
+  });
+
   it("preserves default and voice-specific request body limits", async () => {
     const app = createServerApp({ env, services, logger });
     fetchApps.push(app);

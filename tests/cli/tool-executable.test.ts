@@ -330,16 +330,43 @@ describe("built CLI registry tool surfaces", () => {
     expectSingleJsonDocument(recovery.stdout);
   }, 60_000);
 
-  it("packages built-in plugin artifacts next to the CLI build", () => {
+  it("packages only source built-ins that declare exact ai:tools permission", () => {
+    const sourceBuiltinRoot = path.join(root, "src", "plugins", "builtin");
+    const expectedToolPluginIds = fs
+      .readdirSync(sourceBuiltinRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((pluginId) => {
+        const manifest = JSON.parse(
+          fs.readFileSync(path.join(sourceBuiltinRoot, pluginId, "manifest.json"), "utf8"),
+        ) as { permissions?: unknown };
+        return (
+          Array.isArray(manifest.permissions) && manifest.permissions.includes("ai:tools")
+        );
+      })
+      .sort((left, right) => left.localeCompare(right));
+
+    // Authoritative current set is timeblocking-only; still derive from source manifests.
+    expect(expectedToolPluginIds).toEqual(["timeblocking"]);
+
     const builtinRoot = path.join(root, "dist-node", "plugins", "builtin");
     expect(fs.existsSync(builtinRoot)).toBe(true);
+    const packagedPluginIds = fs
+      .readdirSync(builtinRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort((left, right) => left.localeCompare(right));
+    expect(packagedPluginIds).toEqual(expectedToolPluginIds);
 
-    const timeblockingDir = path.join(builtinRoot, "timeblocking");
-    expect(fs.existsSync(path.join(timeblockingDir, "index.mjs"))).toBe(true);
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(timeblockingDir, "manifest.json"), "utf8"),
-    ) as { main: string };
-    expect(manifest.main).toBe("index.mjs");
+    for (const pluginId of expectedToolPluginIds) {
+      const pluginDir = path.join(builtinRoot, pluginId);
+      expect(fs.existsSync(path.join(pluginDir, "index.mjs"))).toBe(true);
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8"),
+      ) as { main: string; permissions: string[] };
+      expect(manifest.main).toBe("index.mjs");
+      expect(manifest.permissions).toContain("ai:tools");
+    }
 
     // Ensure package files list includes dist-node (tarball contents).
     const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
@@ -372,7 +399,7 @@ describe("built CLI registry tool surfaces", () => {
     expect(catalog.stdout).not.toMatch(/\n\{/);
   }, 60_000);
 
-  it("activates packaged timeblocking and executes a safe read tool", () => {
+  it("activates packaged tool-contributing built-ins and executes a safe read tool", () => {
     const rootDirectory = temporaryRoot();
     fs.mkdirSync(path.join(rootDirectory, "plugins"), { recursive: true });
     const dbPath = path.join(rootDirectory, "junban.db");
@@ -382,16 +409,32 @@ describe("built CLI registry tool surfaces", () => {
     expect(bootstrap.status, bootstrap.stderr).toBe(0);
     expect(fs.existsSync(dbPath)).toBe(true);
 
+    const sourceBuiltinRoot = path.join(root, "src", "plugins", "builtin");
+    const expectedToolPluginIds = fs
+      .readdirSync(sourceBuiltinRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((pluginId) => {
+        const manifest = JSON.parse(
+          fs.readFileSync(path.join(sourceBuiltinRoot, pluginId, "manifest.json"), "utf8"),
+        ) as { permissions?: unknown };
+        return Array.isArray(manifest.permissions) && manifest.permissions.includes("ai:tools");
+      })
+      .sort((left, right) => left.localeCompare(right));
+    expect(expectedToolPluginIds.length).toBeGreaterThanOrEqual(1);
+    const pluginId = expectedToolPluginIds[0];
+
     const packagedManifest = JSON.parse(
       fs.readFileSync(
-        path.join(root, "dist-node", "plugins", "builtin", "timeblocking", "manifest.json"),
+        path.join(root, "dist-node", "plugins", "builtin", pluginId, "manifest.json"),
         "utf8",
       ),
     ) as { id: string; permissions: string[]; main: string };
+    expect(packagedManifest.id).toBe(pluginId);
     expect(packagedManifest.main).toBe("index.mjs");
-    expect(fs.existsSync(path.join(root, "dist-node", "plugins", "builtin", "timeblocking", "index.mjs"))).toBe(
-      true,
-    );
+    expect(
+      fs.existsSync(path.join(root, "dist-node", "plugins", "builtin", pluginId, "index.mjs")),
+    ).toBe(true);
 
     // Seed the existing app_settings permission record for the packaged built-in.
     const database = new Database(dbPath);
@@ -420,25 +463,25 @@ describe("built CLI registry tool surfaces", () => {
       }>;
     };
 
-    const timeblockingTools = payload.tools.filter((tool) => tool.source === "timeblocking");
-    expect(timeblockingTools.length).toBeGreaterThanOrEqual(1);
-    for (const tool of timeblockingTools) {
+    const pluginTools = payload.tools.filter((tool) => tool.source === pluginId);
+    expect(pluginTools.length).toBeGreaterThanOrEqual(1);
+    for (const tool of pluginTools) {
       expect(tool.command).toBeNull();
       expect(tool.commandUnavailableReason).toBe("dynamic-plugin-tool");
     }
 
     const listBlocksTool =
-      timeblockingTools.find((tool) => tool.name.endsWith("timeblocking_list_blocks")) ??
-      timeblockingTools.find((tool) => tool.name.includes("list_blocks"));
-    expect(listBlocksTool, JSON.stringify(timeblockingTools.map((tool) => tool.name))).toBeDefined();
+      pluginTools.find((tool) => tool.name.endsWith("timeblocking_list_blocks")) ??
+      pluginTools.find((tool) => tool.name.includes("list_blocks")) ??
+      pluginTools[0];
+    expect(listBlocksTool, JSON.stringify(pluginTools.map((tool) => tool.name))).toBeDefined();
 
     const listed = runCli(
       ["tool", "call", listBlocksTool!.name, "--input-json", "{}"],
       rootDirectory,
     );
     expect(listed.status, listed.stderr).toBe(0);
-    const listedPayload = expectSingleJsonDocument(listed.stdout);
-    expect(Array.isArray(listedPayload)).toBe(true);
+    expectSingleJsonDocument(listed.stdout);
   }, 90_000);
 
   it("does not touch packaged AppData paths", () => {

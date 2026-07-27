@@ -173,11 +173,12 @@ All PRs require at least one review. Reviewers will check:
 
 ```bash
 pnpm check             # Lint, format check, docs check, typecheck, and Vitest
-pnpm test              # Run all Vitest projects
+pnpm test              # Run all Vitest tests (regular projects, then serial CLI process lane)
+pnpm test:cli-process  # Build CLI once, then run cold CLI process suites serially
 pnpm test:packaged-runtime  # Packaged desktop authority/renderer/restart integration
 pnpm test:direct-runtime # Direct-service/sql.js persistence harness
-pnpm test:watch        # Watch mode
-pnpm test:coverage     # Coverage report and thresholds
+pnpm test:watch        # Watch only unit/ui/plugin-ui (no cold CLI process suites)
+pnpm test:coverage     # CLI process lane first, then coverage for unit/ui/plugin-ui
 pnpm test:e2e:accessibility # Focused axe + semantic gate for critical workflows
 pnpm test:e2e:smoke    # CI Playwright smoke subset, including accessibility
 pnpm test:e2e          # Full Playwright suite
@@ -185,6 +186,14 @@ pnpm check:ci          # check + coverage + smoke e2e + JS dependency audits + b
 pnpm check:full        # check:ci plus performance e2e
 (cd src-tauri && cargo audit)  # required for Tauri/Rust dependency or release/security-risk changes
 ```
+
+`pnpm test` still runs the full Vitest matrix, but cold CLI process suites
+(`tests/cli/executable.test.ts` and `tests/cli/tool-executable.test.ts`) run in a
+serial second lane after `pnpm build:cli` so they cannot race destructive
+`dist-node` rebuilds or starve fsync-heavy Markdown suites under the ordinary
+high-parallel unit pool. Use `pnpm test:cli-process` when iterating on those
+suites alone. `pnpm test:watch` intentionally watches only `unit`, `ui`, and
+`plugin-ui` so process suites cannot re-enter the parallel pool silently.
 
 E2E strategy:
 
@@ -221,6 +230,7 @@ To run a focused test while iterating:
 pnpm exec vitest run tests/parser/task-parser.test.ts
 pnpm exec vitest run tests/parser/task-parser.test.ts -t "extracts tags"
 pnpm exec vitest run --project ui tests/ui/TaskInput.test.tsx
+pnpm test:cli-process
 pnpm test:packaged-runtime
 pnpm exec playwright test tests/e2e/inbox.spec.ts
 pnpm test:e2e:accessibility

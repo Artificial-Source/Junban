@@ -281,11 +281,12 @@ pnpm format          # Format source/test/root TS, JS, and JSON files
 pnpm format:check    # Check formatting
 pnpm docs:check      # Validate docs ownership targets and markdown links
 pnpm typecheck       # TypeScript type checking
-pnpm test            # Run tests
+pnpm test            # Run all Vitest tests (regular projects, then serial CLI process lane)
+pnpm test:cli-process  # Build CLI once, then run cold CLI process suites serially
 pnpm test:packaged-runtime  # Verify packaged authority, renderer gate, credentials, and restart integration
 pnpm test:direct-runtime  # Characterize the internal direct-service/sql.js harness
-pnpm test:watch      # Run tests in watch mode
-pnpm test:coverage   # Run tests with coverage
+pnpm test:watch      # Watch only unit/ui/plugin-ui (no cold CLI process suites)
+pnpm test:coverage   # CLI process lane first, then coverage for unit/ui/plugin-ui
 pnpm test:e2e        # Run full end-to-end tests with Playwright
 pnpm test:e2e:accessibility # Run the focused axe + semantic accessibility gate
 pnpm test:e2e:smoke  # Run the CI smoke subset, including accessibility

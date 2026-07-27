@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Expose the shared ToolRegistry on the CLI through `junban tools` (`junban-tool-catalog` v1), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr.
+- Ship one combined agent skill at `.agents/skills/junban` (installable as `npx skills add Artificial-Source/Junban@junban`) that routes CLI vs source-checkout MCP, discovery-first usage, date/reminder rules, and storage/profile safety.
+- Package only first-party built-in plugins whose manifest declares exact `ai:tools` into `junban-cli.tgz` (currently timeblocking); plugin tools remain dynamic and exact-call only.
+
 ### Fixed
 
 - Let a correct hosted-access API token bypass and clear the invalid-credential throttle so a Tailnet peer sharing Tailscale Serve's loopback proxy address cannot lock out authorized desktop or hosted clients.
 - Replace the generic purple-circle data favicon with Junban's branded PNG favicon across source, packaged, and hosted web clients.
+
+### Documentation
+
+- Document CLI catalog/direct/exact surfaces, MCP registry parity and source-only launch, CLI `ai:tools` built-in packaging, Tailnet-vs-token authorization (including valid-token-first throttling), and the combined agent skill across README, backend CLI/MCP/plugin docs, setup/security guides, and releases.
 
 ## [2.0.8] — 2026-07-27
 

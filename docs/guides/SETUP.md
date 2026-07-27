@@ -4,11 +4,11 @@ Step-by-step guide to get ASF Junban running on your machine.
 
 ## Prerequisites
 
-| Tool    | Version | Install                                                       |
-| ------- | ------- | ------------------------------------------------------------- |
-| Node.js | 22+ for web-only work; 22.x for desktop/released CLI | [nodejs.org](https://nodejs.org/) or `nvm install 22` |
-| pnpm    | 10+     | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
-| Git     | 2.x     | [git-scm.com](https://git-scm.com/)                           |
+| Tool    | Version                                              | Install                                                       |
+| ------- | ---------------------------------------------------- | ------------------------------------------------------------- |
+| Node.js | 22+ for web-only work; 22.x for desktop/released CLI | [nodejs.org](https://nodejs.org/) or `nvm install 22`         |
+| pnpm    | 10+                                                  | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
+| Git     | 2.x                                                  | [git-scm.com](https://git-scm.com/)                           |
 
 Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binaries usually install automatically, but local compilation requires native build tools:
 
@@ -38,7 +38,7 @@ To enable hosted web access on a packaged desktop install:
 5. After Tailscale is connected on this machine, run the displayed `tailscale serve --bg http://127.0.0.1:<port>` command once in a terminal.
 6. Open the served `https://<hostname>` URL from any device on your Tailnet.
 
-Hosted access stays active while Junban is running (including in the tray) and stops when you explicitly quit the app. The full-admin API token can be revealed, copied, or rotated from the same section; rotation disconnects all remote clients and invalidates the old token. **Launch Junban at login** is an independent toggle that starts Junban hidden in the tray at OS login.
+Hosted access stays active while Junban is running (including in the tray) and stops when you explicitly quit the app. The full-admin API token can be revealed, copied, or rotated from the same section; rotation disconnects all remote clients and invalidates the old token. Enroll the token only in Settings (or the documented source-web / share-host flows)—never append it to a browser URL or store it in cookies for convenience. Tailscale controls network reachability only; the 256-bit application token still authorizes every protected API call. Invalid credentials are rate-limited per client address, but a correct token is checked first and clears that failure bucket so a shared Tailscale Serve loopback address cannot lock authorized clients out. **Launch Junban at login** is an independent toggle that starts Junban hidden in the tray at OS login.
 
 Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
 
@@ -54,17 +54,17 @@ This source is **v2.0.8**, the first public v2 candidate. Use the exact [v2.0.8 
 
 The v2 release workflow is configured for the matrix below. An asset is available only when the exact public v2.0.8 page lists it:
 
-| Platform | Architecture | v2 workflow package | Required installation validation |
-| --- | --- | --- | --- |
-| Windows | x64 | `Junban_2.0.8_x64-setup.exe` | Fresh install; v1.0.19 users must manually replace the install. |
-| Windows | x64 | `Junban_2.0.8_x64_en-US.msi` | Fresh install; v1.0.19 users must manually replace the install. |
-| Windows | ARM64 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| Windows | ARM64 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| macOS | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg` | Fresh install; v1.0.19 users must manually replace the app. |
-| macOS | Intel (x64) | `Junban_2.0.8_x64.dmg` | Fresh install; v1.0.19 users must manually replace the app. |
-| Linux | x64 (amd64) | `Junban_2.0.8_amd64.AppImage` | Portable AppImage fresh install; v1.0.19 users must manually replace it. |
-| Linux | x64 (amd64) | `Junban_2.0.8_amd64.deb` | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it. |
-| Linux | x64 (x86_64) | `Junban-2.0.8-1.x86_64.rpm` | RPM fresh install; v1.0.19 users must manually replace it. |
+| Platform | Architecture          | v2 workflow package            | Required installation validation                                            |
+| -------- | --------------------- | ------------------------------ | --------------------------------------------------------------------------- |
+| Windows  | x64                   | `Junban_2.0.8_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | x64                   | `Junban_2.0.8_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| macOS    | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
+| macOS    | Intel (x64)           | `Junban_2.0.8_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
+| Linux    | x64 (x86_64)          | `Junban-2.0.8-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
 
 **v1.0.19-to-v2 is not an in-app updater path.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority, so their clients cannot verify v2. Download the appropriate v2 package manually, replace the existing installation, and verify a [Complete backup](../backend/COMPLETE_BACKUP.md) plus retained data before and after the replacement.
 
@@ -236,26 +236,25 @@ Press Enter. The task is created with:
 
 ## Using the CLI
 
-The CLI companion shares the same database as the web UI.
+`pnpm cli` runs against the repository **dev** profile (alongside other `pnpm` dev backend commands). It does **not** automatically open packaged desktop AppData. The installed release binary `junban` uses daily/`DB_PATH` defaults you configure—see [CLI.md](../backend/CLI.md#install-the-released-cli).
 
 ```bash
-# Add a task
+# Human task commands (dev profile via pnpm cli)
 pnpm cli add "review PR by Friday p2 #dev"
-
-# List tasks
 pnpm cli list
 pnpm cli list --today
 pnpm cli list --project=work
-
-# Complete a task
 pnpm cli done <task-id>
-
-# Edit a task
 pnpm cli edit <task-id> --priority=1
-
-# Delete a task
 pnpm cli delete <task-id>
+
+# Shared ToolRegistry surfaces (JSON on stdout; logs on stderr)
+pnpm cli -- tools --json
+pnpm cli -- create-task --title "Ship docs" --priority 2
+pnpm cli -- tool call query_tasks --input-json '{"status":"pending"}'
 ```
+
+Discover tools with `junban tools` / `pnpm cli -- tools` rather than memorizing counts. Plugin tools are exact-call only after activation. Full grammar, packaging, and storage isolation: [CLI.md](../backend/CLI.md). Combined agent skill: [junban skill](../../.agents/skills/junban/SKILL.md).
 
 ## Development Commands
 
@@ -326,11 +325,14 @@ Playwright uses the server-backed `dev:full` path; it does not launch a packaged
 
 ## Using the MCP Server
 
-The MCP server lets external AI agents (Claude Desktop, personal assistants, other apps) manage your tasks over the Model Context Protocol.
+The MCP server lets external AI agents (Claude Desktop, personal assistants, other apps) manage your tasks over the Model Context Protocol. It is **source-checkout launched** (`pnpm mcp`); there is no packaged `junban mcp` command. `pnpm mcp` uses the **dev** profile and does not automatically share packaged AppData or an installed CLI database.
 
 ```bash
 pnpm mcp
+# or: pnpm --dir /absolute/path/to/junban mcp
 ```
+
+Prefer `tools/list` before calling tools. Static today/overdue resources use the **UTC** calendar day. Same ToolRegistry as the CLI catalog—see [MCP.md](../backend/MCP.md) and the [junban skill](../../.agents/skills/junban/SKILL.md).
 
 ### Claude Desktop Integration
 

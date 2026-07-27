@@ -247,23 +247,20 @@ describe("CLI tool adapter property flags", () => {
 describe("CLI tool adapter input parsing", () => {
   it("parses scalar, enum, boolean, number, and structured JSON values", () => {
     expect(parseSchemaPropertyFlagValue("title", "hello", { type: "string" })).toBe("hello");
-    expect(parseSchemaPropertyFlagValue("priority", "2", { type: "number", enum: [1, 2, 3, 4] })).toBe(
-      2,
-    );
     expect(
-      parseSchemaPropertyFlagValue("estimated-minutes", "30", { type: "integer" }),
-    ).toBe(30);
+      parseSchemaPropertyFlagValue("priority", "2", { type: "number", enum: [1, 2, 3, 4] }),
+    ).toBe(2);
+    expect(parseSchemaPropertyFlagValue("estimated-minutes", "30", { type: "integer" })).toBe(30);
     expect(parseSchemaPropertyFlagValue("is-someday", "true", { type: "boolean" })).toBe(true);
     expect(parseSchemaPropertyFlagValue("is-someday", "false", { type: "boolean" })).toBe(false);
     expect(
-      parseSchemaPropertyFlagValue("tags", '["a","b"]', { type: "array", items: { type: "string" } }),
+      parseSchemaPropertyFlagValue("tags", '["a","b"]', {
+        type: "array",
+        items: { type: "string" },
+      }),
     ).toEqual(["a", "b"]);
-    expect(
-      parseSchemaPropertyFlagValue("meta", '{"k":1}', { type: "object" }),
-    ).toEqual({ k: 1 });
-    expect(
-      parseSchemaPropertyFlagValue("maybe", "null", { type: ["string", "null"] }),
-    ).toBeNull();
+    expect(parseSchemaPropertyFlagValue("meta", '{"k":1}', { type: "object" })).toEqual({ k: 1 });
+    expect(parseSchemaPropertyFlagValue("maybe", "null", { type: ["string", "null"] })).toBeNull();
     expect(
       parseSchemaPropertyFlagValue("union", '{"kind":"a"}', {
         anyOf: [{ type: "string" }, { type: "object" }],
@@ -290,11 +287,15 @@ describe("CLI tool adapter input parsing", () => {
     expect(() => parseSchemaPropertyFlagValue("is-someday", "yes", { type: "boolean" })).toThrow(
       /--is-someday/,
     );
-    expect(() => parseSchemaPropertyFlagValue("priority", "9", { type: "number", enum: [1, 2, 3, 4] })).toThrow(
-      /one of/,
+    expect(() =>
+      parseSchemaPropertyFlagValue("priority", "9", { type: "number", enum: [1, 2, 3, 4] }),
+    ).toThrow(/one of/);
+    expect(() => parseSchemaPropertyFlagValue("count", "1.5", { type: "integer" })).toThrow(
+      /integer/,
     );
-    expect(() => parseSchemaPropertyFlagValue("count", "1.5", { type: "integer" })).toThrow(/integer/);
-    expect(() => parseSchemaPropertyFlagValue("count", "NaN", { type: "number" })).toThrow(/finite/);
+    expect(() => parseSchemaPropertyFlagValue("count", "NaN", { type: "number" })).toThrow(
+      /finite/,
+    );
   });
 
   it("merges flags with input JSON and rejects duplicates using kebab flags", () => {
@@ -373,7 +374,7 @@ describe("CLI tool adapter input parsing", () => {
         "call",
         "create_task",
         "--input-json={}",
-        "--input-json={\"title\":\"x\"}",
+        '--input-json={"title":"x"}',
       ]),
     ).toThrow(/--input-json cannot be repeated/);
 

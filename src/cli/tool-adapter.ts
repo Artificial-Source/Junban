@@ -30,11 +30,7 @@ export const RESERVED_OPTION_NAMES = Object.freeze([
 ] as const);
 
 export type CommandUnavailableReason =
-  | "dynamic-plugin-tool"
-  | "reserved-command"
-  | "ambiguous-alias"
-  | "invalid-alias"
-  | null;
+  "dynamic-plugin-tool" | "reserved-command" | "ambiguous-alias" | "invalid-alias" | null;
 
 export interface ToolCatalogEntry {
   name: string;
@@ -259,10 +255,7 @@ export function listTopLevelInputProperties(
 }
 
 export type PropertyFlagUnavailableReason =
-  | "reserved-option"
-  | "invalid-alias"
-  | "ambiguous-alias"
-  | null;
+  "reserved-option" | "invalid-alias" | "ambiguous-alias" | null;
 
 /** One top-level schema property and its public direct-command flag decision. */
 export interface PropertyFlagPlanEntry {
@@ -384,18 +377,27 @@ function parseBooleanFlag(raw: string, publicFlag: string): boolean {
 
 function parseNumberFlag(raw: string, publicFlag: string, integer: boolean): number {
   if (raw.trim() === "") {
-    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(
+      `Option --${publicFlag} must be a finite number.`,
+      "VALIDATION_ERROR",
+    );
   }
   const value = Number(raw);
   if (!Number.isFinite(value)) {
-    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(
+      `Option --${publicFlag} must be a finite number.`,
+      "VALIDATION_ERROR",
+    );
   }
   if (integer && !Number.isInteger(value)) {
     throw createCliCodedError(`Option --${publicFlag} must be an integer.`, "VALIDATION_ERROR");
   }
   // Reject scientific notation / partial parses that Number accepts unevenly by requiring full match.
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim())) {
-    throw createCliCodedError(`Option --${publicFlag} must be a finite number.`, "VALIDATION_ERROR");
+    throw createCliCodedError(
+      `Option --${publicFlag} must be a finite number.`,
+      "VALIDATION_ERROR",
+    );
   }
   return value;
 }
@@ -537,10 +539,7 @@ export function mapToolExecutionError(error: unknown): CliCodedError {
   if (error && typeof error === "object" && "code" in error) {
     const code = (error as { code?: unknown }).code;
     if (typeof code === "string") {
-      return createCliCodedError(
-        error instanceof Error ? error.message : "Command failed.",
-        code,
-      );
+      return createCliCodedError(error instanceof Error ? error.message : "Command failed.", code);
     }
   }
 
@@ -560,10 +559,7 @@ export function mapToolExecutionError(error: unknown): CliCodedError {
 export function isHelpOrVersionArgv(argv: readonly string[]): boolean {
   return argv.some(
     (argument) =>
-      argument === "--help" ||
-      argument === "-h" ||
-      argument === "--version" ||
-      argument === "-V",
+      argument === "--help" || argument === "-h" || argument === "--version" || argument === "-V",
   );
 }
 

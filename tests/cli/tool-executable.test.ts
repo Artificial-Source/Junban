@@ -132,10 +132,7 @@ describe("built CLI registry tool surfaces", () => {
   it("covers reminders, projects, tags, and planning tools", () => {
     const rootDirectory = temporaryRoot();
 
-    const project = runCli(
-      ["create-project", "--name", "Agent Project", "--json"],
-      rootDirectory,
-    );
+    const project = runCli(["create-project", "--name", "Agent Project", "--json"], rootDirectory);
     expect(project.status, project.stderr).toBe(0);
     const projectPayload = expectSingleJsonDocument(project.stdout) as {
       project?: { id: string };
@@ -184,10 +181,7 @@ describe("built CLI registry tool surfaces", () => {
     expect(plan.status, plan.stderr).toBe(0);
     expectSingleJsonDocument(plan.stdout);
 
-    const query = runCli(
-      ["query-tasks", "--status", "pending", "--json"],
-      rootDirectory,
-    );
+    const query = runCli(["query-tasks", "--status", "pending", "--json"], rootDirectory);
     expect(query.status, query.stderr).toBe(0);
     expectSingleJsonDocument(query.stdout);
   }, 60_000);
@@ -195,10 +189,7 @@ describe("built CLI registry tool surfaces", () => {
   it("rejects duplicate flags, combined flag/json properties, and invalid booleans", () => {
     const rootDirectory = temporaryRoot();
 
-    const repeated = runCli(
-      ["create-task", "--title", "a", "--title", "b"],
-      rootDirectory,
-    );
+    const repeated = runCli(["create-task", "--title", "a", "--title", "b"], rootDirectory);
     expect(repeated.status).toBe(1);
     expect(expectSingleJsonDocument(repeated.stdout)).toMatchObject({
       code: "VALIDATION_ERROR",
@@ -213,10 +204,7 @@ describe("built CLI registry tool surfaces", () => {
       code: "VALIDATION_ERROR",
     });
 
-    const badBool = runCli(
-      ["create-task", "--title", "x", "--is-someday", "yes"],
-      rootDirectory,
-    );
+    const badBool = runCli(["create-task", "--title", "x", "--is-someday", "yes"], rootDirectory);
     expect(badBool.status).toBe(1);
     expect(expectSingleJsonDocument(badBool.stdout)).toMatchObject({
       code: "VALIDATION_ERROR",
@@ -280,12 +268,7 @@ describe("built CLI registry tool surfaces", () => {
     });
 
     const reminder = runCli(
-      [
-        "set-reminder",
-        `--task-id=${taskId}`,
-        "--remind-at",
-        "2099-06-01T15:00:00.000Z",
-      ],
+      ["set-reminder", `--task-id=${taskId}`, "--remind-at", "2099-06-01T15:00:00.000Z"],
       rootDirectory,
     );
     expect(reminder.status, reminder.stderr).toBe(0);
@@ -340,9 +323,7 @@ describe("built CLI registry tool surfaces", () => {
         const manifest = JSON.parse(
           fs.readFileSync(path.join(sourceBuiltinRoot, pluginId, "manifest.json"), "utf8"),
         ) as { permissions?: unknown };
-        return (
-          Array.isArray(manifest.permissions) && manifest.permissions.includes("ai:tools")
-        );
+        return Array.isArray(manifest.permissions) && manifest.permissions.includes("ai:tools");
       })
       .sort((left, right) => left.localeCompare(right));
 
@@ -383,7 +364,12 @@ describe("built CLI registry tool surfaces", () => {
     const catalog = runCli(["tools"], rootDirectory);
     expect(catalog.status, catalog.stderr).toBe(0);
     const payload = expectSingleJsonDocument(catalog.stdout) as {
-      tools: Array<{ name: string; source: string; command: string | null; commandUnavailableReason: string | null }>;
+      tools: Array<{
+        name: string;
+        source: string;
+        command: string | null;
+        commandUnavailableReason: string | null;
+      }>;
     };
 
     // Core tools remain even if some plugins fail; built-ins that register tools appear when activation succeeds.

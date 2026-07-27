@@ -648,4 +648,150 @@ describe("privileged release workflow invariants", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("staging write-token job must not checkout repository code");
   });
+
+  it("rejects stage-draft gh release upload without explicit repository binding", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      'gh release upload "$TAG_NAME" "${assets[@]}" --clobber',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+  });
+
+  it("rejects stage-draft gh release download without explicit repository binding", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      'gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+      'gh release download "$TAG_NAME" --dir remote-assets',
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
+
+  it("rejects stage-draft upload when the canonical command is hidden in dead control flow", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      [
+        "          if false; then",
+        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+        "          fi",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+  });
+
+  it("rejects stage-draft download when the canonical command is only heredoc-hidden beside an alternate invocation", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+      [
+        "          cat <<'HIDE'",
+        '          gh release download "$TAG_NAME" --dir remote-assets --repo "$GITHUB_REPOSITORY"',
+        "          HIDE",
+        '          gh release download "$TAG_NAME" --dir remote-assets',
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
+
+  it("rejects stage-draft upload when the canonical command is only present inside a function body", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      '          gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+      [
+        "          upload_assets() {",
+        '            gh release upload "$TAG_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"',
+        "          }",
+        "          upload_assets",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+  });
+
+  it.each([
+    {
+      label: "differently named post-verification upload step",
+      extraStep: [
+        "      - name: Overwrite staged draft after byte binding",
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+        "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "        run: |",
+        "          set -euo pipefail",
+        '          gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
+      ].join("\n"),
+    },
+    {
+      label: "command-prefixed post-verification upload step",
+      extraStep: [
+        "      - name: Command-prefixed overwrite after byte binding",
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+        "          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "        run: |",
+        "          set -euo pipefail",
+        '          command gh release upload "$TAG_NAME" candidate/release-assets/evil.bin --clobber --repo "$GITHUB_REPOSITORY"',
+      ].join("\n"),
+    },
+  ])("rejects an additional $label", ({ extraStep }) => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
+        "          PY",
+        "",
+        "  publish:",
+      ].join("\n"),
+      [
+        '          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")',
+        "          PY",
+        extraStep,
+        "",
+        "  publish:",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "reject noncanonical or additional staging release invocations",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft upload step body drifted from the exact repository-bound upload sequence",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft download step body drifted from the exact repository-bound download and byte-bind sequence",
+    );
+  });
 });

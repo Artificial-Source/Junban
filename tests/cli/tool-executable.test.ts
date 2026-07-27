@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -221,6 +222,45 @@ describe("built CLI registry tool surfaces", () => {
       code: "VALIDATION_ERROR",
     });
     expect(badBool.stdout).toContain("--is-someday");
+
+    const repeatedInputJson = runCli(
+      [
+        "create-task",
+        "--input-json",
+        JSON.stringify({ title: "a" }),
+        "--input-json",
+        JSON.stringify({ title: "b" }),
+      ],
+      rootDirectory,
+    );
+    expect(repeatedInputJson.status).toBe(1);
+    expect(expectSingleJsonDocument(repeatedInputJson.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+      error: expect.stringMatching(/--input-json cannot be repeated/),
+    });
+
+    const repeatedInputJsonEquals = runCli(
+      [
+        "tool",
+        "call",
+        "create_task",
+        `--input-json=${JSON.stringify({ title: "a" })}`,
+        `--input-json=${JSON.stringify({ title: "b" })}`,
+      ],
+      rootDirectory,
+    );
+    expect(repeatedInputJsonEquals.status).toBe(1);
+    expect(expectSingleJsonDocument(repeatedInputJsonEquals.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+      error: expect.stringMatching(/--input-json cannot be repeated/),
+    });
+
+    const repeatedJson = runCli(["tools", "--json", "--json"], rootDirectory);
+    expect(repeatedJson.status).toBe(1);
+    expect(expectSingleJsonDocument(repeatedJson.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+      error: expect.stringMatching(/--json cannot be repeated/),
+    });
   }, 60_000);
 
   it("supports dash-leading option values via equals form with kebab flags", () => {
@@ -331,6 +371,75 @@ describe("built CLI registry tool surfaces", () => {
     expect(catalog.stdout.trim().startsWith("{")).toBe(true);
     expect(catalog.stdout).not.toMatch(/\n\{/);
   }, 60_000);
+
+  it("activates packaged timeblocking and executes a safe read tool", () => {
+    const rootDirectory = temporaryRoot();
+    fs.mkdirSync(path.join(rootDirectory, "plugins"), { recursive: true });
+    const dbPath = path.join(rootDirectory, "junban.db");
+
+    // Create/migrate the disposable absolute DB via the packaged CLI first.
+    const bootstrap = runCli(["list-projects", "--json"], rootDirectory);
+    expect(bootstrap.status, bootstrap.stderr).toBe(0);
+    expect(fs.existsSync(dbPath)).toBe(true);
+
+    const packagedManifest = JSON.parse(
+      fs.readFileSync(
+        path.join(root, "dist-node", "plugins", "builtin", "timeblocking", "manifest.json"),
+        "utf8",
+      ),
+    ) as { id: string; permissions: string[]; main: string };
+    expect(packagedManifest.main).toBe("index.mjs");
+    expect(fs.existsSync(path.join(root, "dist-node", "plugins", "builtin", "timeblocking", "index.mjs"))).toBe(
+      true,
+    );
+
+    // Seed the existing app_settings permission record for the packaged built-in.
+    const database = new Database(dbPath);
+    const now = new Date().toISOString();
+    database
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(
+        `plugin_permissions:${packagedManifest.id}`,
+        JSON.stringify(packagedManifest.permissions),
+        now,
+      );
+    database.close();
+
+    const catalog = runCli(["tools"], rootDirectory);
+    expect(catalog.status, catalog.stderr).toBe(0);
+    const payload = expectSingleJsonDocument(catalog.stdout) as {
+      tools: Array<{
+        name: string;
+        source: string;
+        command: string | null;
+        commandUnavailableReason: string | null;
+      }>;
+    };
+
+    const timeblockingTools = payload.tools.filter((tool) => tool.source === "timeblocking");
+    expect(timeblockingTools.length).toBeGreaterThanOrEqual(1);
+    for (const tool of timeblockingTools) {
+      expect(tool.command).toBeNull();
+      expect(tool.commandUnavailableReason).toBe("dynamic-plugin-tool");
+    }
+
+    const listBlocksTool =
+      timeblockingTools.find((tool) => tool.name.endsWith("timeblocking_list_blocks")) ??
+      timeblockingTools.find((tool) => tool.name.includes("list_blocks"));
+    expect(listBlocksTool, JSON.stringify(timeblockingTools.map((tool) => tool.name))).toBeDefined();
+
+    const listed = runCli(
+      ["tool", "call", listBlocksTool!.name, "--input-json", "{}"],
+      rootDirectory,
+    );
+    expect(listed.status, listed.stderr).toBe(0);
+    const listedPayload = expectSingleJsonDocument(listed.stdout);
+    expect(Array.isArray(listedPayload)).toBe(true);
+  }, 90_000);
 
   it("does not touch packaged AppData paths", () => {
     const rootDirectory = temporaryRoot();

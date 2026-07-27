@@ -1028,5 +1028,111 @@ describe("privileged release workflow invariants", () => {
     expect(result.stderr).toContain(
       "stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
     );
+    expect(result.stderr).toContain(
+      "stage-draft job drifted from the exact protected staging job contract",
+    );
+  });
+
+  it.each([
+    {
+      label: "job-level env + defaults.run.shell publishing wrapper before steps",
+      from: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    steps:",
+      ].join("\n"),
+      to: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    env:",
+        "      GH_TOKEN: ${{ github.token }}",
+        "      TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "    defaults:",
+        "      run:",
+        '        shell: bash -c \'gh release edit "$TAG_NAME" --draft=false --repo "$GITHUB_REPOSITORY"; bash {0}\'',
+        "    steps:",
+      ].join("\n"),
+    },
+    {
+      label: "job-level if guard before steps",
+      from: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    steps:",
+      ].join("\n"),
+      to: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    if: github.ref == 'refs/tags/v0.0.0-bypass'",
+        "    steps:",
+      ].join("\n"),
+    },
+    {
+      label: "job-level defaults.run.shell only before steps",
+      from: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    steps:",
+      ].join("\n"),
+      to: [
+        "    outputs:",
+        "      release_id: ${{ steps.release.outputs.result }}",
+        "    defaults:",
+        "      run:",
+        '        shell: bash -c \'gh release edit "${{ needs.verify-release.outputs.tag_name }}" --draft=false --repo "$GITHUB_REPOSITORY"; bash {0}\'',
+        "    steps:",
+      ].join("\n"),
+    },
+    {
+      label: "job-level env after steps",
+      from: [
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
+        "",
+        "  publish:",
+      ].join("\n"),
+      to: [
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
+        "    env:",
+        "      GH_TOKEN: ${{ github.token }}",
+        "      TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}",
+        "    defaults:",
+        "      run:",
+        '        shell: bash -c \'gh release edit "$TAG_NAME" --draft=false --repo "$GITHUB_REPOSITORY"; bash {0}\'',
+        "",
+        "  publish:",
+      ].join("\n"),
+    },
+    {
+      label: "job-level container after steps",
+      from: [
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
+        "",
+        "  publish:",
+      ].join("\n"),
+      to: [
+        "            core.info(`Byte-matched all ${names.length} staged assets on release ${releaseId} to the immutable candidate`);",
+        "    container: evil.example/publish:latest",
+        "",
+        "  publish:",
+      ].join("\n"),
+    },
+  ])("rejects $label while five canonical step blocks stay byte-exact", ({ from, to }) => {
+    const directory = workflowFixture();
+    mutateRelease(directory, from, to);
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "stage-draft job drifted from the exact protected staging job contract",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft upload/byte-bind step body drifted from the exact numeric release-ID upload/list/download sequence",
+    );
+    expect(result.stderr).not.toContain(
+      "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
+    );
   });
 });

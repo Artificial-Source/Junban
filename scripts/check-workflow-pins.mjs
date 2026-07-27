@@ -86,9 +86,14 @@ for (const [workflow, file, job] of [
 }
 
 function workflowStepBlocks(jobBlock) {
+  const lines = jobBlock.split(/\r?\n/);
+  const stepsIndex = lines.findIndex((line) => /^    steps:\s*$/.test(line));
+  const scan = stepsIndex === -1 ? lines : lines.slice(stepsIndex + 1);
   const steps = [];
   let step;
-  for (const line of jobBlock.split(/\r?\n/)) {
+  for (const line of scan) {
+    // A sibling job-level key after steps ends the steps section.
+    if (/^    [a-zA-Z0-9_-]+:/.test(line)) break;
     if (line.startsWith("      - ")) {
       if (step) steps.push(step);
       step = [line];
@@ -98,6 +103,12 @@ function workflowStepBlocks(jobBlock) {
   }
   if (step) steps.push(step);
   return steps;
+}
+
+function normalizeWorkflowJobBlock(jobBlock) {
+  const lines = jobBlock.split(/\r?\n/);
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
 
 const windowsNativeSmoke = workflowJobBlock(ciWorkflow, "windows-native-desktop-runtime-smoke");
@@ -872,6 +883,20 @@ function normalizeWorkflowStep(step) {
   return normalized;
 }
 
+const expectedStagingJobHeader = [
+  "  stage-draft:",
+  "    name: Stage Verified Draft Release",
+  "    needs: [verify-release, assemble-release]",
+  "    runs-on: ubuntu-22.04",
+  "    environment: release-staging",
+  "    permissions:",
+  "      actions: read",
+  "      contents: write",
+  "    outputs:",
+  "      release_id: ${{ steps.release.outputs.result }}",
+  "    steps:",
+  "      # No checkout: a write-token job must never execute tag-controlled repository code.",
+].join("\n");
 const expectedStagingSteps = [
   [
     "      - name: Bind the verified candidate artifact ID to its immutable digest",
@@ -1165,6 +1190,14 @@ if (
 if (JSON.stringify(actualStagingSteps) !== JSON.stringify(expectedStagingSteps)) {
   failures.push(
     "release.yml: stage-draft must keep the exact ordered canonical five-step staging set ending with Upload and byte-bind immutable candidate assets by exact release ID",
+  );
+}
+const expectedStagingJob = normalizeWorkflowJobBlock(
+  [expectedStagingJobHeader, ...expectedStagingSteps.map((step) => step.join("\n"))].join("\n"),
+);
+if (normalizeWorkflowJobBlock(stagingJob) !== expectedStagingJob) {
+  failures.push(
+    "release.yml: stage-draft job drifted from the exact protected staging job contract",
   );
 }
 const stagingCreateScript = stagingCreateSteps[0]?.join("\n") ?? "";

@@ -43,7 +43,7 @@ The complete outcome is one coherent agent interface rather than separate, drift
 - [ ] Implement shared CLI/MCP tool-catalog parity and contract tests.
 - [ ] Implement and validate `skills/junban-cli-mcp` with progressive references.
 - [x] Completed the Tailnet/API-token threat-model review: mandatory application auth remains required; one medium shared-proxy lockout defect, HA-SEC-001, requires remediation.
-- [ ] Fix HA-SEC-001 and synchronize security/setup guidance.
+- [x] Fixed HA-SEC-001 with valid-token-first admission and shared-address bucket reset; security/setup guidance remains to synchronize.
 - [ ] Run integrated build, package smoke, docs, contract, and specialist review gates.
 - [ ] Merge through an owner-authorized pull request; CI is advisory but remains visible.
 
@@ -134,7 +134,8 @@ A released-CLI smoke will install `pnpm pack`/the CLI tarball into a disposable 
 Evidence will be recorded here as each gate completes.
 
 - Planning gate: AIF-001 (schema/collision/fallback/catalog), AIF-002 (stdout/error semantics), AIF-003 (packaging/profile truth), and AIF-004 (plugin lifecycle/help behavior) were fixed in the plan; focused re-review returned `APPROVED` with no blocker.
-- Favicon gate: `pnpm exec vitest run tests/config/branding.test.ts` passed 4/4; focused Prettier and `git diff --check` passed. The test rejects data favicons, requires the branded 32px declaration first, and verifies all three PNG signatures/dimensions.
+- Favicon gate: `pnpm exec vitest run tests/config/branding.test.ts` passed 4/4; focused Prettier and `git diff --check` passed. The test rejects data favicons, requires the branded 32px declaration first, and verifies all three PNG signatures/dimensions. `pnpm build` passed and a post-build assertion verified the same HTML ordering plus all three `dist/images/` assets.
+- HA-SEC-001 gate: under Node 22.22.0, `pnpm exec vitest run tests/api/server-app.test.ts` passed 13/13. The regression saturates the shared address bucket, preserves invalid-request 429, admits the correct token, proves bucket reset through the next invalid 401, and preserves per-app isolation. An initial local run under unsupported Node 24 failed before tests because the checked-in native addon is ABI 127; rerunning under the required Node 22 passed unchanged.
 
 Minimum acceptance:
 

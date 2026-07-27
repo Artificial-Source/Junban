@@ -16,10 +16,10 @@ Junban exposes one shared **ToolRegistry** to both the terminal CLI and the
 MCP server. Prefer discovery over memorized catalogs, exact IDs over titles,
 and verify every mutation from structured output.
 
-Canonical docs: [CLI](../../../docs/backend/CLI.md),
-[MCP](../../../docs/backend/MCP.md),
-[Setup](../../../docs/guides/SETUP.md),
-[Security](../../../docs/guides/SECURITY.md).
+Canonical docs: [CLI](https://github.com/Artificial-Source/Junban/blob/developer/docs/backend/CLI.md),
+[MCP](https://github.com/Artificial-Source/Junban/blob/developer/docs/backend/MCP.md),
+[Setup](https://github.com/Artificial-Source/Junban/blob/developer/docs/guides/SETUP.md),
+[Security](https://github.com/Artificial-Source/Junban/blob/developer/docs/guides/SECURITY.md).
 
 Progressive detail:
 
@@ -72,8 +72,11 @@ junban tools --json
 # or: junban tools
 ```
 
-Each entry includes `name` (raw registry name), `source`, `command` or `null`,
-`commandUnavailableReason`, `description`, and exact `inputSchema`.
+Each entry includes `name` (raw registry name), `origin` (`builtin` or
+`plugin`), raw `source` (`builtin` for core or the plugin ID), `command` or
+`null`, `commandUnavailableReason`, `description`, and exact `inputSchema`.
+Filter plugin tools with `origin == "plugin"`; do not infer provenance from
+`source`, because `builtin` remains a compatible plugin ID.
 
 ## Safety rules
 
@@ -117,7 +120,7 @@ with `list_reminders` or `query_tasks` and check `remindAt`.
 
 ```bash
 # Discover
-junban tools --json | jq '.tools[] | {name, command, commandUnavailableReason}'
+junban tools --json | jq '.tools[] | {name, origin, source, command, commandUnavailableReason}'
 
 # Create (direct alias)
 junban create-task --title "Ship agent docs" --priority 2 --json

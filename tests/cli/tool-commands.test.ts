@@ -130,8 +130,15 @@ describe("CLI tool command helpers", () => {
     const plan = createStaticToolCommandPlan();
     const catalogJson = buildCatalogJson(handle, plan.aliasDecisions);
     const catalog = JSON.parse(catalogJson);
+    const expectedNames = createDefaultToolRegistry({ quiet: true })
+      .getDefinitions()
+      .map((definition) => definition.name);
     expect(catalog.format).toBe("junban-tool-catalog");
-    expect(catalog.tools).toHaveLength(38);
+    expect(expectedNames.length).toBeGreaterThan(0);
+    expect(catalog.tools.map((tool: { name: string }) => tool.name)).toEqual(
+      expect.arrayContaining(expectedNames),
+    );
+    expect(catalog.tools).toHaveLength(expectedNames.length);
 
     await cleanupToolRuntime(handle);
     expect(order).toEqual(["load", "dispose", "close"]);

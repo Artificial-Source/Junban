@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
 import {
   assertNoDuplicateSharedAdapterOptions,
   buildPropertyFlagPlan,
   buildToolCatalog,
   catalogFromRegistry,
+  compareRawToolNames,
   decideDirectAliases,
   isRegistrySurfaceArgv,
   kebabFlagToCommanderKey,
@@ -14,6 +15,7 @@ import {
   parseInputJsonOption,
   parseSchemaPropertyFlagValue,
   rawNameToDirectAlias,
+  redirectConsoleToStderr,
   RESERVED_COMMAND_NAMES,
   RESERVED_OPTION_NAMES,
   TOOL_CATALOG_FORMAT,
@@ -75,11 +77,16 @@ describe("CLI tool adapter aliases", () => {
     });
   });
 
-  it("covers all 38 core tools with unique direct commands", () => {
+  it("covers every core tool with unique direct commands", () => {
     const plan = createStaticToolCommandPlan();
-    expect(plan.definitions).toHaveLength(38);
-    expect(plan.commandToRawName.size).toBe(38);
-    expect(plan.directCommands.size).toBe(38);
+    const expectedNames = createDefaultToolRegistry({ quiet: true })
+      .getDefinitions()
+      .map((definition) => definition.name);
+
+    expect(expectedNames.length).toBeGreaterThan(0);
+    expect(plan.definitions.map((definition) => definition.name)).toEqual(expectedNames);
+    expect(plan.commandToRawName.size).toBe(expectedNames.length);
+    expect(plan.directCommands.size).toBe(expectedNames.length);
 
     for (const definition of plan.definitions) {
       const decision = plan.aliasDecisions.get(definition.name);
@@ -90,8 +97,8 @@ describe("CLI tool adapter aliases", () => {
       expect(RESERVED_COMMAND_NAMES).not.toContain(decision?.command);
     }
 
-    // Collision-free reverse map
-    expect(new Set(plan.commandToRawName.values()).size).toBe(38);
+    // Collision-free reverse map with complete core-name coverage.
+    expect(new Set(plan.commandToRawName.values())).toEqual(new Set(expectedNames));
   });
 });
 
@@ -103,15 +110,17 @@ describe("CLI tool adapter catalog", () => {
 
     expect(catalog.format).toBe(TOOL_CATALOG_FORMAT);
     expect(catalog.version).toBe(TOOL_CATALOG_VERSION);
-    expect(catalog.tools).toHaveLength(38);
+    expect(catalog.tools).toHaveLength(registry.getDefinitions().length);
+    expect(catalog.tools.length).toBeGreaterThan(0);
 
     const names = catalog.tools.map((tool) => tool.name);
-    expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right)));
+    expect(names).toEqual([...names].sort(compareRawToolNames));
 
     for (const entry of catalog.tools) {
       expect(entry).toEqual({
         name: expect.any(String),
         source: "builtin",
+        origin: "builtin",
         command: expect.any(String),
         commandUnavailableReason: null,
         description: expect.any(String),
@@ -148,15 +157,63 @@ describe("CLI tool adapter catalog", () => {
       expect.objectContaining({
         name: "auto_schedule_day",
         source: "timeblocking",
+        origin: "plugin",
         command: null,
         commandUnavailableReason: "dynamic-plugin-tool",
       }),
       expect.objectContaining({
         name: "create_task",
         source: "builtin",
+        origin: "builtin",
         command: "create-task",
         commandUnavailableReason: null,
       }),
+    ]);
+  });
+
+  it("does not let a plugin whose ID is builtin spoof core provenance or aliases", () => {
+    const tools: RegisteredTool[] = [
+      {
+        definition: {
+          name: "builtin__scoped_tool",
+          description: "Plugin using the compatible builtin ID",
+          parameters: { type: "object", properties: {} },
+        },
+        executor: async () => "{}",
+        source: "builtin",
+      },
+    ];
+
+    const staticBuiltinDecisions = createStaticToolCommandPlan().aliasDecisions;
+    expect(staticBuiltinDecisions.has("builtin__scoped_tool")).toBe(false);
+    expect(buildToolCatalog(tools, staticBuiltinDecisions).tools).toEqual([
+      expect.objectContaining({
+        name: "builtin__scoped_tool",
+        source: "builtin",
+        origin: "plugin",
+        command: null,
+        commandUnavailableReason: "dynamic-plugin-tool",
+      }),
+    ]);
+  });
+
+  it("sorts non-ASCII raw names with the locale-independent catalog comparator", () => {
+    const names = ["中_tool", "é_tool", "alpha", "Ω_tool"];
+    const tools: RegisteredTool[] = names.map((name) => ({
+      definition: {
+        name,
+        description: name,
+        parameters: { type: "object", properties: {} },
+      },
+      executor: async () => "{}",
+      source: "plugin",
+    }));
+
+    expect(buildToolCatalog(tools, new Map()).tools.map((tool) => tool.name)).toEqual([
+      "alpha",
+      "é_tool",
+      "Ω_tool",
+      "中_tool",
     ]);
   });
 });
@@ -425,6 +482,30 @@ describe("CLI tool adapter output and argv classification", () => {
     expect(() => parseAndReserializeToolOutput("")).toThrow(/empty/);
   });
 
+  it("redirects and restores console.debug with the other registry diagnostics", () => {
+    const originals = {
+      log: console.log,
+      debug: console.debug,
+      info: console.info,
+      warn: console.warn,
+    };
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const restore = redirectConsoleToStderr();
+
+    try {
+      console.debug("plugin-debug", 7);
+      expect(stderr).toHaveBeenCalledWith("plugin-debug 7\n");
+    } finally {
+      restore();
+      stderr.mockRestore();
+    }
+
+    expect(console.log).toBe(originals.log);
+    expect(console.debug).toBe(originals.debug);
+    expect(console.info).toBe(originals.info);
+    expect(console.warn).toBe(originals.warn);
+  });
+
   it("classifies registry surfaces and excludes help/version", () => {
     const plan = createStaticToolCommandPlan();
     expect(isRegistrySurfaceArgv(["tools"], plan.directCommands)).toBe(true);
@@ -446,7 +527,7 @@ describe("CLI catalog and MCP registry name parity", () => {
     const mcpNames = registry
       .getDefinitions()
       .map((tool) => tool.name)
-      .sort((left, right) => left.localeCompare(right));
+      .sort(compareRawToolNames);
     expect(catalogNames).toEqual(mcpNames);
   });
 });

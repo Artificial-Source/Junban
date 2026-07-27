@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Expose the shared ToolRegistry on the CLI through `junban tools` (`junban-tool-catalog` v1), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr.
+- Expose the shared ToolRegistry on the CLI through `junban tools` (`junban-tool-catalog` v1), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr. Catalog v1 now includes the additive `origin: "builtin" | "plugin"` provenance field while retaining raw `source` for the plugin ID.
 - Ship one combined agent skill at `.agents/skills/junban` (installable as `npx skills add Artificial-Source/Junban@junban`) that routes CLI vs source-checkout MCP, discovery-first usage, date/reminder rules, and storage/profile safety.
 - Package only first-party built-in plugins whose manifest declares exact `ai:tools` into `junban-cli.tgz` (currently timeblocking); plugin tools remain dynamic and exact-call only.
 
@@ -18,10 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Let a correct hosted-access API token bypass and clear the invalid-credential throttle so a Tailnet peer sharing Tailscale Serve's loopback proxy address cannot lock out authorized desktop or hosted clients.
 - Replace the generic purple-circle data favicon with Junban's branded PNG favicon across source, packaged, and hosted web clients.
 - Isolate cold CLI process suites (`tests/cli/executable.test.ts`, `tests/cli/tool-executable.test.ts`) into a serial `pnpm test:cli-process` lane that builds `dist-node` once, so full `pnpm test` / coverage runs no longer race destructive CLI rebuilds or time out healthy fsync-heavy Markdown suites under the ordinary high-parallel unit pool.
+- Preserve CLI JSON and MCP stdio stdout purity when plugins use `console.debug`, and classify direct-command/core provenance from both raw source and the exact static built-in name map so a plugin ID of `builtin` cannot spoof core origin.
+- Make public tool-catalog ordering locale-independent and derive registry test inventories instead of freezing the current core-tool count.
 
 ### Documentation
 
 - Document CLI catalog/direct/exact surfaces, MCP registry parity and source-only launch, CLI `ai:tools` built-in packaging, Tailnet-vs-token authorization (including valid-token-first throttling), and the combined agent skill across README, backend CLI/MCP/plugin docs, setup/security guides, and releases.
+- Correct MCP shutdown guidance to avoid promising awaited plugin/runtime/storage disposal, and use stable developer-branch GitHub URLs for canonical docs inside the installable Junban skill while keeping packaged references local.
 
 ## [2.0.8] — 2026-07-27
 

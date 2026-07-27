@@ -5,7 +5,7 @@ read-only resources and workflow prompts. Domain execution is delegated to
 `ToolRegistry.execute` — do not expect divergent schemas for the same raw
 tool name.
 
-Canonical maintainer docs: [docs/backend/MCP.md](../../../../docs/backend/MCP.md).
+Canonical maintainer docs: [docs/backend/MCP.md](https://github.com/Artificial-Source/Junban/blob/developer/docs/backend/MCP.md).
 
 ## Launch truth (source-only today)
 
@@ -32,7 +32,8 @@ is independent of:
 Never point MCP at the packaged desktop database file.
 
 stdio transport: **JSON-RPC only on stdout**. The server redirects ordinary
-console logging to stderr (same purity goal as CLI registry commands).
+console log/debug/info/warn output to stderr (same purity goal as CLI registry
+commands).
 
 ## Client configuration
 
@@ -177,13 +178,14 @@ launch: MCP uses the checkout's plugin loader and approvals.
 
 ## Lifecycle
 
-1. Client spawns `pnpm --dir … mcp`.
+1. Client spawns `pnpm --dir … mcp`; the stdio session lives with that spawned
+   process.
 2. Server bootstraps AppServices (same graph family as CLI/web).
 3. Plugins load; tools/resources/prompts register.
-4. JSON-RPC session runs until the client closes stdio.
-5. Process exit disposes runtime/storage — treat each spawn as a fresh
-   session unless the client keeps the process alive.
+4. Clients should terminate the child process when finished.
 
+The current SIGINT handler exits the process; it does **not** expose an awaited
+plugin/runtime/storage cleanup contract and does not promise `onUnload()`.
 For one-shot automation, prefer the CLI. For multi-turn assistants that need
 resources and continuous tool discovery, prefer MCP.
 

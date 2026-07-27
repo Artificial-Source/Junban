@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
+import { compareRawToolNames } from "../../src/cli/tool-adapter.js";
 
 const root = path.resolve(".");
 const cliEntry = path.join(root, "dist-node", "cli", "index.js");
@@ -44,6 +45,68 @@ function expectSingleJsonDocument(stdout: string): unknown {
   return parsed;
 }
 
+function installApprovedDebugPlugin(rootDirectory: string): void {
+  const pluginId = "debug-fixture";
+  const pluginDirectory = path.join(rootDirectory, "plugins", pluginId);
+  fs.mkdirSync(pluginDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDirectory, "manifest.json"),
+    JSON.stringify({
+      id: pluginId,
+      name: "Debug Fixture",
+      version: "1.0.0",
+      author: "Junban tests",
+      description: "Executable stdout-purity fixture",
+      main: "index.mjs",
+      minJunbanVersion: "0.1.0",
+      permissions: ["ai:tools"],
+    }),
+  );
+  fs.writeFileSync(
+    path.join(pluginDirectory, "index.mjs"),
+    `export default class DebugFixture {
+  async onLoad() {
+    console.debug("debug-fixture:activation");
+    this.app.ai.registerTool(
+      {
+        name: "echo_debug",
+        description: "Echo a value after writing a debug diagnostic",
+        parameters: {
+          type: "object",
+          properties: { value: { type: "string" } },
+          required: ["value"],
+        },
+      },
+      async (args) => {
+        console.debug("debug-fixture:execution", args.value);
+        return JSON.stringify({ success: true, value: args.value });
+      },
+    );
+  }
+
+  async onUnload() {
+    console.debug("debug-fixture:unload");
+  }
+}
+`,
+  );
+
+  const bootstrap = runCli(["list-projects", "--json"], rootDirectory);
+  expect(bootstrap.status, bootstrap.stderr).toBe(0);
+  expectSingleJsonDocument(bootstrap.stdout);
+
+  const database = new Database(path.join(rootDirectory, "junban.db"));
+  const now = new Date().toISOString();
+  const setSetting = database.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  );
+  setSetting.run("community_plugins_enabled", "true", now);
+  setSetting.run(`plugin_permissions:${pluginId}`, JSON.stringify(["ai:tools"]), now);
+  database.close();
+}
+
 afterAll(() => {
   for (const rootDirectory of temporaryRoots.splice(0)) {
     fs.rmSync(rootDirectory, { recursive: true, force: true });
@@ -64,6 +127,7 @@ describe("built CLI registry tool surfaces", () => {
         command: string | null;
         commandUnavailableReason: string | null;
         source: string;
+        origin: "builtin" | "plugin";
       }>;
     };
 
@@ -71,17 +135,18 @@ describe("built CLI registry tool surfaces", () => {
     expect(catalog.version).toBe(1);
     expect(catalog.tools.length).toBeGreaterThan(0);
     expect(catalog.tools.map((tool) => tool.name)).toEqual(
-      [...catalog.tools.map((tool) => tool.name)].sort((left, right) => left.localeCompare(right)),
+      [...catalog.tools.map((tool) => tool.name)].sort(compareRawToolNames),
     );
 
     const coreNames = createDefaultToolRegistry({ quiet: true })
       .getDefinitions()
       .map((tool) => tool.name)
-      .sort((left, right) => left.localeCompare(right));
+      .sort(compareRawToolNames);
     expect(catalog.tools.map((tool) => tool.name)).toEqual(coreNames);
 
     for (const entry of catalog.tools) {
       expect(entry.source).toBe("builtin");
+      expect(entry.origin).toBe("builtin");
       expect(entry.command).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
       expect(entry.commandUnavailableReason).toBeNull();
     }
@@ -358,14 +423,17 @@ describe("built CLI registry tool surfaces", () => {
       tools: Array<{
         name: string;
         source: string;
+        origin: "builtin" | "plugin";
         command: string | null;
         commandUnavailableReason: string | null;
       }>;
     };
 
-    // Core tools remain even if some plugins fail; built-ins that register tools appear when activation succeeds.
-    expect(payload.tools.length).toBeGreaterThanOrEqual(38);
-    const pluginTools = payload.tools.filter((tool) => tool.source !== "builtin");
+    // Core tools remain even if some plugins fail; activated plugin tools may also appear.
+    const coreToolCount = createDefaultToolRegistry({ quiet: true }).getDefinitions().length;
+    expect(coreToolCount).toBeGreaterThan(0);
+    expect(payload.tools.length).toBeGreaterThanOrEqual(coreToolCount);
+    const pluginTools = payload.tools.filter((tool) => tool.origin === "plugin");
     for (const tool of pluginTools) {
       expect(tool.command).toBeNull();
       expect(tool.commandUnavailableReason).toBe("dynamic-plugin-tool");
@@ -435,12 +503,15 @@ describe("built CLI registry tool surfaces", () => {
       tools: Array<{
         name: string;
         source: string;
+        origin: "builtin" | "plugin";
         command: string | null;
         commandUnavailableReason: string | null;
       }>;
     };
 
-    const pluginTools = payload.tools.filter((tool) => tool.source === pluginId);
+    const pluginTools = payload.tools.filter(
+      (tool) => tool.origin === "plugin" && tool.source === pluginId,
+    );
     expect(pluginTools.length).toBeGreaterThanOrEqual(1);
     for (const tool of pluginTools) {
       expect(tool.command).toBeNull();
@@ -460,6 +531,29 @@ describe("built CLI registry tool surfaces", () => {
     expect(listed.status, listed.stderr).toBe(0);
     expectSingleJsonDocument(listed.stdout);
   }, 90_000);
+
+  it("keeps stdout parseable when an approved plugin uses console.debug", () => {
+    const rootDirectory = temporaryRoot();
+    installApprovedDebugPlugin(rootDirectory);
+
+    const called = runCli(
+      [
+        "tool",
+        "call",
+        "debug-fixture__echo_debug",
+        "--input-json",
+        JSON.stringify({ value: "proof" }),
+      ],
+      rootDirectory,
+    );
+
+    expect(called.status, called.stderr).toBe(0);
+    expect(expectSingleJsonDocument(called.stdout)).toEqual({ success: true, value: "proof" });
+    expect(called.stderr).toContain("debug-fixture:activation");
+    expect(called.stderr).toContain("debug-fixture:execution proof");
+    expect(called.stderr).toContain("debug-fixture:unload");
+    expect(called.stdout).not.toContain("debug-fixture");
+  }, 60_000);
 
   it("does not touch packaged AppData paths", () => {
     const rootDirectory = temporaryRoot();

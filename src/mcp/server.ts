@@ -20,9 +20,11 @@ import { registerMcpPrompts } from "./prompts.js";
 
 // Redirect console to stderr — MCP stdio transport requires only JSON-RPC on stdout.
 const originalConsoleLog = console.log;
+const originalConsoleDebug = console.debug;
 const originalConsoleWarn = console.warn;
 const originalConsoleInfo = console.info;
 console.log = (...args: unknown[]) => process.stderr.write(args.join(" ") + "\n");
+console.debug = (...args: unknown[]) => process.stderr.write(args.join(" ") + "\n");
 console.warn = (...args: unknown[]) => process.stderr.write(args.join(" ") + "\n");
 console.info = (...args: unknown[]) => process.stderr.write(args.join(" ") + "\n");
 
@@ -53,6 +55,7 @@ async function main(): Promise<void> {
   // Restore console after connection (for clean shutdown messages)
   process.on("SIGINT", () => {
     console.log = originalConsoleLog;
+    console.debug = originalConsoleDebug;
     console.warn = originalConsoleWarn;
     console.info = originalConsoleInfo;
     process.exit(0);

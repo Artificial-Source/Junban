@@ -97,7 +97,7 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 ### `server.ts`
 
 **Path:** `src/mcp/server.ts`
-**Purpose:** Entry point. Redirects `console.log`/`console.warn`/`console.info` to stderr (stdio MCP requirement — only JSON-RPC on stdout). Calls `bootstrap()` to initialize services, creates `McpServer`, registers tools/resources/prompts, connects via `StdioServerTransport`.
+**Purpose:** Entry point. Redirects `console.log`/`console.debug`/`console.warn`/`console.info` to stderr (stdio MCP requirement — only JSON-RPC on stdout). Calls `bootstrap()` to initialize services, creates `McpServer`, registers tools/resources/prompts, connects via `StdioServerTransport`.
 **Key Dependencies:** `bootstrap`, `McpServer`, `StdioServerTransport`
 
 ### `tools.ts`
@@ -160,12 +160,11 @@ All tools from `ToolRegistry` are exposed as MCP tools with identical names, des
 
 ### Lifecycle
 
-1. Client spawns `pnpm --dir … mcp` (stdio).
+1. Client spawns `pnpm --dir … mcp` (stdio); the session lives with that spawned process.
 2. Server bootstraps AppServices, loads plugins, registers tools/resources/prompts.
-3. Session serves JSON-RPC until the client closes the transport.
-4. Process exit disposes plugins/runtime/storage; treat each spawn as a fresh session unless the client keeps the process alive.
+3. Clients should terminate the child process when finished.
 
-For one-shot shell automation prefer the CLI; for multi-turn assistants that need resources and continuous discovery prefer MCP.
+The current SIGINT handler exits the process rather than exposing an awaited plugin/runtime/storage cleanup contract. Client transport close or process exit must not be interpreted as a promise that plugin `onUnload()` completed. For one-shot shell automation prefer the CLI; for multi-turn assistants that need resources and continuous discovery prefer MCP.
 
 | Category     | Tools                                                                                                                                                                      |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -228,7 +227,7 @@ Tool execution errors are caught and returned as MCP error content:
 
 ## Tests
 
-Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client pair without stdio.
+Protocol tests use `InMemoryTransport` from the MCP SDK to create a linked server/client pair without stdio. A focused source assertion covers entry-point console redirect/restore wiring without launching a persistent stdio process.
 
 | Test File                            | What's Covered                                                                                                                              |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -236,6 +235,7 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 | `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, dynamic argument preservation, error handling                              |
 | `tests/mcp/resources.test.ts`        | Static resources and dynamic templates, empty/populated data, not-found errors                                                              |
 | `tests/mcp/prompts.test.ts`          | Prompt listing, argument handling, defaults, well-formed messages                                                                           |
+| `tests/mcp/server-stdio.test.ts`     | Source-level stdio purity assertion for `console.debug` redirect and SIGINT restoration                                                     |
 
 ---
 
@@ -249,7 +249,7 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 4. **stdio transport**: Standard for local MCP servers. Claude Desktop, the MCP CLI inspector, and custom agents all support stdio.
 
-5. **Console redirection**: MCP stdio requires only JSON-RPC on stdout. All console output is redirected to stderr so logging doesn't corrupt the protocol stream.
+5. **Console redirection**: MCP stdio requires only JSON-RPC on stdout. Ordinary console log/debug/info/warn output is redirected to stderr so logging doesn't corrupt the protocol stream; `console.error` already writes stderr.
 
 6. **Shared registry, distinct transports**: CLI catalog/direct/exact surfaces and MCP tools share ToolRegistry execution. Agents still choose CLI vs MCP by session shape (see the [junban skill](../../.agents/skills/junban/SKILL.md)), and must honor UTC-today MCP resources versus process-local CLI calendar behavior.
 

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -13,6 +14,14 @@ function read(relativeOrAbsolute: string): string {
     ? relativeOrAbsolute
     : path.join(root, relativeOrAbsolute);
   return fs.readFileSync(absolute, "utf8");
+}
+
+function collectMarkdownFiles(directory: string): string[] {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return collectMarkdownFiles(entryPath);
+    return entry.isFile() && entry.name.endsWith(".md") ? [entryPath] : [];
+  });
 }
 
 function parseFrontmatter(contents: string): Record<string, string> {
@@ -80,6 +89,39 @@ describe("junban agent skill package", () => {
     expect(skill).toMatch(/\[references\/mcp\.md\]\(references\/mcp\.md\)/);
   });
 
+  it("resolves every local Markdown link from a standalone installed copy", () => {
+    const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "junban-skill-install-"));
+    const installedSkill = path.join(temporaryRoot, "junban");
+
+    try {
+      fs.cpSync(skillDir, installedSkill, { recursive: true });
+      const installedRoot = `${path.resolve(installedSkill)}${path.sep}`;
+
+      for (const markdownPath of collectMarkdownFiles(installedSkill)) {
+        const contents = fs.readFileSync(markdownPath, "utf8");
+        for (const match of contents.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+          const rawTarget = match[1].trim().replace(/^<|>$/g, "");
+          if (!rawTarget || rawTarget.startsWith("#") || /^[a-z][a-z\d+.-]*:/i.test(rawTarget)) {
+            continue;
+          }
+
+          const localTarget = rawTarget.split(/[?#]/, 1)[0];
+          const resolved = path.resolve(path.dirname(markdownPath), localTarget);
+          expect(
+            `${resolved}${path.sep}`.startsWith(installedRoot) ||
+              resolved === path.resolve(installedSkill),
+            `link escapes installed skill: ${rawTarget} in ${markdownPath}`,
+          ).toBe(true);
+          expect(fs.existsSync(resolved), `broken installed-skill link: ${rawTarget}`).toBe(true);
+        }
+      }
+    } finally {
+      fs.rmSync(temporaryRoot, { recursive: true, force: true });
+    }
+
+    expect(fs.existsSync(temporaryRoot)).toBe(false);
+  });
+
   it("teaches shared safety and contract phrases without freezing tool counts", () => {
     const skill = read(skillPath);
     const cli = read(cliRefPath);
@@ -94,6 +136,7 @@ describe("junban agent skill package", () => {
       "stderr",
       "stdout",
       "dynamic-plugin-tool",
+      "origin",
       "pnpm --dir",
       "API token",
       "Tailscale",

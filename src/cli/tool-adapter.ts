@@ -34,7 +34,10 @@ export type CommandUnavailableReason =
 
 export interface ToolCatalogEntry {
   name: string;
+  /** Raw registry source: "builtin" for core tools, otherwise the plugin ID. */
   source: string;
+  /** Provenance classification independent of the raw source value. */
+  origin: "builtin" | "plugin";
   command: string | null;
   commandUnavailableReason: CommandUnavailableReason;
   description: string;
@@ -121,12 +124,18 @@ export function buildStaticDirectCommandMap(
   return commandToRaw;
 }
 
+export function compareRawToolNames(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 export function buildToolCatalog(
   tools: readonly RegisteredTool[],
   builtinAliasDecisions: ReadonlyMap<string, AliasDecision>,
 ): ToolCatalog {
   const sorted = [...tools].sort((left, right) =>
-    left.definition.name.localeCompare(right.definition.name),
+    compareRawToolNames(left.definition.name, right.definition.name),
   );
 
   return {
@@ -134,10 +143,13 @@ export function buildToolCatalog(
     version: TOOL_CATALOG_VERSION,
     tools: sorted.map((tool) => {
       const name = tool.definition.name;
-      if (tool.source !== "builtin") {
+      const decision = builtinAliasDecisions.get(name);
+      const isBuiltin = tool.source === "builtin" && decision !== undefined;
+      if (!isBuiltin) {
         return {
           name,
           source: tool.source,
+          origin: "plugin",
           command: null,
           commandUnavailableReason: "dynamic-plugin-tool",
           description: tool.definition.description,
@@ -145,14 +157,10 @@ export function buildToolCatalog(
         };
       }
 
-      const decision = builtinAliasDecisions.get(name) ?? {
-        command: null,
-        commandUnavailableReason: "invalid-alias" as const,
-      };
-
       return {
         name,
         source: tool.source,
+        origin: "builtin",
         command: decision.command,
         commandUnavailableReason: decision.commandUnavailableReason,
         description: tool.definition.description,
@@ -616,6 +624,7 @@ export function isRegistrySurfaceArgv(
 
 export function redirectConsoleToStderr(): () => void {
   const originalLog = console.log;
+  const originalDebug = console.debug;
   const originalInfo = console.info;
   const originalWarn = console.warn;
 
@@ -625,11 +634,13 @@ export function redirectConsoleToStderr(): () => void {
   };
 
   console.log = write;
+  console.debug = write;
   console.info = write;
   console.warn = write;
 
   return () => {
     console.log = originalLog;
+    console.debug = originalDebug;
     console.info = originalInfo;
     console.warn = originalWarn;
   };

@@ -86,7 +86,9 @@ The CLI consumes the same `ToolRegistry` as MCP and in-app AI tools. Prefer live
 junban tools --json
 ```
 
-Stdout is exactly one JSON document with `format: "junban-tool-catalog"` and `version: 1`. Each entry includes raw `name`, `source`, direct `command` or `null`, `commandUnavailableReason` (`dynamic-plugin-tool`, `reserved-command`, `ambiguous-alias`, `invalid-alias`, or `null`), `description`, and exact `inputSchema`. Entries are sorted by raw name. Do not hardcode a tool count in docs or agents—re-read the catalog after plugin changes.
+Stdout is exactly one JSON document with `format: "junban-tool-catalog"` and `version: 1`. Each entry includes raw `name`, additive `origin` (`"builtin"` or `"plugin"`), raw `source` (`"builtin"` for core or the plugin ID), direct `command` or `null`, `commandUnavailableReason` (`dynamic-plugin-tool`, `reserved-command`, `ambiguous-alias`, `invalid-alias`, or `null`), `description`, and exact `inputSchema`. The additive `origin` field is part of the v1 catalog contract; consumers should tolerate additive fields as usual. Entries are sorted by raw name with a locale-independent Unicode lexicographic comparator. Do not hardcode a tool count in docs or agents—re-read the catalog after plugin changes.
+
+Use `origin` for provenance and plugin filtering, while retaining `source` when the plugin ID is needed. `source === "builtin"` alone is not proof of core origin because `builtin` remains a compatible plugin ID. Core origin and direct aliases require both raw source `builtin` and an exact name in Junban's static built-in alias decision map; every other entry is `origin: "plugin"`, exact-call only, and reports `dynamic-plugin-tool`.
 
 | Surface         | Example                                                        | Notes                                                 |
 | --------------- | -------------------------------------------------------------- | ----------------------------------------------------- |
@@ -107,7 +109,7 @@ Direct aliases map `create_task` → `create-task`, `set_reminder` → `set-remi
 **Output grammar**
 
 - Success: exactly one parsed/reserialized JSON document on **stdout**.
-- Bootstrap, plugin, and diagnostic logs go to **stderr** on registry surfaces so agents can `JSON.parse` stdout.
+- Bootstrap, plugin, and diagnostic `console.log` / `debug` / `info` / `warn` output goes to **stderr** on registry surfaces so agents can `JSON.parse` stdout.
 - Transport failures exit nonzero with `{ "error": string, "code": string }` (`TOOL_NOT_FOUND`, `VALIDATION_ERROR`, `TOOL_OUTPUT_INVALID`, `CLI_ERROR`, …).
 - A tool body that embeds `{ "error": "..." }` is still transport success (same as MCP); inspect the payload before assuming domain success.
 
@@ -143,7 +145,7 @@ Floating due dates use `YYYY-MM-DD`. Reminder and deadline fields use ISO timest
 
 - `tools` and `tool call` await `pluginLoader.loadAll()`, then dispose plugins before closing storage on every path.
 - Direct built-in commands bootstrap services but do **not** activate plugins.
-- Plugin catalog entries report `command: null` and `commandUnavailableReason: "dynamic-plugin-tool"`. Call them only via `junban tool call <scoped_name>`.
+- Plugin catalog entries report `origin: "plugin"`, `command: null`, and `commandUnavailableReason: "dynamic-plugin-tool"`. Filter on `origin`, then use `source` as the plugin ID; call plugin tools only via `junban tool call <scoped_name>`.
 - `pnpm build:cli` / `junban-cli.tgz` bundle only first-party built-in plugins whose manifest declares the exact permission `ai:tools` (currently timeblocking). Community plugins are not shipped in the tarball; set an absolute `PLUGIN_DIR` when you need stable community discovery on the installed CLI.
 
 **Cleanup**

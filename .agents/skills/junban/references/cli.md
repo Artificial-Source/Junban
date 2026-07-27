@@ -4,7 +4,7 @@ The installed binary is `junban`. From a source checkout you can also run
 `pnpm cli -- <args>` (dev profile) or `tsx src/cli/index.ts` / the built
 `dist-node/cli/index.js` entry with your own env.
 
-Canonical maintainer docs: [docs/backend/CLI.md](../../../../docs/backend/CLI.md).
+Canonical maintainer docs: [docs/backend/CLI.md](https://github.com/Artificial-Source/Junban/blob/developer/docs/backend/CLI.md).
 
 ## Surfaces
 
@@ -35,6 +35,7 @@ Stdout is exactly one JSON document:
     {
       "name": "create_task",
       "source": "builtin",
+      "origin": "builtin",
       "command": "create-task",
       "commandUnavailableReason": null,
       "description": "...",
@@ -44,7 +45,10 @@ Stdout is exactly one JSON document:
 }
 ```
 
-- Tools are sorted by raw `name`.
+- Tools are sorted by raw `name` with a locale-independent Unicode lexicographic comparator.
+- `origin` is the trusted provenance classifier (`builtin` or `plugin`). Filter
+  plugins with `origin == "plugin"`; `source` remains the raw plugin ID and may
+  itself be `builtin` for a compatible community plugin ID.
 - `command` is the kebab direct alias, or `null` when unavailable.
 - `commandUnavailableReason` is one of: `dynamic-plugin-tool`,
   `reserved-command`, `ambiguous-alias`, `invalid-alias`, or `null`.
@@ -94,8 +98,9 @@ Option aliases never use: `help`, `version`, `json`, `input-json`.
 
 - Registry commands write **exactly one** JSON value/document to stdout, then
   exit.
-- `console.log` / `info` / `warn` from bootstrap and plugins are redirected to
-  **stderr** on registry surfaces so agents can `JSON.parse` stdout safely.
+- `console.log` / `debug` / `info` / `warn` from bootstrap and plugins are
+  redirected to **stderr** on registry surfaces so agents can `JSON.parse`
+  stdout safely.
 - Transport failures exit nonzero with:
 
   ```json
@@ -208,7 +213,7 @@ need them.
 Names are scoped as `<pluginId>__<localToolName>`, for example:
 
 ```bash
-junban tools --json | jq '.tools[] | select(.source!="builtin")'
+junban tools --json | jq '.tools[] | select(.origin=="plugin") | {name, source}'
 
 junban tool call timeblocking__timeblocking_list_blocks \
   --input-json '{"date":"2026-07-27"}'
@@ -262,5 +267,5 @@ Use dedicated docs before migrate/restore. Brief agent rules:
   operations; they are not casual task tools.
 - Never delete destination marker/temp files to "force" recovery.
 
-See [CLI.md](../../../../docs/backend/CLI.md) for full migrate/recovery
+See [CLI.md](https://github.com/Artificial-Source/Junban/blob/developer/docs/backend/CLI.md) for full migrate/recovery
 contracts.

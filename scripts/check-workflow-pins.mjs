@@ -382,7 +382,7 @@ for (const [fragment, minimum, message] of [
     "the updater public key carrier must be read from the immutable tagged Tauri configuration",
   ],
   [
-    '"$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -p minisign-verifier/updater.pub',
+    '"${VERIFIER[@]}" -Vm minisign-verifier/work/artifact -x minisign-verifier/work/signature.minisig -p minisign-verifier/work/updater.pub',
     1,
     "every final updater signature must be cryptographically verified with the tagged public key",
   ],
@@ -392,19 +392,14 @@ for (const [fragment, minimum, message] of [
     "updater verification must exercise and enforce the wrong-key failure invariant",
   ],
   [
-    "a+UQxsG7nnTGVAAN3ewKKd7SrsiGOndHqUVlnr20rdCOu81Y5olzlRy+66QCkCa/4aCCuf3vYYAL8RyiQlMseA==",
+    "https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-wasm.gz",
     1,
-    "the Linux Minisign verifier archive must have a reviewed SHA-512 integrity pin",
+    "the Minisign verifier must use the one official host-neutral WASM archive URL",
   ],
   [
-    "moE5Nb/dOOO9oheBu9IGoWPb7OuqJ/QiTLUw8tTmvBotm3RmoVjqLXEW90YoNTr64IaKVS2MoXnib0vTZzeaCQ==",
+    "n9yeMpp2w4paU/7VrG5LXOkYRXzRJxS5yhdm34590mVBXglsZnuhQ8ShQmGMrRMy8QSvBymzkCKMk3HRX3Gk+A==",
     1,
-    "the macOS Minisign verifier archive must have a reviewed SHA-512 integrity pin",
-  ],
-  [
-    "g2fWok5X9h729ISALsdva51FOJ6uSrXbDRJpazQ7uptGS3IdZQsM+mOMk+jsO3KVsbXI28BChNciovDJPxhXjA==",
-    1,
-    "the Windows Minisign verifier archive must have a reviewed SHA-512 integrity pin",
+    "the Minisign 0.12 WASM verifier archive must have a reviewed SHA-512 integrity pin",
   ],
   [
     "bk3HemqvGRoy+5D/dVMUQHKMYLglD0jVnMm/0iGMH6ufZ+p8r14m6BpIixwij3PBvZdvORUp1YifTD8QxVZ1Nw==",
@@ -709,11 +704,37 @@ if (!signingJob.includes(portableSignatureCollector)) {
     "release.yml: signer must use the exact Bash-3.2-compatible null-delimited top-level signature collector",
   );
 }
+const windowsOnlyForceLocalGuard = [
+  "          TAURI_TAR=(tar)",
+  '          if [ "${{ runner.os }}" = "Windows" ]; then',
+  "            TAURI_TAR=(tar --force-local)",
+  "          fi",
+].join("\n");
+if (!signingJob.includes(windowsOnlyForceLocalGuard)) {
+  failures.push(
+    "release.yml: signer must use a nonempty tar command array and add --force-local only on Windows",
+  );
+}
+const forceLocalTarExtractions = [
+  '"${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer',
+  '"${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"',
+];
+for (const fragment of forceLocalTarExtractions) {
+  if (!signingJob.includes(fragment)) {
+    failures.push(
+      "release.yml: signer must extract both checksum-pinned Tauri packages through TAURI_TAR",
+    );
+    break;
+  }
+}
+if (/^\s*tar\s+--force-local\b/m.test(signingJob)) {
+  failures.push("release.yml: signer must not pass GNU tar --force-local unconditionally");
+}
 const verifiedMinisignArchivePath = [
   '          VERIFIER_ARCHIVE_PATH="$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"',
   "          export VERIFIER_ARCHIVE_PATH VERIFIER_INTEGRITY",
   '            --output "$VERIFIER_ARCHIVE_PATH"',
-  '          const archive = process.env.VERIFIER_ARCHIVE_PATH;',
+  "          const archive = process.env.VERIFIER_ARCHIVE_PATH;",
   '          if (!archive) throw new Error("Minisign verifier archive path is missing");',
 ];
 if (!verifiedMinisignArchivePath.every((fragment) => signingJob.includes(fragment))) {
@@ -721,20 +742,99 @@ if (!verifiedMinisignArchivePath.every((fragment) => signingJob.includes(fragmen
     "release.yml: signer must download and hash Minisign through one exported verified archive path",
   );
 }
-const windowsMinisignExtraction = [
-  "            windows-x86_64|windows-aarch64)",
-  "              pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:VERIFIER_ARCHIVE_PATH -DestinationPath \"minisign-verifier/extract\" -Force'",
-  "              cp minisign-verifier/extract/minisign-win64/x86_64/minisign.exe minisign-verifier/minisign.exe",
-].join("\n");
-if (!signingJob.includes(windowsMinisignExtraction)) {
+if (
+  !signingJob.includes('fs.writeFileSync("minisign-verifier/minisign.wasm", zlib.gunzipSync(bytes)')
+) {
+  failures.push("release.yml: signer must gunzip the pinned Minisign WASM archive with Node zlib");
+}
+const wasiVerifierContract = [
+  "VERIFIER=(node --no-warnings minisign-verifier/minisign.cjs)",
+  "returnOnExit: true",
+  "process.exitCode = wasi.start(instance);",
+  '"/verify": workRoot',
+  'if (relative.startsWith("..") || path.isAbsolute(relative))',
+  'cp "$artifact" minisign-verifier/work/artifact',
+  'cp "$decoded_signature" minisign-verifier/work/signature.minisig',
+  "cp minisign-verifier/updater.pub minisign-verifier/work/updater.pub",
+  '"${VERIFIER[@]}" -Vm minisign-verifier/work/artifact -x minisign-verifier/work/signature.minisig -P',
+  '"${VERIFIER[@]}" -Vm minisign-verifier/work/artifact -x minisign-verifier/work/signature.minisig -p minisign-verifier/work/updater.pub',
+];
+for (const fragment of wasiVerifierContract) {
+  if (!signingJob.includes(fragment)) {
+    failures.push(
+      "release.yml: signer must keep the host-neutral WASI Minisign verifier contract with staged public inputs",
+    );
+    break;
+  }
+}
+const wasiPathArgumentClassification = [
+  'const isMessageFlag = arg === "-m" || arg === "-Vm";',
+  'if (isMessageFlag || arg === "-x" || arg === "-p") {',
+  "mapped.push(toGuestPath(argv[i + 1]));",
+];
+if (!wasiPathArgumentClassification.every((fragment) => signingJob.includes(fragment))) {
   failures.push(
-    "release.yml: Windows signer must extract Minisign with exact literal-path PowerShell extraction and copy only the pinned member",
+    "release.yml: WASI verifier must map only path-valued -m/-Vm, -x, and -p arguments",
+  );
+}
+if (
+  /if\s*\([^\n]*arg\s*===\s*["']-P["'][^\n]*\)/.test(signingJob) ||
+  /if\s*\([^\n]*["']-P["']\s*===\s*arg[^\n]*\)/.test(signingJob)
+) {
+  failures.push(
+    "release.yml: WASI verifier must leave inline public-key -P unmapped as a host path",
+  );
+}
+if (/if\s*\(\s*!arg\.startsWith\(["']-["']\)/.test(signingJob)) {
+  failures.push("release.yml: WASI verifier must not map every non-flag argument as a host path");
+}
+if ((signingJob.match(/preopens\s*:/g) || []).length !== 1) {
+  failures.push("release.yml: WASI verifier must declare exactly one staging preopen");
+}
+const preopenBlock = signingJob.match(/preopens:\s*\{[^}]*\}/);
+const preopenMounts = preopenBlock?.[0].match(/["']\/[^"']+["']\s*:/g) ?? [];
+if (
+  !preopenBlock ||
+  !preopenBlock[0].includes('"/verify": workRoot') ||
+  preopenMounts.length !== 1 ||
+  /release-output/.test(preopenBlock[0])
+) {
+  failures.push(
+    "release.yml: WASI verifier must keep exactly one staging preopen at /verify -> workRoot",
+  );
+}
+if (
+  /"\$\{VERIFIER\[@\]\}"[^\n]*(?:release-output\/|\$artifact|\$decoded_signature)/.test(signingJob)
+) {
+  failures.push(
+    "release.yml: WASI verifier must not receive original release-output paths as arguments",
+  );
+}
+if (
+  /(?:cp|mv|install|tee|cat|printf|echo|writeFile(?:Sync)?)[^\n]*TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?[^\n]*minisign-verifier\/work/.test(
+    signingJob,
+  ) ||
+  /(?:cp|mv|install|tee|cat|printf|echo|writeFile(?:Sync)?)[^\n]*minisign-verifier\/work[^\n]*TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?/.test(
+    signingJob,
+  ) ||
+  /minisign-verifier\/work\/[^\s"']*[^\n]*\$TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?/.test(
+    signingJob,
+  ) ||
+  /\$TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?[^\n]*minisign-verifier\/work/.test(signingJob)
+) {
+  failures.push(
+    "release.yml: signer must never copy or write TAURI_SIGNING_PRIVATE_KEY material into minisign-verifier/work",
   );
 }
 for (const [pattern, message] of [
   [/\bmapfile\b/, "signer must not use Bash-4-only mapfile"],
   [/\bsort\s+-z\b/, "signer must not use GNU sort -z for signature discovery"],
-  [/\btar\s+-xf\b/, "Windows Minisign extraction must not use tar -xf"],
+  [
+    /minisign-0\.12-(?:linux\.tar\.gz|macos\.zip|win64\.zip)/,
+    "signer must not select host-native Minisign verifier archives",
+  ],
+  [/Expand-Archive/, "signer must not use PowerShell archive extraction for Minisign"],
+  [/minisign-verifier\/minisign\.exe/, "signer must not use a native Minisign executable"],
 ]) {
   if (pattern.test(signingJob)) failures.push(`release.yml: ${message}`);
 }

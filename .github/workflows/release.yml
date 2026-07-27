@@ -387,59 +387,94 @@ jobs:
             .catch((error) => { console.error(error); process.exit(1); });
           NODE
           NATIVE_NAME=$(cat "$RUNNER_TEMP/tauri-signer-download/native-name")
-          tar -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer
+          TAURI_TAR=(tar)
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            TAURI_TAR=(tar --force-local)
+          fi
+          "${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer
           mkdir -p "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
-          tar -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
+          "${TAURI_TAR[@]}" -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
           rm -rf "$RUNNER_TEMP/tauri-signer-download"
           test "$(node tauri-signer/tauri.js --version)" = "tauri-cli 2.11.2"
 
           rm -rf minisign-verifier "$RUNNER_TEMP/minisign-verifier-download"
-          mkdir -p minisign-verifier/extract "$RUNNER_TEMP/minisign-verifier-download"
-          case "${{ matrix.artifact }}" in
-            linux-x86_64)
-              VERIFIER_ARCHIVE="minisign-0.12-linux.tar.gz"
-              VERIFIER_INTEGRITY="a+UQxsG7nnTGVAAN3ewKKd7SrsiGOndHqUVlnr20rdCOu81Y5olzlRy+66QCkCa/4aCCuf3vYYAL8RyiQlMseA=="
-              ;;
-            macos-aarch64|macos-x86_64)
-              VERIFIER_ARCHIVE="minisign-0.12-macos.zip"
-              VERIFIER_INTEGRITY="moE5Nb/dOOO9oheBu9IGoWPb7OuqJ/QiTLUw8tTmvBotm3RmoVjqLXEW90YoNTr64IaKVS2MoXnib0vTZzeaCQ=="
-              ;;
-            windows-x86_64|windows-aarch64)
-              VERIFIER_ARCHIVE="minisign-0.12-win64.zip"
-              VERIFIER_INTEGRITY="g2fWok5X9h729ISALsdva51FOJ6uSrXbDRJpazQ7uptGS3IdZQsM+mOMk+jsO3KVsbXI28BChNciovDJPxhXjA=="
-              ;;
-            *) exit 1 ;;
-          esac
+          mkdir -p minisign-verifier "$RUNNER_TEMP/minisign-verifier-download"
+          VERIFIER_ARCHIVE="minisign-0.12-wasm.gz"
+          VERIFIER_INTEGRITY="n9yeMpp2w4paU/7VrG5LXOkYRXzRJxS5yhdm34590mVBXglsZnuhQ8ShQmGMrRMy8QSvBymzkCKMk3HRX3Gk+A=="
           VERIFIER_ARCHIVE_PATH="$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"
           export VERIFIER_ARCHIVE_PATH VERIFIER_INTEGRITY
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-            "https://github.com/jedisct1/minisign/releases/download/0.12/$VERIFIER_ARCHIVE" \
+            "https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-wasm.gz" \
             --output "$VERIFIER_ARCHIVE_PATH"
           node <<'NODE'
           const crypto = require("node:crypto");
           const fs = require("node:fs");
+          const zlib = require("node:zlib");
           const archive = process.env.VERIFIER_ARCHIVE_PATH;
           if (!archive) throw new Error("Minisign verifier archive path is missing");
-          const actual = crypto.createHash("sha512").update(fs.readFileSync(archive)).digest("base64");
+          const bytes = fs.readFileSync(archive);
+          const actual = crypto.createHash("sha512").update(bytes).digest("base64");
           if (actual !== process.env.VERIFIER_INTEGRITY) throw new Error("Integrity mismatch for Minisign 0.12 verifier archive");
+          fs.writeFileSync("minisign-verifier/minisign.wasm", zlib.gunzipSync(bytes), { mode: 0o600 });
           NODE
-          case "${{ matrix.artifact }}" in
-            linux-x86_64)
-              tar -xzf "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" -C minisign-verifier/extract minisign-linux/x86_64/minisign
-              cp minisign-verifier/extract/minisign-linux/x86_64/minisign minisign-verifier/minisign
-              ;;
-            macos-aarch64|macos-x86_64)
-              unzip -q "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" minisign -d minisign-verifier/extract
-              cp minisign-verifier/extract/minisign minisign-verifier/minisign
-              ;;
-            windows-x86_64|windows-aarch64)
-              pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:VERIFIER_ARCHIVE_PATH -DestinationPath "minisign-verifier/extract" -Force'
-              cp minisign-verifier/extract/minisign-win64/x86_64/minisign.exe minisign-verifier/minisign.exe
-              ;;
-          esac
-          rm -rf minisign-verifier/extract "$RUNNER_TEMP/minisign-verifier-download"
-          chmod +x minisign-verifier/minisign* || true
-          test -x minisign-verifier/minisign || test -f minisign-verifier/minisign.exe
+          cat > minisign-verifier/minisign.cjs <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { WASI } = require("node:wasi");
+
+          const workRoot = path.resolve("minisign-verifier/work");
+
+          function toGuestPath(hostPath) {
+            const resolved = path.resolve(hostPath);
+            const relative = path.relative(workRoot, resolved);
+            if (relative.startsWith("..") || path.isAbsolute(relative)) {
+              throw new Error(`Path escapes minisign work root: ${hostPath}`);
+            }
+            return relative.length === 0 ? "/verify" : `/verify/${relative.split(path.sep).join("/")}`;
+          }
+
+          function mapArgv(argv) {
+            const mapped = ["minisign"];
+            for (let i = 0; i < argv.length; i += 1) {
+              const arg = argv[i];
+              // Map only path-valued Minisign flags: -m / combined -Vm, -x, and -p.
+              // Inline public-key -P remains unmapped and is never treated as a host path.
+              const isMessageFlag = arg === "-m" || arg === "-Vm";
+              if (isMessageFlag || arg === "-x" || arg === "-p") {
+                mapped.push(arg);
+                if (i + 1 >= argv.length) {
+                  throw new Error(`Missing path value after ${arg}`);
+                }
+                mapped.push(toGuestPath(argv[i + 1]));
+                i += 1;
+                continue;
+              }
+              mapped.push(arg);
+            }
+            return mapped;
+          }
+
+          async function main() {
+            const wasi = new WASI({
+              version: "preview1",
+              args: mapArgv(process.argv.slice(2)),
+              env: {},
+              preopens: {
+                "/verify": workRoot,
+              },
+              returnOnExit: true,
+            });
+            const wasmPath = path.resolve("minisign-verifier/minisign.wasm");
+            const wasmBytes = fs.readFileSync(wasmPath);
+            const { instance } = await WebAssembly.instantiate(wasmBytes, wasi.getImportObject());
+            process.exitCode = wasi.start(instance);
+          }
+
+          main().catch((error) => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
 
       - name: Expand the constrained macOS app payload before credentials exist
         if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
@@ -610,11 +645,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERIFIER="minisign-verifier/minisign"
-          if [[ "${{ matrix.artifact }}" == windows-* ]]; then
-            VERIFIER="minisign-verifier/minisign.exe"
-          fi
-          test -f "$VERIFIER"
+          VERIFIER=(node --no-warnings minisign-verifier/minisign.cjs)
+          test -f minisign-verifier/minisign.cjs
+          test -f minisign-verifier/minisign.wasm
           test -s release-output/TAURI_UPDATER_PUBLIC_KEY
           node <<'NODE'
           const fs = require("node:fs");
@@ -648,12 +681,18 @@ jobs:
           if (decoded.toString("base64") !== encoded) throw new Error(`Updater signature is not canonical base64: ${process.env.SIGNATURE}`);
           fs.writeFileSync(process.env.DECODED_SIGNATURE, decoded, { mode: 0o600 });
           NODE
+            rm -rf minisign-verifier/work
+            mkdir -p minisign-verifier/work
+            cp "$artifact" minisign-verifier/work/artifact
+            cp "$decoded_signature" minisign-verifier/work/signature.minisig
+            cp minisign-verifier/updater.pub minisign-verifier/work/updater.pub
             # This independently exercises the mismatch failure path before the real-key check.
-            if "$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -P 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3' >/dev/null 2>&1; then
+            if "${VERIFIER[@]}" -Vm minisign-verifier/work/artifact -x minisign-verifier/work/signature.minisig -P 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3' >/dev/null 2>&1; then
               echo "Updater signature unexpectedly verified with the fixed wrong key: $artifact" >&2
               exit 1
             fi
-            "$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -p minisign-verifier/updater.pub
+            "${VERIFIER[@]}" -Vm minisign-verifier/work/artifact -x minisign-verifier/work/signature.minisig -p minisign-verifier/work/updater.pub
+            rm -rf minisign-verifier/work
           done
 
       - name: Label unsigned platform channels

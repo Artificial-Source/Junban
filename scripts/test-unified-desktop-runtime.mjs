@@ -87,6 +87,39 @@ async function poll(description, predicate, timeout = POLL_TIMEOUT_MS) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
+export function assertPositivePid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error("Expected a positive integer process ID");
+  }
+  return pid;
+}
+
+/**
+ * Interprets process.kill(pid, 0) failure codes for liveness probes.
+ * ESRCH means the process has exited; EPERM means it still exists but signal delivery is denied.
+ */
+export function interpretKillZeroError(error) {
+  const code = error && typeof error === "object" ? error.code : undefined;
+  if (code === "ESRCH") return false;
+  if (code === "EPERM") return true;
+  throw error;
+}
+
+export function isProcessAlive(pid) {
+  assertPositivePid(pid);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return interpretKillZeroError(error);
+  }
+}
+
+export async function waitForPidExit(pid, timeout = EXIT_TIMEOUT_MS) {
+  assertPositivePid(pid);
+  await poll(`process ${pid} exit`, () => !isProcessAlive(pid), timeout);
+}
+
 function waitForExit(child, label) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
@@ -428,12 +461,15 @@ async function exerciseAbruptParent(artifact, rootDirectory) {
   );
   controller.stderr.resume();
   const ready = await waitForController(controller);
+  // ready.pid is the controller's exact child/sidecar authority and must be validated
+  // before any signal or process-exit proof uses it.
+  assertPositivePid(ready.pid);
   controller.kill(process.platform === "win32" ? undefined : "SIGKILL");
   await waitForExit(controller, "abrupt-parent controller");
   await assertClosed(port);
+  await waitForPidExit(ready.pid);
   const relaunch = await start(artifact, { data, port: await unusedPort(), apiToken: token() });
   await stop(relaunch, artifact.manifest.protocol);
-  if (ready.pid <= 0) throw new Error("Abrupt-parent controller reported an invalid child PID");
 }
 
 async function exerciseHostedAndClients(artifact, rootDirectory) {

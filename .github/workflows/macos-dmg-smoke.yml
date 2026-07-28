@@ -1,0 +1,91 @@
+name: macOS Intel DMG Smoke
+
+on:
+  push:
+    branches: [developer]
+  pull_request:
+    branches: [developer]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-dmg-smoke:
+    name: macOS Intel DMG Assembly Smoke
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.22.2
+          architecture: x64
+          package-manager-cache: false
+      - name: Assemble, verify, mount, and inspect a real DMG
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK_ROOT=$(mktemp -d "$RUNNER_TEMP/junban-macos-dmg-smoke.XXXXXX")
+          APP="$WORK_ROOT/Junban.app"
+          DMG="$WORK_ROOT/Junban_0.0.0_x64.dmg"
+          MOUNT_POINT="$WORK_ROOT/mount"
+          MOUNTED=0
+          cleanup() {
+            if [ "$MOUNTED" -eq 1 ]; then
+              /usr/bin/hdiutil detach "$MOUNT_POINT" || true
+            fi
+            rm -rf "$WORK_ROOT"
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$APP/Contents/MacOS" "$MOUNT_POINT"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>Junban</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.asf.junban.dmg-smoke</string>
+            <key>CFBundleName</key>
+            <string>Junban</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.0.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+          </dict>
+          </plist>
+          PLIST
+          cat > "$APP/Contents/MacOS/Junban" <<'APP'
+          #!/bin/sh
+          exit 0
+          APP
+          chmod 755 "$APP/Contents/MacOS/Junban"
+          /usr/bin/plutil -lint "$APP/Contents/Info.plist"
+
+          node scripts/assemble-macos-dmg.mjs --app "$APP" --output "$DMG"
+          /usr/bin/hdiutil verify "$DMG"
+          /usr/bin/hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT_POINT"
+          MOUNTED=1
+
+          test -d "$MOUNT_POINT/Junban.app"
+          test ! -L "$MOUNT_POINT/Junban.app"
+          test -x "$MOUNT_POINT/Junban.app/Contents/MacOS/Junban"
+          test -L "$MOUNT_POINT/Applications"
+          test "$(/usr/bin/readlink "$MOUNT_POINT/Applications")" = "/Applications"
+          ENTRY_COUNT=$(/usr/bin/find "$MOUNT_POINT" -mindepth 1 -maxdepth 1 -print | /usr/bin/wc -l | /usr/bin/tr -d '[:space:]')
+          test "$ENTRY_COUNT" = "2"
+
+          /usr/bin/hdiutil detach "$MOUNT_POINT"
+          MOUNTED=0

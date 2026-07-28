@@ -203,7 +203,7 @@ describe("DailyReviewModal accessibility", () => {
       message: "Late review rejection",
       retryable: true,
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Late review rejection");
+    expect(await screen.findByText("Late review rejection")).toHaveAttribute("role", "alert");
     await waitFor(() => expect(move).toHaveFocus());
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 

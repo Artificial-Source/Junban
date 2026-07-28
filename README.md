@@ -46,7 +46,7 @@ _Today — organize the work that matters now._
 
 ## Get Junban
 
-**This source is the v2.1.1 release candidate.** Current public packages, [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest), and download authority remain **v2.0.8** until exact v2.1.1 publication succeeds. Immutable `v2.1.0` remains **tagged/not-published** history with no public release or packages and is not reused.
+**This source includes post-v2.1.1 release-gate remediation.** Current public packages, [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest), and download authority remain immutable **v2.0.8**. Immutable `v2.1.0` and `v2.1.1` are **tagged/not-published failed history** with no public packages; neither tag nor its internal artifacts are reused or published.
 
 | Resource              | Link                                                                                                    |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -139,7 +139,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: current public [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27); prepared candidate [v2.1.1](CHANGELOG.md#211--2026-07-28); tagged/not-published history [v2.1.0](CHANGELOG.md#210--2026-07-27).
+Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: current public [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27); tagged/not-published failed history [v2.1.1](CHANGELOG.md#211--2026-07-28) and [v2.1.0](CHANGELOG.md#210--2026-07-27).
 
 ## Documentation and community
 

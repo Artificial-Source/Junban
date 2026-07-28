@@ -1,0 +1,236 @@
+name: Release Controller Preflight
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-controller-preflight-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  controller-preflight:
+    name: Live Controller Preflight
+    runs-on: ubuntu-22.04
+    environment: release-staging
+    permissions:
+      contents: write
+    steps:
+      # No checkout: a write-token job must never execute repository code.
+      - name: Rehearse create, exact-ID visibility, and retained-ID cleanup
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const RELEASE_LIST_VISIBILITY_ATTEMPTS = 15;
+            const RELEASE_LIST_VISIBILITY_DELAY_MS = 2000;
+            const repositoryId = context.payload.repository?.id;
+            if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+              throw new Error('Repository ID is required for the synthetic preflight identity');
+            }
+            if (!Number.isSafeInteger(context.runId) || context.runId <= 0) {
+              throw new Error('GitHub run ID is required for the synthetic preflight identity');
+            }
+            if (!Number.isSafeInteger(context.runAttempt) || context.runAttempt <= 0) {
+              throw new Error('GitHub run attempt is required for the synthetic preflight identity');
+            }
+            const syntheticTag = `junban-controller-preflight-${repositoryId}-${context.runId}-${context.runAttempt}`;
+            if (/^v\d+\.\d+\.\d+$/.test(syntheticTag)) {
+              throw new Error(`Synthetic preflight tag unexpectedly looks like SemVer: ${syntheticTag}`);
+            }
+            const marker = `JUNBAN_CONTROLLER_PREFLIGHT:${repositoryId}:${context.runId}:${context.runAttempt}`;
+            const body = [
+              'Junban release-controller preflight draft.',
+              'Not a release candidate. Must remain private and zero-asset.',
+              marker,
+            ].join('\n');
+
+            async function sleep(ms) {
+              await new Promise((resolve) => setTimeout(resolve, ms));
+            }
+
+            async function listExactTagReleases(tagName) {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                ...context.repo,
+                per_page: 100,
+              });
+              return releases.filter((entry) => entry.tag_name === tagName);
+            }
+
+            async function assertSyntheticRefAbsent(tagName, phase) {
+              try {
+                await github.rest.git.getRef({
+                  ...context.repo,
+                  ref: `tags/${tagName}`,
+                });
+              } catch (error) {
+                if (error.status === 404) return;
+                throw error;
+              }
+              throw new Error(`Synthetic git ref refs/tags/${tagName} unexpectedly exists (${phase})`);
+            }
+
+            async function getExactRelease(id, tagName, expectedMarker) {
+              if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`Release ID ${id} is invalid`);
+              const selected = (await github.rest.repos.getRelease({
+                ...context.repo,
+                release_id: id,
+              })).data;
+              if (!Number.isSafeInteger(selected.id) || selected.id <= 0) {
+                throw new Error(`getRelease returned a malformed release ID for ${id}`);
+              }
+              if (selected.id !== id) {
+                throw new Error(`getRelease ID ${selected.id} does not match selected ${id}`);
+              }
+              if (selected.tag_name !== tagName) {
+                throw new Error(`getRelease tag ${selected.tag_name} does not match ${tagName}`);
+              }
+              if (selected.draft !== true) {
+                throw new Error(`getRelease ${id} is not a draft`);
+              }
+              if (selected.published_at != null) {
+                throw new Error(`getRelease ${id} has published_at set`);
+              }
+              if (typeof selected.body !== 'string' || !selected.body.includes(expectedMarker)) {
+                throw new Error(`getRelease ${id} is missing the exact preflight marker`);
+              }
+              return selected;
+            }
+
+            async function awaitExactTagReleaseVisibility(tagName, expectedReleaseId) {
+              for (let attempt = 1; attempt <= RELEASE_LIST_VISIBILITY_ATTEMPTS; attempt++) {
+                const exact = await listExactTagReleases(tagName);
+                if (exact.length > 1) {
+                  throw new Error(`Post-mutation exact-tag release count is ${exact.length}, expected 1 for ${tagName}`);
+                }
+                if (exact.length === 1) {
+                  const entry = exact[0];
+                  if (!Number.isSafeInteger(entry.id) || entry.id <= 0) {
+                    throw new Error(`Post-mutation release ID is malformed for ${tagName}`);
+                  }
+                  if (entry.id !== expectedReleaseId) {
+                    throw new Error(`Post-mutation release ID ${entry.id} does not match selected ${expectedReleaseId}`);
+                  }
+                  if (entry.tag_name !== tagName) {
+                    throw new Error(`Post-mutation release tag ${entry.tag_name} does not match ${tagName}`);
+                  }
+                  if (entry.draft !== true) {
+                    throw new Error(`Post-mutation release ${expectedReleaseId} is not a draft`);
+                  }
+                  if (entry.published_at != null) {
+                    throw new Error(`Post-mutation release ${expectedReleaseId} has published_at set`);
+                  }
+                  return entry;
+                }
+                if (attempt === RELEASE_LIST_VISIBILITY_ATTEMPTS) {
+                  throw new Error(`Post-mutation exact-tag release count is 0 after ${RELEASE_LIST_VISIBILITY_ATTEMPTS} attempts for ${tagName}`);
+                }
+                await sleep(RELEASE_LIST_VISIBILITY_DELAY_MS);
+              }
+              throw new Error(`Post-mutation exact-tag visibility exhausted for ${tagName}`);
+            }
+
+            async function awaitExactTagReleaseAbsence(tagName, deletedReleaseId) {
+              for (let attempt = 1; attempt <= RELEASE_LIST_VISIBILITY_ATTEMPTS; attempt++) {
+                const exact = await listExactTagReleases(tagName);
+                if (exact.length === 0) return;
+                if (exact.length > 1) {
+                  throw new Error(`Post-delete exact-tag release count is ${exact.length}, expected 0 for ${tagName}`);
+                }
+                const entry = exact[0];
+                if (!Number.isSafeInteger(entry.id) || entry.id <= 0) {
+                  throw new Error(`Post-delete release ID is malformed for ${tagName}`);
+                }
+                if (entry.id !== deletedReleaseId) {
+                  throw new Error(`Post-delete release ID ${entry.id} does not match deleted ${deletedReleaseId}`);
+                }
+                if (attempt === RELEASE_LIST_VISIBILITY_ATTEMPTS) {
+                  throw new Error(`Post-delete exact-tag release remains visible after ${RELEASE_LIST_VISIBILITY_ATTEMPTS} attempts for ${tagName}`);
+                }
+                await sleep(RELEASE_LIST_VISIBILITY_DELAY_MS);
+              }
+              throw new Error(`Post-delete exact-tag absence exhausted for ${tagName}`);
+            }
+
+            async function countExactReleaseAssets(releaseId) {
+              const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+                ...context.repo,
+                release_id: releaseId,
+                per_page: 100,
+              });
+              return assets.length;
+            }
+
+            let retainedCreateReleaseId = null;
+            let primaryError = null;
+            try {
+              await assertSyntheticRefAbsent(syntheticTag, 'before create');
+              // Enumerate every release; getReleaseByTag does not reliably return drafts.
+              const existing = await listExactTagReleases(syntheticTag);
+              if (existing.length !== 0) {
+                throw new Error(`Refusing preflight create: found ${existing.length} releases for exact tag ${syntheticTag}`);
+              }
+              const created = (await github.rest.repos.createRelease({
+                ...context.repo,
+                tag_name: syntheticTag,
+                name: `Junban controller preflight ${syntheticTag}`,
+                body,
+                draft: true,
+                prerelease: false,
+              })).data;
+              retainedCreateReleaseId = created.id;
+              if (!Number.isSafeInteger(retainedCreateReleaseId) || retainedCreateReleaseId <= 0) {
+                retainedCreateReleaseId = null;
+                throw new Error('Created preflight draft release ID is invalid');
+              }
+              await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);
+              await awaitExactTagReleaseVisibility(syntheticTag, retainedCreateReleaseId);
+              const visibleAssets = await countExactReleaseAssets(retainedCreateReleaseId);
+              if (visibleAssets !== 0) {
+                throw new Error(`Preflight draft ${retainedCreateReleaseId} unexpectedly has ${visibleAssets} assets`);
+              }
+              await assertSyntheticRefAbsent(syntheticTag, 'after create visibility');
+              core.info(`Preflight validated draft ${retainedCreateReleaseId} for ${syntheticTag}`);
+            } catch (error) {
+              primaryError = error;
+            }
+
+            let cleanupError = null;
+            try {
+              if (!Number.isSafeInteger(retainedCreateReleaseId) || retainedCreateReleaseId <= 0) {
+                const diagnostic = await listExactTagReleases(syntheticTag);
+                core.warning(
+                  `No retained create-response release ID; diagnostic exact-tag count=${diagnostic.length}. Marker/tag match is not ownership authority; delete nothing.`,
+                );
+                if (diagnostic.length !== 0) {
+                  throw new Error(
+                    `Preflight outcome unknown with residual exact-tag release count ${diagnostic.length} for ${syntheticTag}; owner containment required`,
+                  );
+                }
+              } else {
+                const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);
+                if (selected.draft !== true || selected.published_at != null) {
+                  throw new Error(`Refusing cleanup of non-draft or published release ${retainedCreateReleaseId}`);
+                }
+                const assetCount = await countExactReleaseAssets(retainedCreateReleaseId);
+                if (assetCount !== 0) {
+                  throw new Error(`Refusing cleanup of asset-bearing release ${retainedCreateReleaseId} with ${assetCount} assets`);
+                }
+                await github.rest.repos.deleteRelease({
+                  ...context.repo,
+                  release_id: retainedCreateReleaseId,
+                });
+                await awaitExactTagReleaseAbsence(syntheticTag, retainedCreateReleaseId);
+                await assertSyntheticRefAbsent(syntheticTag, 'after cleanup');
+                core.info(`Preflight cleaned draft ${retainedCreateReleaseId} for ${syntheticTag}`);
+              }
+            } catch (error) {
+              cleanupError = error;
+            }
+
+            if (primaryError && cleanupError) {
+              throw new Error(`${primaryError.message}\nCleanup also failed: ${cleanupError.message}`);
+            }
+            if (cleanupError) throw cleanupError;
+            if (primaryError) throw primaryError;

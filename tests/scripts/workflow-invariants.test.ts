@@ -14,7 +14,7 @@ function workflowFixture(): string {
   temporaryDirectories.push(directory);
   fs.mkdirSync(path.join(directory, ".github", "workflows"), { recursive: true });
   fs.mkdirSync(path.join(directory, "src-tauri"), { recursive: true });
-  for (const name of ["ci.yml", "release.yml"]) {
+  for (const name of ["ci.yml", "release.yml", "release-controller-preflight.yml"]) {
     fs.copyFileSync(
       path.join(ROOT, ".github", "workflows", name),
       path.join(directory, ".github", "workflows", name),
@@ -30,7 +30,7 @@ function workflowFixture(): string {
 
 function mutateWorkflow(
   directory: string,
-  name: "ci.yml" | "release.yml",
+  name: "ci.yml" | "release.yml" | "release-controller-preflight.yml",
   from: string,
   to: string,
 ): void {
@@ -42,6 +42,10 @@ function mutateWorkflow(
 
 function mutateRelease(directory: string, from: string, to: string): void {
   mutateWorkflow(directory, "release.yml", from, to);
+}
+
+function mutatePreflight(directory: string, from: string, to: string): void {
+  mutateWorkflow(directory, "release-controller-preflight.yml", from, to);
 }
 
 function mutateCi(directory: string, from: string, to: string): void {
@@ -73,7 +77,7 @@ describe("privileged release workflow invariants", () => {
       ["Swatinem/rust-cache", "c19371144df3bb44fab255c43d04cbc2ab54d1c4", "v2.9.1"],
       ["actions/github-script", "3a2844b7e9c422d3c10d287c895573f7108da1b3", "v9.0.0"],
     ];
-    const workflows = ["ci.yml", "release.yml"].map((name) =>
+    const workflows = ["ci.yml", "release.yml", "release-controller-preflight.yml"].map((name) =>
       fs.readFileSync(path.join(ROOT, ".github", "workflows", name), "utf8"),
     );
 
@@ -99,8 +103,8 @@ describe("privileged release workflow invariants", () => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
-      "  verify-release:\n    name: Verify Release Candidate\n    runs-on: ubuntu-24.04",
-      "  verify-release:\n    name: Verify Release Candidate\n    runs-on: ubuntu-22.04",
+      "  verify-release:\n    name: Verify Release Candidate\n    needs: controller-preflight\n    runs-on: ubuntu-24.04",
+      "  verify-release:\n    name: Verify Release Candidate\n    needs: controller-preflight\n    runs-on: ubuntu-22.04",
     );
 
     const result = runChecker(directory);
@@ -704,27 +708,21 @@ describe("privileged release workflow invariants", () => {
     );
   });
 
-  it("rejects removal of the post-create/update exact-ID re-list guard", () => {
+  it("rejects removal of the post-create/update exact-ID visibility guard", () => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
       [
-        "            const confirmed = await listExactTagReleases(tag);",
-        "            if (confirmed.length !== 1) {",
-        "              throw new Error(`Post-mutation exact-tag release count is ${confirmed.length}, expected 1 for ${tag}`);",
-        "            }",
-        "            if (confirmed[0].id !== releaseId) {",
-        "              throw new Error(`Post-mutation release ID ${confirmed[0].id} does not match selected ${releaseId}`);",
-        "            }",
-        "            if (!confirmed[0].draft) throw new Error(`Post-mutation release ${releaseId} is not a draft`);",
+        "            await getExactRelease(releaseId);",
+        "            await awaitExactTagReleaseVisibility(tag, releaseId);",
       ].join("\n"),
-      "            // post-mutation exact-ID re-list guard removed",
+      "            // post-mutation exact-ID visibility guard removed",
     );
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(
-      /duplicate-rejecting release-ID sequence|re-list exact-tag releases after create\/update|post-mutation exact-tag release ID/,
+      /duplicate-rejecting release-ID sequence|exact getRelease before asset mutation|bounded exact-tag list visibility/,
     );
   });
 
@@ -1133,6 +1131,340 @@ describe("privileged release workflow invariants", () => {
     );
     expect(result.stderr).not.toContain(
       "stage-draft create/update step body drifted from the exact duplicate-rejecting release-ID sequence",
+    );
+  });
+
+  it("rejects removal or weakening of the controller-preflight caller write grant", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "  controller-preflight:",
+        "    name: Controller Preflight Gate",
+        "    permissions:",
+        "      contents: write",
+        "    uses: ./.github/workflows/release-controller-preflight.yml",
+      ].join("\n"),
+      [
+        "  controller-preflight:",
+        "    name: Controller Preflight Gate",
+        "    permissions:",
+        "      contents: read",
+        "    uses: ./.github/workflows/release-controller-preflight.yml",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/controller-preflight caller drifted|exactly contents: write/);
+  });
+
+  it("rejects omitting the controller-preflight caller permissions block", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "  controller-preflight:",
+        "    name: Controller Preflight Gate",
+        "    permissions:",
+        "      contents: write",
+        "    uses: ./.github/workflows/release-controller-preflight.yml",
+      ].join("\n"),
+      [
+        "  controller-preflight:",
+        "    name: Controller Preflight Gate",
+        "    uses: ./.github/workflows/release-controller-preflight.yml",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/controller-preflight caller drifted|exactly contents: write/);
+  });
+
+  it("rejects broader permissions on the controller-preflight callee job", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      ["    permissions:", "      contents: write"].join("\n"),
+      ["    permissions:", "      contents: write", "      actions: read"].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /protected job header drifted|must not grant permissions beyond contents: write|exactly contents: write/,
+    );
+  });
+
+  it("rejects bypassing the controller-preflight dependency on verify-release", () => {
+    const directory = workflowFixture();
+    mutateRelease(directory, "    needs: controller-preflight\n", "    needs: []\n");
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "verify-release must need controller-preflight so no verify/CLI/native/sign/assembly/stage/publish work starts without preflight",
+    );
+  });
+
+  it("rejects a source checkout in the write-token preflight job", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      "      # No checkout: a write-token job must never execute repository code.\n",
+      "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("preflight write-token job must not checkout repository code");
+  });
+
+  it.each([
+    {
+      name: "a second pinned github-script step",
+      from: "      # No checkout: a write-token job must never execute repository code.\n",
+      to:
+        "      # No checkout: a write-token job must never execute repository code.\n" +
+        "      - name: Unauthorized second privileged step\n" +
+        "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n" +
+        "        with:\n" +
+        "          script: core.info('unauthorized');\n",
+    },
+    {
+      name: "a shell run step",
+      from: "      # No checkout: a write-token job must never execute repository code.\n",
+      to:
+        "      # No checkout: a write-token job must never execute repository code.\n" +
+        "      - name: Unauthorized shell\n" +
+        "        run: echo unauthorized\n",
+    },
+    {
+      name: "an environment secret binding",
+      from: "        with:\n          script: |\n",
+      to:
+        "        env:\n" +
+        "          UNAUTHORIZED_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n" +
+        "        with:\n" +
+        "          script: |\n",
+    },
+    {
+      name: "generic github.request git-ref creation",
+      from: "          script: |\n",
+      to:
+        "          script: |\n" +
+        "            await github.request('POST /repos/{owner}/{repo}/git/refs', { ...context.repo, ref: 'refs/tags/unauthorized', sha: context.sha });\n",
+    },
+    {
+      name: "generic github.request release mutation",
+      from: "          script: |\n",
+      to:
+        "          script: |\n" +
+        "            await github.request('PATCH /repos/{owner}/{repo}/releases/{release_id}', { ...context.repo, release_id: 1, name: 'unauthorized' });\n",
+    },
+  ])("rejects preflight source drift from $name through the exact-source seal", ({ from, to }) => {
+    const directory = workflowFixture();
+    mutatePreflight(directory, from, to);
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "release-controller-preflight.yml: complete normalized source does not match the reviewed exact-source seal",
+    );
+  });
+
+  it("rejects unbounded or zero-only-weakened stage-draft visibility polling", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "            const RELEASE_LIST_VISIBILITY_ATTEMPTS = 15;",
+      "            const RELEASE_LIST_VISIBILITY_ATTEMPTS = 0;",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /RELEASE_LIST_VISIBILITY_ATTEMPTS = 15|duplicate-rejecting release-ID sequence/,
+    );
+  });
+
+  it("rejects stage-draft visibility retries on non-zero contradictions", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "                if (exact.length > 1) {",
+        "                  throw new Error(`Post-mutation exact-tag release count is ${exact.length}, expected 1 for ${tagName}`);",
+        "                }",
+      ].join("\n"),
+      [
+        "                if (exact.length > 1) {",
+        "                  await sleep(RELEASE_LIST_VISIBILITY_DELAY_MS);",
+        "                  continue;",
+        "                }",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /duplicate-rejecting release-ID sequence|retry list visibility only for count == 0|must not sleep\/retry after duplicate/,
+    );
+  });
+
+  it("rejects stage-draft acceptance of a wrong list release ID", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      [
+        "                  if (entry.id !== expectedReleaseId) {",
+        "                    throw new Error(`Post-mutation release ID ${entry.id} does not match selected ${expectedReleaseId}`);",
+        "                  }",
+      ].join("\n"),
+      [
+        "                  if (false && entry.id !== expectedReleaseId) {",
+        "                    throw new Error(`Post-mutation release ID ${entry.id} does not match selected ${expectedReleaseId}`);",
+        "                  }",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/duplicate-rejecting release-ID sequence/);
+  });
+
+  it("rejects preflight delete without a retained create-response ID", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      [
+        "              if (!Number.isSafeInteger(retainedCreateReleaseId) || retainedCreateReleaseId <= 0) {",
+        "                const diagnostic = await listExactTagReleases(syntheticTag);",
+        "                core.warning(",
+        "                  `No retained create-response release ID; diagnostic exact-tag count=${diagnostic.length}. Marker/tag match is not ownership authority; delete nothing.`,",
+        "                );",
+        "                if (diagnostic.length !== 0) {",
+        "                  throw new Error(",
+        "                    `Preflight outcome unknown with residual exact-tag release count ${diagnostic.length} for ${syntheticTag}; owner containment required`,",
+        "                  );",
+        "                }",
+        "              } else {",
+        "                const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+      ].join("\n"),
+      [
+        "              {",
+        "                const diagnostic = await listExactTagReleases(syntheticTag);",
+        "                if (diagnostic[0]) {",
+        "                  await github.rest.repos.deleteRelease({",
+        "                    ...context.repo,",
+        "                    release_id: diagnostic[0].id,",
+        "                  });",
+        "                }",
+        "                const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /retained-ID create\/get\/visibility\/cleanup contract|retained positive create-response release ID|exact-get validate the retained create ID before deleteRelease|Marker\/tag match is not ownership/,
+    );
+  });
+
+  it("rejects preflight delete before exact-get validation", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      [
+        "                const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+        "                if (selected.draft !== true || selected.published_at != null) {",
+        "                  throw new Error(`Refusing cleanup of non-draft or published release ${retainedCreateReleaseId}`);",
+        "                }",
+        "                const assetCount = await countExactReleaseAssets(retainedCreateReleaseId);",
+        "                if (assetCount !== 0) {",
+        "                  throw new Error(`Refusing cleanup of asset-bearing release ${retainedCreateReleaseId} with ${assetCount} assets`);",
+        "                }",
+        "                await github.rest.repos.deleteRelease({",
+        "                  ...context.repo,",
+        "                  release_id: retainedCreateReleaseId,",
+        "                });",
+      ].join("\n"),
+      [
+        "                await github.rest.repos.deleteRelease({",
+        "                  ...context.repo,",
+        "                  release_id: retainedCreateReleaseId,",
+        "                });",
+        "                const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+        "                if (selected.draft !== true || selected.published_at != null) {",
+        "                  throw new Error(`Refusing cleanup of non-draft or published release ${retainedCreateReleaseId}`);",
+        "                }",
+        "                const assetCount = await countExactReleaseAssets(retainedCreateReleaseId);",
+        "                if (assetCount !== 0) {",
+        "                  throw new Error(`Refusing cleanup of asset-bearing release ${retainedCreateReleaseId} with ${assetCount} assets`);",
+        "                }",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /exact-get validate the retained create ID before deleteRelease|cleanup must exact-get validate before deleteRelease/,
+    );
+  });
+
+  it("rejects preflight publish or git-ref mutation", () => {
+    const directory = workflowFixture();
+    mutatePreflight(directory, "                draft: true,", "                draft: false,");
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("preflight must never publish a release");
+  });
+
+  it("rejects preflight git ref create/delete helpers", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      "            async function assertSyntheticRefAbsent(tagName, phase) {",
+      [
+        "            async function deleteSyntheticRef(tagName) {",
+        "              await github.rest.git.deleteRef({ ...context.repo, ref: `tags/${tagName}` });",
+        "            }",
+        "            async function assertSyntheticRefAbsent(tagName, phase) {",
+      ].join("\n"),
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("preflight must never mutate a git ref");
+  });
+
+  it("rejects missing preflight cleanup or absence proof", () => {
+    const directory = workflowFixture();
+    mutatePreflight(
+      directory,
+      "                await awaitExactTagReleaseAbsence(syntheticTag, retainedCreateReleaseId);",
+      "                // absence proof removed",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/retained-ID create\/get\/visibility\/cleanup contract/);
+  });
+
+  it("rejects removing the stage-draft exact getRelease authority check", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "            await getExactRelease(releaseId);\n",
+      "            // getExactRelease removed\n",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /duplicate-rejecting release-ID sequence|exact getRelease before asset mutation/,
     );
   });
 });

@@ -48,25 +48,25 @@ The production frontend targets ES2022 and uses WebAssembly. A browser or system
 
 Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
 
-## v2.1.0 source and release package matrix
+## v2.0.8 source and release package matrix
 
-This source is **v2.1.0**. Exact package authority is the [v2.1.0 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.1.0) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest); if the exact page is not public, use the prior public release instead. Immutable tags `v2.0.0` through `v2.0.7` remain unpublished and have no packages; failed-tag archaeology belongs in [Releases](RELEASES.md), not here.
+This repository source currently identifies as **v2.1.0**, but that version is **tagged/not-published** (immutable tag only; no public packages). **Current public package authority is [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest). Immutable tags `v2.0.0` through `v2.0.7` and `v2.1.0` remain without public packages; failed-tag archaeology belongs in [Releases](RELEASES.md), not here. No future release version is advertised here.
 
-A public v2.1.0 release must provide Tauri updater signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
+A public v2 release provides Tauri updater signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
 
-The matrix below mirrors the v2.1.0 workflow package names. Confirm each asset on the exact public release page before installing:
+The matrix below mirrors the **v2.0.8** public workflow package names. Confirm each asset on the exact public release page before installing:
 
 | Platform | Architecture          | v2 workflow package            | Required installation validation                                            |
 | -------- | --------------------- | ------------------------------ | --------------------------------------------------------------------------- |
-| Windows  | x64                   | `Junban_2.1.0_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
-| Windows  | x64                   | `Junban_2.1.0_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
-| Windows  | ARM64                 | `Junban_2.1.0_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| Windows  | ARM64                 | `Junban_2.1.0_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| macOS    | Apple Silicon (arm64) | `Junban_2.1.0_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
-| macOS    | Intel (x64)           | `Junban_2.1.0_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
-| Linux    | x64 (amd64)           | `Junban_2.1.0_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
-| Linux    | x64 (amd64)           | `Junban_2.1.0_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
-| Linux    | x64 (x86_64)          | `Junban-2.1.0-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
+| Windows  | x64                   | `Junban_2.0.8_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | x64                   | `Junban_2.0.8_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| Windows  | ARM64                 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| macOS    | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
+| macOS    | Intel (x64)           | `Junban_2.0.8_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
+| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
+| Linux    | x64 (x86_64)          | `Junban-2.0.8-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
 
 **v1.0.19-to-v2 is not an in-app updater path.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority, so their clients cannot verify v2. Download the appropriate v2 package manually, replace the existing installation, and verify a [Complete backup](../backend/COMPLETE_BACKUP.md) plus retained data before and after the replacement.
 
@@ -322,7 +322,7 @@ Install Chromium once with `pnpm exec playwright install chromium` before runnin
 
 Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. `setupPage()` acquires the authenticated local API session before app navigation and calls the test-only loopback reset, which clears E2E-owned tasks/projects/tags, writable settings and saved filters, plugin approvals, plugin settings, and active plugin runtime state. Optional built-in views must then be activated with the plugin approval helpers instead of legacy feature flags. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).
 
-Playwright uses the server-backed `dev:full` path; it does not launch a packaged Tauri binary. Run `pnpm test:packaged-runtime` for authority cutover, exclusive ownership, renderer import gating, runtime credentials, and controlled restart coverage, plus `cargo test --manifest-path src-tauri/Cargo.toml` for the native manager/recovery layer. Release GitHub runners execute those gates natively for Linux x64, macOS Intel/ARM64, and Windows x64/ARM64; the Windows ARM64 runner remains preview. **v2.0.8** release run `30257681092` completed all five target-native unsigned rows, signing, assembly, staging, and immutable publication of the verified 24-asset set; later releases need fresh native proof on that matrix. `pnpm test:direct-runtime` retains the separate internal sql.js direct-service flush/dispose/recreate harness. All use disposable storage and never read repo development or installed desktop data.
+Playwright uses the server-backed `dev:full` path; it does not launch a packaged Tauri binary. Run `pnpm test:packaged-runtime` for authority cutover, exclusive ownership, renderer import gating, runtime credentials, and controlled restart coverage, plus `cargo test --manifest-path src-tauri/Cargo.toml` for the native manager/recovery layer. Release GitHub runners execute those gates natively for Linux x64, macOS Intel/ARM64, and Windows x64/ARM64; the Windows ARM64 runner remains preview. **v2.0.8** release run `30257681092` completed all five target-native unsigned rows, signing, assembly, staging, and immutable publication of the verified 24-asset set and remains the current public package authority. Tagged/not-published `v2.1.0` is not a package baseline; later releases need fresh native proof on that matrix. `pnpm test:direct-runtime` retains the separate internal sql.js direct-service flush/dispose/recreate harness. All use disposable storage and never read repo development or installed desktop data.
 
 ## Using the MCP Server
 

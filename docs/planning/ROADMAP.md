@@ -126,7 +126,7 @@ Akiflow-inspired timeblocking as a first-class plugin. Validates plugin React re
 
 ## v2 — Unified Local Platform (current source line)
 
-The SemVer-major source line aligns the desktop, hosted browser, API, storage, plugin, backup, and release-security contracts. The immutable v2.0.0 through v2.0.7 tags were not published and have no packages. v2.0.7 run `30230788946` passed Verify, CLI, and all five unsigned native rows; Linux x64 and macOS ARM64 verified updater signatures against restored 4BCB authority, then macOS Intel failed on the ARM64-only Minisign macOS asset and both Windows rows failed when GNU tar treated Tauri `.tgz` drive-letter paths as remote hosts. Its eight internal artifacts (`8640243900`, `8640347455`, `8640446806`, `8640467169`, `8640480938`, `8640509246`, `8640515696`, and `8640516100`) are non-reusable. v2.0.8 is the first immutable public v2 release: run `30257681092` published its verified 24-asset set with the restored historical 4BCB updater authority, host-neutral WASI Minisign verification, Windows-scoped GNU tar `--force-local`, checksums, SBOM, and attestations. The v2.1.0 source adds the combined Agent Skill, shared ToolRegistry CLI surfaces, hosted favicon branding, and Tailnet authentication lockout hardening; GitHub `releases/latest` and the exact release page remain package authority until publication. v2.0.8 is the automatic-updater baseline, while v1.0.19-to-v2 remains manual replacement installation with Complete backup/data-retention verification.
+The SemVer-major source line aligns the desktop, hosted browser, API, storage, plugin, backup, and release-security contracts. The immutable v2.0.0 through v2.0.7 tags were not published and have no packages. v2.0.7 run `30230788946` passed Verify, CLI, and all five unsigned native rows; Linux x64 and macOS ARM64 verified updater signatures against restored 4BCB authority, then macOS Intel failed on the ARM64-only Minisign macOS asset and both Windows rows failed when GNU tar treated Tauri `.tgz` drive-letter paths as remote hosts. Its eight internal artifacts (`8640243900`, `8640347455`, `8640446806`, `8640467169`, `8640480938`, `8640509246`, `8640515696`, and `8640516100`) are non-reusable. v2.0.8 is the first immutable public v2 release and remains current package authority: run `30257681092` published its verified 24-asset set with the restored historical 4BCB updater authority, host-neutral WASI Minisign verification, Windows-scoped GNU tar `--force-local`, checksums, SBOM, and attestations. The v2.1.0 source adds the combined Agent Skill, shared ToolRegistry CLI surfaces, hosted favicon branding, and Tailnet authentication lockout hardening, but v2.1.0 is **tagged/not-published** after staging list-visibility failure on run `30319396571` (zero-asset draft deleted; tag retained). Release-pipeline root recovery adds exact-ID `getRelease` plus bounded zero-only list visibility and a non-publishing controller preflight/rehearsal before expensive release work; no next SemVer version is chosen by that recovery. v2.0.8 is the automatic-updater baseline, while v1.0.19-to-v2 remains manual replacement installation with Complete backup/data-retention verification.
 
 - [x] One server-owned AppData SQLite authority for packaged desktop and hosted browser clients
 - [x] Safe one-way legacy sql.js cutover with backup, recovery, and downgrade protection
@@ -180,22 +180,22 @@ Full browser-based client (requires Junban Sync).
 
 ## Current Status
 
-| Area                        | Status         | Notes                                                     |
-| --------------------------- | -------------- | --------------------------------------------------------- |
-| Foundation & Infrastructure | Complete       | Core platform and project scaffolding are stable          |
-| Core — Task CRUD            | Complete       | Task, project, tag, section, and recurrence flows         |
-| Parser & NLP                | Complete       | Natural language task parsing is in place                 |
-| UI — Views & Components     | Complete       | Core desktop UI is feature-rich and mature                |
-| CLI                         | Mostly done    | Core commands shipped; richer picker UX is open           |
-| Plugin System               | Complete       | Trusted-local plugin platform is shipped                  |
-| AI Assistant                | Mature         | Multi-provider AI, voice, MCP, and more ideas             |
-| Storage & Data              | Complete       | SQLite and Markdown storage plus strict complete backup/restore are supported |
-| Testing                     | Complete       | Broad automated coverage with green E2E baseline          |
+| Area                        | Status         | Notes                                                                                                                  |
+| --------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Foundation & Infrastructure | Complete       | Core platform and project scaffolding are stable                                                                       |
+| Core — Task CRUD            | Complete       | Task, project, tag, section, and recurrence flows                                                                      |
+| Parser & NLP                | Complete       | Natural language task parsing is in place                                                                              |
+| UI — Views & Components     | Complete       | Core desktop UI is feature-rich and mature                                                                             |
+| CLI                         | Mostly done    | Core commands shipped; richer picker UX is open                                                                        |
+| Plugin System               | Complete       | Trusted-local plugin platform is shipped                                                                               |
+| AI Assistant                | Mature         | Multi-provider AI, voice, MCP, and more ideas                                                                          |
+| Storage & Data              | Complete       | SQLite and Markdown storage plus strict complete backup/restore are supported                                          |
+| Testing                     | Complete       | Broad automated coverage with green E2E baseline                                                                       |
 | Hardening & Quality         | Complete       | Dogfood remediations and broad local release gates are integrated; target-native package publication is workflow-gated |
-| Frontend Enhancements       | Complete       | Advanced views, polish, and mobile responsiveness         |
-| QA — Bugs                   | Complete       | Known bug-fix sweep captured here is complete             |
-| Documentation               | Complete       | Contributor and product docs are in place                 |
-| **Overall**                 | **v2 current** | **v2 is the current source line; GitHub Releases is authoritative for published packages** |
+| Frontend Enhancements       | Complete       | Advanced views, polish, and mobile responsiveness                                                                      |
+| QA — Bugs                   | Complete       | Known bug-fix sweep captured here is complete                                                                          |
+| Documentation               | Complete       | Contributor and product docs are in place                                                                              |
+| **Overall**                 | **v2 current** | **v2 is the current source line; GitHub Releases is authoritative for published packages**                             |
 
 ### What's Fully Done
 

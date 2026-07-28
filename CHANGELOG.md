@@ -7,14 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] — 2026-07-28
+
+### Release status
+
+- **Source release candidate.** Application metadata identifies as 2.1.1. No public package, updater payload, checksum, SBOM, attestation, or immutable release page exists for v2.1.1 until exact publication succeeds. **Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest).
+- Immutable annotated tag `v2.1.0` remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. **v2.1.1 is a fresh build** bound only to its own future immutable tag and run evidence; do not move, delete, recreate, reuse, or attach packages to `v2.1.0`.
+
+### Breaking changes and migration
+
+- Backward-compatible fix-forward release. No new breaking public contract beyond the existing v2 line.
+- **v2.0.8 remains the current public release and the automatic in-app updater baseline** until exact v2.1.1 publication succeeds. **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
+- Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
+- macOS packages remain intentionally **OS-UNSIGNED** (not Apple-signed or notarized); Windows packages remain intentionally **OS-UNSIGNED** (not Authenticode-signed). Tauri updater signatures, release-level `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates and are separate from OS code signing.
+
+### Added
+
+- Deliver the v2.1 agent-interface package users will receive on first public v2.1 publication: shared ToolRegistry CLI catalog (`junban tools` / `junban-tool-catalog` v1 with additive `origin` provenance), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr.
+- Ship one combined agent skill at `.agents/skills/junban` (installable as `npx skills add Artificial-Source/Junban@junban`) that routes CLI vs source-checkout MCP, discovery-first usage, date/reminder rules, and storage/profile safety.
+- Package only first-party built-in plugins whose manifest declares exact `ai:tools` into `junban-cli.tgz` (currently timeblocking); plugin tools remain dynamic and exact-call only.
+
 ### Fixed
 
+- Let a correct hosted-access API token bypass and clear the invalid-credential throttle so a Tailnet peer sharing Tailscale Serve's loopback proxy address cannot lock out authorized desktop or hosted clients.
+- Replace the generic purple-circle data favicon with Junban's branded PNG favicon across source, packaged, and hosted web clients.
+- Isolate cold CLI process suites (`tests/cli/executable.test.ts`, `tests/cli/tool-executable.test.ts`) into a serial `pnpm test:cli-process` lane that builds `dist-node` once, so full `pnpm test` / coverage runs no longer race destructive CLI rebuilds or time out healthy fsync-heavy Markdown suites under the ordinary high-parallel unit pool.
+- Preserve CLI JSON and MCP stdio stdout purity when plugins use `console.debug`, and classify direct-command/core provenance from both raw source and the exact static built-in name map so a plugin ID of `builtin` cannot spoof core origin.
+- Make public tool-catalog ordering locale-independent and derive registry test inventories instead of freezing the current core-tool count.
 - Release staging confirms create/update drafts by exact numeric `getRelease(release_id)` plus a fixed bounded zero-only exact-tag list visibility window (15 attempts × 2 seconds) before any asset deletion or upload. Duplicate, wrong-ID/tag, published/non-draft, or malformed list results fail immediately; poll exhaustion fails closed. Generic Octokit retry and `getReleaseByTag` remain rejected.
 - Add a protected, checkout-free controller preflight reusable workflow (`.github/workflows/release-controller-preflight.yml`) with `workflow_call` and manual `workflow_dispatch`. The release workflow calls it with exactly `contents: write` before `verify-release`, so no verify/CLI/native/sign/assembly/stage/publish work starts if preflight fails. The rehearsal uses a run-unique non-SemVer identity, retains only the create-response numeric ID as cleanup authority, proves exact-get and bounded list visibility, deletes only a validated zero-asset private draft, proves absence, and never publishes or mutates a git ref.
 
 ### Documentation
 
-- Record immutable `v2.1.0` as tagged/not-published after staging list-visibility failure (draft `360793559` deleted; tag retained). Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8). Document live controller preflight/rehearsal operation without advertising a future release version.
+- Document CLI catalog/direct/exact surfaces, MCP registry parity and source-only launch, CLI `ai:tools` built-in packaging, Tailnet-vs-token authorization (including valid-token-first throttling), and the combined agent skill across README, backend CLI/MCP/plugin docs, setup/security guides, and releases.
+- Correct MCP shutdown guidance to avoid promising awaited plugin/runtime/storage disposal, and use stable developer-branch GitHub URLs for canonical docs inside the installable Junban skill while keeping packaged references local.
+- Record immutable `v2.1.0` as tagged/not-published after staging list-visibility failure (draft `360793559` deleted; tag retained). Identify source as the v2.1.1 release candidate while current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8). Document live controller preflight/rehearsal operation without claiming v2.1.1 packages exist.
 
 ## [2.1.0] — 2026-07-27
 
@@ -434,7 +461,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/Artificial-Source/Junban/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Artificial-Source/Junban/compare/v2.0.8...v2.1.0
 [2.0.8]: https://github.com/Artificial-Source/Junban/compare/v2.0.7...v2.0.8
 [2.0.7]: https://github.com/Artificial-Source/Junban/compare/v2.0.6...v2.0.7

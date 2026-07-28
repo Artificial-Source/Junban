@@ -18,7 +18,7 @@ As of 2026-07-28 UTC:
 - manual tagless controller-preflight run `30325859922` executed exact merged SHA `a2843137592f6a5cab458e1bca07a684341f89ab`, created and cleaned exact draft ID `360820631`, and completed in eight seconds;
 - immutable public v2.0.8 release ID `360367378` remains latest with 24 assets;
 - immutable annotated v2.1.0 tag object `9cd5fb002b5ca96a6e6a59c517ca38162382d2ef` peels to `c2582235a0032bbf4e4c2f851a3006c290b9d585`, and no release exists for it;
-- source metadata is still 2.1.0, so a normal release-preparation PR is required before any tag;
+- source application metadata is set to 2.1.1; user-facing release docs and changelog preparation accompany the metadata before any tag;
 - Apple Developer ID/notarization and Windows Authenticode remain disabled and must be labeled OS-UNSIGNED; Tauri updater signatures, checksums, SBOM, and provenance remain mandatory.
 
 ## Acceptance Contract
@@ -38,7 +38,7 @@ The work is complete only when all are true:
 
 - [x] Release-controller root cause fixed, merged, CI-proven, and rehearsed without a SemVer tag.
 - [x] Planning review completed; V211-PLAN-001 fixed by separating required docs and test/CI checkpoints.
-- [ ] Prepare 2.1.1 metadata, changelog, README/setup/release truth, and review the exact generated diff.
+- [x] Prepare 2.1.1 metadata, changelog, README/setup/release/plugin/roadmap truth, and review the exact generated diff (source-documentation preparation complete in the release-prep worktree; PR/merge still open).
 - [ ] Pass local release-preparation gates, specialist review, PR CI, merge, and exact merged-SHA CI.
 - [ ] Freeze the merged SHA and create/push the sole annotated v2.1.1 tag.
 - [ ] Verify the automatic tag-triggered build and exact staged draft without publication.

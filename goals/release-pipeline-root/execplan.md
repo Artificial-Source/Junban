@@ -216,6 +216,7 @@ Required after merge:
 
 - High-risk planning reviewer: initial verdict REVISE with `RPR-001` (caller omitted required reusable-workflow write grant) and `RPR-002` (cleanup inferred ownership without retained create-response ID). The plan now grants exactly `contents: write` on both caller and called job, and allows automatic deletion only under retained positive numeric create-response authority. Focused recheck marked both fixed and returned APPROVE.
 - Final integrated reviewer: use the release/docs or security specialist matching the dominant implementation risk, not a stacked review wave.
+- Final security review `RELSEC-001`: fixed with a SHA-256 exact-source seal over the complete normalized privileged preflight workflow plus adversarial mutations for an extra pinned step, shell run, secret environment binding, and generic `github.request` ref/release mutations; focused recheck pending.
 - Maintainer `g0dxn4`: inspect the manual rehearsal run and confirm no residual draft/ref/publication before closing the plan.
 - Native target runners are not rerun by this plan; v2.1.0's successful native rows are failure diagnosis only and remain non-reusable for any future release.
 
@@ -229,7 +230,7 @@ Required after merge:
 - public latest before recovery: immutable v2.0.8, release ID `360367378`
 - planning review ledger: `RPR-001` fixed (exact `contents: write` caller and callee grants); `RPR-002` fixed (retained create-response ID is sole cleanup authority); focused recheck APPROVE
 - implementation commit: `5a4bb9827a94a497ff7d55fe17e9f81b35910dbd` on `agent/release-pipeline-root`
-- local validation: `pnpm exec vitest run --project unit tests/scripts/workflow-invariants.test.ts` (80 passed); `pnpm workflow:check`; `pnpm docs:check`; Prettier/format check on touched files; `git diff --check`
-- final review ledger: pending integrated release/CI review
+- local validation: `pnpm exec vitest run --project unit tests/scripts/workflow-invariants.test.ts` (85 passed after `RELSEC-001` fix); `pnpm workflow:check`; `pnpm docs:check`; Prettier/format check on touched files; `git diff --check`
+- final review ledger: `RELSEC-001` fixed by complete normalized preflight exact-source seal and adversarial tests; final focused recheck pending
 - merged developer SHA/CI: pending
 - rehearsal workflow run and cleanup proof: pending after merge

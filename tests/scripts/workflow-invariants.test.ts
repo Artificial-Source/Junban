@@ -1221,6 +1221,59 @@ describe("privileged release workflow invariants", () => {
     expect(result.stderr).toContain("preflight write-token job must not checkout repository code");
   });
 
+  it.each([
+    {
+      name: "a second pinned github-script step",
+      from: "      # No checkout: a write-token job must never execute repository code.\n",
+      to:
+        "      # No checkout: a write-token job must never execute repository code.\n" +
+        "      - name: Unauthorized second privileged step\n" +
+        "        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n" +
+        "        with:\n" +
+        "          script: core.info('unauthorized');\n",
+    },
+    {
+      name: "a shell run step",
+      from: "      # No checkout: a write-token job must never execute repository code.\n",
+      to:
+        "      # No checkout: a write-token job must never execute repository code.\n" +
+        "      - name: Unauthorized shell\n" +
+        "        run: echo unauthorized\n",
+    },
+    {
+      name: "an environment secret binding",
+      from: "        with:\n          script: |\n",
+      to:
+        "        env:\n" +
+        "          UNAUTHORIZED_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n" +
+        "        with:\n" +
+        "          script: |\n",
+    },
+    {
+      name: "generic github.request git-ref creation",
+      from: "          script: |\n",
+      to:
+        "          script: |\n" +
+        "            await github.request('POST /repos/{owner}/{repo}/git/refs', { ...context.repo, ref: 'refs/tags/unauthorized', sha: context.sha });\n",
+    },
+    {
+      name: "generic github.request release mutation",
+      from: "          script: |\n",
+      to:
+        "          script: |\n" +
+        "            await github.request('PATCH /repos/{owner}/{repo}/releases/{release_id}', { ...context.repo, release_id: 1, name: 'unauthorized' });\n",
+    },
+  ])("rejects preflight source drift from $name through the exact-source seal", ({ from, to }) => {
+    const directory = workflowFixture();
+    mutatePreflight(directory, from, to);
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "release-controller-preflight.yml: complete normalized source does not match the reviewed exact-source seal",
+    );
+  });
+
   it("rejects unbounded or zero-only-weakened stage-draft visibility polling", () => {
     const directory = workflowFixture();
     mutateRelease(

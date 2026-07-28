@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -68,6 +69,19 @@ if (!fs.existsSync(preflightWorkflowPath)) {
 const preflightWorkflow = fs.existsSync(preflightWorkflowPath)
   ? fs.readFileSync(preflightWorkflowPath, "utf8")
   : "";
+// This seals the complete privileged workflow, including its single reviewed step. Legitimate
+// preflight edits must update this digest only after the entire normalized source is reviewed.
+const reviewedPreflightWorkflowSha256 =
+  "e02c47051dbc3af2afc1c6fef4d12d0130b6120bceed137d53783f6bc6db53cb";
+const normalizedPreflightWorkflow = preflightWorkflow.replace(/\r\n?/g, "\n");
+const actualPreflightWorkflowSha256 = createHash("sha256")
+  .update(normalizedPreflightWorkflow, "utf8")
+  .digest("hex");
+if (actualPreflightWorkflowSha256 !== reviewedPreflightWorkflowSha256) {
+  failures.push(
+    "release-controller-preflight.yml: complete normalized source does not match the reviewed exact-source seal",
+  );
+}
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const windowsStorageDurabilityCommand =
   'vitest run tests/utils/fsync-policy.test.ts tests/storage/markdown-backend.test.ts tests/cli/storage-migrate.test.ts --testNamePattern "Node fsync platform policy|Windows storage durability"';

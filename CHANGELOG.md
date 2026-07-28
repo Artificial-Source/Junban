@@ -11,19 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release status
 
-- **Fix-forward v2.1 package release.** v2.1.1 is built fresh from its own immutable tag and run evidence; package authority begins only when its exact immutable release page exists. Until that publication succeeds, **current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest).
-- Immutable annotated tag `v2.1.0` remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. **v2.1.1 is a fresh build** bound only to its own future immutable tag and run evidence; do not move, delete, recreate, reuse, or attach packages to `v2.1.0`.
+- **First public v2.1 package release.** v2.1.1 is built fresh from its own immutable tag and run evidence and supersedes [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) as the latest public package and updater baseline.
+- Immutable annotated tag `v2.1.0` remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. **v2.1.1 is a fresh build** bound only to its own immutable tag and run evidence; do not move, delete, recreate, reuse, or attach packages to `v2.1.0`.
 
 ### Breaking changes and migration
 
 - Backward-compatible fix-forward release. No new breaking public contract beyond the existing v2 line.
-- **v2.0.8 remains the current public release and the automatic in-app updater baseline** until exact v2.1.1 publication succeeds. **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
+- **v2.1.1 supersedes v2.0.8 as the public release and automatic in-app updater baseline.** **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
 - Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
 - macOS packages remain intentionally **OS-UNSIGNED** (not Apple-signed or notarized); Windows packages remain intentionally **OS-UNSIGNED** (not Authenticode-signed). Tauri updater signatures, release-level `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates and are separate from OS code signing.
 
 ### Added
 
-- Deliver the v2.1 agent-interface package users will receive on first public v2.1 publication: shared ToolRegistry CLI catalog (`junban tools` / `junban-tool-catalog` v1 with additive `origin` provenance), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr.
+- Deliver the v2.1 agent-interface package: shared ToolRegistry CLI catalog (`junban tools` / `junban-tool-catalog` v1 with additive `origin` provenance), exact `junban tool call <raw_name> [--input-json]`, and non-colliding built-in kebab direct commands with schema-derived flags; registry surfaces emit exactly one JSON document on stdout with diagnostics on stderr.
 - Ship one combined agent skill at `.agents/skills/junban` (installable as `npx skills add Artificial-Source/Junban@junban`) that routes CLI vs source-checkout MCP, discovery-first usage, date/reminder rules, and storage/profile safety.
 - Package only first-party built-in plugins whose manifest declares exact `ai:tools` into `junban-cli.tgz` (currently timeblocking); plugin tools remain dynamic and exact-call only.
 
@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Document CLI catalog/direct/exact surfaces, MCP registry parity and source-only launch, CLI `ai:tools` built-in packaging, Tailnet-vs-token authorization (including valid-token-first throttling), and the combined agent skill across README, backend CLI/MCP/plugin docs, setup/security guides, and releases.
 - Correct MCP shutdown guidance to avoid promising awaited plugin/runtime/storage disposal, and use stable developer-branch GitHub URLs for canonical docs inside the installable Junban skill while keeping packaged references local.
-- Record immutable `v2.1.0` as tagged/not-published after staging list-visibility failure (draft `360793559` deleted; tag retained). Identify source as the v2.1.1 release candidate while current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8). Document live controller preflight/rehearsal operation without claiming v2.1.1 packages exist.
+- Record immutable `v2.1.0` as tagged/not-published after staging list-visibility failure (draft `360793559` deleted; tag retained), and document the protected controller preflight and exact-ID release authority used for v2.1.1.
 
 ## [2.1.0] — 2026-07-27
 

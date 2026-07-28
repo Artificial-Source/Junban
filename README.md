@@ -52,7 +52,7 @@ _Today — organize the work that matters now._
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
 | Latest public release | [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) (immutable **v2.0.8**) |
 | Exact v2.0.8 page     | [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)                               |
-| Package matrix        | [v2.0.8 package and architecture matrix](docs/guides/SETUP.md#v208-source-and-release-package-matrix)   |
+| Package matrix        | [source and release package matrix](docs/guides/SETUP.md#source-and-release-package-matrix)             |
 | Released CLI          | [CLI installation guide](docs/backend/CLI.md#install-the-released-cli)                                  |
 
 Download desktop packages from a public release page. `junban-cli.tgz` is the separately installable terminal client—follow the no-sudo CLI guide rather than treating it as a desktop package.

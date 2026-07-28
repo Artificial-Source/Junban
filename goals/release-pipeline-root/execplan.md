@@ -49,9 +49,9 @@ Completion is observable when static workflow invariants and normal CI pass, a m
 - [x] Add the reusable/manual non-publishing live controller preflight ahead of expensive release jobs.
 - [x] Add adversarial workflow invariants and synchronize release/operator documentation.
 - [x] Validate locally: 85 workflow invariant tests; `pnpm check`; coverage; 36-scenario Playwright smoke; production build; npm/Rust audits; Cargo format/check; workflow/docs/format/diff checks.
-- [ ] Merge through an owner-authorized PR after every advisory context passes.
-- [ ] Dispatch and verify the non-publishing rehearsal on exact merged `developer`.
-- [ ] Close this recovery plan with v2.0.8 still latest and no next release version chosen.
+- [x] Merge through owner-authorized PR #172 after all seven advisory contexts passed; implementation merged as `a2843137592f6a5cab458e1bca07a684341f89ab`.
+- [x] Dispatch and verify non-publishing rehearsal run `30325859922` on that exact merged `developer` SHA.
+- [x] Close this recovery plan with immutable v2.0.8 still latest, v2.1.0 still tagged/not-published, and no next release version chosen.
 
 ## Surprises & Discoveries
 
@@ -92,7 +92,9 @@ Accepted from planning finding RPR-002. A synthetic tag/name/marker is not owner
 
 ## Outcomes & Retrospective
 
-Implementation is complete on the recovery branch: stage-draft now binds create/update to exact `getRelease(release_id)` and a fixed 15×2s zero-only list visibility window before asset mutation; `.github/workflows/release-controller-preflight.yml` provides reusable/manual non-publishing rehearsal; `release.yml` requires that preflight before `verify-release`; static pin checks and adversarial tests freeze the contracts; docs/changelog truthfully mark v2.1.0 tagged/not-published with v2.0.8 as public package authority. Live merged-developer rehearsal and plan closure remain pending owner merge.
+Completed 2026-07-28 UTC. Stage-draft now binds create/update to exact `getRelease(release_id)` and a fixed 15×2s zero-only list visibility window before asset mutation; `.github/workflows/release-controller-preflight.yml` provides reusable/manual non-publishing rehearsal; `release.yml` requires that preflight before `verify-release`; static pin checks and adversarial tests freeze the contracts; docs/changelog truthfully mark v2.1.0 tagged/not-published with v2.0.8 as public package authority.
+
+PR #172 merged implementation SHA `a2843137592f6a5cab458e1bca07a684341f89ab` after all seven advisory CI contexts passed on both the PR (`30324551290`) and exact merged SHA (`30325195579`). Manual workflow run `30325859922` then executed that exact head SHA and completed its only protected job in eight seconds. It created exact draft ID `360820631` under synthetic non-SemVer identity `junban-controller-preflight-1158335543-30325859922-1`, proved exact-ID/list visibility and absent git ref, deleted that same zero-asset draft by retained ID, and proved list/ref absence. Exact release ID, synthetic ref, and v2.1.0 release-by-tag all return 404; paginated enumeration has zero entries for v2.1.0 or the synthetic identity. Immutable v2.0.8 release ID `360367378` remains latest with 24 assets; annotated v2.1.0 tag object `9cd5fb002b5ca96a6e6a59c517ca38162382d2ef` remains unchanged and peels to `c2582235a0032bbf4e4c2f851a3006c290b9d585`. No future version or release was created.
 
 ## Context and Orientation
 
@@ -232,5 +234,7 @@ Required after merge:
 - implementation commit: `5a4bb9827a94a497ff7d55fe17e9f81b35910dbd` on `agent/release-pipeline-root`
 - local validation under Node 22.22.0: `pnpm check` (392 test files, 4,889 passed + 5 skipped; CLI process 16 passed); `pnpm test:coverage` (thresholds passed); `pnpm test:e2e:smoke` (36 passed); `pnpm build`; focused workflow invariants (85 passed); `pnpm workflow:check`; `pnpm docs:check`; npm audit (0 known vulnerabilities); `pnpm rust:audit`; Cargo fmt/check; Prettier; `git diff --check`
 - final review ledger: `RELSEC-001` fixed by complete normalized preflight exact-source seal and adversarial tests; focused recheck APPROVE
-- merged developer SHA/CI: pending
-- rehearsal workflow run and cleanup proof: pending after merge
+- merged implementation: PR #172, developer SHA `a2843137592f6a5cab458e1bca07a684341f89ab`; PR CI `30324551290` and exact merged-SHA CI `30325195579` each passed all seven contexts
+- live rehearsal: run `30325859922`, job `90171045548`, exact head SHA `a2843137592f6a5cab458e1bca07a684341f89ab`, success in 8 seconds
+- rehearsal authority/cleanup: synthetic tag `junban-controller-preflight-1158335543-30325859922-1`; created/validated/deleted draft ID `360820631`; exact release ID and synthetic git ref return 404; paginated exact-tag count is zero
+- post-rehearsal release truth: v2.1.0 release absent; v2.1.0 annotated tag object unchanged; immutable v2.0.8 release ID `360367378` remains latest with 24 assets; no next version/tag/release exists

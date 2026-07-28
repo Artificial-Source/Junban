@@ -59,6 +59,15 @@ for (const name of workflowFiles) {
 
 const releaseWorkflow = fs.readFileSync(path.join(workflowDir, "release.yml"), "utf8");
 const ciWorkflow = fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+const preflightWorkflowPath = path.join(workflowDir, "release-controller-preflight.yml");
+if (!fs.existsSync(preflightWorkflowPath)) {
+  failures.push(
+    "release-controller-preflight.yml: missing reusable/manual controller preflight workflow",
+  );
+}
+const preflightWorkflow = fs.existsSync(preflightWorkflowPath)
+  ? fs.readFileSync(preflightWorkflowPath, "utf8")
+  : "";
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const windowsStorageDurabilityCommand =
   'vitest run tests/utils/fsync-policy.test.ts tests/storage/markdown-backend.test.ts tests/cli/storage-migrate.test.ts --testNamePattern "Node fsync platform policy|Windows storage durability"';
@@ -1066,14 +1075,68 @@ const expectedStagingSteps = [
     "              releaseId = created.id;",
     "              if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Created draft release ID is invalid');",
     "            }",
-    "            const confirmed = await listExactTagReleases(tag);",
-    "            if (confirmed.length !== 1) {",
-    "              throw new Error(`Post-mutation exact-tag release count is ${confirmed.length}, expected 1 for ${tag}`);",
+    "            const RELEASE_LIST_VISIBILITY_ATTEMPTS = 15;",
+    "            const RELEASE_LIST_VISIBILITY_DELAY_MS = 2000;",
+    "            async function sleep(ms) {",
+    "              await new Promise((resolve) => setTimeout(resolve, ms));",
     "            }",
-    "            if (confirmed[0].id !== releaseId) {",
-    "              throw new Error(`Post-mutation release ID ${confirmed[0].id} does not match selected ${releaseId}`);",
+    "            async function getExactRelease(id) {",
+    "              if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`Release ID ${id} is invalid`);",
+    "              const selected = (await github.rest.repos.getRelease({",
+    "                ...context.repo,",
+    "                release_id: id,",
+    "              })).data;",
+    "              if (!Number.isSafeInteger(selected.id) || selected.id <= 0) {",
+    "                throw new Error(`getRelease returned a malformed release ID for ${id}`);",
+    "              }",
+    "              if (selected.id !== id) {",
+    "                throw new Error(`getRelease ID ${selected.id} does not match selected ${id}`);",
+    "              }",
+    "              if (selected.tag_name !== tag) {",
+    "                throw new Error(`getRelease tag ${selected.tag_name} does not match ${tag}`);",
+    "              }",
+    "              if (selected.draft !== true) {",
+    "                throw new Error(`getRelease ${id} is not a draft`);",
+    "              }",
+    "              if (selected.published_at != null) {",
+    "                throw new Error(`getRelease ${id} has published_at set`);",
+    "              }",
+    "              return selected;",
     "            }",
-    "            if (!confirmed[0].draft) throw new Error(`Post-mutation release ${releaseId} is not a draft`);",
+    "            async function awaitExactTagReleaseVisibility(tagName, expectedReleaseId) {",
+    "              for (let attempt = 1; attempt <= RELEASE_LIST_VISIBILITY_ATTEMPTS; attempt++) {",
+    "                const exact = await listExactTagReleases(tagName);",
+    "                if (exact.length > 1) {",
+    "                  throw new Error(`Post-mutation exact-tag release count is ${exact.length}, expected 1 for ${tagName}`);",
+    "                }",
+    "                if (exact.length === 1) {",
+    "                  const entry = exact[0];",
+    "                  if (!Number.isSafeInteger(entry.id) || entry.id <= 0) {",
+    "                    throw new Error(`Post-mutation release ID is malformed for ${tagName}`);",
+    "                  }",
+    "                  if (entry.id !== expectedReleaseId) {",
+    "                    throw new Error(`Post-mutation release ID ${entry.id} does not match selected ${expectedReleaseId}`);",
+    "                  }",
+    "                  if (entry.tag_name !== tagName) {",
+    "                    throw new Error(`Post-mutation release tag ${entry.tag_name} does not match ${tagName}`);",
+    "                  }",
+    "                  if (entry.draft !== true) {",
+    "                    throw new Error(`Post-mutation release ${expectedReleaseId} is not a draft`);",
+    "                  }",
+    "                  if (entry.published_at != null) {",
+    "                    throw new Error(`Post-mutation release ${expectedReleaseId} has published_at set`);",
+    "                  }",
+    "                  return entry;",
+    "                }",
+    "                if (attempt === RELEASE_LIST_VISIBILITY_ATTEMPTS) {",
+    "                  throw new Error(`Post-mutation exact-tag release count is 0 after ${RELEASE_LIST_VISIBILITY_ATTEMPTS} attempts for ${tagName}`);",
+    "                }",
+    "                await sleep(RELEASE_LIST_VISIBILITY_DELAY_MS);",
+    "              }",
+    "              throw new Error(`Post-mutation exact-tag visibility exhausted for ${tagName}`);",
+    "            }",
+    "            await getExactRelease(releaseId);",
+    "            await awaitExactTagReleaseVisibility(tag, releaseId);",
     "            for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, {",
     "              ...context.repo,",
     "              release_id: releaseId,",
@@ -1237,6 +1300,269 @@ if (
     "release.yml: stage-draft upload/byte-bind must not fall back to tag-resolved release mutation",
   );
 }
+const controllerPreflightCaller = workflowJobBlock(releaseWorkflow, "controller-preflight");
+const expectedControllerPreflightCaller = [
+  "  controller-preflight:",
+  "    name: Controller Preflight Gate",
+  "    permissions:",
+  "      contents: write",
+  "    uses: ./.github/workflows/release-controller-preflight.yml",
+].join("\n");
+if (
+  normalizeWorkflowJobBlock(controllerPreflightCaller) !== `${expectedControllerPreflightCaller}\n`
+) {
+  failures.push(
+    "release.yml: controller-preflight caller drifted from the exact reusable-workflow contents: write gate",
+  );
+}
+if (!/^    permissions:\n      contents: write\n    uses:/m.test(controllerPreflightCaller)) {
+  failures.push(
+    "release.yml: controller-preflight caller must grant exactly contents: write and no broader permissions",
+  );
+}
+if (
+  /permissions:[\s\S]*?(actions|checks|deployments|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses):/m.test(
+    controllerPreflightCaller,
+  )
+) {
+  failures.push(
+    "release.yml: controller-preflight caller must not grant permissions beyond contents: write",
+  );
+}
+const verifyReleaseJob = workflowJobBlock(releaseWorkflow, "verify-release");
+if (!/^    needs:\s*controller-preflight\s*$/m.test(verifyReleaseJob)) {
+  failures.push(
+    "release.yml: verify-release must need controller-preflight so no verify/CLI/native/sign/assembly/stage/publish work starts without preflight",
+  );
+}
+if (/(?:github\.rest\.repos\.)?getReleaseByTag\s*\(/.test(stagingCreateScript)) {
+  failures.push("release.yml: stage-draft must not use getReleaseByTag");
+}
+if (!/const RELEASE_LIST_VISIBILITY_ATTEMPTS = 15;/.test(stagingCreateScript)) {
+  failures.push("release.yml: stage-draft must keep RELEASE_LIST_VISIBILITY_ATTEMPTS = 15");
+}
+if (!/const RELEASE_LIST_VISIBILITY_DELAY_MS = 2000;/.test(stagingCreateScript)) {
+  failures.push("release.yml: stage-draft must keep RELEASE_LIST_VISIBILITY_DELAY_MS = 2000");
+}
+if (!/await getExactRelease\(releaseId\);/.test(stagingCreateScript)) {
+  failures.push(
+    "release.yml: stage-draft must validate the selected draft through exact getRelease before asset mutation",
+  );
+}
+if (!/await awaitExactTagReleaseVisibility\(tag, releaseId\);/.test(stagingCreateScript)) {
+  failures.push(
+    "release.yml: stage-draft must await bounded exact-tag list visibility before asset mutation",
+  );
+}
+if (/while\s*\((?!object\.type === 'tag')/.test(stagingCreateScript)) {
+  failures.push(
+    "release.yml: stage-draft must not use unbounded while polling for list visibility",
+  );
+}
+if (
+  /if \(exact\.length === 0\)[\s\S]{0,200}continue/.test(stagingCreateScript) ||
+  /exact\.length\s*>\s*1[\s\S]{0,120}await sleep/.test(stagingCreateScript)
+) {
+  failures.push(
+    "release.yml: stage-draft must retry list visibility only for count == 0 and fail contradictions immediately",
+  );
+}
+if (
+  /exact\.length\s*>\s*1[\s\S]{0,80}await sleep/.test(stagingCreateScript) ||
+  /entry\.id\s*!==\s*expectedReleaseId[\s\S]{0,80}await sleep/.test(stagingCreateScript) ||
+  /entry\.draft\s*!==\s*true[\s\S]{0,80}await sleep/.test(stagingCreateScript)
+) {
+  failures.push(
+    "release.yml: stage-draft must not sleep/retry after duplicate, wrong-ID, or non-draft list contradictions",
+  );
+}
+if (/request\.retries|octokit.*retry|retry\s*:\s*\{/.test(stagingCreateScript)) {
+  failures.push("release.yml: stage-draft must not enable generic Octokit retry for visibility");
+}
+
+const expectedPreflightWorkflowHeader = [
+  "name: Release Controller Preflight",
+  "",
+  "on:",
+  "  workflow_call:",
+  "  workflow_dispatch:",
+  "",
+  "permissions: {}",
+  "",
+  "concurrency:",
+  "  group: release-controller-preflight-${{ github.repository }}",
+  "  cancel-in-progress: false",
+  "",
+  "jobs:",
+].join("\n");
+if (!preflightWorkflow.startsWith(`${expectedPreflightWorkflowHeader}\n`)) {
+  failures.push(
+    "release-controller-preflight.yml: workflow header drifted from exact workflow_call/dispatch, empty top-level permissions, and concurrency contract",
+  );
+}
+const preflightJob = workflowJobBlock(preflightWorkflow, "controller-preflight");
+const expectedPreflightJobHeader = [
+  "  controller-preflight:",
+  "    name: Live Controller Preflight",
+  "    runs-on: ubuntu-22.04",
+  "    environment: release-staging",
+  "    permissions:",
+  "      contents: write",
+  "    steps:",
+  "      # No checkout: a write-token job must never execute repository code.",
+].join("\n");
+if (!preflightJob.startsWith(`${expectedPreflightJobHeader}\n`)) {
+  failures.push(
+    "release-controller-preflight.yml: protected job header drifted from exact release-staging contents: write contract",
+  );
+}
+const preflightJobsSection = preflightWorkflow.split(/^jobs:\s*$/m)[1] ?? "";
+const preflightJobNames = [...preflightJobsSection.matchAll(/^  ([a-zA-Z0-9_-]+):\s*$/gm)].map(
+  (match) => match[1],
+);
+if (preflightJobNames.length !== 1 || preflightJobNames[0] !== "controller-preflight") {
+  failures.push(
+    "release-controller-preflight.yml: must contain exactly one job named controller-preflight",
+  );
+}
+for (const [pattern, message] of [
+  [/actions\/checkout@/, "preflight write-token job must not checkout repository code"],
+  [/scripts\//, "preflight write-token job must not execute checked-out repository scripts"],
+  [
+    /release-assets\.mjs/,
+    "preflight write-token job must not invoke tag-controlled release tooling",
+  ],
+  [/(?:github\.rest\.repos\.)?getReleaseByTag\s*\(/, "preflight must not use getReleaseByTag"],
+  [/repos\.updateRelease/, "preflight must not update releases beyond create/get/list/delete"],
+  [/draft:\s*false/, "preflight must never publish a release"],
+  [
+    /git\.createRef|git\.updateRef|git\.deleteRef|createRef\(|deleteRef\(/,
+    "preflight must never mutate a git ref",
+  ],
+  [/while\s*\(/, "preflight must not use unbounded while polling"], // preflight has no tag-peel while
+  [
+    /request\.retries|octokit.*retry|retry\s*:\s*\{/,
+    "preflight must not enable generic Octokit retry",
+  ],
+]) {
+  if (pattern.test(preflightJob)) failures.push(`release-controller-preflight.yml: ${message}`);
+}
+if (!/^    permissions:\n      contents: write\n/m.test(preflightJob)) {
+  failures.push("release-controller-preflight.yml: called job must grant exactly contents: write");
+}
+if (
+  /permissions:[\s\S]*?(actions|checks|deployments|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses):/m.test(
+    preflightJob,
+  )
+) {
+  failures.push(
+    "release-controller-preflight.yml: called job must not grant permissions beyond contents: write",
+  );
+}
+const preflightRequiredFragments = [
+  "const RELEASE_LIST_VISIBILITY_ATTEMPTS = 15;",
+  "const RELEASE_LIST_VISIBILITY_DELAY_MS = 2000;",
+  "const syntheticTag = `junban-controller-preflight-${repositoryId}-${context.runId}-${context.runAttempt}`;",
+  "const marker = `JUNBAN_CONTROLLER_PREFLIGHT:${repositoryId}:${context.runId}:${context.runAttempt}`;",
+  "await assertSyntheticRefAbsent(syntheticTag, 'before create');",
+  "if (existing.length !== 0) {",
+  "const created = (await github.rest.repos.createRelease({",
+  "retainedCreateReleaseId = created.id;",
+  "await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+  "await awaitExactTagReleaseVisibility(syntheticTag, retainedCreateReleaseId);",
+  "if (!Number.isSafeInteger(retainedCreateReleaseId) || retainedCreateReleaseId <= 0) {",
+  "Marker/tag match is not ownership authority; delete nothing.",
+  "await github.rest.repos.deleteRelease({",
+  "release_id: retainedCreateReleaseId,",
+  "await awaitExactTagReleaseAbsence(syntheticTag, retainedCreateReleaseId);",
+  "await assertSyntheticRefAbsent(syntheticTag, 'after cleanup');",
+  "if (primaryError && cleanupError) {",
+  "if (cleanupError) throw cleanupError;",
+  "if (primaryError) throw primaryError;",
+];
+for (const fragment of preflightRequiredFragments) {
+  if (!preflightJob.includes(fragment)) {
+    failures.push(
+      "release-controller-preflight.yml: job body drifted from the exact retained-ID create/get/visibility/cleanup contract",
+    );
+    break;
+  }
+}
+if (
+  /deleteRelease[\s\S]{0,200}diagnostic/.test(preflightJob) ||
+  (/listExactTagReleases\(syntheticTag\)[\s\S]{0,300}deleteRelease/.test(preflightJob) &&
+    !/retainedCreateReleaseId/.test(preflightJob))
+) {
+  failures.push(
+    "release-controller-preflight.yml: cleanup must not delete from marker/tag diagnostics without retained create-response ID",
+  );
+}
+if (
+  !/if \(!Number\.isSafeInteger\(retainedCreateReleaseId\) \|\| retainedCreateReleaseId <= 0\) \{/.test(
+    preflightJob,
+  )
+) {
+  failures.push(
+    "release-controller-preflight.yml: cleanup must require a retained positive create-response release ID",
+  );
+}
+if (
+  /await github\.rest\.repos\.deleteRelease\([\s\S]*?\}\)[\s\S]*?await getExactRelease\(retainedCreateReleaseId/.test(
+    preflightJob,
+  )
+) {
+  failures.push(
+    "release-controller-preflight.yml: cleanup must exact-get validate before deleteRelease",
+  );
+}
+// Ensure delete only appears after getExactRelease in cleanup branch by requiring both ordered fragments.
+{
+  const cleanupStart = preflightJob.indexOf("let cleanupError = null;");
+  const deleteIndex = preflightJob.indexOf("await github.rest.repos.deleteRelease({");
+  const cleanupGetIndex = preflightJob.indexOf(
+    "const selected = await getExactRelease(retainedCreateReleaseId, syntheticTag, marker);",
+  );
+  if (
+    cleanupStart === -1 ||
+    deleteIndex === -1 ||
+    cleanupGetIndex === -1 ||
+    deleteIndex < cleanupGetIndex
+  ) {
+    failures.push(
+      "release-controller-preflight.yml: cleanup must exact-get validate the retained create ID before deleteRelease",
+    );
+  }
+  const cleanupRegion =
+    cleanupStart === -1 || deleteIndex === -1 ? "" : preflightJob.slice(cleanupStart, deleteIndex);
+  if (
+    !cleanupRegion.includes(
+      "if (!Number.isSafeInteger(retainedCreateReleaseId) || retainedCreateReleaseId <= 0) {",
+    ) ||
+    /if\s*\(\s*false\s*\)/.test(cleanupRegion) ||
+    cleanupRegion.includes("deleteRelease")
+  ) {
+    failures.push(
+      "release-controller-preflight.yml: cleanup must require a retained positive create-response release ID and must not delete from diagnostics",
+    );
+  }
+  if ((preflightJob.match(/await github\.rest\.repos\.deleteRelease\(/g) || []).length !== 1) {
+    failures.push(
+      "release-controller-preflight.yml: cleanup must delete at most one release and only through retained create-response authority",
+    );
+  }
+  const assetGuardIndex = preflightJob.indexOf("Refusing cleanup of asset-bearing release");
+  if (assetGuardIndex === -1 || assetGuardIndex > deleteIndex) {
+    failures.push(
+      "release-controller-preflight.yml: cleanup must refuse asset-bearing drafts before deleteRelease",
+    );
+  }
+  if (!cleanupRegion.includes("Marker/tag match is not ownership authority; delete nothing.")) {
+    failures.push(
+      "release-controller-preflight.yml: cleanup must keep fail-closed diagnostic wording when create-response authority is absent",
+    );
+  }
+}
+
 const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];
 if (publicationSteps.length !== 1) {
   failures.push(

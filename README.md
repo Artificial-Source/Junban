@@ -46,14 +46,14 @@ _Today — organize the work that matters now._
 
 ## Get Junban
 
-**This source is v2.1.0.** Use [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) for the current public packages.
+**This source is v2.1.0 (tagged/not-published).** Current public packages are **v2.0.8** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest). The immutable `v2.1.0` tag exists but has no public release or packages.
 
-| Resource          | Link                                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------- |
-| Latest release    | [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest)                      |
-| Exact v2.1.0 page | [v2.1.0](https://github.com/Artificial-Source/Junban/releases/tag/v2.1.0)                             |
-| Package matrix    | [v2.1.0 package and architecture matrix](docs/guides/SETUP.md#v210-source-and-release-package-matrix) |
-| Released CLI      | [CLI installation guide](docs/backend/CLI.md#install-the-released-cli)                                |
+| Resource              | Link                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| Latest public release | [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) (immutable **v2.0.8**) |
+| Exact v2.0.8 page     | [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)                               |
+| Package matrix        | [v2.0.8 package and architecture matrix](docs/guides/SETUP.md#v208-source-and-release-package-matrix)   |
+| Released CLI          | [CLI installation guide](docs/backend/CLI.md#install-the-released-cli)                                  |
 
 Download desktop packages from a public release page. `junban-cli.tgz` is the separately installable terminal client—follow the no-sudo CLI guide rather than treating it as a desktop package.
 
@@ -139,7 +139,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: [v2.1.0 changelog](CHANGELOG.md#210--2026-07-27).
+Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27); tagged/not-published source history: [v2.1.0](CHANGELOG.md#210--2026-07-27).
 
 ## Documentation and community
 

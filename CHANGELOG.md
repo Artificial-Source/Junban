@@ -7,15 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release staging confirms create/update drafts by exact numeric `getRelease(release_id)` plus a fixed bounded zero-only exact-tag list visibility window (15 attempts × 2 seconds) before any asset deletion or upload. Duplicate, wrong-ID/tag, published/non-draft, or malformed list results fail immediately; poll exhaustion fails closed. Generic Octokit retry and `getReleaseByTag` remain rejected.
+- Add a protected, checkout-free controller preflight reusable workflow (`.github/workflows/release-controller-preflight.yml`) with `workflow_call` and manual `workflow_dispatch`. The release workflow calls it with exactly `contents: write` before `verify-release`, so no verify/CLI/native/sign/assembly/stage/publish work starts if preflight fails. The rehearsal uses a run-unique non-SemVer identity, retains only the create-response numeric ID as cleanup authority, proves exact-get and bounded list visibility, deletes only a validated zero-asset private draft, proves absence, and never publishes or mutates a git ref.
+
+### Documentation
+
+- Record immutable `v2.1.0` as tagged/not-published after staging list-visibility failure (draft `360793559` deleted; tag retained). Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8). Document live controller preflight/rehearsal operation without advertising a future release version.
+
 ## [2.1.0] — 2026-07-27
+
+### Release status
+
+- **Tagged/not-published.** Immutable annotated tag `v2.1.0` (`9cd5fb00`, peeling to `c2582235`) exists. Tag run `30319396571` passed verify/CLI/native/sign/assemble, then staging failed when `createRelease` returned draft ID `360793559` and the immediate exact-tag list returned zero. The zero-asset private draft was later list-visible and was deleted by exact ID after evidence capture. No public package, updater payload, checksum, SBOM, attestation, or immutable release page exists for v2.1.0. Do not move, delete, recreate, reuse, or publish this tag. **Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8).**
 
 ### Breaking changes and migration
 
 - Backward-compatible feature release. No new breaking public contract beyond the existing v2 line.
-- **v2.0.8 is the previous release and the automatic in-app updater baseline.** Installed v2.0.8 packages should resolve `releases/latest` after this release is public. **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
+- **v2.0.8 remains the current public release and the automatic in-app updater baseline** until a later version is chosen and published. **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
 - Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
 - macOS packages remain intentionally **OS-UNSIGNED** (not Apple-signed or notarized); Windows packages remain intentionally **OS-UNSIGNED** (not Authenticode-signed). Tauri updater signatures, release-level `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates and are separate from OS code signing.
-- No v2.1.0 package, updater payload, checksum, SBOM, attestation, or public release evidence exists until the exact immutable public release page lists it. Until then, the current public stable release remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8).
+- No v2.1.0 package, updater payload, checksum, SBOM, attestation, or public release evidence exists. The feature history below is retained for the tagged source line only.
 
 ### Added
 

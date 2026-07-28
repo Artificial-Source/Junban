@@ -45,10 +45,10 @@ Completion is observable when static workflow invariants and normal CI pass, a m
 - [x] Capture v2.1.0 tag, run, artifact, draft, and failure evidence.
 - [x] Delete only the confirmed zero-asset private v2.1.0 draft; preserve immutable tag and Actions evidence.
 - [x] Review implementation alternatives and pass the high-risk planning gate. Initial `RPR-001`/`RPR-002` were fixed in the plan; focused recheck approved both.
-- [ ] Implement exact-ID bounded visibility confirmation in stage-draft.
-- [ ] Add the reusable/manual non-publishing live controller preflight ahead of expensive release jobs.
-- [ ] Add adversarial workflow invariants and synchronize release/operator documentation.
-- [ ] Validate locally and through one integrated release/CI review.
+- [x] Implement exact-ID bounded visibility confirmation in stage-draft.
+- [x] Add the reusable/manual non-publishing live controller preflight ahead of expensive release jobs.
+- [x] Add adversarial workflow invariants and synchronize release/operator documentation.
+- [x] Validate locally focused workflow gates (`workflow-invariants`, `pnpm workflow:check`, `pnpm docs:check`, format/diff checks).
 - [ ] Merge through an owner-authorized PR after every advisory context passes.
 - [ ] Dispatch and verify the non-publishing rehearsal on exact merged `developer`.
 - [ ] Close this recovery plan with v2.0.8 still latest and no next release version chosen.
@@ -92,7 +92,7 @@ Accepted from planning finding RPR-002. A synthetic tag/name/marker is not owner
 
 ## Outcomes & Retrospective
 
-Pending root-fix implementation and successful live rehearsal.
+Implementation is complete on the recovery branch: stage-draft now binds create/update to exact `getRelease(release_id)` and a fixed 15×2s zero-only list visibility window before asset mutation; `.github/workflows/release-controller-preflight.yml` provides reusable/manual non-publishing rehearsal; `release.yml` requires that preflight before `verify-release`; static pin checks and adversarial tests freeze the contracts; docs/changelog truthfully mark v2.1.0 tagged/not-published with v2.0.8 as public package authority. Live merged-developer rehearsal and plan closure remain pending owner merge.
 
 ## Context and Orientation
 
@@ -228,8 +228,8 @@ Required after merge:
 - deleted zero-asset draft evidence: ID `360793559`
 - public latest before recovery: immutable v2.0.8, release ID `360367378`
 - planning review ledger: `RPR-001` fixed (exact `contents: write` caller and callee grants); `RPR-002` fixed (retained create-response ID is sole cleanup authority); focused recheck APPROVE
-- implementation commit/PR: pending
-- local validation: pending
-- final review ledger: pending
+- implementation branch: `agent/release-pipeline-root` (commit recorded at merge time)
+- local validation: `pnpm exec vitest run --project unit tests/scripts/workflow-invariants.test.ts` (80 passed); `pnpm workflow:check`; `pnpm docs:check`; Prettier/format check on touched files; `git diff --check`
+- final review ledger: pending integrated release/CI review
 - merged developer SHA/CI: pending
-- rehearsal workflow run and cleanup proof: pending
+- rehearsal workflow run and cleanup proof: pending after merge

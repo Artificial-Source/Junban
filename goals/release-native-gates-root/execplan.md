@@ -37,8 +37,8 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 - [x] Parallelize secretless source verification and native builds without weakening signer dependencies.
 - [x] Run targeted and broad local validation.
 - [x] Pass docs/test-CI review checkpoints and close findings.
-- [ ] Merge through PR and pass exact merged-SHA CI.
-- [ ] Synchronize failed-attempt truth; stop without another tag.
+- [x] Merge through PR and pass exact merged-SHA CI.
+- [x] Synchronize failed-attempt truth; stop without another tag.
 
 ## Surprises & Discoveries
 
@@ -67,7 +67,7 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 
 ## Outcomes & Retrospective
 
-Implementation, local validation, and final review are complete. The integrated branch passes focused workflow/lifecycle tests, the full Node 22 check and coverage gates, production build, all three Linux staged/package gates, E2E smoke, JavaScript audits, and Rust audit policy. Worker stress evidence records 20/20 serial unified-runtime passes with the exact PID-join implementation. The remaining acceptance evidence is pull-request and exact merged-SHA CI, especially the real `macos-15-intel` hdiutil smoke. No release outcome is claimed by this plan.
+Implementation, review, merge, and exact merged-SHA validation are complete. PR #175 merged as `249fe2001ff0320c50acc0aaded07705a01f4260`; both merged-SHA CI run `30338695853` and the real `macos-15-intel` hdiutil run `30338695658` passed. The root fixes now live on `developer`, including the exact Linux PID join, deterministic explicit DMG assembly, and pre-tag native proofs. No release was created or mutated: `v2.0.8` remains public authority, `v2.1.1` has no release/draft, and no later tag exists. Any later release requires a separate plan.
 
 ## Context and Orientation
 
@@ -164,3 +164,7 @@ If validation fails, fix the same untagged `developer` remediation branch and re
 - Integrated Playwright smoke: 36/36 passed.
 - Both pnpm audits report no known vulnerabilities; Rust policy reports zero vulnerabilities and 17 individually reviewed warnings through 2026-10-12.
 - Final review: one material documentation finding, NATIVE-REL-001, fixed and evidence-verified; no code/workflow findings.
+- PR #175 merged as `249fe2001ff0320c50acc0aaded07705a01f4260`.
+- Exact merged-SHA CI run `30338695853` passed every job, including Linux and Windows native runtime smoke, full check, coverage, E2E, performance, Rust policy, and production build.
+- Exact merged-SHA macOS Intel run `30338695658` assembled, verified, mounted, inspected, and detached the real DMG successfully.
+- Final authority check: `releases/latest == v2.0.8`; no release/draft exists for v2.1.1; remote v2.1 tags remain exactly v2.1.0 and v2.1.1.

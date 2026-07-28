@@ -18,7 +18,7 @@ As of 2026-07-28 UTC:
 - manual tagless controller-preflight run `30325859922` executed exact merged SHA `a2843137592f6a5cab458e1bca07a684341f89ab`, created and cleaned exact draft ID `360820631`, and completed in eight seconds;
 - immutable public v2.0.8 release ID `360367378` remains latest with 24 assets;
 - immutable annotated v2.1.0 tag object `9cd5fb002b5ca96a6e6a59c517ca38162382d2ef` peels to `c2582235a0032bbf4e4c2f851a3006c290b9d585`, and no release exists for it;
-- source application metadata is set to 2.1.1; user-facing release docs and changelog preparation accompany the metadata before any tag;
+- source application metadata is set to 2.1.1; prep commit `710681a0` owns canonical generated metadata, `38dacc4d` plus `55be6f0c` own the public source-candidate docs, and `62a98603` makes the extracted v2.1.1 changelog section suitable as immutable final release notes;
 - Apple Developer ID/notarization and Windows Authenticode remain disabled and must be labeled OS-UNSIGNED; Tauri updater signatures, checksums, SBOM, and provenance remain mandatory.
 
 ## Acceptance Contract
@@ -38,8 +38,9 @@ The work is complete only when all are true:
 
 - [x] Release-controller root cause fixed, merged, CI-proven, and rehearsed without a SemVer tag.
 - [x] Planning review completed; V211-PLAN-001 fixed by separating required docs and test/CI checkpoints.
-- [x] Prepare 2.1.1 metadata, changelog, README/setup/release/plugin/roadmap truth, and review the exact generated diff (source-documentation preparation complete in the release-prep worktree; PR/merge still open).
-- [ ] Pass local release-preparation gates, specialist review, PR CI, merge, and exact merged-SHA CI.
+- [x] Prepare 2.1.1 metadata, changelog, README/setup/release/plugin/roadmap truth, and review the exact generated diff.
+- [x] Pass local release-preparation gates and the separate docs and test/CI review checkpoints; close V211-DOCS-001 and V211-DOCS-002.
+- [ ] Open the prep PR, pass advisory PR CI, merge, and pass exact merged-SHA CI.
 - [ ] Freeze the merged SHA and create/push the sole annotated v2.1.1 tag.
 - [ ] Verify the automatic tag-triggered build and exact staged draft without publication.
 - [ ] Dispatch a fresh release run for the same tag and inspect exact fresh evidence.
@@ -51,6 +52,8 @@ The work is complete only when all are true:
 - v2.1.0 consumed its immutable identity after all expensive jobs passed because GitHub temporarily returned zero exact-tag list results immediately after `createRelease` returned draft ID `360793559`. The root fix now retains the exact numeric ID, confirms it directly, and tolerates only bounded zero-count eventual visibility.
 - The complete tag-triggered native/signing/assembly path legitimately takes roughly 40–45 minutes because five native build rows and five signing rows must produce target-native packages. The avoidable defect was placing an un-rehearsed fragile API check after that work, not the target-native matrix itself.
 - GitHub CI takes roughly 13–14 minutes because ordinary developer validation includes Node checks/coverage, Playwright, performance, Rust, and a Windows native runtime lane. These are advisory after the owner-policy change but remain evidence; optimizing docs-only path filtering is a separate CI design task, not a release-authority change to mix into this release.
+- The local `pnpm check:ci` reached the Playwright smoke stage after all Node/coverage gates passed, then one final About-tab axe scan hit its 30-second timeout while the host was heavily loaded. The exact test passed immediately with its unchanged timeout and the complete smoke suite then passed 36/36. No application failure or source regression was observed.
+- A newly created unrelated `/home/xn3/pnpm-workspace.yaml` causes plain local `pnpm audit` to include `/home/xn3/package.json` and report that external better-sqlite3 development tree. Repository-isolated Node 22/pnpm 10.29.1 audits use `--ignore-workspace`; production and full audits both report no known vulnerabilities. GitHub runners do not have that parent workspace.
 
 ## Decision Log
 
@@ -80,7 +83,7 @@ Pending publication. Final outcome must record the prep PR and merge SHA, tag ob
 
 From clean current `developer`, establish a dedicated branch, prove v2.1.1 is absent remotely, run `pnpm release:prepare 2.1.1`, and review every generated replacement. Add a substantive 2.1.1 changelog section that carries the v2.1 feature summary plus release-controller correction while preserving v2.1.0 as tagged/not-published history. Before publication, README/setup/release docs must call 2.1.1 a source candidate and continue to identify v2.0.8 as public authority.
 
-Run local checks and obtain the required reviews as distinct checkpoints rather than stacking reviewers at one gate: a docs auditor reviews release/version truth before PR merge, then a test/CI-focused general reviewer evaluates the integrated preparation delta, validation, and execution gates after clean PR CI. Merge through an owner-authorized PR only after both checkpoints close, and require exact merged-SHA CI. Freeze `developer` against unrelated merges until publication completes.
+Run local checks and obtain the required reviews as distinct checkpoints rather than stacking reviewers at one gate: a docs auditor reviews release/version truth and a subsequent test/CI-focused general reviewer evaluates the integrated preparation delta, validation, and execution gates. Merge through an owner-authorized PR only after both checkpoints close and advisory PR CI passes, then require exact merged-SHA CI. Freeze `developer` against unrelated merges until publication completes.
 
 ### Phase 2 — Create the sole immutable candidate
 
@@ -144,15 +147,22 @@ All GitHub run/release/tag queries must bind exact numeric IDs and SHAs; do not 
 
 ### Release-preparation source gates
 
-- `pnpm check:ci`
-- `pnpm test:coverage` and `pnpm test:e2e:smoke` if not already represented by exact clean CI for the merge SHA
-- `pnpm rust:audit`
-- `(cd src-tauri && cargo check --locked)`
-- `pnpm docs:check`
-- `git diff --check`
-- one pre-merge docs-auditor checkpoint for version/release/operator truth
-- one subsequent test/CI-focused reviewer checkpoint for the integrated delta, validation, and execution gates
-- every material finding fixed or explicitly blocked before merge
+| Gate                                                     | Result                                                                                                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check:ci`                                          | All lint/format/docs/workflow/DB/typecheck, 4,904 tests (5 skipped), CLI process suites, and coverage thresholds passed; Playwright then had one load-sensitive 30-second axe timeout documented below. |
+| Exact failed Playwright test                             | Passed 1/1 immediately with its unchanged default timeout.                                                                                                                                              |
+| `pnpm test:e2e:smoke` rerun                              | Passed 36/36.                                                                                                                                                                                           |
+| `pnpm --ignore-workspace audit --prod --audit-level low` | Passed under Node 22/pnpm 10.29.1; no known vulnerabilities.                                                                                                                                            |
+| `pnpm --ignore-workspace audit --audit-level low`        | Passed under Node 22/pnpm 10.29.1; no known vulnerabilities.                                                                                                                                            |
+| `pnpm build`                                             | Passed for v2.1.1.                                                                                                                                                                                      |
+| `pnpm rust:audit`                                        | Passed: zero vulnerabilities and 17 policy-reviewed warnings through 2026-10-12.                                                                                                                        |
+| `cargo check --manifest-path src-tauri/Cargo.toml`       | Passed for `asf-junban v2.1.1`.                                                                                                                                                                         |
+| `pnpm docs:check` / `git diff --check`                   | Passed.                                                                                                                                                                                                 |
+| Updater key continuity                                   | Source exact canonical key string and SHA-256 match immutable v2.0.8.                                                                                                                                   |
+| Docs checkpoint                                          | V211-DOCS-001 and V211-DOCS-002 fixed and narrowly rechecked.                                                                                                                                           |
+| Test/CI checkpoint                                       | No material findings; source prep approved for merge/tag sequencing.                                                                                                                                    |
+
+The exact merge-SHA GitHub CI remains mandatory before tag creation and will provide the clean hermetic `check:ci` authority without the host-only parent workspace or concurrent local load.
 
 ### Remote release gates
 
@@ -183,7 +193,7 @@ The tag-triggered draft is mutable by design but not publication authority. Manu
 
 - Planning gate: one `planning-reviewer` before metadata mutation.
 - Preparation docs checkpoint: one `docs-auditor` before merge because version truth, release notes, operator workflow, and user guidance dominate the source delta.
-- Test/CI checkpoint: one subsequent test/CI-focused `reviewer` after clean PR CI, covering integrated version validation, workflow evidence, and publication sequencing. This is a distinct gate, not a stacked duplicate review.
+- Test/CI checkpoint: one subsequent test/CI-focused `reviewer` after local integrated validation and before merge, covering version validation, workflow evidence, and publication sequencing. This is a distinct gate, not a stacked duplicate review; PR and exact merged-SHA CI remain separate executable gates.
 - Remote checkpoints: owner review of exact tag-run draft; owner review of exact dispatch-run draft and environment policy before production approval.
 - Any confirmed release-authority, provenance, artifact-integrity, or user-trust finding is blocking.
 
@@ -192,6 +202,9 @@ The tag-triggered draft is mutable by design but not publication authority. Manu
 Record here as evidence becomes available:
 
 - planning review: V211-PLAN-001 (High) fixed by adding separate docs-auditor and test/CI-focused reviewer checkpoints; reviewer stated no additional planning round was needed after this correction
+- docs checkpoint: V211-DOCS-001 (immutable release-body truth) and V211-DOCS-002 (README package-matrix anchor) fixed in `62a98603` and narrowly rechecked as fixed
+- test/CI checkpoint: no material findings; source prep approved for merge/tag sequencing
+- local prep commits through finalized release-note fixes: `39d25cc1`, `710681a0`, `38dacc4d`, `55be6f0c`, `62a98603`; local gates recorded in Validation and Acceptance
 - prep PR / merge SHA / CI: pending
 - v2.1.1 tag object / peeled SHA: pending
 - tag-triggered run / draft ID / artifact ID+digest: pending

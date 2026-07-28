@@ -46,18 +46,18 @@ _Today — organize the work that matters now._
 
 ## Get Junban
 
-**[v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) is the current release and the first public v2.**
+**This source is v2.1.0.** Use [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) for the current public packages.
 
 | Resource          | Link                                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------- |
 | Latest release    | [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest)                      |
-| Exact v2.0.8 page | [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)                             |
-| Package matrix    | [v2.0.8 package and architecture matrix](docs/guides/SETUP.md#v208-source-and-release-package-matrix) |
+| Exact v2.1.0 page | [v2.1.0](https://github.com/Artificial-Source/Junban/releases/tag/v2.1.0)                             |
+| Package matrix    | [v2.1.0 package and architecture matrix](docs/guides/SETUP.md#v210-source-and-release-package-matrix) |
 | Released CLI      | [CLI installation guide](docs/backend/CLI.md#install-the-released-cli)                                |
 
-Download desktop packages from the release page. `junban-cli.tgz` is the separately installable terminal client—follow the no-sudo CLI guide rather than treating it as a desktop package.
+Download desktop packages from a public release page. `junban-cli.tgz` is the separately installable terminal client—follow the no-sudo CLI guide rather than treating it as a desktop package.
 
-**Trust and OS signing.** The v2.0.8 release provides Tauri signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
+**Trust and OS signing.** Public v2 releases provide Tauri signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
 
 **Upgrading from v1.0.19.** v1.0.19-to-v2 is a manual replacement, not an in-app update: old clients embed unavailable updater authority. Download the appropriate v2 package, replace the installed app, and verify a [Complete backup](docs/backend/COMPLETE_BACKUP.md) and retained data before and after replacement.
 
@@ -139,7 +139,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: [v2.0.8 changelog](CHANGELOG.md#208--2026-07-27).
+Environment, database, desktop, and API-token setup: [Setup](docs/guides/SETUP.md). API and idempotency contracts: [API layer](docs/frontend/API_LAYER.md). Release notes: [v2.1.0 changelog](CHANGELOG.md#210--2026-07-27).
 
 ## Documentation and community
 

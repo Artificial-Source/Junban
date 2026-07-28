@@ -48,25 +48,25 @@ The production frontend targets ES2022 and uses WebAssembly. A browser or system
 
 Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
 
-## v2.0.8 source and release package matrix
+## v2.1.0 source and release package matrix
 
-**v2.0.8 is the current public stable release** and the first public v2. Exact package authority is the [v2.0.8 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest). Source checkouts (including this tree when it carries Unreleased work) may differ from that published tag. Immutable tags `v2.0.0` through `v2.0.7` remain unpublished and have no packages; failed-tag archaeology belongs in [Releases](RELEASES.md), not here.
+This source is **v2.1.0**. Exact package authority is the [v2.1.0 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.1.0) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest); if the exact page is not public, use the prior public release instead. Immutable tags `v2.0.0` through `v2.0.7` remain unpublished and have no packages; failed-tag archaeology belongs in [Releases](RELEASES.md), not here.
 
-Release run `30257681092` published the verified **24-asset** v2.0.8 set with Tauri updater signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Later releases need their own fresh native/signer/publication proof.
+A public v2.1.0 release must provide Tauri updater signatures for supported desktop updater payloads, plus release-level `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Tauri updater signing is mandatory and separate from OS code signing. macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections.
 
-The matrix below mirrors the v2.0.8 workflow package names. Confirm each asset on the exact public release page before installing:
+The matrix below mirrors the v2.1.0 workflow package names. Confirm each asset on the exact public release page before installing:
 
 | Platform | Architecture          | v2 workflow package            | Required installation validation                                            |
 | -------- | --------------------- | ------------------------------ | --------------------------------------------------------------------------- |
-| Windows  | x64                   | `Junban_2.0.8_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
-| Windows  | x64                   | `Junban_2.0.8_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
-| Windows  | ARM64                 | `Junban_2.0.8_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| Windows  | ARM64                 | `Junban_2.0.8_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
-| macOS    | Apple Silicon (arm64) | `Junban_2.0.8_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
-| macOS    | Intel (x64)           | `Junban_2.0.8_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
-| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
-| Linux    | x64 (amd64)           | `Junban_2.0.8_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
-| Linux    | x64 (x86_64)          | `Junban-2.0.8-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
+| Windows  | x64                   | `Junban_2.1.0_x64-setup.exe`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | x64                   | `Junban_2.1.0_x64_en-US.msi`   | Fresh install; v1.0.19 users must manually replace the install.             |
+| Windows  | ARM64                 | `Junban_2.1.0_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| Windows  | ARM64                 | `Junban_2.1.0_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package. |
+| macOS    | Apple Silicon (arm64) | `Junban_2.1.0_aarch64.dmg`     | Fresh install; v1.0.19 users must manually replace the app.                 |
+| macOS    | Intel (x64)           | `Junban_2.1.0_x64.dmg`         | Fresh install; v1.0.19 users must manually replace the app.                 |
+| Linux    | x64 (amd64)           | `Junban_2.1.0_amd64.AppImage`  | Portable AppImage fresh install; v1.0.19 users must manually replace it.    |
+| Linux    | x64 (amd64)           | `Junban_2.1.0_amd64.deb`       | Debian/Ubuntu fresh install; v1.0.19 users must manually replace it.        |
+| Linux    | x64 (x86_64)          | `Junban-2.1.0-1.x86_64.rpm`    | RPM fresh install; v1.0.19 users must manually replace it.                  |
 
 **v1.0.19-to-v2 is not an in-app updater path.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority, so their clients cannot verify v2. Download the appropriate v2 package manually, replace the existing installation, and verify a [Complete backup](../backend/COMPLETE_BACKUP.md) plus retained data before and after the replacement.
 

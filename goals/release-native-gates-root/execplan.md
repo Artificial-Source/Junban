@@ -49,6 +49,7 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 - The release waited about 18 minutes for `pnpm check:ci` and Rust audit before starting independent secretless native builds. This sequencing protects nothing that cannot instead be expressed by making signers depend on both branches.
 - Adding the Linux CI job made two older mutation tests' unscoped string replacement hit Linux instead of the intended Windows job. A job-scoped mutation helper restored the tests' exact authority and keeps both jobs independently checked.
 - The first integrated `pnpm check` used host Node 24 (ABI 137) after the release worker had rebuilt `better-sqlite3` for pinned Node 22 (ABI 127), so SQLite tests failed before application assertions. Re-running the exact command with `~/.nvm/versions/node/v22.22.0/bin` first in `PATH` passed all 4,923 tests/process checks.
+- The first PR coverage run exposed a pre-existing asynchronous selector race in `DailyReviewModal.test.tsx`: `findByRole("alert")` immediately returned the still-mounted pending alert instead of waiting for the late rejection alert. The assertion now waits for the rejection text itself and then proves it is the alert; the focused case passed 25/25 serial runs and full coverage passed locally.
 
 ## Decision Log
 
@@ -59,9 +60,10 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 5. **Parallelize only secretless gates.** Split lightweight tag/metadata validation from full source verification and let native/CLI builds fan out after metadata. Signing still waits for full source verification and every native output; no write-token job is advanced.
 6. **Bound DMG proof separately from compilation.** Keep Tauri app compilation and explicit DMG assembly as separate release steps; both release assembly and the Intel smoke give the DMG operation a five-minute GitHub step bound. Remove any pre-existing regular output before invoking `hdiutil`, so stale bytes cannot satisfy post-command output validation.
 
-## Review Finding Ledger
+## Finding Ledger
 
 - **NATIVE-REL-001 — fixed.** Final review found README, Setup, and Roadmap still describing immutable failed `v2.1.1` as a release candidate awaiting publication. Those surfaces now identify both v2.1 tags as terminal tagged/not-published history, forbid reuse/publication of their internal artifacts, retain v2.0.8 as package/updater authority, and defer any release to a separately planned later version. `pnpm docs:check`, Prettier, `git diff --check`, and targeted stale-language scans pass. The requested same-reviewer named-ID recheck could not resume because the completed reviewer session had already been cleaned up; direct evidence verification closes the finding without launching a second broad review.
+- **NATIVE-CI-001 — fixed.** The late-rejection modal test now waits for the target content instead of accepting the already-mounted pending alert as an asynchronous query success. This fixes the observed coverage-only timing race without changing application behavior or weakening the assertion.
 
 ## Outcomes & Retrospective
 
@@ -156,7 +158,8 @@ If validation fails, fix the same untagged `developer` remediation branch and re
 - macOS/release worker commit: `1243612bb5ecc67675013ff0839d4886fcbd9b2b`.
 - Integrated local focused suite: 102/102 tests passed.
 - Integrated Node 22 `pnpm check`: 395 files / 4,907 unit-UI tests passed, five skipped; 16/16 CLI process tests passed.
-- Integrated coverage: 4,907 tests passed, five skipped; statements 77.33%, branches 68.09%, functions 78.11%, lines 79.49%.
+- Integrated coverage passed twice: 4,907 tests passed, five skipped; statements 77.33%, branches 68.09%, functions 78.11%, lines 79.49%. After NATIVE-CI-001, the focused late-rejection case also passed 25/25 serial runs.
+- PR run `30336355744` proved the real `macos-15-intel` Tauri app build plus explicit `hdiutil` DMG assembly, verification, mount, and inspection in 40 seconds.
 - Integrated Linux gates: desktop-server staged smoke passed; unified runtime passed; packaged-runtime 80/80 passed.
 - Integrated Playwright smoke: 36/36 passed.
 - Both pnpm audits report no known vulnerabilities; Rust policy reports zero vulnerabilities and 17 individually reviewed warnings through 2026-10-12.

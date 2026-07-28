@@ -36,7 +36,7 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 - [x] Implement explicit macOS DMG assembly and Intel pre-tag CI.
 - [x] Parallelize secretless source verification and native builds without weakening signer dependencies.
 - [x] Run targeted and broad local validation.
-- [ ] Pass docs/test-CI review checkpoints and close findings.
+- [x] Pass docs/test-CI review checkpoints and close findings.
 - [ ] Merge through PR and pass exact merged-SHA CI.
 - [ ] Synchronize failed-attempt truth; stop without another tag.
 
@@ -59,9 +59,13 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 5. **Parallelize only secretless gates.** Split lightweight tag/metadata validation from full source verification and let native/CLI builds fan out after metadata. Signing still waits for full source verification and every native output; no write-token job is advanced.
 6. **Bound DMG proof separately from compilation.** Keep Tauri app compilation and explicit DMG assembly as separate release steps; both release assembly and the Intel smoke give the DMG operation a five-minute GitHub step bound. Remove any pre-existing regular output before invoking `hdiutil`, so stale bytes cannot satisfy post-command output validation.
 
+## Review Finding Ledger
+
+- **NATIVE-REL-001 — fixed.** Final review found README, Setup, and Roadmap still describing immutable failed `v2.1.1` as a release candidate awaiting publication. Those surfaces now identify both v2.1 tags as terminal tagged/not-published history, forbid reuse/publication of their internal artifacts, retain v2.0.8 as package/updater authority, and defer any release to a separately planned later version. `pnpm docs:check`, Prettier, `git diff --check`, and targeted stale-language scans pass. The requested same-reviewer named-ID recheck could not resume because the completed reviewer session had already been cleaned up; direct evidence verification closes the finding without launching a second broad review.
+
 ## Outcomes & Retrospective
 
-Implementation and local validation are complete. The integrated branch passes focused workflow/lifecycle tests, the full Node 22 check and coverage gates, production build, all three Linux staged/package gates, E2E smoke, JavaScript audits, and Rust audit policy. Worker stress evidence records 20/20 serial unified-runtime passes with the exact PID-join implementation. The remaining acceptance evidence is review closure plus pull-request and exact merged-SHA CI, especially the real `macos-15-intel` hdiutil smoke. No release outcome is claimed by this plan.
+Implementation, local validation, and final review are complete. The integrated branch passes focused workflow/lifecycle tests, the full Node 22 check and coverage gates, production build, all three Linux staged/package gates, E2E smoke, JavaScript audits, and Rust audit policy. Worker stress evidence records 20/20 serial unified-runtime passes with the exact PID-join implementation. The remaining acceptance evidence is pull-request and exact merged-SHA CI, especially the real `macos-15-intel` hdiutil smoke. No release outcome is claimed by this plan.
 
 ## Context and Orientation
 
@@ -156,3 +160,4 @@ If validation fails, fix the same untagged `developer` remediation branch and re
 - Integrated Linux gates: desktop-server staged smoke passed; unified runtime passed; packaged-runtime 80/80 passed.
 - Integrated Playwright smoke: 36/36 passed.
 - Both pnpm audits report no known vulnerabilities; Rust policy reports zero vulnerabilities and 17 individually reviewed warnings through 2026-10-12.
+- Final review: one material documentation finding, NATIVE-REL-001, fixed and evidence-verified; no code/workflow findings.

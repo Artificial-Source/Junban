@@ -54,6 +54,7 @@ The work is complete only when all are true:
 - GitHub CI takes roughly 13–14 minutes because ordinary developer validation includes Node checks/coverage, Playwright, performance, Rust, and a Windows native runtime lane. These are advisory after the owner-policy change but remain evidence; optimizing docs-only path filtering is a separate CI design task, not a release-authority change to mix into this release.
 - The local `pnpm check:ci` reached the Playwright smoke stage after all Node/coverage gates passed, then one final About-tab axe scan hit its 30-second timeout while the host was heavily loaded. The exact test passed immediately with its unchanged timeout and the complete smoke suite then passed 36/36. No application failure or source regression was observed.
 - A newly created unrelated `/home/xn3/pnpm-workspace.yaml` causes plain local `pnpm audit` to include `/home/xn3/package.json` and report that external better-sqlite3 development tree. Repository-isolated Node 22/pnpm 10.29.1 audits use `--ignore-workspace`; production and full audits both report no known vulnerabilities. GitHub runners do not have that parent workspace.
+- PR run `30328625289` exposed a second aggregate-timeout defect in the Windows packaged-runtime gate: nine independent durable publication boundaries shared one 15-second per-test budget and a loaded runner took 16.188 seconds, while the same case took 2.0–3.5 seconds in the preceding six green developer runs. Commit `163c1e38` replaces the aggregate loop with one deterministic `it.each` case per boundary, preserving the existing 15-second Windows/5-second POSIX limit, assertions, no-retry policy, and per-case cleanup rather than hiding the issue with a larger timeout.
 
 ## Decision Log
 
@@ -62,6 +63,7 @@ The work is complete only when all are true:
 3. **Retain the two-run publication model.** Tag push builds/stages but cannot publish. Manual dispatch rebuilds fresh evidence and only its protected publication job may publish after owner confirmation.
 4. **Do not optimize the native matrix during release prep.** All five supported target rows are first-class. Duration reduction can be planned later using evidence, without weakening target-native or supply-chain gates during an active release.
 5. **No blind reruns or fallback version loop.** Any failure after immutable tag creation is terminal for v2.1.1. Preserve evidence, contain drafts by exact authority, and stop for a separately reviewed decision rather than creating another tag.
+6. **Split independent crash boundaries instead of raising the Windows timeout.** One case per durable publication boundary retains the calibrated per-case bound and no-retry policy while removing aggregate runtime as false failure authority.
 
 ## Outcomes & Retrospective
 
@@ -161,6 +163,7 @@ All GitHub run/release/tag queries must bind exact numeric IDs and SHAs; do not 
 | Updater key continuity                                   | Source exact canonical key string and SHA-256 match immutable v2.0.8.                                                                                                                                   |
 | Docs checkpoint                                          | V211-DOCS-001 and V211-DOCS-002 fixed and narrowly rechecked.                                                                                                                                           |
 | Test/CI checkpoint                                       | No material findings; source prep approved for merge/tag sequencing.                                                                                                                                    |
+| Windows boundary timeout root fix                        | Targeted storage-authority plus hardening contract tests passed 39/39 under Node 22; formatting, ESLint, and diff checks passed.                                                                        |
 
 The exact merge-SHA GitHub CI remains mandatory before tag creation and will provide the clean hermetic `check:ci` authority without the host-only parent workspace or concurrent local load.
 
@@ -205,7 +208,8 @@ Record here as evidence becomes available:
 - docs checkpoint: V211-DOCS-001 (immutable release-body truth) and V211-DOCS-002 (README package-matrix anchor) fixed in `62a98603` and narrowly rechecked as fixed
 - test/CI checkpoint: no material findings; source prep approved for merge/tag sequencing
 - local prep commits through finalized release-note fixes: `39d25cc1`, `710681a0`, `38dacc4d`, `55be6f0c`, `62a98603`; local gates recorded in Validation and Acceptance
-- prep PR / merge SHA / CI: pending
+- prep PR: #174 at head `b58cb49c`; first CI run `30328625289` passed six jobs but failed Windows packaged-runtime on the aggregate 15-second boundary test; root fix `163c1e38` splits one case per boundary and awaits replacement PR CI
+- merge SHA / exact merged-SHA CI: pending
 - v2.1.1 tag object / peeled SHA: pending
 - tag-triggered run / draft ID / artifact ID+digest: pending
 - dispatch run / production approval / release ID: pending

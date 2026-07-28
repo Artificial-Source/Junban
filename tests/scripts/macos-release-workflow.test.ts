@@ -23,7 +23,8 @@ describe("macOS and release workflow gates", () => {
   it("builds macOS app bundles only and assembles the exact DMG before verification", async () => {
     const release = await workflow("release.yml");
     const build = release.jobs["build-desktop-unsigned"];
-    const macBuild = step(build, "Compile the unsigned macOS app and assemble its exact DMG");
+    const macBuild = step(build, "Compile unsigned macOS app with hooks disabled");
+    const dmgAssembly = step(build, "Assemble exact unsigned macOS DMG");
     const nonMacBuild = step(
       build,
       "Compile and bundle unsigned non-macOS desktop artifacts with hooks disabled",
@@ -34,11 +35,14 @@ describe("macOS and release workflow gates", () => {
     expect(macBuild.run).toContain("pnpm exec tauri build --ci --no-sign");
     expect(macBuild.run).toContain("--bundles app");
     expect(macBuild.run).not.toMatch(/--bundles\s+(?:dmg|all)/);
-    expect(macBuild.run).toContain("node scripts/assemble-macos-dmg.mjs");
-    expect(macBuild.run).toContain('--app "$BUNDLE/macos/Junban.app"');
-    expect(macBuild.run).toContain('--output "$BUNDLE/dmg/Junban_${VERSION}_${ARCH}.dmg"');
+    expect(dmgAssembly.if).toBe("startsWith(matrix.artifact, 'macos-')");
+    expect(dmgAssembly["timeout-minutes"]).toBe(5);
+    expect(dmgAssembly.run).toContain("node scripts/assemble-macos-dmg.mjs");
+    expect(dmgAssembly.run).toContain('--app "$BUNDLE/macos/Junban.app"');
+    expect(dmgAssembly.run).toContain('--output "$BUNDLE/dmg/Junban_${VERSION}_${ARCH}.dmg"');
     expect(nonMacBuild.run).not.toContain("--bundles app");
-    expect(build.steps.indexOf(macBuild)).toBeLessThan(build.steps.indexOf(finalVerification));
+    expect(build.steps.indexOf(macBuild)).toBeLessThan(build.steps.indexOf(dmgAssembly));
+    expect(build.steps.indexOf(dmgAssembly)).toBeLessThan(build.steps.indexOf(finalVerification));
 
     const releaseConfig = JSON.parse(
       await readFile(path.join(ROOT, "src-tauri", "tauri.release.conf.json"), "utf8"),
@@ -88,7 +92,9 @@ describe("macOS and release workflow gates", () => {
     expect(source).toContain('"node-version":"22.22.2"');
     expect(source).not.toMatch(/pnpm|\$\{\{ secrets\./);
 
-    const smokeRun = step(job, "Assemble, verify, mount, and inspect a real DMG").run;
+    const smokeStep = step(job, "Assemble, verify, mount, and inspect a real DMG");
+    expect(smokeStep["timeout-minutes"]).toBe(5);
+    const smokeRun = smokeStep.run;
     expect(smokeRun).toContain("node scripts/assemble-macos-dmg.mjs");
     expect(smokeRun).toContain("/usr/bin/hdiutil verify");
     expect(smokeRun).toContain("-readonly -nobrowse -mountpoint");

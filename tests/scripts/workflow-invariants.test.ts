@@ -57,6 +57,21 @@ function mutateCi(directory: string, from: string, to: string): void {
   mutateWorkflow(directory, "ci.yml", from, to);
 }
 
+function mutateCiJob(directory: string, jobName: string, from: string, to: string): void {
+  const file = path.join(directory, ".github", "workflows", "ci.yml");
+  const workflow = fs.readFileSync(file, "utf8");
+  const start = workflow.indexOf(`  ${jobName}:\n`);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const following = workflow.slice(start + 2).search(/^ {2}[a-zA-Z0-9_-]+:\n/m);
+  const end = following === -1 ? workflow.length : start + 2 + following;
+  const job = workflow.slice(start, end);
+  expect(job).toContain(from);
+  fs.writeFileSync(
+    file,
+    `${workflow.slice(0, start)}${job.replace(from, to)}${workflow.slice(end)}`,
+  );
+}
+
 function mutatePackage(directory: string, from: string, to: string): void {
   const file = path.join(directory, "package.json");
   const manifest = fs.readFileSync(file, "utf8");
@@ -201,7 +216,7 @@ describe("privileged release workflow invariants", () => {
       ],
     ] as const) {
       const directory = workflowFixture();
-      mutateCi(directory, from, to);
+      mutateCiJob(directory, "windows-native-desktop-runtime-smoke", from, to);
 
       const result = runChecker(directory);
       expect(result.status).toBe(1);
@@ -376,7 +391,7 @@ describe("privileged release workflow invariants", () => {
       ],
     ] as const) {
       const directory = workflowFixture();
-      mutateCi(directory, from, to);
+      mutateCiJob(directory, "windows-native-desktop-runtime-smoke", from, to);
 
       const result = runChecker(directory);
       expect(result.status).toBe(1);

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Make the abrupt-parent desktop runtime proof join the exact controller-reported sidecar PID after listener closure and before relaunch, so Linux validation no longer races final runtime disposal and SQLite owner-guard release. A new secretless `ubuntu-24.04` CI job runs the staged desktop-server, unified-runtime, and packaged-runtime sequence before future tags.
 - Replace Tauri's opaque macOS DMG attach/resize/detach choreography in unsigned release builders with documented app-only bundling plus one explicit, visible `/usr/bin/hdiutil create -srcfolder ... -format UDZO` operation. A Node 22 assembler validates exact non-symlink `Junban.app` input and architecture-labelled output, copies through absolute `/usr/bin/ditto`, creates `Applications -> /Applications`, validates the nonempty image, and always removes its private temporary root.
 - Add a secretless ordinary `macos-15-intel` workflow that creates a minimal valid app, invokes the real assembler, verifies the DMG, mounts it read-only/non-browsing at an owned mountpoint, checks the exact app and Applications link, and detaches it before cleanup.
 - Keep lightweight release metadata/tag/branding validation first, then run full immutable-source verification, CLI packaging, and unsigned native builds in parallel. Desktop signing still waits for both complete source verification and every unsigned native build; signer isolation and all staging/publication gates remain unchanged.

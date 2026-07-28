@@ -85,6 +85,8 @@ export async function assembleMacosDmg(
 
   await assertAppDirectory(resolvedApp);
   await assertSafeExistingOutput(resolvedOutput);
+  // Never let a stale previous image satisfy post-command output validation.
+  await rm(resolvedOutput, { force: true });
 
   let temporaryRoot;
   try {

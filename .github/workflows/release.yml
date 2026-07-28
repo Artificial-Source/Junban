@@ -209,18 +209,24 @@ jobs:
           pnpm exec tauri build --ci --no-sign \
             --config src-tauri/tauri.release.conf.json \
             --target "${{ matrix.rust_target }}"
-      - name: Compile the unsigned macOS app and assemble its exact DMG
+      - name: Compile unsigned macOS app with hooks disabled
         if: startsWith(matrix.artifact, 'macos-')
         shell: bash
-        env:
-          RELEASE_PLATFORM: ${{ matrix.artifact }}
-          VERSION: ${{ needs.verify-release.outputs.version }}
         run: |
           set -euo pipefail
           pnpm exec tauri build --ci --no-sign \
             --bundles app \
             --config src-tauri/tauri.release.conf.json \
             --target "${{ matrix.rust_target }}"
+      - name: Assemble exact unsigned macOS DMG
+        if: startsWith(matrix.artifact, 'macos-')
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RELEASE_PLATFORM: ${{ matrix.artifact }}
+          VERSION: ${{ needs.verify-release.outputs.version }}
+        run: |
+          set -euo pipefail
           case "$RELEASE_PLATFORM" in
             macos-x86_64) ARCH=x64 ;;
             macos-aarch64) ARCH=aarch64 ;;

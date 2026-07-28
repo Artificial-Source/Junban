@@ -1,4 +1,14 @@
-import { access, lstat, mkdir, mkdtemp, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,6 +80,7 @@ describe("macOS DMG assembly", () => {
     const { app, output } = await fixture();
     const commands: Array<{ command: string; args: string[] }> = [];
     let temporaryRoot = "";
+    await writeFile(output, "stale-image");
 
     await assembleMacosDmg(
       { app, output },
@@ -110,7 +121,7 @@ describe("macOS DMG assembly", () => {
         ],
       },
     ]);
-    expect((await lstat(output)).size).toBeGreaterThan(0);
+    expect(await readFile(output, "utf8")).toBe("dmg-bytes");
     expect(await exists(temporaryRoot)).toBe(false);
   });
 

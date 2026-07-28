@@ -32,10 +32,10 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 - [x] Captured exact immutable tag, run, job, artifact, and no-release evidence.
 - [x] Reproduced and diagnosed Linux owner-lifetime race.
 - [x] Diagnosed the Intel DMG failure boundary and replaced guesswork with a deterministic design.
-- [ ] Implement Linux child-lifetime join and pre-tag staged-runtime CI.
-- [ ] Implement explicit macOS DMG assembly and Intel pre-tag CI.
-- [ ] Parallelize secretless source verification and native builds without weakening signer dependencies.
-- [ ] Run targeted and broad local validation.
+- [x] Implement Linux child-lifetime join and pre-tag staged-runtime CI.
+- [x] Implement explicit macOS DMG assembly and Intel pre-tag CI.
+- [x] Parallelize secretless source verification and native builds without weakening signer dependencies.
+- [x] Run targeted and broad local validation.
 - [ ] Pass docs/test-CI review checkpoints and close findings.
 - [ ] Merge through PR and pass exact merged-SHA CI.
 - [ ] Synchronize failed-attempt truth; stop without another tag.
@@ -47,6 +47,8 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 - Tauri's default macOS DMG bundler pipes the generated script's stdout/stderr and exposes it only at debug verbosity. The GitHub log therefore contained only the wrapper failure even though `diskimages-help` survived the attach/detach path.
 - Current unsigned macOS packaging uses a more complex DMG path than the existing future Apple-signing path, which already rebuilds a plain `hdiutil create -srcfolder` image.
 - The release waited about 18 minutes for `pnpm check:ci` and Rust audit before starting independent secretless native builds. This sequencing protects nothing that cannot instead be expressed by making signers depend on both branches.
+- Adding the Linux CI job made two older mutation tests' unscoped string replacement hit Linux instead of the intended Windows job. A job-scoped mutation helper restored the tests' exact authority and keeps both jobs independently checked.
+- The first integrated `pnpm check` used host Node 24 (ABI 137) after the release worker had rebuilt `better-sqlite3` for pinned Node 22 (ABI 127), so SQLite tests failed before application assertions. Re-running the exact command with `~/.nvm/versions/node/v22.22.0/bin` first in `PATH` passed all 4,923 tests/process checks.
 
 ## Decision Log
 
@@ -55,10 +57,11 @@ Immutable public `v2.0.8` remains the only package and updater authority. Immuta
 3. **Replace Tauri DMG choreography only, not Tauri app bundling.** Use documented `tauri build --bundles app` with `createUpdaterArtifacts: true`, then one explicit DMG assembly tool. Rejected timeout inflation, hidden retries, and a second opaque wrapper.
 4. **Add small pre-tag native proofs.** Ordinary CI gets a Linux staged-runtime job and an Intel macOS DMG assembly/mount job. Rejected another tag-based rehearsal because it would repeat the exact version-consuming failure mode.
 5. **Parallelize only secretless gates.** Split lightweight tag/metadata validation from full source verification and let native/CLI builds fan out after metadata. Signing still waits for full source verification and every native output; no write-token job is advanced.
+6. **Bound DMG proof separately from compilation.** Keep Tauri app compilation and explicit DMG assembly as separate release steps; both release assembly and the Intel smoke give the DMG operation a five-minute GitHub step bound. Remove any pre-existing regular output before invoking `hdiutil`, so stale bytes cannot satisfy post-command output validation.
 
 ## Outcomes & Retrospective
 
-Pending implementation and exact merged-SHA CI. No release outcome is claimed by this plan.
+Implementation and local validation are complete. The integrated branch passes focused workflow/lifecycle tests, the full Node 22 check and coverage gates, production build, all three Linux staged/package gates, E2E smoke, JavaScript audits, and Rust audit policy. Worker stress evidence records 20/20 serial unified-runtime passes with the exact PID-join implementation. The remaining acceptance evidence is review closure plus pull-request and exact merged-SHA CI, especially the real `macos-15-intel` hdiutil smoke. No release outcome is claimed by this plan.
 
 ## Context and Orientation
 
@@ -145,3 +148,11 @@ If validation fails, fix the same untagged `developer` remediation branch and re
 - Peeled source commit: `c47619293e68f4e6f9b03bcae7f3b7c0cd21c63e`
 - Public authority: v2.0.8 release ID `360367378`
 - No release/draft exists for v2.1.1.
+- Linux worker commit/stress evidence: `a85fec153200b4003fd28e304d6960be40aa5999`, 20/20 serial unified-runtime passes.
+- macOS/release worker commit: `1243612bb5ecc67675013ff0839d4886fcbd9b2b`.
+- Integrated local focused suite: 102/102 tests passed.
+- Integrated Node 22 `pnpm check`: 395 files / 4,907 unit-UI tests passed, five skipped; 16/16 CLI process tests passed.
+- Integrated coverage: 4,907 tests passed, five skipped; statements 77.33%, branches 68.09%, functions 78.11%, lines 79.49%.
+- Integrated Linux gates: desktop-server staged smoke passed; unified runtime passed; packaged-runtime 80/80 passed.
+- Integrated Playwright smoke: 36/36 passed.
+- Both pnpm audits report no known vulnerabilities; Rust policy reports zero vulnerabilities and 17 individually reviewed warnings through 2026-10-12.

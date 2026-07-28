@@ -29,6 +29,7 @@ jobs:
           architecture: x64
           package-manager-cache: false
       - name: Assemble, verify, mount, and inspect a real DMG
+        timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail

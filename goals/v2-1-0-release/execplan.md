@@ -1,6 +1,6 @@
 # Junban v2.1.0 Public Release
 
-This ExecPlan is the live authority for preparing, publishing, and verifying the first post-v2.0.8 Junban feature release. Update it after every material gate. The closed `goals/public-v2-release/execplan.md` remains historical authority for v2.0.8 and must not be reopened as this release's live plan.
+This ExecPlan is the closed authority for the tagged-but-unpublished v2.1.0 attempt. The attempt ended at the staging gate and must never be retried, moved, reused, or published. `goals/release-pipeline-root/execplan.md` is the successor authority for fixing and rehearsing the pipeline before any later version is chosen. The closed `goals/public-v2-release/execplan.md` remains historical authority for v2.0.8.
 
 ## Purpose / Big Picture
 
@@ -23,7 +23,11 @@ The observable completion bar is one immutable, non-draft, non-prerelease `v2.1.
 - `release-signing` and `release-staging` admit only `branch:developer` and `tag:v*`; both have no required reviewer.
 - Repository variables keep Apple and Windows OS signing disabled. The existing repository-scoped Tauri updater key pair remains the documented continuity exception tracked in issue #148.
 - Active tag rulesets separately restrict `refs/tags/v*` creation and prohibit tag update/deletion without bypass.
-- REL-AUTH-001 and REL-UPDATER-002 remain closed at plan level; public-key byte continuity for REL-UPDATER-002 is now recorded as preparation evidence. Draft payload/signature verification and developer-freeze/dispatch `head_sha` binding remain later-phase gates.
+- REL-AUTH-001 and REL-UPDATER-002 remained closed at plan level; public-key byte continuity for REL-UPDATER-002 was recorded before tag creation.
+- PR #171 merged as `c2582235a0032bbf4e4c2f851a3006c290b9d585`. Its final PR run `30317326193` passed all seven contexts. Merged-SHA run `30317990325` initially hit one Windows filesystem test's fixed 15-second timeout after 17.8 seconds; one same-tree rerun passed every context and confirmed timing variance rather than an assertion failure.
+- Annotated tag object `9cd5fb002b5ca96a6e6a59c517ca38162382d2ef` peels to exact developer commit `c2582235a0032bbf4e4c2f851a3006c290b9d585`. It is immutable and must not be moved, deleted, or reused.
+- Tag run `30319396571` passed Verify, CLI, all five unsigned native builds, all five signer jobs, and candidate assembly/attestation. `Stage Verified Draft Release` then failed before uploads: `createRelease` returned draft ID `360793559`, but the immediate paginated exact-tag re-list returned zero. The same zero-asset draft became list-visible afterward, proving a live API visibility delay in the post-create confirmation path.
+- v2.1.0 is therefore tagged and not published. Its 12 retained Actions artifacts, zero-asset draft, checksums, signatures, SBOM, and attestations are non-reusable. v2.0.8 remains the immutable latest public release.
 
 ## Target Acceptance Contract
 
@@ -45,11 +49,11 @@ The observable completion bar is one immutable, non-draft, non-prerelease `v2.1.
 - [x] Pass independent planning review of version, sequence, authority, recovery, and verification. Initial review returned REL-AUTH-001 and REL-UPDATER-002; focused recheck marked both fixed and approved the plan.
 - [x] Prepare v2.1.0 metadata, changelog, this plan, and source/package documentation on `release/v2.1.0` without claiming pre-publication package availability.
 - [x] Validate release preparation locally and through advisory CI. PR #171 run `30311102498` passed all seven contexts, including exact coverage on a clean runner.
-- [ ] Merge the release-prep PR into `developer`.
-- [ ] Create and push the immutable annotated v2.1.0 tag.
-- [ ] Complete and inspect the tag-triggered native build/sign/stage run.
-- [ ] Dispatch the release workflow for v2.1.0, inspect its fresh draft, and approve `production-release`.
-- [ ] Verify the immutable public release, complete post-publication docs, and leave the repository clean.
+- [x] Merge release-prep PR #171 into `developer` at `c2582235a0032bbf4e4c2f851a3006c290b9d585` after all seven PR contexts passed.
+- [x] Create and push immutable annotated tag v2.1.0 (`9cd5fb00`, peeling to `c2582235`).
+- [x] Run and inspect tag workflow `30319396571`: build/sign/assemble passed; staging failed on post-create API visibility and the attempt was abandoned.
+- [x] Cancel dispatch/publication for v2.1.0. No production approval was requested and no asset was uploaded or published.
+- [x] Close v2.1.0 as tagged/not-published, retain exact evidence, and move pipeline recovery to `goals/release-pipeline-root/execplan.md` without choosing another version.
 
 ## Surprises & Discoveries
 
@@ -59,7 +63,8 @@ The observable completion bar is one immutable, non-draft, non-prerelease `v2.1.
 - Manual dispatch executes the workflow definition from `developer`, not from the input tag. Publishing with any post-tag `developer` drift would therefore use different workflow authority than the reviewed tagged workflow. Freeze `developer` from tag creation through publication and require the dispatch run `head_sha` to equal the peeled tag commit.
 - An installed v2.0.8 app resolves the public `releases/latest/download/latest.json`; GitHub drafts are not available at that endpoint and Junban exposes no supported runtime updater-endpoint override. Exact draft bytes/signatures can be checked before approval, but the real public-endpoint updater exercise is necessarily post-publication closure evidence unless an exact-package, non-mutating draft route becomes available.
 - During local validation, another process created `/home/xn3/pnpm-workspace.yaml`, causing plain `pnpm audit` to audit the ancestor `/home/xn3` better-sqlite3 package rather than Junban. Running both audits with pnpm's `--ignore-workspace` flag proved Junban's production and complete dependency graphs have zero advisories; GitHub runners do not have that ancestor workspace.
-- The shared development host reached 24–26 GiB of swap with double-digit load while other Pi/Playwright processes ran. Exact non-coverage tests and focused suites passed, but repeated coverage attempts failed only on changing filesystem-heavy tests exceeding their fixed 5–30 second budgets. This is retained as truthful local-environment evidence; the clean GitHub PR `Test Coverage` and `Code Quality & Tests` contexts remain mandatory before tag creation.
+- The shared development host reached 24–26 GiB of swap with double-digit load while other Pi/Playwright processes ran. Exact non-coverage tests and focused suites passed, but repeated coverage attempts failed only on changing filesystem-heavy tests exceeding their fixed 5–30 second budgets. Clean GitHub PR coverage and all other contexts passed before tag creation.
+- GitHub's release-creation response was immediately authoritative for numeric draft ID `360793559`, while `listReleases` did not yet expose that draft to the same authenticated staging job. An immediate exact-tag re-list is therefore not a safe post-create consistency gate. The pipeline also discovered this only after roughly 43 minutes of expensive native work, so recovery must add a cheap live API preflight and a non-publishing rehearsal before any future immutable SemVer tag.
 
 ## Decision Log
 
@@ -91,9 +96,15 @@ Accepted from planning finding REL-AUTH-001. The v2.1.0 peeled commit must equal
 
 Accepted from planning finding REL-UPDATER-002. Before tag creation, compare the decoded updater public-key bytes in candidate `src-tauri/tauri.conf.json` byte-for-byte with v2.0.8. Before production approval, verify dispatch-run `latest.json`, every target binding, payload, and detached signature against that unchanged authority. Because installed v2.0.8 can only resolve the public latest endpoint, record draft endpoint unavailability before approval and perform the real installed-v2.0.8 automatic-update test immediately after publication without representing it as pre-publication proof.
 
+### D8 — Abandon v2.1.0 after the staging failure
+
+Accepted. Do not rerun workflow `30319396571`, dispatch against v2.1.0, upload to or publish draft `360793559`, reuse any retained artifact, or move/delete/recreate tag v2.1.0. Preserve the Actions records and exact draft metadata as failure evidence, then delete only the confirmed zero-asset private draft to prevent accidental publication; the immutable tag remains. Root-fix the controller, add a cheap live draft-API preflight and non-publishing rehearsal, and prove both before choosing any future version.
+
 ## Outcomes & Retrospective
 
-Pending publication.
+v2.1.0 was not published. The immutable tag and all native candidate evidence are retained but non-reusable; the exact public release remains v2.0.8. Application, package, signing, checksum, SBOM, and attestation gates passed. The final staging controller created the intended zero-asset draft, then falsely rejected it because an immediate eventually consistent `listReleases` call returned zero.
+
+The main process failure was discovering a write-controller defect only after the expensive matrix and consuming a SemVer tag. Future release work must rehearse controller mutations without a SemVer tag, run a live create/list/delete preflight before native builds, bind every mutation to the exact returned numeric release ID, and poll only the observed zero-visibility state with a strict bound. No later release version is chosen by this plan.
 
 ## Context and Orientation
 
@@ -243,16 +254,14 @@ Record here as the release progresses:
 - preparation actions: `pnpm release:prepare 2.1.0`; CHANGELOG 2.1.0 section + empty Unreleased + compare links; ExecPlan evidence; decoded updater pubkey byte-equal to v2.0.8 with SHA-256 `55353eedf788b1b5a972202456311c4c8b5388fd62da5fc56aa4801bdbe101e5`
 - preparation local validation: exact 2.1.0 parity across package/tauri/defaults/Cargo.toml/Cargo.lock/install.sh/mcp; PLUGIN_API_VERSION 2.0.0, desktop wire 2, durable markers 1 unchanged; updater pubkey byte-equal to v2.0.8 (SHA-256 `55353eedf788b1b5a972202456311c4c8b5388fd62da5fc56aa4801bdbe101e5`); `pnpm docs:check` (49 markdown files); release/tauri/skill focused Vitest (94 tests); exact `pnpm check` plus serial CLI process tests; `pnpm test:e2e:smoke` (36 scenarios); `pnpm rust:audit`; `cargo check --locked`; `pnpm --ignore-workspace audit --prod --audit-level low` and full audit (zero advisories); production build; format and `git diff --check`. Repeated coverage runs exercised all 392 configured files and thousands of tests but failed only on changing filesystem-heavy fixed-timeout tests while the shared host used 24–26 GiB swap; tag remains blocked until the PR's clean-runner coverage and full CI contexts pass.
 - review ledger: `RELDOC-001` fixed in `docs/planning/ROADMAP.md`; focused reviewer recheck confirmed fixed
-- preparation PR: #171 (`https://github.com/Artificial-Source/Junban/pull/171`); merged SHA pending
-- advisory CI run: `30311102498` passed all seven contexts at head `25c2844ce69b39fbb0cedde970e284feda8cf580`: unit/type/docs/workflow trust, Rust/advisory policy, Windows native runtime, coverage, Playwright smoke, performance budgets, and production build
-- annotated tag object and peeled commit: pending
-- tag-triggered release run: pending
-- tag-run candidate artifact ID/digest: pending
-- tag-run draft release ID: pending
-- dispatch release run: pending
-- dispatch candidate artifact ID/digest: pending
-- dispatch draft release ID: pending
-- protected publication job/approval: pending
-- public immutable release ID: pending
-- post-public verification evidence: pending
-- closure PR and merged SHA: pending
+- preparation PR: #171 (`https://github.com/Artificial-Source/Junban/pull/171`), squash-merged as `c2582235a0032bbf4e4c2f851a3006c290b9d585`
+- PR CI: final run `30317326193` passed all seven contexts at branch head `9df1fddc42b420c46a61bfef8315cc803e935315`; that head and the squash commit have the same Git tree `07a34c97e15345657b376c53fe79af100d5ca44c`
+- merged-SHA CI: run `30317990325`, attempt 1 had one 17.8-second Windows fixed-timeout failure with no assertion failure; one same-tree rerun (attempt 2) passed all seven contexts
+- annotated tag object: `9cd5fb002b5ca96a6e6a59c517ca38162382d2ef`; peeled commit: `c2582235a0032bbf4e4c2f851a3006c290b9d585`
+- tag-triggered release run: `30319396571`; Verify, CLI, all five unsigned native rows, all five signer rows, and Assemble/Inventory/Checksum/Attest passed; Stage failed; Publish skipped
+- retained non-reusable artifacts: CLI `8673713263`; unsigned macOS ARM64 `8673820854`; unsigned macOS x64 `8674019967`; unsigned Windows x64 `8674048823`; unsigned Linux x64 `8674064896`; unsigned Windows ARM64 `8674082410`; signed Linux x64 `8674095951`; signed Windows ARM64 `8674096667`; signed macOS ARM64 `8674097726`; signed Windows x64 `8674097814`; signed macOS x64 `8674104240`
+- non-reusable candidate artifact: ID `8674127589`, digest `sha256:b1950294783b817736891a7be80ba6f3dcfe8788806e33e0e2f0650c5fb07441`, size `1209137769` bytes
+- failed private draft evidence: release ID `360793559`, exact tag v2.1.0, draft true, immutable false, published_at null, zero assets; metadata was captured and exact-ID deletion succeeded, after which v2.1.0 had no release while the immutable tag remained and `releases/latest` still resolved to immutable v2.0.8
+- staging failure: immediate post-create exact-tag `listReleases` returned zero and raised `Post-mutation exact-tag release count is 0, expected 1 for v2.1.0`; the same draft later became visible
+- dispatch/publication/post-public verification: canceled; no production approval requested; no public immutable v2.1.0 release exists
+- successor authority: `goals/release-pipeline-root/execplan.md`

@@ -228,7 +228,7 @@ Required after merge:
 - deleted zero-asset draft evidence: ID `360793559`
 - public latest before recovery: immutable v2.0.8, release ID `360367378`
 - planning review ledger: `RPR-001` fixed (exact `contents: write` caller and callee grants); `RPR-002` fixed (retained create-response ID is sole cleanup authority); focused recheck APPROVE
-- implementation branch: `agent/release-pipeline-root` (commit recorded at merge time)
+- implementation commit: `5a4bb9827a94a497ff7d55fe17e9f81b35910dbd` on `agent/release-pipeline-root`
 - local validation: `pnpm exec vitest run --project unit tests/scripts/workflow-invariants.test.ts` (80 passed); `pnpm workflow:check`; `pnpm docs:check`; Prettier/format check on touched files; `git diff --check`
 - final review ledger: pending integrated release/CI review
 - merged developer SHA/CI: pending

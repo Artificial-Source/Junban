@@ -48,7 +48,7 @@ The production frontend targets ES2022 and uses WebAssembly. A browser or system
 
 Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
 
-## v2.0.8 source and release package matrix
+## Source and release package matrix
 
 This repository source currently identifies as the **v2.1.1 release candidate**. **Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) until exact v2.1.1 publication succeeds. Immutable tags `v2.0.0` through `v2.0.7` and tagged/not-published `v2.1.0` remain without public packages; `v2.1.0` artifacts are not reused. Failed-tag archaeology belongs in [Releases](RELEASES.md), not here. No v2.1.1 packages exist until the exact public release page lists them.
 

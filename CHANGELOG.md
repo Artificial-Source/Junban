@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release status
 
-- **Source release candidate.** Application metadata identifies as 2.1.1. No public package, updater payload, checksum, SBOM, attestation, or immutable release page exists for v2.1.1 until exact publication succeeds. **Current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest).
+- **Fix-forward v2.1 package release.** v2.1.1 is built fresh from its own immutable tag and run evidence; package authority begins only when its exact immutable release page exists. Until that publication succeeds, **current public package authority remains [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8)** via [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest).
 - Immutable annotated tag `v2.1.0` remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. **v2.1.1 is a fresh build** bound only to its own future immutable tag and run evidence; do not move, delete, recreate, reuse, or attach packages to `v2.1.0`.
 
 ### Breaking changes and migration

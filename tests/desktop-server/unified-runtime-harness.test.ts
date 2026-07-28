@@ -4,8 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  assertPositivePid,
   exactFlatRecord,
+  interpretKillZeroError,
   isPrivateTempPath,
+  isProcessAlive,
   preparedArtifactPath,
   request,
 } from "../../scripts/test-unified-desktop-runtime.mjs";
@@ -95,7 +98,24 @@ describe("unified desktop runtime harness helpers", () => {
     );
   });
 
-  it("proves abrupt-parent guard release by relaunch rather than diagnostic-marker removal", async () => {
+  it("classifies kill(pid, 0) liveness codes without masking unexpected failures", () => {
+    expect(interpretKillZeroError(Object.assign(new Error("gone"), { code: "ESRCH" }))).toBe(false);
+    expect(interpretKillZeroError(Object.assign(new Error("denied"), { code: "EPERM" }))).toBe(
+      true,
+    );
+    expect(() =>
+      interpretKillZeroError(Object.assign(new Error("unexpected"), { code: "EACCES" })),
+    ).toThrow(/unexpected/);
+    expect(() => assertPositivePid(0)).toThrow(/positive integer process ID/);
+    expect(() => assertPositivePid(-1)).toThrow(/positive integer process ID/);
+    expect(() => assertPositivePid(1.5)).toThrow(/positive integer process ID/);
+    expect(assertPositivePid(process.pid)).toBe(process.pid);
+    expect(isProcessAlive(process.pid)).toBe(true);
+    // Kernel PIDs wrap well below this range on Linux/macOS and Windows rejects it as ESRCH.
+    expect(isProcessAlive(2_147_483_647)).toBe(false);
+  });
+
+  it("proves abrupt-parent guard release by joining the exact child PID before relaunch", async () => {
     const source = await readFile(
       path.join(process.cwd(), "scripts", "test-unified-desktop-runtime.mjs"),
       "utf8",
@@ -104,10 +124,28 @@ describe("unified desktop runtime harness helpers", () => {
       /async function exerciseAbruptParent\([\s\S]*?\n}\n\nasync function exerciseHostedAndClients/,
     )?.[0];
 
+    expect(abruptParent).toBeTruthy();
+    expect(abruptParent).toContain("assertPositivePid(ready.pid);");
     expect(abruptParent).toContain("await assertClosed(port);");
+    expect(abruptParent).toContain("await waitForPidExit(ready.pid);");
     expect(abruptParent).toContain("const relaunch = await start(");
     expect(abruptParent).toContain("await stop(relaunch, artifact.manifest.protocol);");
+
+    const closedAt = abruptParent!.indexOf("await assertClosed(port);");
+    const pidExitAt = abruptParent!.indexOf("await waitForPidExit(ready.pid);");
+    const relaunchAt = abruptParent!.indexOf("const relaunch = await start(");
+    const pidAssertAt = abruptParent!.indexOf("assertPositivePid(ready.pid);");
+    expect(pidAssertAt).toBeGreaterThanOrEqual(0);
+    expect(closedAt).toBeGreaterThan(pidAssertAt);
+    expect(pidExitAt).toBeGreaterThan(closedAt);
+    expect(relaunchAt).toBeGreaterThan(pidExitAt);
+
     expect(abruptParent).not.toContain("SQLite owner lease release");
     expect(abruptParent).not.toContain('"owner.lock"');
+    expect(abruptParent).not.toContain("owner.lock");
+    expect(source).toContain("export async function waitForPidExit");
+    expect(source).toContain("process.kill(pid, 0)");
+    expect(source).toMatch(/code === ["']ESRCH["']/);
+    expect(source).toMatch(/code === ["']EPERM["']/);
   });
 });

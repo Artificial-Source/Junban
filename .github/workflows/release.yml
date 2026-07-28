@@ -94,6 +94,17 @@ jobs:
             exit 1
           fi
 
+  verify-source:
+    name: Verify Immutable Source
+    needs: verify-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify-release.outputs.tag_sha }}
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -190,13 +201,36 @@ jobs:
           cargo check --release --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml
           cargo clippy --locked --target "${{ matrix.rust_target }}" --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
           cargo test --locked --target "${{ matrix.rust_target }}" --manifest-path src-tauri/Cargo.toml
-      - name: Compile and bundle unsigned desktop artifacts with hooks disabled
+      - name: Compile and bundle unsigned non-macOS desktop artifacts with hooks disabled
+        if: ${{ !startsWith(matrix.artifact, 'macos-') }}
         shell: bash
         run: |
           set -euo pipefail
           pnpm exec tauri build --ci --no-sign \
             --config src-tauri/tauri.release.conf.json \
             --target "${{ matrix.rust_target }}"
+      - name: Compile the unsigned macOS app and assemble its exact DMG
+        if: startsWith(matrix.artifact, 'macos-')
+        shell: bash
+        env:
+          RELEASE_PLATFORM: ${{ matrix.artifact }}
+          VERSION: ${{ needs.verify-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm exec tauri build --ci --no-sign \
+            --bundles app \
+            --config src-tauri/tauri.release.conf.json \
+            --target "${{ matrix.rust_target }}"
+          case "$RELEASE_PLATFORM" in
+            macos-x86_64) ARCH=x64 ;;
+            macos-aarch64) ARCH=aarch64 ;;
+            *) echo "Unsupported macOS release platform: $RELEASE_PLATFORM" >&2; exit 1 ;;
+          esac
+          BUNDLE="src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          mkdir -p "$BUNDLE/dmg"
+          node scripts/assemble-macos-dmg.mjs \
+            --app "$BUNDLE/macos/Junban.app" \
+            --output "$BUNDLE/dmg/Junban_${VERSION}_${ARCH}.dmg"
       - name: Restore and verify exact Linux AppImage sidecar bytes
         if: matrix.artifact == 'linux-x86_64'
         shell: bash
@@ -266,7 +300,7 @@ jobs:
 
   sign-desktop:
     name: Sign Prebuilt Desktop (${{ matrix.artifact }})
-    needs: [verify-release, build-desktop-unsigned]
+    needs: [verify-release, verify-source, build-desktop-unsigned]
     runs-on: ${{ matrix.platform }}
     # This Environment exposes secrets only to the fixed platform and updater signer steps below.
     environment: release-signing

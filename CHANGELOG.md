@@ -7,19 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Replace Tauri's opaque macOS DMG attach/resize/detach choreography in unsigned release builders with documented app-only bundling plus one explicit, visible `/usr/bin/hdiutil create -srcfolder ... -format UDZO` operation. A Node 22 assembler validates exact non-symlink `Junban.app` input and architecture-labelled output, copies through absolute `/usr/bin/ditto`, creates `Applications -> /Applications`, validates the nonempty image, and always removes its private temporary root.
+- Add a secretless ordinary `macos-15-intel` workflow that creates a minimal valid app, invokes the real assembler, verifies the DMG, mounts it read-only/non-browsing at an owned mountpoint, checks the exact app and Applications link, and detaches it before cleanup.
+- Keep lightweight release metadata/tag/branding validation first, then run full immutable-source verification, CLI packaging, and unsigned native builds in parallel. Desktop signing still waits for both complete source verification and every unsigned native build; signer isolation and all staging/publication gates remain unchanged.
+
+### Release and trust state
+
+- Immutable `v2.1.1` is **tagged/not-published failed history**, not a package baseline or reuse candidate. Run `30331167326` passed controller preflight, source verification, CLI packaging, Windows x64, Windows ARM64, and macOS ARM64. Linux x64 job `90189234731` failed with `OWNER_ACTIVE` because listener closure preceded exact sidecar process exit and SQLite owner-guard release. macOS Intel job `90189234729` built `Junban.app`, then Tauri CLI 2.11.2's generated `bundle_dmg.sh` failed after about 32 seconds and left `diskimages-help` from its opaque DMG choreography. Signing, assembly, staging, and publication were skipped. Retained partial Actions artifacts `8677750923`, `8677953210`, `8678055540`, and `8678085440` are internal and non-reusable; no `v2.1.1` release or draft exists. [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) remains the public package and updater authority.
+
 ## [2.1.1] — 2026-07-28
 
 ### Release status
 
-- **First public v2.1 package release.** v2.1.1 is built fresh from its own immutable tag and run evidence and supersedes [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) as the latest public package and updater baseline.
-- Immutable annotated tag `v2.1.0` remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. **v2.1.1 is a fresh build** bound only to its own immutable tag and run evidence; do not move, delete, recreate, reuse, or attach packages to `v2.1.0`.
+- **Tagged/not-published.** Immutable annotated tag `v2.1.1` exists, but its only tag run `30331167326` failed in the Linux x64 and macOS Intel unsigned native rows before signing, assembly, staging, or publication. No GitHub Release or draft exists for v2.1.1, and its four retained partial artifacts are internal and non-reusable. Do not move, delete, recreate, reuse, publish, or attach packages to this tag.
+- Immutable annotated tag `v2.1.0` also remains **tagged/not-published** history. Its Actions artifacts and zero-asset draft evidence are not reused. [v2.0.8](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.8) remains the current public package and automatic updater authority.
 
 ### Breaking changes and migration
 
-- Backward-compatible fix-forward release. No new breaking public contract beyond the existing v2 line.
-- **v2.1.1 supersedes v2.0.8 as the public release and automatic in-app updater baseline.** **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
+- The immutable tagged source remains backward-compatible and adds no new breaking public contract beyond the existing v2 line; no v2.1.1 package was published.
+- **v2.0.8 remains the public release and automatic in-app updater baseline.** **v1.0.19 still requires manual download and replacement**; there is no supported v1-to-v2 in-app updater bridge.
 - Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
 - macOS packages remain intentionally **OS-UNSIGNED** (not Apple-signed or notarized); Windows packages remain intentionally **OS-UNSIGNED** (not Authenticode-signed). Tauri updater signatures, release-level `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates and are separate from OS code signing.
+- No v2.1.1 package, updater payload, checksum, SBOM, attestation, or public release evidence exists. The feature history below describes the immutable tagged source only.
 
 ### Added
 

@@ -14,7 +14,12 @@ function workflowFixture(): string {
   temporaryDirectories.push(directory);
   fs.mkdirSync(path.join(directory, ".github", "workflows"), { recursive: true });
   fs.mkdirSync(path.join(directory, "src-tauri"), { recursive: true });
-  for (const name of ["ci.yml", "release.yml", "release-controller-preflight.yml"]) {
+  for (const name of [
+    "ci.yml",
+    "macos-dmg-smoke.yml",
+    "release.yml",
+    "release-controller-preflight.yml",
+  ]) {
     fs.copyFileSync(
       path.join(ROOT, ".github", "workflows", name),
       path.join(directory, ".github", "workflows", name),
@@ -30,7 +35,7 @@ function workflowFixture(): string {
 
 function mutateWorkflow(
   directory: string,
-  name: "ci.yml" | "release.yml" | "release-controller-preflight.yml",
+  name: "ci.yml" | "macos-dmg-smoke.yml" | "release.yml" | "release-controller-preflight.yml",
   from: string,
   to: string,
 ): void {
@@ -77,9 +82,12 @@ describe("privileged release workflow invariants", () => {
       ["Swatinem/rust-cache", "c19371144df3bb44fab255c43d04cbc2ab54d1c4", "v2.9.1"],
       ["actions/github-script", "3a2844b7e9c422d3c10d287c895573f7108da1b3", "v9.0.0"],
     ];
-    const workflows = ["ci.yml", "release.yml", "release-controller-preflight.yml"].map((name) =>
-      fs.readFileSync(path.join(ROOT, ".github", "workflows", name), "utf8"),
-    );
+    const workflows = [
+      "ci.yml",
+      "macos-dmg-smoke.yml",
+      "release.yml",
+      "release-controller-preflight.yml",
+    ].map((name) => fs.readFileSync(path.join(ROOT, ".github", "workflows", name), "utf8"));
 
     for (const [action, sha, version] of expected) {
       const references = workflows

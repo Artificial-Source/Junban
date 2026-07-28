@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   // Create MCP server
   const server = new McpServer({
     name: "junban",
-    version: "2.1.0",
+    version: "2.1.1",
   });
 
   // Register all tools, resources, and prompts

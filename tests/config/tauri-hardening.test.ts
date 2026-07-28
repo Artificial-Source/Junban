@@ -370,6 +370,17 @@ describe("Tauri hardening configuration", () => {
     expect(storageAuthoritySource).toMatch(
       /describeDesktopStorageAuthorityCutover\(\s*\(\)\s*=>\s*\{/,
     );
+    // Durable publication crash boundaries must stay independent cases under the
+    // suite timeout — never one aggregate for-loop that shares a single budget.
+    expect(storageAuthoritySource).toMatch(
+      /const\s+durablePublicationBoundaries\s*=\s*\[[\s\S]*?\]\s*as\s+const\s+satisfies\s+readonly\s+DesktopStorageAuthorityBoundary\[\]\s*;/,
+    );
+    expect(storageAuthoritySource).toMatch(
+      /it\.each\(\s*durablePublicationBoundaries\s*\)\(\s*["']reruns safely after durable publication boundary %s["']/,
+    );
+    expect(storageAuthoritySource).not.toMatch(
+      /it\(\s*["']reruns safely after every durable publication boundary["']/,
+    );
     expect(storageAuthoritySource).not.toMatch(/\bretry\s*:/);
   });
 

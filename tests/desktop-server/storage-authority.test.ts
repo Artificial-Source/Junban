@@ -579,20 +579,23 @@ describeDesktopStorageAuthorityCutover(() => {
     }
   });
 
-  it("reruns safely after every durable publication boundary", async () => {
-    const boundaries: DesktopStorageAuthorityBoundary[] = [
-      "backup-temp-synced",
-      "backup-published",
-      "server-temp-synced",
-      "server-database-published",
-      "authority-temp-synced",
-      "authority-published",
-      "legacy-guard-temp-synced",
-      "legacy-guard-marker-published",
-      "legacy-final-removed",
-    ];
+  // One independent case per crash boundary so each retains the suite's
+  // per-test timeout (15s win32 / 5s POSIX) and afterEach cleanup.
+  const durablePublicationBoundaries = [
+    "backup-temp-synced",
+    "backup-published",
+    "server-temp-synced",
+    "server-database-published",
+    "authority-temp-synced",
+    "authority-published",
+    "legacy-guard-temp-synced",
+    "legacy-guard-marker-published",
+    "legacy-final-removed",
+  ] as const satisfies readonly DesktopStorageAuthorityBoundary[];
 
-    for (const boundary of boundaries) {
+  it.each(durablePublicationBoundaries)(
+    "reruns safely after durable publication boundary %s",
+    async (boundary) => {
       const { legacy, server } = await fixture();
       createRichLegacyDatabase(path.join(legacy, "junban.db"));
       await expect(
@@ -620,8 +623,8 @@ describeDesktopStorageAuthorityCutover(() => {
         "Preserved task",
       );
       database.close();
-    }
-  });
+    },
+  );
 
   it("never automatically rolls a damaged authoritative database back to its valid backup", async () => {
     const { legacy, server } = await fixture();

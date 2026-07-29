@@ -1,6 +1,6 @@
 # Phase 2 Context Map
 
-Status: approved for implementation after integrated behavior, UI, architecture, dependency, validation and database planning review. This is planning evidence; the live phase contract remains `../execplan.md`.
+Status: approved and in implementation after integrated behavior, UI, architecture, dependency, validation and database planning review. The domain model and invariant wave landed at `768abad`; parser and transactional schema waves are active. This is planning evidence; the live phase contract remains `../execplan.md`.
 
 ## Outcome
 

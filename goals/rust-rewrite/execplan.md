@@ -705,7 +705,9 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 0 implementation, validation, architecture review and exact-head CI.
 - [x] Phase 1 implementation, validation, dogfood, benchmark, review and protected delivery through PR #5.
 - [x] Phase 2 context, behavior, UI, dependency, validation and database plan approved.
-- [ ] Phase 2 implementation (active).
+- [x] Phase 2 domain model and invariant wave.
+- [ ] Phase 2 parser and transactional schema waves (active).
+- [ ] Phase 2 application, HTTP, React, scale, review and delivery waves.
 - [ ] Phase 3 implementation.
 - [ ] Phase 4 implementation.
 - [ ] Phase 5 implementation.

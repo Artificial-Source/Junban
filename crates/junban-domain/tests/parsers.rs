@@ -136,8 +136,11 @@ fn filter_parser_preserves_project_and_rejects_malformed() {
     )
     .unwrap();
     assert_eq!(query.filter.statuses, vec![TaskStatus::Completed]);
-    assert_eq!(query.filter.project_name.as_deref(), Some("Roadmap"));
-    assert_eq!(query.filter.tag_names, vec!["infra".to_owned()]);
+    assert_eq!(
+        query.filter.project_name.as_ref().map(|name| name.as_str()),
+        Some("Roadmap")
+    );
+    assert_eq!(query.filter.tag_names[0].as_str(), "infra");
     assert_eq!(query.filter.due_after, Some(date(2026, 1, 1)));
     assert_eq!(query.filter.search.as_deref(), Some("baguette"));
     assert!(query.filter.project_id.is_none());

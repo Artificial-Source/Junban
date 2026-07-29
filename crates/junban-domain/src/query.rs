@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     EntityName, Priority, ProjectId, SectionId, TagName, TaskId, TaskStatus, ValidationError,
-    values::MAX_QUERY_PAGE_LIMIT,
+    values::{MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK},
 };
 
 /// Maximum characters accepted for one filter query string.
@@ -71,7 +71,7 @@ pub struct TaskFilter {
     /// Preserving the name here fixes the legacy bug where project clauses parsed
     /// but never filtered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_name: Option<String>,
+    pub project_name: Option<EntityName>,
     /// `None` means any section; `Some(None)` means no section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_id: Option<Option<SectionId>>,
@@ -82,7 +82,7 @@ pub struct TaskFilter {
     pub tag_ids: Vec<crate::TagId>,
     /// Tag names from text filters; storage resolves to tag IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tag_names: Vec<String>,
+    pub tag_names: Vec<TagName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
     /// Inclusive upper bound: `due_date <= due_before`.
@@ -137,7 +137,9 @@ impl TaskQuery {
 
     #[must_use]
     pub fn with_status(mut self, status: TaskStatus) -> Self {
-        self.filter.statuses.push(status);
+        if !self.filter.statuses.contains(&status) {
+            self.filter.statuses.push(status);
+        }
         self
     }
 
@@ -268,7 +270,10 @@ fn apply_filter_token(
         return Ok(true);
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "status:") {
-        filter.statuses.push(parse_status_value(rest)?);
+        let status = parse_status_value(rest)?;
+        if !filter.statuses.contains(&status) {
+            filter.statuses.push(status);
+        }
         return Ok(true);
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "tag:") {
@@ -368,16 +373,23 @@ fn push_tag_name(filter: &mut TaskFilter, raw: &str) -> Result<(), ValidationErr
     if filter
         .tag_names
         .iter()
-        .any(|existing| existing == name.as_str())
+        .any(|existing| existing.as_str().to_lowercase() == name.as_str().to_lowercase())
     {
         return Ok(());
     }
-    filter.tag_names.push(name.as_str().to_owned());
+    if filter.tag_names.len() >= MAX_TAGS_PER_TASK {
+        return Err(ValidationError::TooMany {
+            field: "tag_names",
+            count: filter.tag_names.len() + 1,
+            max: MAX_TAGS_PER_TASK,
+        });
+    }
+    filter.tag_names.push(name);
     Ok(())
 }
 
 fn set_project_name(filter: &mut TaskFilter, raw: &str) -> Result<(), ValidationError> {
-    // Validate through EntityName bounds, but keep a plain string for storage resolution.
+    // Keep the validated name typed until storage resolves it to a project ID.
     let name = EntityName::new(raw).map_err(|err| match err {
         ValidationError::Empty { .. } => ValidationError::Empty {
             field: "project_name",
@@ -388,7 +400,7 @@ fn set_project_name(filter: &mut TaskFilter, raw: &str) -> Result<(), Validation
         },
         other => other,
     })?;
-    filter.project_name = Some(name.as_str().to_owned());
+    filter.project_name = Some(name);
     Ok(())
 }
 
@@ -425,8 +437,11 @@ mod tests {
         let filter = query.filter;
         assert_eq!(filter.priority.unwrap().get(), 2);
         assert_eq!(filter.statuses, vec![TaskStatus::Pending]);
-        assert_eq!(filter.tag_names, vec!["rust".to_owned()]);
-        assert_eq!(filter.project_name.as_deref(), Some("Junban"));
+        assert_eq!(filter.tag_names[0].as_str(), "rust");
+        assert_eq!(
+            filter.project_name.as_ref().map(EntityName::as_str),
+            Some("Junban")
+        );
         assert_eq!(filter.overdue, Some(true));
         assert_eq!(filter.someday, Some(true));
         assert_eq!(filter.due_before, Some(date(2026, 4, 1)));
@@ -436,7 +451,10 @@ mod tests {
     #[test]
     fn project_clause_is_preserved_for_storage_resolution() {
         let query = parse_filter("project:Workbench inbox", today()).unwrap();
-        assert_eq!(query.filter.project_name.as_deref(), Some("Workbench"));
+        assert_eq!(
+            query.filter.project_name.as_ref().map(EntityName::as_str),
+            Some("Workbench")
+        );
         assert_eq!(query.filter.search.as_deref(), Some("inbox"));
         // Must not be silently dropped or converted to a missing project_id.
         assert_eq!(query.filter.project_id, None);

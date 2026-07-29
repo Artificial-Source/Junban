@@ -30,6 +30,8 @@
 
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use jiff::{
     Timestamp, ToSpan,
     civil::{Date, Weekday},
@@ -44,7 +46,7 @@ use crate::{
 pub const MAX_QUICK_ENTRY_CHARS: usize = 10_000;
 
 /// Parsed quick-entry fields before catalog ID resolution or persistence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuickEntry {
     pub title: TaskTitle,
     pub due_date: Option<Date>,
@@ -257,8 +259,8 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
         return Ok(TokenEffect::Deadline(ts));
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "every:") {
-        let rule = match rest.to_ascii_lowercase().as_str() {
-            "daily" | "weekly" | "monthly" => RecurrenceRule::new(rest.to_ascii_lowercase())?,
+        let canonical = match rest.to_ascii_lowercase().as_str() {
+            "daily" | "weekly" | "monthly" => rest,
             _ => {
                 return Err(ValidationError::InvalidFormat {
                     field: "recurrence_rule",
@@ -266,6 +268,7 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
                 });
             }
         };
+        let rule = RecurrenceRule::new(canonical)?;
         return Ok(TokenEffect::Recurrence(rule));
     }
 
@@ -275,7 +278,7 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
 fn push_unique_tag(tags: &mut Vec<TagName>, name: TagName) -> Result<(), ValidationError> {
     if tags
         .iter()
-        .any(|existing| existing.as_str() == name.as_str())
+        .any(|existing| existing.as_str().to_lowercase() == name.as_str().to_lowercase())
     {
         return Ok(());
     }
@@ -386,7 +389,7 @@ mod tests {
 
     #[test]
     fn last_single_value_token_wins_and_tags_dedupe() {
-        let parsed = parse_quick_entry("A !1 !3 #a #b #a today tomorrow", today()).unwrap();
+        let parsed = parse_quick_entry("A !1 !3 #a #b #A today tomorrow", today()).unwrap();
         assert_eq!(parsed.priority.unwrap().get(), 3);
         assert_eq!(parsed.due_date, Some(date(2026, 3, 12)));
         assert_eq!(

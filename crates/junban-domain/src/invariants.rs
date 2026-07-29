@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{TagId, TaskId, ValidationError, task::validate_tag_ids, values::MAX_BULK_IDS};
+use crate::{
+    ProjectId, TagId, TaskId, ValidationError, task::validate_tag_ids, values::MAX_BULK_IDS,
+};
 
 /// Reject self-parenting and cycles given the proposed parent and existing child→parent edges.
 pub fn validate_parent_chain(
@@ -102,6 +104,39 @@ pub fn validate_unique_bulk_ids(ids: &[TaskId]) -> Result<(), ValidationError> {
 /// At most 100 unique tags may be assigned to one task.
 pub fn validate_task_tags(tag_ids: &[TagId]) -> Result<(), ValidationError> {
     validate_tag_ids(tag_ids)
+}
+
+/// Reject self-parenting and cycles for projects given the proposed parent edge.
+pub fn validate_project_parent_chain(
+    project_id: ProjectId,
+    parent_id: Option<ProjectId>,
+    child_to_parent: &[(ProjectId, ProjectId)],
+) -> Result<(), ValidationError> {
+    let Some(mut current) = parent_id else {
+        return Ok(());
+    };
+    if current == project_id {
+        return Err(ValidationError::Invalid {
+            field: "parent_id",
+            reason: "a project cannot be its own parent",
+        });
+    }
+
+    let mut parents: HashMap<ProjectId, ProjectId> = HashMap::with_capacity(child_to_parent.len());
+    for &(child, parent) in child_to_parent {
+        parents.insert(child, parent);
+    }
+    parents.insert(project_id, current);
+
+    let mut seen = HashSet::new();
+    seen.insert(project_id);
+    while let Some(next) = parents.get(&current).copied() {
+        if next == project_id || !seen.insert(next) {
+            return Err(ValidationError::Cycle { field: "parent_id" });
+        }
+        current = next;
+    }
+    Ok(())
 }
 
 /// Return true when adding `from_task_id` blocks `to_task_id` would introduce a cycle.

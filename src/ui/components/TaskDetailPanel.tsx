@@ -56,7 +56,12 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
   } = useTaskMutations();
   const { comments, loading: commentsLoading, reload: reloadComments } = useComments(task.id);
   const { blocks, blockedBy, reload: reloadRelations } = useRelations(task.id);
-  const { activity } = useTaskActivity(task.id);
+  const { activity, reload: reloadActivity } = useTaskActivity(task.id);
+
+  const reloadCommentsAndActivity = useCallback(() => {
+    void reloadComments();
+    void reloadActivity();
+  }, [reloadComments, reloadActivity]);
 
   // Committed source of truth for the open task. Draft is independent until Save/Reload.
   const [committed, setCommitted] = useState<TaskDto>(task);
@@ -413,7 +418,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
       const opId = generateOperationId();
       await createCommentApi(committed.id, { content: newComment.trim() }, opId);
       setNewComment("");
-      void reloadComments();
+      reloadCommentsAndActivity();
     } catch {
       setError("Could not add comment.");
     } finally {
@@ -488,6 +493,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
       setRelResults([]);
       setShowRelSearch(false);
       void reloadRelations();
+      void reloadActivity();
     } catch {
       setResourceError("Could not add relation.");
     } finally {
@@ -506,6 +512,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
         return;
       }
       void reloadRelations();
+      void reloadActivity();
     } catch {
       setResourceError("Could not remove relation.");
     } finally {
@@ -1298,7 +1305,11 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("activity")}
+                  onClick={() => {
+                    setActiveTab("activity");
+                    // Refresh authoritative history when the user inspects it.
+                    void reloadActivity();
+                  }}
                   aria-selected={activeTab === "activity"}
                   role="tab"
                   className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors ${
@@ -1322,7 +1333,11 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                   ) : (
                     <div className="space-y-2 mb-3">
                       {comments.map((comment) => (
-                        <CommentRow key={comment.id} comment={comment} onReload={reloadComments} />
+                        <CommentRow
+                          key={comment.id}
+                          comment={comment}
+                          onReload={reloadCommentsAndActivity}
+                        />
                       ))}
                     </div>
                   )}

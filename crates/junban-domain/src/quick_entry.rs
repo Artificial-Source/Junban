@@ -11,7 +11,7 @@
 //! | weekday name | Next on-or-after `today` matching that weekday |
 //! | `next <weekday>` | Next strictly-after-`today` matching weekday |
 //! | `YYYY-MM-DD` | Exact civil due date |
-//! | `!1`‥`!4` | Priority |
+//! | `!1`‥`!4` / `p1`‥`p4` | Priority (case-insensitive; standalone tokens only) |
 //! | `#tag` | Tag name (unique, first-seen order) |
 //! | `@project` | Project name (last token wins) |
 //! | `~N` | Positive estimated minutes |
@@ -182,6 +182,11 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
             })?;
         return Ok(TokenEffect::Priority(Priority::new(value)?));
     }
+    // Standalone `p1`‥`p4` / `P1`‥`P4` (legacy quick-entry). Embedded forms like
+    // `prep2` or `p10` stay in the title; only exact two-char tokens qualify.
+    if let Some(value) = parse_standalone_p_priority(token) {
+        return Ok(TokenEffect::Priority(Priority::new(value)?));
+    }
     if let Some(rest) = token.strip_prefix('#') {
         if rest.is_empty() {
             return Err(ValidationError::Empty { field: "tag_name" });
@@ -273,6 +278,21 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
     }
 
     Ok(TokenEffect::Title)
+}
+
+/// Accept only exact standalone `p1`‥`p4` (ASCII, case-insensitive).
+fn parse_standalone_p_priority(token: &str) -> Option<u8> {
+    let bytes = token.as_bytes();
+    if bytes.len() != 2 {
+        return None;
+    }
+    if !matches!(bytes[0], b'p' | b'P') {
+        return None;
+    }
+    match bytes[1] {
+        b'1'..=b'4' => Some(bytes[1] - b'0'),
+        _ => None,
+    }
 }
 
 fn push_unique_tag(tags: &mut Vec<TagName>, name: TagName) -> Result<(), ValidationError> {
@@ -481,5 +501,42 @@ mod tests {
         let parsed = parse_quick_entry("整理 タスク !2", today()).unwrap();
         assert_eq!(parsed.title.as_str(), "整理 タスク");
         assert_eq!(parsed.priority.unwrap().get(), 2);
+    }
+
+    #[test]
+    fn accepts_standalone_p_priority_tokens() {
+        for level in 1..=4u8 {
+            let lower =
+                parse_quick_entry(&format!("Dogfood priority today p{level}"), today()).unwrap();
+            assert_eq!(lower.title.as_str(), "Dogfood priority");
+            assert_eq!(lower.due_date, Some(today()));
+            assert_eq!(lower.priority.unwrap().get(), level);
+
+            let upper = parse_quick_entry(&format!("Ship P{level}"), today()).unwrap();
+            assert_eq!(upper.title.as_str(), "Ship");
+            assert_eq!(upper.priority.unwrap().get(), level);
+        }
+
+        // Last priority token wins across both spellings.
+        let mixed = parse_quick_entry("A p1 !3 p2", today()).unwrap();
+        assert_eq!(mixed.title.as_str(), "A");
+        assert_eq!(mixed.priority.unwrap().get(), 2);
+    }
+
+    #[test]
+    fn rejects_embedded_and_malformed_p_priority_lookalikes() {
+        // Embedded / longer tokens stay in the title (not priority forms).
+        let embedded = parse_quick_entry("review prep2 p10 p0 p5", today()).unwrap();
+        assert_eq!(embedded.title.as_str(), "review prep2 p10 p0 p5");
+        assert!(embedded.priority.is_none());
+
+        // Bang form still validates range; p-form only matches 1–4.
+        assert_eq!(
+            parse_quick_entry("x !5", today()).unwrap_err().field(),
+            "priority"
+        );
+        let bang = parse_quick_entry("keep !1", today()).unwrap();
+        assert_eq!(bang.priority.unwrap().get(), 1);
+        assert_eq!(bang.title.as_str(), "keep");
     }
 }

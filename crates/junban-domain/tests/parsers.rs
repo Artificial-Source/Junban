@@ -54,7 +54,21 @@ fn quick_entry_priorities_and_invalid_values() {
     for level in 1..=4 {
         let parsed = parse_quick_entry(&format!("Task !{level}"), today).unwrap();
         assert_eq!(parsed.priority.unwrap().get(), level);
+        let p_form = parse_quick_entry(&format!("Task p{level}"), today).unwrap();
+        assert_eq!(p_form.priority.unwrap().get(), level);
+        assert_eq!(p_form.title.as_str(), "Task");
+        let upper = parse_quick_entry(&format!("Task P{level}"), today).unwrap();
+        assert_eq!(upper.priority.unwrap().get(), level);
     }
+    // Advertised placeholder form: due date + p-priority stripped from title.
+    let dogfood = parse_quick_entry("Dogfood priority today p2", today).unwrap();
+    assert_eq!(dogfood.title.as_str(), "Dogfood priority");
+    assert_eq!(dogfood.due_date, Some(today));
+    assert_eq!(dogfood.priority.unwrap().get(), 2);
+    // Embedded / out-of-range p-lookalikes remain title text.
+    let kept = parse_quick_entry("review prep1 p5 p10", today).unwrap();
+    assert_eq!(kept.title.as_str(), "review prep1 p5 p10");
+    assert!(kept.priority.is_none());
     assert!(matches!(
         parse_quick_entry("Task !0", today),
         Err(ValidationError::OutOfRange {

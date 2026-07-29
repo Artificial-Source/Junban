@@ -83,13 +83,12 @@ export function Project({
   const isBoard = project.view === "board";
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    try {
-      const parsed = await parseQuickEntry(input);
-      const result = await createFromQuickEntry(parsed, { project_id: project.id });
-      return result !== null;
-    } catch {
-      return false;
+    const parsed = await parseQuickEntry(input);
+    const result = await createFromQuickEntry(parsed, { project_id: project.id });
+    if (!result) {
+      throw new Error("The task could not be created.");
     }
+    return true;
   };
 
   const handleCreateSection = async () => {

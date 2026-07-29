@@ -60,14 +60,13 @@ export function Inbox({
   const pendingCount = inboxTasks.filter((t) => t.status === "pending").length;
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    try {
-      const parsed = await parseQuickEntry(input);
-      // Inbox tasks have no project — don't default due_date so they stay in inbox.
-      const result = await createFromQuickEntry(parsed);
-      return result !== null;
-    } catch {
-      return false;
+    const parsed = await parseQuickEntry(input);
+    // Inbox tasks have no project — don't default due_date so they stay in inbox.
+    const result = await createFromQuickEntry(parsed);
+    if (!result) {
+      throw new Error("The task could not be created.");
     }
+    return true;
   };
 
   if (loading) {

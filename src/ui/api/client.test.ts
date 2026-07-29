@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   NetworkError,
   addRelation,
   bootstrapFragmentToken,
@@ -237,6 +238,108 @@ describe("mutation transport retries", () => {
       retryable: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("times out hanging ordinary fetches once per attempt and retries mutations with the same key", async () => {
+    vi.useFakeTimers();
+    const body = { title: "Hanging create" };
+    const opId = "22222222-2222-4222-8222-222222222222";
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) {
+          reject(new Error("expected abort signal"));
+          return;
+        }
+        const onAbort = () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = createTask(body, opId);
+    // Attach rejection handler before advancing timers so the retry rejection is not unhandled.
+    const expectation = expect(pending).rejects.toMatchObject({
+      name: "NetworkError",
+      message: "Request timed out",
+      retryable: true,
+      aborted: false,
+    } satisfies Partial<NetworkError>);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    await expectation;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      const requestInit = init as RequestInit;
+      expect(requestInit.headers).toMatchObject({ "Idempotency-Key": opId });
+      expect(requestInit.body).toBe(JSON.stringify(body));
+    }
+
+    vi.useRealTimers();
+  });
+
+  it("times out hanging parse/quick-entry calls as a retryable network error", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) {
+          reject(new Error("expected abort signal"));
+          return;
+        }
+        const onAbort = () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = parseQuickEntry({ input: "buy milk p1" });
+    const expectation = expect(pending).rejects.toMatchObject({
+      name: "NetworkError",
+      message: "Request timed out",
+      retryable: true,
+      aborted: false,
+    } satisfies Partial<NetworkError>);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    await expectation;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.useRealTimers();
+  });
+
+  it("leaves the authenticated event stream unbounded by the ordinary request timeout", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {
+        /* intentionally never settles */
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cleanup = subscribeToEvents(vi.fn(), vi.fn(), vi.fn());
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalled();
+    expect(signal?.aborted).toBe(false);
+
+    // Far beyond DEFAULT_REQUEST_TIMEOUT_MS — stream must stay open.
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS * 4);
+    expect(signal?.aborted).toBe(false);
+
+    cleanup();
+    expect(signal?.aborted).toBe(true);
+    vi.useRealTimers();
   });
 });
 

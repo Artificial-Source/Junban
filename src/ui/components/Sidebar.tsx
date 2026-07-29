@@ -62,8 +62,10 @@ export function Sidebar({
 }: SidebarProps) {
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
+  // Labels only — matching accelerator lives in useChord (Meta on Apple, Control elsewhere).
   const isMac =
-    typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.userAgent);
+    typeof navigator !== "undefined" &&
+    /Mac|iPod|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
   const countMap: Record<string, number | undefined> = {
     inbox: inboxCount,

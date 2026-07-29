@@ -1,6 +1,7 @@
 /**
  * Today view: overdue section + today tasks with workload summary.
- * Preserves the legacy header with completion ring, Plan My Day, and End of Day buttons.
+ * Preserves the legacy header with completion ring.
+ * Phase 3 Plan My Day / End of Day controls are absent in Phase 2.
  * Create defaults to today when the Rust parser gives no date.
  */
 import { useMemo } from "react";
@@ -81,15 +82,14 @@ export function Today({
   );
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    try {
-      const parsed = await parseQuickEntry(input);
-      const result = await createFromQuickEntry(parsed, {
-        due_date: parsed.due_date ?? effectiveToday,
-      });
-      return result !== null;
-    } catch {
-      return false;
+    const parsed = await parseQuickEntry(input);
+    const result = await createFromQuickEntry(parsed, {
+      due_date: parsed.due_date ?? effectiveToday,
+    });
+    if (!result) {
+      throw new Error("The task could not be created.");
     }
+    return true;
   };
 
   const handleReschedule = async () => {
@@ -101,13 +101,7 @@ export function Today({
   if (loading) {
     return (
       <div>
-        <TodayHeader
-          totalCount={0}
-          todayCompletedCount={0}
-          ringTotal={0}
-          onPlanMyDay={() => {}}
-          onEndOfDay={() => {}}
-        />
+        <TodayHeader totalCount={0} todayCompletedCount={0} ringTotal={0} />
         <p className="text-sm text-on-surface-muted" role="status">
           Loading tasks…
         </p>
@@ -135,8 +129,6 @@ export function Today({
         totalCount={totalCount}
         todayCompletedCount={todayCompletedCount}
         ringTotal={ringTotal}
-        onPlanMyDay={() => {}}
-        onEndOfDay={() => {}}
       />
 
       {workloadMinutes > 0 && (

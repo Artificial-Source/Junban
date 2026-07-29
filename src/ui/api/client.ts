@@ -59,6 +59,8 @@ const TOKEN_STORAGE_KEY = "junban-access-token";
 const MAX_TASK_PAGE_LIMIT = 100;
 const DEFAULT_SSE_BACKOFF_MS = 1000;
 const MAX_SSE_BACKOFF_MS = 30_000;
+/** Bound ordinary finite API calls; long-lived SSE opts out explicitly. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 8_000;
 
 /** A typed API error with the server's error envelope. */
 export class ApiError extends Error {
@@ -202,18 +204,64 @@ function mutationHeaders(operationId: string): Record<string, string> {
   };
 }
 
-async function rawFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+type RawFetchOptions = {
+  /**
+   * Milliseconds before the request is aborted as a retryable timeout.
+   * `null` disables the timer (authenticated SSE). Default: {@link DEFAULT_REQUEST_TIMEOUT_MS}.
+   */
+  timeoutMs?: number | null;
+};
+
+async function rawFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  options?: RawFetchOptions,
+): Promise<Response> {
+  const timeoutMs =
+    options && "timeoutMs" in options ? options.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
+  const externalSignal = init?.signal ?? undefined;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new NetworkError("Request aborted", false, true);
+    }
+    externalSignal.addEventListener("abort", onExternalAbort);
+  }
+
+  if (timeoutMs !== null && timeoutMs !== undefined) {
+    const ms = Math.max(1, timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ms);
+  }
+
   try {
     return await fetch(input, {
       ...init,
+      signal: controller.signal,
       // Never send cookies cross-origin; same-origin is enough for the hosted shell.
       credentials: "same-origin",
     });
   } catch (error) {
-    if (isAbortError(error) || init?.signal?.aborted) {
+    if (timedOut) {
+      // Retryable transport failure — not a caller abort. Outcome may be unknown.
+      throw new NetworkError("Request timed out", true, false);
+    }
+    if (isAbortError(error) || externalSignal?.aborted) {
       throw new NetworkError("Request aborted", false, true);
     }
     throw new NetworkError("Network request failed");
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -813,10 +861,14 @@ export function subscribeToEvents(
           headers["Last-Event-ID"] = lastEventId;
         }
         const since = lastRevision > 0 ? `?since=${lastRevision}` : "";
-        const response = await rawFetch(`/api/v1/events${since}`, {
-          headers,
-          signal: controller.signal,
-        });
+        const response = await rawFetch(
+          `/api/v1/events${since}`,
+          {
+            headers,
+            signal: controller.signal,
+          },
+          { timeoutMs: null },
+        );
         if (response.status === 401 || response.status === 403) {
           stopWithError({ kind: "authentication", message: "Event stream authentication failed." });
           return;

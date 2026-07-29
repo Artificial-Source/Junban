@@ -35,6 +35,11 @@ const removeRelation = vi.fn();
 const getTask = vi.fn();
 const listTasks = vi.fn();
 const reloadRelations = vi.fn();
+const reloadComments = vi.fn();
+const reloadActivity = vi.fn();
+const createComment = vi.fn();
+const patchComment = vi.fn();
+const deleteComment = vi.fn();
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
@@ -74,14 +79,22 @@ let mockBlocks: Array<{ from_task_id: string; to_task_id: string; kind: string }
 let mockBlockedBy: Array<{ from_task_id: string; to_task_id: string; kind: string }> = [];
 
 vi.mock("../hooks/useTaskDetail", () => ({
-  useComments: () => ({ comments: [], loading: "ready", reload: vi.fn() }),
+  useComments: () => ({
+    comments: [],
+    loading: "ready",
+    reload: (...args: unknown[]) => reloadComments(...args),
+  }),
   useRelations: () => ({
     blocks: mockBlocks,
     blockedBy: mockBlockedBy,
     loading: "ready",
     reload: (...args: unknown[]) => reloadRelations(...args),
   }),
-  useTaskActivity: () => ({ activity: [], loading: "ready" }),
+  useTaskActivity: () => ({
+    activity: [],
+    loading: "ready",
+    reload: (...args: unknown[]) => reloadActivity(...args),
+  }),
 }));
 
 vi.mock("../api/client", async () => {
@@ -90,9 +103,9 @@ vi.mock("../api/client", async () => {
     ...actual,
     getTask: (...args: unknown[]) => getTask(...args),
     listTasks: (...args: unknown[]) => listTasks(...args),
-    createComment: vi.fn(),
-    patchComment: vi.fn(),
-    deleteComment: vi.fn(),
+    createComment: (...args: unknown[]) => createComment(...args),
+    patchComment: (...args: unknown[]) => patchComment(...args),
+    deleteComment: (...args: unknown[]) => deleteComment(...args),
     generateOperationId: () => "op-test",
   };
 });
@@ -164,6 +177,11 @@ beforeEach(() => {
   addRelation.mockReset().mockResolvedValue(mutationOk());
   removeRelation.mockReset().mockResolvedValue(mutationOk());
   reloadRelations.mockReset();
+  reloadComments.mockReset();
+  reloadActivity.mockReset();
+  createComment.mockReset().mockResolvedValue(mutationOk());
+  patchComment.mockReset().mockResolvedValue(mutationOk());
+  deleteComment.mockReset().mockResolvedValue(mutationOk());
   getTask.mockReset().mockImplementation(async (id: string) => {
     if (id === "22222222-2222-4222-8222-222222222222") {
       return makeTask({ id, title: "Parent task" });
@@ -591,5 +609,78 @@ describe("TaskDetailPanel", () => {
       kind: "blocks",
       to_task_id: "44444444-4444-4444-8444-444444444444",
     });
+    expect(reloadActivity).toHaveBeenCalled();
+  });
+
+  it("refreshes activity after adding a comment and when selecting the Activity tab", async () => {
+    render(createElement(Host, { task: makeTask() }));
+
+    const comment = container.querySelector(
+      'input[placeholder="Add a comment…"]',
+    ) as HTMLInputElement;
+    const draftTitle = container.querySelector(
+      'input[aria-label="Task title"]',
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      setInputValue(draftTitle, "Unsaved draft title");
+      setInputValue(comment, "Fresh comment");
+    });
+
+    const addComment = container.querySelector(
+      'button[aria-label="Add comment"]',
+    ) as HTMLButtonElement;
+    reloadActivity.mockClear();
+    reloadComments.mockClear();
+
+    await act(async () => {
+      addComment.click();
+      await Promise.resolve();
+    });
+
+    expect(createComment).toHaveBeenCalled();
+    expect(reloadComments).toHaveBeenCalled();
+    expect(reloadActivity).toHaveBeenCalled();
+    // Dirty draft is preserved across the comment/activity refresh.
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("Unsaved draft title");
+
+    reloadActivity.mockClear();
+    const activityTab = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (el) => el.textContent?.trim() === "Activity",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      activityTab.click();
+    });
+    expect(reloadActivity).toHaveBeenCalled();
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("Unsaved draft title");
+  });
+
+  it("refreshes activity after removing a relation", async () => {
+    const otherId = "33333333-3333-4333-8333-333333333333";
+    mockBlocks = [
+      {
+        from_task_id: "11111111-1111-4111-8111-111111111111",
+        to_task_id: otherId,
+        kind: "blocks",
+      },
+    ];
+    render(createElement(Host, { task: makeTask() }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    reloadActivity.mockClear();
+    const removeBtn = container.querySelector(
+      `button[aria-label="Remove blocks relation to Blocking task"]`,
+    ) as HTMLButtonElement;
+    await act(async () => {
+      removeBtn.click();
+    });
+    expect(removeRelation).toHaveBeenCalled();
+    expect(reloadActivity).toHaveBeenCalled();
   });
 });

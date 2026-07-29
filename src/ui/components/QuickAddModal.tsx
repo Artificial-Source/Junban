@@ -1,13 +1,15 @@
 /**
  * Quick Add modal with template selector and quick-entry parsing.
  * Preserves the legacy dialog layout and Escape/close semantics.
+ * Templates with `{{variables}}` collect values in-modal before apply.
  */
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useRef, useCallback, useState, useId, useMemo } from "react";
 import { X } from "lucide-react";
 import { TaskInput } from "./TaskInput";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { extractTemplateVariables } from "../lib/templateVariables";
 import type { TemplateDto } from "../api/client";
 
 interface QuickAddModalProps {
@@ -22,10 +24,36 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
   const { parseQuickEntry, createFromQuickEntry, applyTemplate } = useTaskMutations();
   const [submitting, setSubmitting] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState<TemplateDto | null>(null);
+  const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  const [variableError, setVariableError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const variableFormId = useId();
   useFocusTrap(dialogRef, open);
 
   const templates = catalog?.templates ?? [];
+  const pendingVariables = useMemo(
+    () =>
+      pendingTemplate
+        ? extractTemplateVariables(pendingTemplate.title, pendingTemplate.description)
+        : [],
+    [pendingTemplate],
+  );
+
+  const resetVariableState = useCallback(() => {
+    setPendingTemplate(null);
+    setVariableValues({});
+    setVariableError(null);
+  }, []);
+
+  // Reset transient UI when the modal closes.
+  useEffect(() => {
+    if (!open) {
+      setShowTemplates(false);
+      resetVariableState();
+      setSubmitting(false);
+    }
+  }, [open, resetVariableState]);
 
   const handleParseAndCreate = useCallback(
     async (input: string): Promise<boolean> => {
@@ -33,10 +61,11 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
       try {
         const parsed = await parseQuickEntry(input);
         const result = await createFromQuickEntry(parsed);
-        if (result) onClose();
-        return result !== null;
-      } catch {
-        return false;
+        if (!result) {
+          throw new Error("The task could not be created.");
+        }
+        onClose();
+        return true;
       } finally {
         setSubmitting(false);
       }
@@ -44,29 +73,73 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
     [parseQuickEntry, createFromQuickEntry, onClose],
   );
 
-  const handleApplyTemplate = useCallback(
-    async (template: TemplateDto) => {
+  const commitTemplate = useCallback(
+    async (template: TemplateDto, variables: Array<{ name: string; value: string }>) => {
       setSubmitting(true);
+      setVariableError(null);
       try {
-        await applyTemplate(template.id);
+        const result = await applyTemplate(template.id, variables);
+        if (!result) {
+          setVariableError("Could not apply template.");
+          return;
+        }
+        resetVariableState();
         onClose();
+      } catch (err) {
+        setVariableError(err instanceof Error ? err.message : "Could not apply template.");
       } finally {
         setSubmitting(false);
       }
     },
-    [applyTemplate, onClose],
+    [applyTemplate, onClose, resetVariableState],
   );
+
+  const handleSelectTemplate = useCallback(
+    (template: TemplateDto) => {
+      const names = extractTemplateVariables(template.title, template.description);
+      if (names.length === 0) {
+        void commitTemplate(template, []);
+        return;
+      }
+      setPendingTemplate(template);
+      setVariableValues(Object.fromEntries(names.map((name) => [name, ""])));
+      setVariableError(null);
+    },
+    [commitTemplate],
+  );
+
+  const handleApplyVariables = useCallback(() => {
+    if (!pendingTemplate) return;
+    const missing = pendingVariables.filter((name) => !variableValues[name]?.trim());
+    if (missing.length > 0) {
+      setVariableError("Fill in every template variable.");
+      return;
+    }
+    void commitTemplate(
+      pendingTemplate,
+      pendingVariables.map((name) => ({ name, value: variableValues[name].trim() })),
+    );
+  }, [pendingTemplate, pendingVariables, variableValues, commitTemplate]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key !== "Escape" || submitting) return;
+      if (pendingTemplate) {
+        resetVariableState();
+        return;
+      }
+      onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose, submitting]);
+  }, [open, onClose, submitting, pendingTemplate, resetVariableState]);
 
   if (!open) return null;
+
+  const variablesComplete =
+    pendingVariables.length > 0 &&
+    pendingVariables.every((name) => (variableValues[name] ?? "").trim().length > 0);
 
   return (
     <div
@@ -92,7 +165,10 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
           </span>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowTemplates((v) => !v)}
+              onClick={() => {
+                setShowTemplates((v) => !v);
+                if (showTemplates) resetVariableState();
+              }}
               disabled={submitting}
               aria-expanded={showTemplates}
               className="text-xs text-accent-foreground hover:underline"
@@ -120,7 +196,75 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
               <p className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
                 Templates
               </p>
-              {templates.length === 0 ? (
+              {pendingTemplate ? (
+                <div className="space-y-3 px-1 py-1">
+                  <div>
+                    <p className="text-sm font-medium text-on-surface">{pendingTemplate.name}</p>
+                    <p className="text-xs text-on-surface-muted truncate">
+                      {pendingTemplate.title}
+                    </p>
+                  </div>
+                  <form
+                    id={variableFormId}
+                    className="space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleApplyVariables();
+                    }}
+                  >
+                    {pendingVariables.map((name) => {
+                      const fieldId = `${variableFormId}-${name}`;
+                      return (
+                        <div key={name} className="space-y-1">
+                          <label
+                            htmlFor={fieldId}
+                            className="block text-xs font-medium text-on-surface-secondary"
+                          >
+                            {name}
+                          </label>
+                          <input
+                            id={fieldId}
+                            name={name}
+                            type="text"
+                            required
+                            autoComplete="off"
+                            value={variableValues[name] ?? ""}
+                            disabled={submitting}
+                            onChange={(e) => {
+                              setVariableValues((prev) => ({ ...prev, [name]: e.target.value }));
+                              if (variableError) setVariableError(null);
+                            }}
+                            className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
+                          />
+                        </div>
+                      );
+                    })}
+                  </form>
+                  {variableError && (
+                    <p role="alert" className="text-xs text-error">
+                      {variableError}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={resetVariableState}
+                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface disabled:opacity-50"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      form={variableFormId}
+                      disabled={submitting || !variablesComplete}
+                      className="rounded-md bg-accent-action px-2.5 py-1 text-xs font-medium text-on-accent-action disabled:opacity-50"
+                    >
+                      Create task
+                    </button>
+                  </div>
+                </div>
+              ) : templates.length === 0 ? (
                 <div className="px-2 py-2 text-sm text-on-surface-muted">
                   <p>No templates yet.</p>
                   {onManageTemplates && (
@@ -141,7 +285,7 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
                   {templates.map((template) => (
                     <button
                       key={template.id}
-                      onClick={() => void handleApplyTemplate(template)}
+                      onClick={() => handleSelectTemplate(template)}
                       disabled={submitting}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-tertiary disabled:opacity-50"
                     >

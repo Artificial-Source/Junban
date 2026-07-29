@@ -113,13 +113,12 @@ export function Upcoming({
   const totalCount = overdueTasks.length + upcomingTasks.length;
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    try {
-      const parsed = await parseQuickEntry(input);
-      const result = await createFromQuickEntry(parsed);
-      return result !== null;
-    } catch {
-      return false;
+    const parsed = await parseQuickEntry(input);
+    const result = await createFromQuickEntry(parsed);
+    if (!result) {
+      throw new Error("The task could not be created.");
     }
+    return true;
   };
 
   const handleReschedule = async () => {

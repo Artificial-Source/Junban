@@ -1,0 +1,311 @@
+/**
+ * View-scoped task query with keyset pagination and monotonic SSE convergence.
+ * Never fetches the full task table — pages are capped at 100.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CommittedEventDto, TaskDto, TaskListParams, TaskListResponse } from "../api/client";
+import {
+  ApiError,
+  TASK_PAGE_LIMIT,
+  hasStoredToken,
+  listTasks,
+  shouldPatchTaskFromEvent,
+  taskFromCommittedEvent,
+} from "../api/client";
+import { nextStateFromRevisionSnapshot, RefreshCoalescer, stableQueryKey } from "./liveQuery";
+
+export type { TaskDto, TaskListParams };
+
+export interface TaskQueryState {
+  tasks: TaskDto[];
+  revision: number;
+  asOfDate: string | null;
+  nextCursor: string | null;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+}
+
+export function formatQueryError(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "An unexpected error occurred";
+}
+
+/**
+ * Choose whether an authoritative list snapshot may replace local state.
+ * Equal revisions are allowed so a snapshot can confirm a mutation at the same head.
+ */
+export function nextStateFromListSnapshot(
+  currentRevision: number,
+  snapshot: { revision: number; tasks: TaskDto[]; as_of_date: string; next_cursor?: string | null },
+): {
+  revision: number;
+  tasks: TaskDto[];
+  as_of_date: string;
+  next_cursor: string | null;
+} | null {
+  const next = nextStateFromRevisionSnapshot(currentRevision, {
+    revision: snapshot.revision,
+    value: snapshot,
+  });
+  if (!next) return null;
+  return {
+    revision: next.value.revision,
+    tasks: next.value.tasks,
+    as_of_date: next.value.as_of_date,
+    next_cursor: next.value.next_cursor ?? null,
+  };
+}
+
+/** Insert or replace a task by id so duplicate create/update deliveries stay idempotent. */
+export function upsertTaskById(tasks: TaskDto[], task: TaskDto): TaskDto[] {
+  const index = tasks.findIndex((candidate) => candidate.id === task.id);
+  if (index === -1) {
+    return [...tasks, task];
+  }
+  if (tasks[index] === task) {
+    return tasks;
+  }
+  const next = tasks.slice();
+  next[index] = task;
+  return next;
+}
+
+/** Remove a task by id; no-op when the id is already absent. */
+export function removeTaskById(tasks: TaskDto[], taskId: string): TaskDto[] {
+  const next = tasks.filter((task) => task.id !== taskId);
+  return next.length === tasks.length ? tasks : next;
+}
+
+export function removeTasksByIds(tasks: TaskDto[], taskIds: string[] | undefined): TaskDto[] {
+  if (!taskIds || taskIds.length === 0) return tasks;
+  const drop = new Set(taskIds);
+  const next = tasks.filter((task) => !drop.has(task.id));
+  return next.length === tasks.length ? tasks : next;
+}
+
+function normalizeParams(params: TaskListParams | undefined): TaskListParams {
+  return {
+    ...params,
+    limit: Math.min(params?.limit ?? TASK_PAGE_LIMIT, TASK_PAGE_LIMIT),
+  };
+}
+
+export function applyTaskEventToList(
+  tasks: TaskDto[],
+  revision: number,
+  event: CommittedEventDto,
+): { tasks: TaskDto[]; revision: number; needsRefresh: boolean } {
+  if (event.revision < revision) {
+    return { tasks, revision, needsRefresh: false };
+  }
+
+  if (event.event_type === "task.deleted") {
+    return {
+      tasks: removeTasksByIds(tasks, event.affected.task_ids),
+      revision: event.revision,
+      needsRefresh: event.resync.tasks,
+    };
+  }
+
+  if (shouldPatchTaskFromEvent(event)) {
+    const task = taskFromCommittedEvent(event);
+    if (task) {
+      // Only patch when the task is already visible or this is a create-style insert.
+      const visible = tasks.some((item) => item.id === task.id);
+      if (visible || event.event_type === "task.created" || event.event_type === "task.restored") {
+        return {
+          tasks: upsertTaskById(tasks, task),
+          revision: event.revision,
+          needsRefresh: false,
+        };
+      }
+    }
+  }
+
+  if (event.resync.tasks) {
+    return { tasks, revision, needsRefresh: true };
+  }
+
+  // Single-resource snapshot for a task not in the current page: leave list alone but advance rev.
+  const task = taskFromCommittedEvent(event);
+  if (task) {
+    const visible = tasks.some((item) => item.id === task.id);
+    if (visible) {
+      return {
+        tasks: upsertTaskById(tasks, task),
+        revision: event.revision,
+        needsRefresh: false,
+      };
+    }
+  }
+
+  return {
+    tasks,
+    revision: Math.max(revision, event.revision),
+    needsRefresh: false,
+  };
+}
+
+export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
+  reload: () => void;
+  loadMore: () => Promise<void>;
+  applyEvent: (event: CommittedEventDto) => void;
+  requestResync: () => void;
+  replaceTasks: (tasks: TaskDto[], revision: number) => void;
+} {
+  const queryKey = stableQueryKey(params as Record<string, unknown> | undefined);
+  // Recreate normalized params only when the stable key changes (ignore object identity).
+  const normalized = useMemo(() => normalizeParams(params), [queryKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [tasks, setTasks] = useState<TaskDto[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [asOfDate, setAsOfDate] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const appliedRevisionRef = useRef(0);
+  const tasksRef = useRef<TaskDto[]>([]);
+  const nextCursorRef = useRef<string | null>(null);
+  const coalescerRef = useRef(new RefreshCoalescer());
+  const loadMoreInFlightRef = useRef(false);
+
+  const applyListSnapshot = useCallback(
+    (snapshot: TaskListResponse, mode: "replace" | "append") => {
+      if (mode === "replace") {
+        const next = nextStateFromListSnapshot(appliedRevisionRef.current, {
+          revision: snapshot.revision,
+          tasks: snapshot.tasks,
+          as_of_date: snapshot.as_of_date,
+          next_cursor: snapshot.next_cursor,
+        });
+        if (!next) return false;
+        appliedRevisionRef.current = next.revision;
+        tasksRef.current = next.tasks;
+        nextCursorRef.current = next.next_cursor;
+        setTasks(next.tasks);
+        setRevision(next.revision);
+        setAsOfDate(next.as_of_date);
+        setNextCursor(next.next_cursor);
+        return true;
+      }
+
+      // Append pages must not regress revision; allow equal or newer.
+      if (snapshot.revision < appliedRevisionRef.current) {
+        return false;
+      }
+      appliedRevisionRef.current = snapshot.revision;
+      const merged = snapshot.tasks.reduce(
+        (acc, task) => upsertTaskById(acc, task),
+        tasksRef.current,
+      );
+      tasksRef.current = merged;
+      nextCursorRef.current = snapshot.next_cursor ?? null;
+      setTasks(merged);
+      setRevision(snapshot.revision);
+      setAsOfDate(snapshot.as_of_date);
+      setNextCursor(snapshot.next_cursor ?? null);
+      return true;
+    },
+    [],
+  );
+
+  const reload = useCallback(async () => {
+    if (!hasStoredToken()) {
+      setLoading(false);
+      return;
+    }
+    await coalescerRef.current.run(async () => {
+      try {
+        const snapshot = await listTasks({ ...normalized, cursor: undefined });
+        applyListSnapshot(snapshot, "replace");
+        setError(null);
+      } catch (err) {
+        setError(formatQueryError(err));
+      } finally {
+        setLoading(false);
+      }
+    });
+  }, [applyListSnapshot, normalized]);
+
+  // Reset and load when the query identity changes.
+  useEffect(() => {
+    appliedRevisionRef.current = 0;
+    tasksRef.current = [];
+    nextCursorRef.current = null;
+    setTasks([]);
+    setRevision(0);
+    setAsOfDate(null);
+    setNextCursor(null);
+    setLoading(true);
+    setError(null);
+    void reload();
+  }, [queryKey, reload]);
+
+  const loadMore = useCallback(async () => {
+    const cursor = nextCursorRef.current;
+    if (!cursor || loadMoreInFlightRef.current || !hasStoredToken()) return;
+    loadMoreInFlightRef.current = true;
+    setLoadingMore(true);
+    try {
+      const snapshot = await listTasks({ ...normalized, cursor });
+      applyListSnapshot(snapshot, "append");
+      setError(null);
+    } catch (err) {
+      setError(formatQueryError(err));
+    } finally {
+      loadMoreInFlightRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [applyListSnapshot, normalized]);
+
+  const applyEvent = useCallback(
+    (event: CommittedEventDto) => {
+      const result = applyTaskEventToList(tasksRef.current, appliedRevisionRef.current, event);
+      if (result.needsRefresh) {
+        void reload();
+        return;
+      }
+      if (result.revision !== appliedRevisionRef.current || result.tasks !== tasksRef.current) {
+        appliedRevisionRef.current = result.revision;
+        tasksRef.current = result.tasks;
+        setTasks(result.tasks);
+        setRevision(result.revision);
+      }
+    },
+    [reload],
+  );
+
+  const replaceTasks = useCallback((nextTasks: TaskDto[], nextRevision: number) => {
+    if (nextRevision < appliedRevisionRef.current) return;
+    appliedRevisionRef.current = nextRevision;
+    tasksRef.current = nextTasks;
+    setTasks(nextTasks);
+    setRevision(nextRevision);
+  }, []);
+
+  return {
+    tasks,
+    revision,
+    asOfDate,
+    nextCursor,
+    loading,
+    loadingMore,
+    error,
+    reload: () => {
+      setError(null);
+      setLoading(true);
+      void reload();
+    },
+    loadMore,
+    applyEvent,
+    requestResync: () => {
+      void reload();
+    },
+    replaceTasks,
+  };
+}

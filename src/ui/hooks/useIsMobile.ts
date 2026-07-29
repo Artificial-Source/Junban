@@ -13,6 +13,8 @@ export function useIsMobile(breakpoint = 768): boolean {
   useEffect(() => {
     const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
     const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    // Some embedded webviews and deterministic test shims expose only `matches`.
+    if (typeof mq.addEventListener !== "function") return;
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
   }, [breakpoint]);

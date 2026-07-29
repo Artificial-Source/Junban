@@ -196,6 +196,7 @@ pub trait Repository: Send + Sync + 'static {
     fn apply_template(
         &self,
         operation_id: OperationId,
+        task_id: TaskId,
         apply: TemplateApply,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;

@@ -15,7 +15,7 @@ use junban_domain::{
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::helpers::{validate_task_refs, validation};
+use crate::helpers::{constraint_conflict, validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
     ensure_project_exists, field_activity, insert_task, load_project, load_project_parent_edges,
@@ -101,23 +101,6 @@ fn catalog_effect(
         summary_subject: Some((subject.0.into(), subject.1)),
         undo: None,
         mark_undone: None,
-    }
-}
-
-fn constraint_conflict(error: rusqlite::Error) -> RepositoryError {
-    if matches!(
-        error,
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::ConstraintViolation,
-                ..
-            },
-            _
-        )
-    ) {
-        RepositoryError::Conflict
-    } else {
-        storage_error(error)
     }
 }
 
@@ -223,7 +206,7 @@ pub(crate) fn create_project(
                 project.updated_at.to_string(),
             ],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         Ok(catalog_effect(
             EventType::PROJECT_CREATED,
             ResourceRef::project(project.id),
@@ -524,7 +507,7 @@ pub(crate) fn create_section(
                 section.updated_at.to_string(),
             ],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         Ok(catalog_effect(
             EventType::SECTION_CREATED,
             ResourceRef::section(section.id),
@@ -798,7 +781,7 @@ fn write_template_tags(
             "INSERT INTO template_tags(template_id, tag_id) VALUES (?1, ?2)",
             params![template_id.to_string(), tag_id.to_string()],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
     }
     Ok(())
 }
@@ -831,7 +814,7 @@ pub(crate) fn create_template(
                 now.to_string(),
             ],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         write_template_tags(tx, template_id, &draft.tag_names)?;
         let template = load_template(tx, template_id)?;
         Ok(catalog_effect(
@@ -958,6 +941,7 @@ pub(crate) fn delete_template(
 pub(crate) fn apply_template(
     c: &mut Connection,
     op: OperationId,
+    task_id: TaskId,
     apply: TemplateApply,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
@@ -976,7 +960,6 @@ pub(crate) fn apply_template(
                 .map_err(validation)?;
         let mut draft = template.draft_after_substitution(title, description);
         draft.tag_ids = resolve_tag_names(tx, &template.tag_names)?;
-        let task_id = apply.task_id.unwrap_or_default();
         let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
         validate_task_refs(tx, &task)?;
         insert_task(tx, &task)?;
@@ -1045,7 +1028,7 @@ pub(crate) fn create_saved_filter(
                 filter.updated_at.to_string(),
             ],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         Ok(catalog_effect(
             EventType::SAVED_FILTER_CREATED,
             ResourceRef::saved_filter(filter.id),

@@ -491,6 +491,7 @@ impl Modify for SecurityAddon {
         dto::ProfileResponse,
         dto::TaskStatusDto,
         dto::TaskSortDto,
+        dto::TaskViewPresetDto,
         dto::ProjectViewDto,
         dto::LocalDueTimeDto,
         dto::TaskDto,

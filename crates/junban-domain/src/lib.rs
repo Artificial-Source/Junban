@@ -23,8 +23,8 @@ pub use invariants::{
     validate_reorder_permutation, validate_task_tags, validate_unique_bulk_ids,
 };
 pub use query::{
-    MAX_FILTER_INPUT_CHARS, TaskCursor, TaskFilter, TaskQuery, TaskSort, parse_filter,
-    validate_page_limit,
+    MAX_FILTER_INPUT_CHARS, TaskCursor, TaskFilter, TaskQuery, TaskSort, TaskViewPreset,
+    parse_filter, validate_page_limit,
 };
 pub use quick_entry::{MAX_QUICK_ENTRY_CHARS, QuickEntry, parse_quick_entry};
 pub use task::{Task, TaskDraft, TaskStatus};

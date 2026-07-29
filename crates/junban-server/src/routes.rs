@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use jiff::{Timestamp, civil::Date};
+use jiff::{Zoned, civil::Date};
 use junban_domain::{
     CommentId, MAX_QUERY_PAGE_LIMIT, OperationId, ProjectId, SavedFilterId, SectionId, TagId,
     TaskId, TaskQuery, TaskSort, TaskStatus, TemplateId, parse_filter, parse_quick_entry,
@@ -25,7 +25,7 @@ use crate::dto::{
     PatchSavedFilterRequest, PatchSectionRequest, PatchTagRequest, PatchTaskRequest,
     PatchTemplateRequest, ProfileResponse, QuickEntryDto, RelationDto, RelationListResponse,
     ReorderTasksRequest, TaskActivityDto, TaskActivityResponse, TaskDto, TaskListResponse,
-    TaskSortDto, TextImportDraftDto, TextImportResponse,
+    TaskSortDto, TaskViewPresetDto, TextImportDraftDto, TextImportResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
@@ -34,14 +34,9 @@ use crate::{RequestId, ServerState};
 // Re-export constants used by list activity defaults.
 use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX};
 
-/// Server-authoritative civil date for due/overdue evaluation, captured once per request.
+/// Server-authoritative local civil date for due/overdue evaluation.
 pub fn server_as_of_date() -> Date {
-    // Timestamp::now is UTC; the civil YYYY-MM-DD prefix is the server clock date.
-    // Host-local zones are not loaded in the default binary to keep idle memory small.
-    let raw = Timestamp::now().to_string();
-    raw.get(..10)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(Date::constant(1970, 1, 1))
+    Zoned::now().date()
 }
 
 // ── health / profile ───────────────────────────────────────────────────────
@@ -86,8 +81,8 @@ pub async fn get_profile(
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTasksQuery {
-    /// Convenience view preset applied before structured filters.
-    pub view: Option<String>,
+    /// Exact built-in view preset. Structured filters are applied in addition.
+    pub view: Option<TaskViewPresetDto>,
     pub search: Option<String>,
     pub status: Option<String>,
     /// Omitted = any; `-` = null; UUID = exact match.
@@ -144,7 +139,6 @@ fn parse_date_param(
 
 fn build_task_query(
     params: &ListTasksQuery,
-    as_of_date: Date,
     request_id: &RequestId,
 ) -> Result<(TaskQuery, TaskSort), ApiError> {
     let sort = params.sort.map(Into::into).unwrap_or_default();
@@ -153,9 +147,7 @@ fn build_task_query(
         ..TaskQuery::default()
     };
 
-    if let Some(view) = params.view.as_deref() {
-        apply_view_preset(&mut query, view, as_of_date, request_id)?;
-    }
+    query.view = params.view.map(Into::into);
 
     if let Some(search) = &params.search {
         query.filter.search = Some(search.clone());
@@ -237,61 +229,6 @@ fn build_task_query(
     Ok((query, sort))
 }
 
-fn apply_view_preset(
-    query: &mut TaskQuery,
-    view: &str,
-    as_of_date: Date,
-    request_id: &RequestId,
-) -> Result<(), ApiError> {
-    match view {
-        "inbox" => {
-            query.filter.project_id = Some(None);
-            query.filter.someday = Some(false);
-        }
-        "today" => {
-            query.filter.statuses = vec![TaskStatus::Pending];
-            query.filter.due_on = Some(as_of_date);
-            query.filter.someday = Some(false);
-        }
-        "upcoming" => {
-            query.filter.statuses = vec![TaskStatus::Pending];
-            query.filter.due_after = Some(as_of_date.tomorrow().map_err(|_| {
-                validation_error(
-                    junban_domain::ValidationError::Invalid {
-                        field: "view",
-                        reason: "as_of_date overflow",
-                    },
-                    request_id,
-                )
-            })?);
-            query.filter.someday = Some(false);
-        }
-        "someday" => {
-            query.filter.statuses = vec![TaskStatus::Pending];
-            query.filter.someday = Some(true);
-        }
-        "completed" => {
-            query.filter.statuses = vec![TaskStatus::Completed];
-        }
-        "cancelled" => {
-            query.filter.statuses = vec![TaskStatus::Cancelled];
-        }
-        "project" => {
-            // Structured project_id filter is required separately.
-        }
-        _ => {
-            return Err(validation_error(
-                junban_domain::ValidationError::InvalidFormat {
-                    field: "view",
-                    expected: "inbox|today|upcoming|someday|completed|cancelled|project",
-                },
-                request_id,
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[utoipa::path(
     get,
     path = "/api/v1/tasks",
@@ -311,7 +248,7 @@ pub async fn list_tasks(
     Query(params): Query<ListTasksQuery>,
 ) -> Result<Json<TaskListResponse>, ApiError> {
     let as_of_date = server_as_of_date();
-    let (query, sort) = build_task_query(&params, as_of_date, &request_id)?;
+    let (query, sort) = build_task_query(&params, &request_id)?;
     let page = state
         .service
         .list_tasks(query, as_of_date)
@@ -347,10 +284,10 @@ pub async fn create_task(
 ) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json(payload, &request_id)?;
-    let (task_id, draft) = payload.into_parts(&request_id)?;
+    let draft = payload.into_draft(&request_id)?;
     let mutation = state
         .service
-        .create_task(operation_id, task_id, draft)
+        .create_task(operation_id, draft)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -439,6 +376,7 @@ macro_rules! task_status_route {
                                                 (status = 401, body = crate::error::ErrorEnvelope),
                                                 (status = 404, body = crate::error::ErrorEnvelope),
                                                 (status = 409, body = crate::error::ErrorEnvelope),
+                                                (status = 413, body = crate::error::ErrorEnvelope),
                                                 (status = 422, body = crate::error::ErrorEnvelope),
                                                 (status = 503, body = crate::error::ErrorEnvelope)
                                             ),
@@ -500,6 +438,7 @@ task_status_route!(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -536,6 +475,7 @@ pub async fn delete_task(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -679,10 +619,10 @@ macro_rules! catalog_create {
         ) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
             let operation_id = operation_id(&headers, &request_id)?;
             let payload = extract_json(payload, &request_id)?;
-            let (id, draft) = payload.into_parts(&request_id)?;
+            let draft = payload.into_draft(&request_id)?;
             let mutation = state
                 .service
-                .$method(operation_id, id, draft)
+                .$method(operation_id, draft)
                 .await
                 .map_err(|error| ApiError::from_app(error, &request_id))?;
             Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -835,6 +775,7 @@ macro_rules! catalog_delete {
                                                 (status = 401, body = crate::error::ErrorEnvelope),
                                                 (status = 404, body = crate::error::ErrorEnvelope),
                                                 (status = 409, body = crate::error::ErrorEnvelope),
+                                                (status = 413, body = crate::error::ErrorEnvelope),
                                                 (status = 422, body = crate::error::ErrorEnvelope),
                                                 (status = 503, body = crate::error::ErrorEnvelope)
                                             ),
@@ -995,10 +936,9 @@ pub async fn create_comment(
     let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json(payload, &request_id)?;
-    let comment_id = CommentId::parse(&payload.id).map_err(|e| validation_error(e, &request_id))?;
     let mutation = state
         .service
-        .create_comment(operation_id, comment_id, task_id, payload.content)
+        .create_comment(operation_id, task_id, payload.content)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -1276,6 +1216,7 @@ pub async fn list_task_activity(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),

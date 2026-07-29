@@ -50,6 +50,20 @@ pub enum TaskSort {
     TitleAsc,
 }
 
+/// Exact built-in task view semantics. Structured filters are applied in addition
+/// to the selected preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskViewPreset {
+    Inbox,
+    Today,
+    Upcoming,
+    Someday,
+    Completed,
+    Cancelled,
+    Project,
+}
+
 /// Opaque pagination cursor that pairs a sort key with a task identity for stability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskCursor {
@@ -106,6 +120,8 @@ pub struct TaskFilter {
 /// Complete list query including filter, order, and cursor pagination.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<TaskViewPreset>,
     #[serde(default)]
     pub filter: TaskFilter,
     #[serde(default)]

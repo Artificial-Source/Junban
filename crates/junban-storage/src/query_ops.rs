@@ -1,10 +1,10 @@
 //! Task list queries with typed filters and keyset pagination.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{Timestamp, ToSpan, civil::Date};
 use junban_app::{RepositoryError, TaskListPage};
 use junban_domain::{
     MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TaskCursor, TaskId, TaskQuery,
-    TaskSort, TaskStatus, ValidationError,
+    TaskSort, TaskViewPreset, ValidationError,
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -153,6 +153,36 @@ pub(crate) fn list_tasks(
             binds.push(rusqlite::types::Value::Integer($v));
             sql.push('?');
         }};
+    }
+
+    match query.view {
+        Some(TaskViewPreset::Inbox) => {
+            let first_recent_date = as_of_date.checked_sub(13.days()).map_err(|_| {
+                validation(ValidationError::Invalid {
+                    field: "view",
+                    reason: "as_of_date overflow",
+                })
+            })?;
+            sql.push_str(" AND t.project_id IS NULL AND t.someday = 0 AND (t.status = 'pending' OR (t.status = 'completed' AND t.completed_at IS NOT NULL AND substr(t.completed_at, 1, 10) >= ");
+            bind_text!(first_recent_date.to_string());
+            sql.push_str(" AND substr(t.completed_at, 1, 10) <= ");
+            bind_text!(as_of_date.to_string());
+            sql.push_str("))");
+        }
+        Some(TaskViewPreset::Today) => {
+            sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date <= ");
+            bind_text!(as_of_date.to_string());
+        }
+        Some(TaskViewPreset::Upcoming) => {
+            sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date <> ");
+            bind_text!(as_of_date.to_string());
+        }
+        Some(TaskViewPreset::Someday) => {
+            sql.push_str(" AND t.status = 'pending' AND t.someday = 1");
+        }
+        Some(TaskViewPreset::Completed) => sql.push_str(" AND t.status = 'completed'"),
+        Some(TaskViewPreset::Cancelled) => sql.push_str(" AND t.status = 'cancelled'"),
+        Some(TaskViewPreset::Project) | None => {}
     }
 
     if !query.filter.statuses.is_empty() {
@@ -374,7 +404,6 @@ pub(crate) fn list_tasks(
     } else {
         None
     };
-    let _ = TaskStatus::Pending;
     Ok(TaskListPage {
         tasks,
         revision,

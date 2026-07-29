@@ -426,6 +426,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -857,6 +867,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -1152,6 +1172,16 @@
             }
           },
           "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
             "description": "",
             "content": {
               "application/json": {
@@ -1465,6 +1495,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -1769,6 +1809,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -1920,10 +1970,10 @@
           {
             "name": "view",
             "in": "query",
-            "description": "Convenience view preset applied before structured filters.",
+            "description": "Exact built-in view preset. Structured filters are applied in addition.",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/TaskViewPresetDto"
             }
           },
           {
@@ -2558,6 +2608,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -2882,6 +2942,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -3166,6 +3236,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -3272,6 +3352,16 @@
             }
           },
           "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
             "description": "",
             "content": {
               "application/json": {
@@ -3677,6 +3767,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -3763,6 +3863,16 @@
             }
           },
           "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
             "description": "",
             "content": {
               "application/json": {
@@ -4069,6 +4179,16 @@
               }
             }
           },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "",
             "content": {
@@ -4281,14 +4401,9 @@
       "ApplyTemplateRequest": {
         "type": "object",
         "required": [
-          "template_id",
-          "task_id"
+          "template_id"
         ],
         "properties": {
-          "task_id": {
-            "type": "string",
-            "format": "uuid"
-          },
           "template_id": {
             "type": "string",
             "format": "uuid"
@@ -4308,10 +4423,10 @@
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "type": {
                 "type": "string",
                 "enum": [
                   "complete"
@@ -4322,10 +4437,10 @@
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "type": {
                 "type": "string",
                 "enum": [
                   "uncomplete"
@@ -4336,10 +4451,10 @@
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "type": {
                 "type": "string",
                 "enum": [
                   "cancel"
@@ -4350,10 +4465,10 @@
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "type": {
                 "type": "string",
                 "enum": [
                   "reopen"
@@ -4364,10 +4479,10 @@
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "type": {
                 "type": "string",
                 "enum": [
                   "delete"
@@ -4379,17 +4494,17 @@
             "type": "object",
             "required": [
               "target",
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "target": {
+                "$ref": "#/components/schemas/MoveTaskRequest"
+              },
+              "type": {
                 "type": "string",
                 "enum": [
                   "move"
                 ]
-              },
-              "target": {
-                "$ref": "#/components/schemas/MoveTaskRequest"
               }
             }
           },
@@ -4397,17 +4512,17 @@
             "type": "object",
             "required": [
               "change",
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "change": {
+                "$ref": "#/components/schemas/BulkTagChangeDto"
+              },
+              "type": {
                 "type": "string",
                 "enum": [
                   "tag"
                 ]
-              },
-              "change": {
-                "$ref": "#/components/schemas/BulkTagChangeDto"
               }
             }
           },
@@ -4415,32 +4530,26 @@
             "type": "object",
             "required": [
               "schedule",
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
+              "schedule": {
+                "$ref": "#/components/schemas/BulkScheduleDto"
+              },
+              "type": {
                 "type": "string",
                 "enum": [
                   "schedule"
                 ]
-              },
-              "schedule": {
-                "$ref": "#/components/schemas/BulkScheduleDto"
               }
             }
           },
           {
             "type": "object",
             "required": [
-              "action"
+              "type"
             ],
             "properties": {
-              "action": {
-                "type": "string",
-                "enum": [
-                  "priority"
-                ]
-              },
               "priority": {
                 "type": [
                   "integer",
@@ -4448,6 +4557,12 @@
                 ],
                 "format": "int32",
                 "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "priority"
+                ]
               }
             }
           }
@@ -4508,26 +4623,24 @@
         "additionalProperties": false
       },
       "BulkTasksRequest": {
-        "allOf": [
-          {
+        "type": "object",
+        "required": [
+          "task_ids",
+          "action"
+        ],
+        "properties": {
+          "action": {
             "$ref": "#/components/schemas/BulkActionDto"
           },
-          {
-            "type": "object",
-            "required": [
-              "task_ids"
-            ],
-            "properties": {
-              "task_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              }
+          "task_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
             }
           }
-        ]
+        },
+        "additionalProperties": false
       },
       "CatalogResponse": {
         "type": "object",
@@ -4682,16 +4795,11 @@
       "CreateCommentRequest": {
         "type": "object",
         "required": [
-          "id",
           "content"
         ],
         "properties": {
           "content": {
             "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -4699,7 +4807,6 @@
       "CreateProjectRequest": {
         "type": "object",
         "required": [
-          "id",
           "name",
           "color"
         ],
@@ -4718,10 +4825,6 @@
               "string",
               "null"
             ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -4756,7 +4859,6 @@
       "CreateSavedFilterRequest": {
         "type": "object",
         "required": [
-          "id",
           "name",
           "query"
         ],
@@ -4766,10 +4868,6 @@
               "string",
               "null"
             ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -4790,17 +4888,12 @@
       "CreateSectionRequest": {
         "type": "object",
         "required": [
-          "id",
           "project_id",
           "name"
         ],
         "properties": {
           "collapsed": {
             "type": "boolean"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -4822,17 +4915,12 @@
       "CreateTagRequest": {
         "type": "object",
         "required": [
-          "id",
           "name",
           "color"
         ],
         "properties": {
           "color": {
             "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -4843,7 +4931,6 @@
       "CreateTaskRequest": {
         "type": "object",
         "required": [
-          "id",
           "title"
         ],
         "properties": {
@@ -4900,10 +4987,6 @@
             ],
             "format": "int32",
             "minimum": 0
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "parent_id": {
             "type": [
@@ -4965,7 +5048,6 @@
       "CreateTemplateRequest": {
         "type": "object",
         "required": [
-          "id",
           "name",
           "title"
         ],
@@ -4975,10 +5057,6 @@
               "string",
               "null"
             ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
           },
           "name": {
             "type": "string"
@@ -6445,6 +6523,18 @@
           "pending",
           "completed",
           "cancelled"
+        ]
+      },
+      "TaskViewPresetDto": {
+        "type": "string",
+        "enum": [
+          "inbox",
+          "today",
+          "upcoming",
+          "someday",
+          "completed",
+          "cancelled",
+          "project"
         ]
       },
       "TemplateDto": {

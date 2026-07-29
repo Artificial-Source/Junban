@@ -260,8 +260,6 @@ pub struct TemplateApply {
     /// Placeholder values keyed by name without braces.
     #[serde(default)]
     pub variables: Vec<(String, String)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<TaskId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

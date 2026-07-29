@@ -10,7 +10,7 @@ use junban_app::{
 use junban_domain::{
     CommentBody, CommentId, EntityName, HexColor, MAX_BULK_IDS, MarkdownText, OperationId,
     ProjectId, RelationKind, SortOrder, TagId, TagName, TaskCursor, TaskDraft, TaskId, TaskQuery,
-    TaskSort, TaskStatus, TaskTitle, TemplateId,
+    TaskSort, TaskStatus, TaskTitle, TaskViewPreset, TemplateId,
 };
 use uuid::Uuid;
 
@@ -55,6 +55,34 @@ async fn create_simple(repo: &SqliteRepository, title: &str) -> CommittedMutatio
     repo.create_task(operation(), TaskId::new(), draft(title), now())
         .await
         .unwrap()
+}
+
+async fn create_draft(repo: &SqliteRepository, draft: TaskDraft) -> TaskId {
+    repo.create_task(operation(), TaskId::new(), draft, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id
+}
+
+async fn view_titles(
+    repo: &SqliteRepository,
+    view: TaskViewPreset,
+    as_of_date: jiff::civil::Date,
+) -> Vec<String> {
+    let mut query = TaskQuery::new().with_limit(100).unwrap();
+    query.view = Some(view);
+    let mut titles = repo
+        .list_tasks(query, as_of_date)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|task| task.title.to_string())
+        .collect::<Vec<_>>();
+    titles.sort();
+    titles
 }
 
 #[tokio::test]
@@ -208,6 +236,61 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
             .await
             .unwrap(),
         deleted
+    );
+}
+
+#[tokio::test]
+async fn p2_api_002_create_constraints_are_stable_conflicts() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+
+    let task_id = TaskId::new();
+    repository
+        .create_task(operation(), task_id, draft("First"), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create_task(operation(), task_id, draft("Second"), now())
+            .await,
+        Err(RepositoryError::Conflict)
+    );
+
+    let comment_id = CommentId::new();
+    repository
+        .create_comment(
+            operation(),
+            comment_id,
+            task_id,
+            CommentBody::new("First").unwrap(),
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create_comment(
+                operation(),
+                comment_id,
+                task_id,
+                CommentBody::new("Second").unwrap(),
+                now(),
+            )
+            .await,
+        Err(RepositoryError::Conflict)
+    );
+
+    let project_id = ProjectId::new();
+    repository
+        .create_project(operation(), project_id, project_draft("First"), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create_project(operation(), project_id, project_draft("Second"), now())
+            .await,
+        Err(RepositoryError::Conflict)
     );
 }
 
@@ -454,10 +537,10 @@ async fn project_section_tag_template_and_filter_crud() {
     let applied = repository
         .apply_template(
             operation(),
+            TaskId::new(),
             TemplateApply {
                 template_id,
                 variables: vec![("area".into(), "parser".into())],
-                task_id: None,
             },
             now(),
         )
@@ -504,6 +587,143 @@ async fn project_section_tag_template_and_filter_crud() {
     let loaded = repository.get_task(task_id).await.unwrap();
     assert_eq!(loaded.project_id, Some(project_id));
     assert_eq!(loaded.section_id, None);
+}
+
+#[tokio::test]
+async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of_date = "2026-07-28".parse().unwrap();
+
+    let mut overdue = draft("Overdue");
+    overdue.due_date = Some("2026-07-27".parse().unwrap());
+    create_draft(&repository, overdue).await;
+
+    let mut today = draft("Today");
+    today.due_date = Some(as_of_date);
+    create_draft(&repository, today).await;
+
+    let mut future = draft("Future");
+    future.due_date = Some("2026-07-29".parse().unwrap());
+    create_draft(&repository, future).await;
+    create_draft(&repository, draft("Undated")).await;
+
+    let mut someday = draft("Someday");
+    someday.someday = true;
+    create_draft(&repository, someday).await;
+
+    let project_id = ProjectId::new();
+    repository
+        .create_project(operation(), project_id, project_draft("Project"), now())
+        .await
+        .unwrap();
+    let mut projected = draft("Projected");
+    projected.project_id = Some(project_id);
+    create_draft(&repository, projected).await;
+
+    let recent = create_draft(&repository, draft("Recent completed")).await;
+    repository
+        .complete_task(operation(), recent, now())
+        .await
+        .unwrap();
+    let boundary = create_draft(&repository, draft("Boundary completed")).await;
+    repository
+        .complete_task(operation(), boundary, now())
+        .await
+        .unwrap();
+    let old = create_draft(&repository, draft("Old completed")).await;
+    repository
+        .complete_task(operation(), old, now())
+        .await
+        .unwrap();
+    let future_completed = create_draft(&repository, draft("Future completed")).await;
+    repository
+        .complete_task(operation(), future_completed, now())
+        .await
+        .unwrap();
+    repository
+        .execute_batch(format!(
+            "UPDATE tasks SET completed_at='2026-07-15T12:00:00Z' WHERE id='{boundary}';
+             UPDATE tasks SET completed_at='2026-07-14T12:00:00Z' WHERE id='{old}';
+             UPDATE tasks SET completed_at='2026-07-29T12:00:00Z' WHERE id='{future_completed}';"
+        ))
+        .await
+        .unwrap();
+
+    let cancelled = create_draft(&repository, draft("Cancelled")).await;
+    repository
+        .cancel_task(operation(), cancelled, now())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Inbox, as_of_date).await,
+        [
+            "Boundary completed",
+            "Future",
+            "Overdue",
+            "Recent completed",
+            "Today",
+            "Undated",
+        ]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Today, as_of_date).await,
+        ["Overdue", "Today"]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Upcoming, as_of_date).await,
+        ["Future", "Overdue"]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Someday, as_of_date).await,
+        ["Someday"]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Completed, as_of_date).await,
+        [
+            "Boundary completed",
+            "Future completed",
+            "Old completed",
+            "Recent completed",
+        ]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Cancelled, as_of_date).await,
+        ["Cancelled"]
+    );
+    assert_eq!(
+        view_titles(&repository, TaskViewPreset::Project, as_of_date).await,
+        [
+            "Boundary completed",
+            "Cancelled",
+            "Future",
+            "Future completed",
+            "Old completed",
+            "Overdue",
+            "Projected",
+            "Recent completed",
+            "Someday",
+            "Today",
+            "Undated",
+        ]
+    );
+
+    let mut combined = TaskQuery::new().with_limit(100).unwrap();
+    combined.view = Some(TaskViewPreset::Inbox);
+    combined.filter.statuses = vec![TaskStatus::Completed];
+    let titles = repository
+        .list_tasks(combined, as_of_date)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|task| task.title.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(titles.len(), 2);
+    assert!(titles.contains(&"Boundary completed".to_owned()));
+    assert!(titles.contains(&"Recent completed".to_owned()));
 }
 
 #[tokio::test]
@@ -942,10 +1162,10 @@ async fn db_p2_001_catalog_and_comment_create_ids_replay_stably() {
     let applied = repository
         .apply_template(
             apply_op,
+            TaskId::new(),
             TemplateApply {
                 template_id,
                 variables: vec![("area".into(), "parser".into())],
-                task_id: None,
             },
             now(),
         )
@@ -955,10 +1175,10 @@ async fn db_p2_001_catalog_and_comment_create_ids_replay_stably() {
     let applied_replay = repository
         .apply_template(
             apply_op,
+            TaskId::new(),
             TemplateApply {
                 template_id,
                 variables: vec![("area".into(), "parser".into())],
-                task_id: None,
             },
             now(),
         )

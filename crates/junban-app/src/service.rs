@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{Timestamp, Zoned, civil::Date};
 use junban_domain::{
     Comment, CommentBody, CommentId, EntityName, FilterQuery, HexColor, MarkdownText, OperationId,
     ProjectId, RelationKind, SavedFilterId, SectionId, TagId, TagName, Task, TaskActivity,
@@ -48,12 +48,11 @@ where
     pub async fn create_task(
         &self,
         operation_id: OperationId,
-        task_id: TaskId,
         draft: TaskDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_task(operation_id, task_id, draft, Timestamp::now())
+                .create_task(operation_id, TaskId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -67,7 +66,7 @@ where
     ) -> Result<CommittedMutation, AppError> {
         let mut draft = TaskDraft::new(TaskTitle::new(title)?);
         draft.due_date = due_date;
-        self.create_task(operation_id, TaskId::new(), draft).await
+        self.create_task(operation_id, draft).await
     }
 
     pub async fn get_task(&self, task_id: TaskId) -> Result<Task, AppError> {
@@ -217,12 +216,7 @@ where
 
     /// Phase 1-compatible unfiltered list.
     pub async fn list_tasks_simple(&self) -> Result<TaskListPage, AppError> {
-        // Hosted Phase 1 routes do not pass a client calendar date; use UTC civil date.
-        let today = Timestamp::now()
-            .to_string()
-            .get(..10)
-            .and_then(|raw| raw.parse::<Date>().ok())
-            .unwrap_or_else(|| "2026-07-28".parse().expect("static date"));
+        let today = Zoned::now().date();
         self.list_tasks(TaskQuery::new().with_limit(100)?, today)
             .await
     }
@@ -234,12 +228,11 @@ where
     pub async fn create_project(
         &self,
         operation_id: OperationId,
-        project_id: ProjectId,
         draft: ProjectDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_project(operation_id, project_id, draft, Timestamp::now())
+                .create_project(operation_id, ProjectId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -272,12 +265,11 @@ where
     pub async fn create_section(
         &self,
         operation_id: OperationId,
-        section_id: SectionId,
         draft: SectionDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_section(operation_id, section_id, draft, Timestamp::now())
+                .create_section(operation_id, SectionId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -310,12 +302,11 @@ where
     pub async fn create_tag(
         &self,
         operation_id: OperationId,
-        tag_id: TagId,
         draft: TagDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_tag(operation_id, tag_id, draft, Timestamp::now())
+                .create_tag(operation_id, TagId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -348,12 +339,11 @@ where
     pub async fn create_template(
         &self,
         operation_id: OperationId,
-        template_id: TemplateId,
         draft: TemplateDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_template(operation_id, template_id, draft, Timestamp::now())
+                .create_template(operation_id, TemplateId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -390,7 +380,7 @@ where
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .apply_template(operation_id, apply, Timestamp::now())
+                .apply_template(operation_id, TaskId::new(), apply, Timestamp::now())
                 .await,
         )
     }
@@ -398,12 +388,11 @@ where
     pub async fn create_saved_filter(
         &self,
         operation_id: OperationId,
-        filter_id: SavedFilterId,
         draft: SavedFilterDraft,
     ) -> Result<CommittedMutation, AppError> {
         self.commit(
             self.repository
-                .create_saved_filter(operation_id, filter_id, draft, Timestamp::now())
+                .create_saved_filter(operation_id, SavedFilterId::new(), draft, Timestamp::now())
                 .await,
         )
     }
@@ -436,14 +425,19 @@ where
     pub async fn create_comment(
         &self,
         operation_id: OperationId,
-        comment_id: CommentId,
         task_id: TaskId,
         content: String,
     ) -> Result<CommittedMutation, AppError> {
         let content = CommentBody::new(content)?;
         self.commit(
             self.repository
-                .create_comment(operation_id, comment_id, task_id, content, Timestamp::now())
+                .create_comment(
+                    operation_id,
+                    CommentId::new(),
+                    task_id,
+                    content,
+                    Timestamp::now(),
+                )
                 .await,
         )
     }
@@ -855,6 +849,7 @@ mod tests {
         fn apply_template(
             &self,
             _: OperationId,
+            _: TaskId,
             _: TemplateApply,
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {

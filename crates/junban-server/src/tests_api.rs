@@ -16,7 +16,7 @@ use axum::{
     response::{Response, sse::Event as SseEvent},
 };
 use http_body_util::BodyExt;
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan};
 use junban_app::{EventType, ResourceRef, ResyncScope};
 use junban_domain::{OperationId, TaskId};
 use junban_storage::ProfileOwner;
@@ -139,34 +139,67 @@ fn operation_header_key(
     builder.header("idempotency-key", key)
 }
 
+async fn response_bytes(response: Response) -> Vec<u8> {
+    response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
+}
+
 async fn json(response: Response) -> Value {
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
+    serde_json::from_slice(&response_bytes(response).await).unwrap()
 }
 
 fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
-async fn create_task(context: &TestContext, title: &str) -> Value {
-    let id = new_id();
+async fn create_task_payload(context: &TestContext, payload: Value) -> Value {
     let response = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/tasks"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "id": id, "title": title }).to_string()))
+                .body(Body::from(payload.to_string()))
                 .unwrap(),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::CREATED, "create {title}");
+    assert_eq!(response.status(), StatusCode::CREATED, "create {payload}");
     let body = json(response).await;
     assert_eq!(body["event"]["event_type"], "task.created");
+    body
+}
+
+async fn create_task(context: &TestContext, title: &str) -> Value {
+    let body = create_task_payload(context, json!({ "title": title })).await;
     assert_eq!(body["event"]["snapshot"]["task"]["title"], title);
     body
 }
 
 fn task_id_from(created: &Value) -> &str {
     created["event"]["snapshot"]["task"]["id"].as_str().unwrap()
+}
+
+async fn list_titles(context: &TestContext, query: &str) -> Vec<String> {
+    let response = context
+        .request(
+            authenticated(Method::GET, &format!("/api/v1/tasks?{query}&limit=100"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "query {query}");
+    let body = json(response).await;
+    let mut titles = body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["title"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    titles.sort();
+    titles
 }
 
 #[tokio::test]
@@ -251,9 +284,7 @@ async fn browser_mutations_require_matching_origin_but_cli_requests_do_not() {
             operation_header(authenticated(Method::POST, "/api/v1/tasks"))
                 .header(header::ORIGIN, "http://evil.example")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({ "id": new_id(), "title": "Task" }).to_string(),
-                ))
+                .body(Body::from(json!({ "title": "Task" }).to_string()))
                 .unwrap(),
         )
         .await;
@@ -271,8 +302,7 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
             operation_header(authenticated(Method::POST, "/api/v1/tasks"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(format!(
-                    r#"{{"id":"{}","title":"{}"}}"#,
-                    new_id(),
+                    r#"{{"title":"{}"}}"#,
                     "x".repeat(MAX_BODY_BYTES)
                 )))
                 .unwrap(),
@@ -289,9 +319,7 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/tasks"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({ "id": new_id(), "title": " " }).to_string(),
-                ))
+                .body(Body::from(json!({ "title": " " }).to_string()))
                 .unwrap(),
         )
         .await;
@@ -300,14 +328,14 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
 }
 
 #[tokio::test]
-async fn unknown_json_fields_are_rejected() {
+async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/tasks"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "id": new_id(), "title": "T", "extra": true }).to_string(),
+                    json!({ "id": new_id(), "title": "T" }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -391,11 +419,96 @@ async fn task_crud_status_and_list_filters() {
 }
 
 #[tokio::test]
-async fn idempotency_replays_exact_response_and_mismatch_conflicts() {
+async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
+    let context = TestContext::new();
+    let today = crate::routes::server_as_of_date();
+    let yesterday = today.checked_sub(1.day()).unwrap();
+    let tomorrow = today.checked_add(1.day()).unwrap();
+
+    create_task_payload(
+        &context,
+        json!({ "title": "Overdue", "due_date": yesterday.to_string(), "priority": 1 }),
+    )
+    .await;
+    create_task_payload(
+        &context,
+        json!({ "title": "Today", "due_date": today.to_string(), "priority": 2 }),
+    )
+    .await;
+    create_task_payload(
+        &context,
+        json!({ "title": "Future", "due_date": tomorrow.to_string() }),
+    )
+    .await;
+    create_task(&context, "Undated").await;
+    create_task_payload(&context, json!({ "title": "Someday", "someday": true })).await;
+
+    let completed = create_task(&context, "Recent completed").await;
+    let completed_id = task_id_from(&completed);
+    let response = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/tasks/{completed_id}/complete"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let cancelled = create_task(&context, "Cancelled").await;
+    let cancelled_id = task_id_from(&cancelled);
+    let response = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/tasks/{cancelled_id}/cancel"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(
+        list_titles(&context, "view=inbox").await,
+        ["Future", "Overdue", "Recent completed", "Today", "Undated"]
+    );
+    assert_eq!(
+        list_titles(&context, "view=today").await,
+        ["Overdue", "Today"]
+    );
+    assert_eq!(
+        list_titles(&context, "view=upcoming").await,
+        ["Future", "Overdue"]
+    );
+    assert_eq!(list_titles(&context, "view=someday").await, ["Someday"]);
+    assert_eq!(
+        list_titles(&context, "view=completed").await,
+        ["Recent completed"]
+    );
+    assert_eq!(list_titles(&context, "view=cancelled").await, ["Cancelled"]);
+    assert_eq!(
+        list_titles(&context, "view=today&priority=1").await,
+        ["Overdue"]
+    );
+
+    let invalid = context
+        .request(
+            authenticated(Method::GET, "/api/v1/tasks?view=typo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn p2_api_001_generated_id_replays_exact_response_bytes() {
     let context = TestContext::new();
     let key = Uuid::new_v4().to_string();
-    let id = new_id();
-    let body = json!({ "id": id, "title": "Same" }).to_string();
+    let body = json!({ "title": "Same" }).to_string();
 
     let first = context
         .request(
@@ -406,7 +519,9 @@ async fn idempotency_replays_exact_response_and_mismatch_conflicts() {
         )
         .await;
     assert_eq!(first.status(), StatusCode::CREATED);
-    let first_json = json(first).await;
+    let first_bytes = response_bytes(first).await;
+    let first_json: Value = serde_json::from_slice(&first_bytes).unwrap();
+    let first_id = task_id_from(&first_json).to_owned();
 
     let second = context
         .request(
@@ -417,15 +532,16 @@ async fn idempotency_replays_exact_response_and_mismatch_conflicts() {
         )
         .await;
     assert_eq!(second.status(), StatusCode::CREATED);
-    assert_eq!(json(second).await, first_json);
+    let second_bytes = response_bytes(second).await;
+    assert_eq!(second_bytes, first_bytes);
+    let second_json: Value = serde_json::from_slice(&second_bytes).unwrap();
+    assert_eq!(task_id_from(&second_json), first_id);
 
     let mismatch = context
         .request(
             operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &key)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({ "id": new_id(), "title": "Different" }).to_string(),
-                ))
+                .body(Body::from(json!({ "title": "Different" }).to_string()))
                 .unwrap(),
         )
         .await;
@@ -504,7 +620,7 @@ async fn bulk_cap_and_move_keep_only_paths() {
             operation_header(authenticated(Method::POST, "/api/v1/tasks/actions"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "task_ids": ids, "action": "complete" }).to_string(),
+                    json!({ "task_ids": ids, "action": { "type": "complete" } }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -518,7 +634,7 @@ async fn bulk_cap_and_move_keep_only_paths() {
             operation_header(authenticated(Method::POST, "/api/v1/tasks/actions"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "task_ids": too_many, "action": "complete" }).to_string(),
+                    json!({ "task_ids": too_many, "action": { "type": "complete" } }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -551,16 +667,43 @@ async fn bulk_cap_and_move_keep_only_paths() {
 }
 
 #[tokio::test]
+async fn p2_api_004_nested_bulk_rejects_outer_and_action_typos() {
+    let context = TestContext::new();
+    let task_ids = [new_id()];
+    for invalid_body in [
+        json!({ "task_ids": task_ids, "action": { "type": "complete" }, "task_idz": [] }),
+        json!({ "task_ids": task_ids, "action": { "type": "complete", "force": true } }),
+    ] {
+        let invalid = context
+            .request(
+                operation_header(authenticated(Method::POST, "/api/v1/tasks/actions"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(invalid_body.to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json(invalid).await["error"]["code"], "invalid_json");
+    }
+
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schema = &doc["components"]["schemas"]["BulkTasksRequest"];
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(
+        schema["properties"]["action"]["$ref"],
+        "#/components/schemas/BulkActionDto"
+    );
+}
+
+#[tokio::test]
 async fn catalog_comments_relations_activity_undo_and_parsers() {
     let context = TestContext::new();
-    let project_id = new_id();
     let project = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/projects"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
-                        "id": project_id,
                         "name": "Workbench",
                         "color": "#112233"
                     })
@@ -571,13 +714,12 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
         .await;
     assert_eq!(project.status(), StatusCode::CREATED);
 
-    let tag_id = new_id();
     let tag = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/tags"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "id": tag_id, "name": "rust", "color": "#abcdef" }).to_string(),
+                    json!({ "name": "rust", "color": "#abcdef" }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -608,7 +750,6 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
     let task_id = task_id_from(&task).to_owned();
     let source_op = task["event"]["operation_id"].as_str().unwrap().to_owned();
 
-    let comment_id = new_id();
     let comment = context
         .request(
             operation_header(authenticated(
@@ -616,9 +757,7 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
                 &format!("/api/v1/tasks/{task_id}/comments"),
             ))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                json!({ "id": comment_id, "content": "hello" }).to_string(),
-            ))
+            .body(Body::from(json!({ "content": "hello" }).to_string()))
             .unwrap(),
         )
         .await;
@@ -722,6 +861,29 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
         .await;
     assert_eq!(import.status(), StatusCode::OK);
     assert_eq!(json(import).await["drafts"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn p2_api_002_constraint_violations_map_to_stable_http_conflicts() {
+    let context = TestContext::new();
+    for expected in [StatusCode::CREATED, StatusCode::CONFLICT] {
+        let response = context
+            .request(
+                operation_header(authenticated(Method::POST, "/api/v1/tags"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "name": "Duplicate", "color": "#abcdef" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::CONFLICT {
+            let body = json(response).await;
+            assert_eq!(body["error"]["code"], "conflict");
+            assert_eq!(body["error"]["retryable"], false);
+        }
+    }
 }
 
 #[tokio::test]
@@ -968,6 +1130,75 @@ fn openapi_artifact_does_not_drift() {
     let checked: Value = serde_json::from_str(&checked).unwrap();
     let generated: Value = serde_json::from_str(&openapi_json()).unwrap();
     assert_eq!(checked, generated, "run openapi generation");
+}
+
+#[test]
+fn p2_api_001_openapi_create_contracts_hide_generated_ids() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    for schema in [
+        "CreateTaskRequest",
+        "CreateProjectRequest",
+        "CreateSectionRequest",
+        "CreateTagRequest",
+        "CreateTemplateRequest",
+        "CreateSavedFilterRequest",
+        "CreateCommentRequest",
+    ] {
+        assert!(
+            doc["components"]["schemas"][schema]["properties"]
+                .get("id")
+                .is_none(),
+            "{schema} must not accept a generated id"
+        );
+    }
+    assert!(
+        doc["components"]["schemas"]["ApplyTemplateRequest"]["properties"]
+            .get("task_id")
+            .is_none()
+    );
+}
+
+#[test]
+fn p2_api_003_openapi_documents_the_view_enum() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    assert_eq!(
+        doc["components"]["schemas"]["TaskViewPresetDto"]["enum"],
+        json!([
+            "inbox",
+            "today",
+            "upcoming",
+            "someday",
+            "completed",
+            "cancelled",
+            "project"
+        ])
+    );
+}
+
+#[test]
+fn p2_api_005_openapi_documents_operation_too_large_responses() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    for (path, method) in [
+        ("/api/v1/tasks/{task_id}/complete", "post"),
+        ("/api/v1/tasks/{task_id}/uncomplete", "post"),
+        ("/api/v1/tasks/{task_id}/cancel", "post"),
+        ("/api/v1/tasks/{task_id}/reopen", "post"),
+        ("/api/v1/tasks/{task_id}", "delete"),
+        ("/api/v1/tasks/{task_id}/move", "post"),
+        ("/api/v1/tasks/reorder", "post"),
+        ("/api/v1/tasks/actions", "post"),
+        ("/api/v1/projects/{project_id}", "delete"),
+        ("/api/v1/sections/{section_id}", "delete"),
+        ("/api/v1/tags/{tag_id}", "delete"),
+        ("/api/v1/templates/{template_id}", "delete"),
+        ("/api/v1/saved_filters/{filter_id}", "delete"),
+        ("/api/v1/operations/{source_operation_id}/undo", "post"),
+    ] {
+        assert!(
+            doc["paths"][path][method]["responses"].get("413").is_some(),
+            "missing 413 response for {method} {path}"
+        );
+    }
 }
 
 #[test]

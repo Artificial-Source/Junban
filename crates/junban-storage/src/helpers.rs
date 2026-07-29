@@ -11,8 +11,25 @@ use rusqlite::Transaction;
 use crate::ops_types::status_name;
 use crate::rows::{
     ensure_project_exists, ensure_section_in_project, ensure_tags_exist, field_activity, json_opt,
-    load_parent_edges, task_exists,
+    load_parent_edges, storage_error, task_exists,
 };
+
+pub(crate) fn constraint_conflict(error: rusqlite::Error) -> RepositoryError {
+    if matches!(
+        error,
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::ConstraintViolation,
+                ..
+            },
+            _
+        )
+    ) {
+        RepositoryError::Conflict
+    } else {
+        storage_error(error)
+    }
+}
 
 pub(crate) fn validation(error: ValidationError) -> RepositoryError {
     RepositoryError::Validation(error)

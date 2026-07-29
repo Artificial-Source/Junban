@@ -603,6 +603,7 @@ impl Repository for SqliteRepository {
     fn apply_template(
         &self,
         operation_id: OperationId,
+        task_id: TaskId,
         apply: TemplateApply,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
@@ -610,6 +611,7 @@ impl Repository for SqliteRepository {
             self,
             ApplyTemplate {
                 operation_id,
+                task_id,
                 apply,
                 now
             }
@@ -955,6 +957,7 @@ enum Command {
     },
     ApplyTemplate {
         operation_id: OperationId,
+        task_id: TaskId,
         apply: TemplateApply,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
@@ -1380,6 +1383,7 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
             }
             Command::ApplyTemplate {
                 operation_id,
+                task_id,
                 apply,
                 now,
                 reply,
@@ -1387,6 +1391,7 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
                 let _ = reply.send(catalog_ops::apply_template(
                     connection,
                     operation_id,
+                    task_id,
                     apply,
                     now,
                 ));

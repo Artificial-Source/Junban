@@ -11,10 +11,9 @@ use junban_app::{
 use junban_domain::{
     ActualMinutes, Comment, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,
     IconText, LocalDueTime, MarkdownText, Priority, Project, ProjectId, ProjectView, QuickEntry,
-    RecurrenceRule, RelationKind, SavedFilter, SavedFilterId, Section, SectionId, SortOrder, Tag,
-    TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDraft, TaskId, TaskQuery,
-    TaskRelation, TaskSort, TaskStatus, TaskTitle, Template, TemplateId, TextImportDraft,
-    ValidationError,
+    RecurrenceRule, RelationKind, SavedFilter, Section, SectionId, SortOrder, Tag, TagId, TagName,
+    Task, TaskActivity, TaskActivityAction, TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort,
+    TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId, TextImportDraft, ValidationError,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -92,6 +91,32 @@ impl From<TaskSort> for TaskSortDto {
             TaskSort::DueDesc => Self::DueDesc,
             TaskSort::PriorityAsc => Self::PriorityAsc,
             TaskSort::TitleAsc => Self::TitleAsc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskViewPresetDto {
+    Inbox,
+    Today,
+    Upcoming,
+    Someday,
+    Completed,
+    Cancelled,
+    Project,
+}
+
+impl From<TaskViewPresetDto> for TaskViewPreset {
+    fn from(value: TaskViewPresetDto) -> Self {
+        match value {
+            TaskViewPresetDto::Inbox => Self::Inbox,
+            TaskViewPresetDto::Today => Self::Today,
+            TaskViewPresetDto::Upcoming => Self::Upcoming,
+            TaskViewPresetDto::Someday => Self::Someday,
+            TaskViewPresetDto::Completed => Self::Completed,
+            TaskViewPresetDto::Cancelled => Self::Cancelled,
+            TaskViewPresetDto::Project => Self::Project,
         }
     }
 }
@@ -228,8 +253,6 @@ impl From<Task> for TaskDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTaskRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -269,9 +292,8 @@ pub struct CreateTaskRequest {
 }
 
 impl CreateTaskRequest {
-    pub fn into_parts(self, request_id: &RequestId) -> Result<(TaskId, TaskDraft), ApiError> {
-        let task_id = TaskId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = build_task_draft(
+    pub fn into_draft(self, request_id: &RequestId) -> Result<TaskDraft, ApiError> {
+        build_task_draft(
             self.title,
             self.description,
             self.priority,
@@ -289,8 +311,7 @@ impl CreateTaskRequest {
             self.sort_order,
             self.recurrence_rule,
         )
-        .map_err(|e| validation_error(e, request_id))?;
-        Ok((task_id, draft))
+        .map_err(|e| validation_error(e, request_id))
     }
 }
 
@@ -529,14 +550,13 @@ pub struct BulkTagChangeDto {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-// Flattened into BulkTasksRequest; cannot deny unknown fields here or `task_ids` fails to parse.
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BulkActionDto {
-    Complete,
-    Uncomplete,
-    Cancel,
-    Reopen,
-    Delete,
+    Complete {},
+    Uncomplete {},
+    Cancel {},
+    Reopen {},
+    Delete {},
     Move {
         target: MoveTaskRequest,
     },
@@ -553,11 +573,10 @@ pub enum BulkActionDto {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-// Flatten + deny_unknown_fields is rejected by serde for internally tagged actions.
+#[serde(deny_unknown_fields)]
 pub struct BulkTasksRequest {
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub task_ids: Vec<String>,
-    #[serde(flatten)]
     pub action: BulkActionDto,
 }
 
@@ -570,11 +589,11 @@ impl BulkTasksRequest {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| validation_error(e, request_id))?;
         let action = match self.action {
-            BulkActionDto::Complete => BulkAction::Complete,
-            BulkActionDto::Uncomplete => BulkAction::Uncomplete,
-            BulkActionDto::Cancel => BulkAction::Cancel,
-            BulkActionDto::Reopen => BulkAction::Reopen,
-            BulkActionDto::Delete => BulkAction::Delete,
+            BulkActionDto::Complete {} => BulkAction::Complete,
+            BulkActionDto::Uncomplete {} => BulkAction::Uncomplete,
+            BulkActionDto::Cancel {} => BulkAction::Cancel,
+            BulkActionDto::Reopen {} => BulkAction::Reopen,
+            BulkActionDto::Delete {} => BulkAction::Delete,
             BulkActionDto::Move { target } => BulkAction::Move {
                 target: target.into_target(request_id)?,
             },
@@ -808,8 +827,6 @@ impl From<CatalogSnapshot> for CatalogResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateProjectRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub name: String,
     pub color: String,
     #[serde(default)]
@@ -828,9 +845,8 @@ pub struct CreateProjectRequest {
 }
 
 impl CreateProjectRequest {
-    pub fn into_parts(self, request_id: &RequestId) -> Result<(ProjectId, ProjectDraft), ApiError> {
-        let id = ProjectId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = ProjectDraft {
+    pub fn into_draft(self, request_id: &RequestId) -> Result<ProjectDraft, ApiError> {
+        Ok(ProjectDraft {
             name: EntityName::new(self.name).map_err(|e| validation_error(e, request_id))?,
             color: HexColor::new(self.color).map_err(|e| validation_error(e, request_id))?,
             icon: map_opt(self.icon, IconText::new, request_id)?,
@@ -839,8 +855,7 @@ impl CreateProjectRequest {
             archived: self.archived,
             view: self.view.map(Into::into).unwrap_or_default(),
             sort_order: SortOrder::new(self.sort_order.unwrap_or(0)),
-        };
-        Ok((id, draft))
+        })
     }
 }
 
@@ -886,8 +901,6 @@ impl PatchProjectRequest {
 #[serde(deny_unknown_fields)]
 pub struct CreateSectionRequest {
     #[schema(value_type = String, format = Uuid)]
-    pub id: String,
-    #[schema(value_type = String, format = Uuid)]
     pub project_id: String,
     pub name: String,
     #[serde(default)]
@@ -897,16 +910,14 @@ pub struct CreateSectionRequest {
 }
 
 impl CreateSectionRequest {
-    pub fn into_parts(self, request_id: &RequestId) -> Result<(SectionId, SectionDraft), ApiError> {
-        let id = SectionId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = SectionDraft {
+    pub fn into_draft(self, request_id: &RequestId) -> Result<SectionDraft, ApiError> {
+        Ok(SectionDraft {
             project_id: ProjectId::parse(&self.project_id)
                 .map_err(|e| validation_error(e, request_id))?,
             name: EntityName::new(self.name).map_err(|e| validation_error(e, request_id))?,
             collapsed: self.collapsed,
             sort_order: SortOrder::new(self.sort_order.unwrap_or(0)),
-        };
-        Ok((id, draft))
+        })
     }
 }
 
@@ -934,20 +945,16 @@ impl PatchSectionRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTagRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub name: String,
     pub color: String,
 }
 
 impl CreateTagRequest {
-    pub fn into_parts(self, request_id: &RequestId) -> Result<(TagId, TagDraft), ApiError> {
-        let id = TagId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = TagDraft {
+    pub fn into_draft(self, request_id: &RequestId) -> Result<TagDraft, ApiError> {
+        Ok(TagDraft {
             name: TagName::new(self.name).map_err(|e| validation_error(e, request_id))?,
             color: HexColor::new(self.color).map_err(|e| validation_error(e, request_id))?,
-        };
-        Ok((id, draft))
+        })
     }
 }
 
@@ -972,8 +979,6 @@ impl PatchTagRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTemplateRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub name: String,
     pub title: String,
     #[serde(default)]
@@ -992,12 +997,8 @@ pub struct CreateTemplateRequest {
 }
 
 impl CreateTemplateRequest {
-    pub fn into_parts(
-        self,
-        request_id: &RequestId,
-    ) -> Result<(TemplateId, TemplateDraft), ApiError> {
-        let id = TemplateId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = TemplateDraft {
+    pub fn into_draft(self, request_id: &RequestId) -> Result<TemplateDraft, ApiError> {
+        Ok(TemplateDraft {
             name: EntityName::new(self.name).map_err(|e| validation_error(e, request_id))?,
             title: TaskTitle::new(self.title).map_err(|e| validation_error(e, request_id))?,
             description: match self.description {
@@ -1016,8 +1017,7 @@ impl CreateTemplateRequest {
             project_id: map_opt(self.project_id, |s| ProjectId::parse(&s), request_id)?,
             recurrence_rule: map_opt(self.recurrence_rule, RecurrenceRule::new, request_id)?,
             sort_order: SortOrder::new(self.sort_order.unwrap_or(0)),
-        };
-        Ok((id, draft))
+        })
     }
 }
 
@@ -1077,8 +1077,6 @@ pub struct ApplyTemplateRequest {
     /// Placeholder values keyed by name without braces. Bounded by request body size.
     #[serde(default)]
     pub variables: Vec<TemplateVariableDto>,
-    #[schema(value_type = String, format = Uuid)]
-    pub task_id: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -1098,9 +1096,6 @@ impl ApplyTemplateRequest {
                 .into_iter()
                 .map(|item| (item.name, item.value))
                 .collect(),
-            task_id: Some(
-                TaskId::parse(&self.task_id).map_err(|e| validation_error(e, request_id))?,
-            ),
         })
     }
 }
@@ -1108,8 +1103,6 @@ impl ApplyTemplateRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateSavedFilterRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub name: String,
     pub query: String,
     #[serde(default)]
@@ -1119,18 +1112,13 @@ pub struct CreateSavedFilterRequest {
 }
 
 impl CreateSavedFilterRequest {
-    pub fn into_parts(
-        self,
-        request_id: &RequestId,
-    ) -> Result<(SavedFilterId, SavedFilterDraft), ApiError> {
-        let id = SavedFilterId::parse(&self.id).map_err(|e| validation_error(e, request_id))?;
-        let draft = SavedFilterDraft {
+    pub fn into_draft(self, request_id: &RequestId) -> Result<SavedFilterDraft, ApiError> {
+        Ok(SavedFilterDraft {
             name: EntityName::new(self.name).map_err(|e| validation_error(e, request_id))?,
             query: FilterQuery::new(self.query).map_err(|e| validation_error(e, request_id))?,
             color: map_opt(self.color, HexColor::new, request_id)?,
             sort_order: SortOrder::new(self.sort_order.unwrap_or(0)),
-        };
-        Ok((id, draft))
+        })
     }
 }
 
@@ -1189,8 +1177,6 @@ impl From<Comment> for CommentDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCommentRequest {
-    #[schema(value_type = String, format = Uuid)]
-    pub id: String,
     pub content: String,
 }
 

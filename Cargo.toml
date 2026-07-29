@@ -15,7 +15,7 @@ base64 = { version = "0.22.1", default-features = false, features = ["alloc", "s
 clap = { version = "4.5.60", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 futures-core = { version = "0.3.32", default-features = false, features = ["std"] }
-jiff = { version = "0.2.35", default-features = false, features = ["serde", "std"] }
+jiff = { version = "0.2.35", default-features = false, features = ["serde", "std", "tz-system"] }
 proptest = "1.11"
 rusqlite = { version = "0.39.0", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1.0.228", features = ["derive"] }

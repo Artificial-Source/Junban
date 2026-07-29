@@ -13,7 +13,7 @@ use junban_domain::{
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::helpers::validation;
+use crate::helpers::{constraint_conflict, validation};
 use crate::ops_types::{Inverse, PostImage, undo_pair};
 use crate::rows::{
     field_activity, load_blocks_edges, load_comment, load_comments_for_tasks,
@@ -81,7 +81,7 @@ pub(crate) fn create_comment(
                 comment.updated_at.to_string(),
             ],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         let activity = vec![field_activity(
             revision,
             0,
@@ -290,7 +290,7 @@ pub(crate) fn add_relation(
             "INSERT INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,?3)",
             params![from_task_id.to_string(), to_task_id.to_string(), kind_str],
         )
-        .map_err(storage_error)?;
+        .map_err(constraint_conflict)?;
         let activity = vec![field_activity(
             revision,
             0,

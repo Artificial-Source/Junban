@@ -11,6 +11,8 @@ use junban_domain::{
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
+use crate::helpers::constraint_conflict;
+
 pub(crate) fn storage_error(error: impl std::fmt::Display) -> RepositoryError {
     RepositoryError::Storage(error.to_string())
 }
@@ -215,7 +217,7 @@ pub(crate) fn insert_task(tx: &Transaction<'_>, task: &Task) -> Result<(), Repos
             revision_to_i64(task.revision)?,
         ],
     )
-    .map_err(storage_error)?;
+    .map_err(constraint_conflict)?;
     replace_task_tags(tx, task.id, &task.tag_ids)?;
     Ok(())
 }

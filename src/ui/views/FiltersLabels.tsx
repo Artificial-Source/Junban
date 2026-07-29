@@ -16,6 +16,12 @@ import type { AppRoute } from "../hooks/useRouting";
 interface FiltersLabelsProps {
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: (
+    id: string,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
+  ) => void;
   onNavigate: (target: AppRoute) => void;
   onToggleTask: (id: string) => Promise<boolean>;
 }
@@ -23,6 +29,8 @@ interface FiltersLabelsProps {
 export function FiltersLabels({
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   onNavigate,
   onToggleTask,
 }: FiltersLabelsProps) {
@@ -200,6 +208,8 @@ export function FiltersLabels({
               onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
+              selectedTaskIds={selectedTaskIds}
+              onMultiSelect={onMultiSelect}
               emptyMessage="No matching tasks"
               todayKey={today}
             />

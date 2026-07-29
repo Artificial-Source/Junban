@@ -17,6 +17,12 @@ interface TodayProps {
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: (
+    id: string,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
+  ) => void;
   autoFocusTrigger?: number;
 }
 
@@ -24,6 +30,8 @@ export function Today({
   onToggleTask,
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   autoFocusTrigger,
 }: TodayProps) {
   const today = useToday();
@@ -157,6 +165,8 @@ export function Today({
         onToggleTask={onToggleTask}
         onSelectTask={onSelectTask}
         selectedTaskId={selectedTaskId}
+        selectedTaskIds={selectedTaskIds}
+        onMultiSelect={onMultiSelect}
         todayKey={effectiveToday}
       />
     </div>

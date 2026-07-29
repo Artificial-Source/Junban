@@ -18,6 +18,7 @@ import {
   patchComment as patchCommentApi,
   deleteComment as deleteCommentApi,
   generateOperationId,
+  taskFromCommittedEvent,
 } from "../api/client";
 import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -46,7 +47,10 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
   const { blocks, blockedBy } = useRelations(task.id);
   const { activity } = useTaskActivity(task.id);
 
+  // Committed source of truth for the open task. Draft is independent until Save/Reload.
+  const [committed, setCommitted] = useState<TaskDto>(task);
   const [draft, setDraft] = useState<TaskDraft>(() => draftFromTask(task));
+  const [stale, setStale] = useState(false);
   const [editingDescription, setEditingDescription] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,13 +63,53 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
   const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const acceptNextCommittedRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const committedRef = useRef(committed);
+  committedRef.current = committed;
 
-  // Sync draft when the opened task identity or server revision changes.
+  // Full reset only when the opened task identity changes.
   useEffect(() => {
+    setCommitted(task);
     setDraft(draftFromTask(task));
+    setStale(false);
     setError(null);
     setEditingDescription(false);
     setConfirmDelete(false);
+    setNewComment("");
+    acceptNextCommittedRef.current = false;
+  }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps -- identity-only reset
+
+  // When the parent pushes a newer committed snapshot for the same task:
+  // - after our own successful Save, accept it and reset the draft
+  // - if the draft is dirty, keep it and show a stale notice (no silent merge)
+  // - if clean, adopt the remote fields
+  useEffect(() => {
+    if (task.id !== committedRef.current.id) return;
+    if (
+      task.revision === committedRef.current.revision &&
+      task.updated_at === committedRef.current.updated_at
+    ) {
+      return;
+    }
+
+    if (acceptNextCommittedRef.current) {
+      acceptNextCommittedRef.current = false;
+      setCommitted(task);
+      setDraft(draftFromTask(task));
+      setStale(false);
+      return;
+    }
+
+    const dirty = buildTaskPatch(committedRef.current, draftRef.current) !== null;
+    setCommitted(task);
+    if (dirty) {
+      setStale(true);
+    } else {
+      setDraft(draftFromTask(task));
+      setStale(false);
+    }
   }, [task]);
 
   // Keep keyboard focus within the modal and return it to the control that opened it.
@@ -144,6 +188,13 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setDraft((prev) => ({ ...prev, [key]: value }));
   }, []);
 
+  const handleReloadCommitted = () => {
+    setDraft(draftFromTask(committed));
+    setStale(false);
+    setError(null);
+    setEditingDescription(false);
+  };
+
   const handleSave = async () => {
     if (pending) return;
     const trimmedTitle = draft.title.trim();
@@ -151,7 +202,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
       setError("Title must not be empty.");
       return;
     }
-    const patch = buildTaskPatch(task, { ...draft, title: trimmedTitle });
+    const patch = buildTaskPatch(committed, { ...draft, title: trimmedTitle });
     if (!patch) {
       setError(null);
       return;
@@ -159,9 +210,21 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setPending(true);
     setError(null);
     try {
-      const result = await patchTask(task.id, patch);
-      if (!result) setError("Could not save changes.");
-      else setEditingDescription(false);
+      const result = await patchTask(committed.id, patch);
+      if (!result) {
+        setError("Could not save changes.");
+      } else {
+        setEditingDescription(false);
+        // Accept the next authoritative snapshot for this panel (from response or fan-out).
+        acceptNextCommittedRef.current = true;
+        const snapshot = taskFromCommittedEvent(result.event);
+        if (snapshot) {
+          acceptNextCommittedRef.current = false;
+          setCommitted(snapshot);
+          setDraft(draftFromTask(snapshot));
+          setStale(false);
+        }
+      }
     } catch {
       setError("Could not save changes.");
     } finally {
@@ -174,7 +237,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setPending(true);
     setError(null);
     try {
-      const result = await deleteTask(task.id);
+      const result = await deleteTask(committed.id);
       if (result) {
         setConfirmDelete(false);
         onClose();
@@ -196,7 +259,9 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setError(null);
     try {
       const result =
-        task.status === "completed" ? await uncompleteTask(task.id) : await completeTask(task.id);
+        committed.status === "completed"
+          ? await uncompleteTask(committed.id)
+          : await completeTask(committed.id);
       if (!result) setError("Could not update the task.");
     } catch {
       setError("Could not update the task.");
@@ -210,7 +275,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setPending(true);
     try {
       const opId = generateOperationId();
-      await createCommentApi(task.id, { content: newComment.trim() }, opId);
+      await createCommentApi(committed.id, { content: newComment.trim() }, opId);
       setNewComment("");
       void reloadComments();
     } catch {
@@ -220,14 +285,14 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     }
   };
 
-  const dueDay = task.due_date ? calendarDayKey(task.due_date) : null;
+  const dueDay = committed.due_date ? calendarDayKey(committed.due_date) : null;
   const isOverdue =
-    dueDay !== null && task.status === "pending" && dueDay < todayKey();
-  const isCompleted = task.status === "completed";
-  const isCancelled = task.status === "cancelled";
+    dueDay !== null && committed.status === "pending" && dueDay < todayKey();
+  const isCompleted = committed.status === "completed";
+  const isCancelled = committed.status === "cancelled";
 
-  const project = catalog?.projects.find((p) => p.id === task.project_id) ?? null;
-  const section = catalog?.sections.find((s) => s.id === task.section_id) ?? null;
+  const project = catalog?.projects.find((p) => p.id === committed.project_id) ?? null;
+  const section = catalog?.sections.find((s) => s.id === committed.section_id) ?? null;
   const taskTags = (catalog?.tags ?? []).filter((t) => draft.tag_ids.includes(t.id));
   const projectName = project?.name ?? "Inbox";
   const sectionsForProject = (catalog?.sections ?? []).filter(
@@ -240,7 +305,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-fade-in"
         role="dialog"
         aria-modal="true"
-        aria-label={`Task: ${task.title}`}
+        aria-label={`Task: ${committed.title}`}
         onClick={onClose}
         onKeyDown={handleDialogKeyDown}
       >
@@ -290,8 +355,8 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                 disabled={pending || isCancelled}
                 aria-label={
                   isCompleted
-                    ? `Mark task incomplete: ${task.title}`
-                    : `Complete task: ${task.title}`
+                    ? `Mark task incomplete: ${committed.title}`
+                    : `Complete task: ${committed.title}`
                 }
                 className={`mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:opacity-60 ${
                   isCompleted
@@ -329,13 +394,13 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                     isCompleted || isCancelled ? "line-through text-on-surface-muted" : ""
                   }`}
                 />
-                {task.due_date && (
+                {committed.due_date && (
                   <p
                     className={`text-xs flex items-center gap-1 mt-1 ${
                       isOverdue ? "text-error font-medium" : "text-on-surface-muted"
                     }`}
                   >
-                    Due: {formatRelativeDate(task.due_date)}
+                    Due: {formatRelativeDate(committed.due_date)}
                   </p>
                 )}
               </div>
@@ -539,7 +604,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
 
               <DetailField label="Status">
                 <div className="flex gap-2">
-                  {task.status === "pending" && (
+                  {committed.status === "pending" && (
                     <>
                       <button
                         type="button"
@@ -551,7 +616,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                       </button>
                       <button
                         type="button"
-                        onClick={() => void cancelTask(task.id)}
+                        onClick={() => void cancelTask(committed.id)}
                         disabled={pending}
                         className="flex-1 rounded-md bg-error/10 px-3 py-1.5 text-xs text-error hover:bg-error/20"
                       >
@@ -559,20 +624,20 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                       </button>
                     </>
                   )}
-                  {task.status === "completed" && (
+                  {committed.status === "completed" && (
                     <button
                       type="button"
-                      onClick={() => void uncompleteTask(task.id)}
+                      onClick={() => void uncompleteTask(committed.id)}
                       disabled={pending}
                       className="flex-1 rounded-md bg-surface-tertiary px-3 py-1.5 text-xs text-on-surface-secondary hover:bg-border"
                     >
                       Reopen
                     </button>
                   )}
-                  {task.status === "cancelled" && (
+                  {committed.status === "cancelled" && (
                     <button
                       type="button"
-                      onClick={() => void reopenTask(task.id)}
+                      onClick={() => void reopenTask(committed.id)}
                       disabled={pending}
                       className="flex-1 rounded-md bg-surface-tertiary px-3 py-1.5 text-xs text-on-surface-secondary hover:bg-border"
                     >
@@ -787,6 +852,22 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
               )}
             </div>
 
+            {stale && (
+              <div
+                role="status"
+                className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-on-warning"
+              >
+                <span>This task changed elsewhere. Your unsaved edits are preserved.</span>
+                <button
+                  type="button"
+                  onClick={handleReloadCommitted}
+                  className="shrink-0 rounded-md border border-warning/40 px-2 py-1 font-medium hover:bg-warning/15"
+                >
+                  Reload
+                </button>
+              </div>
+            )}
+
             <TaskMutationFeedback
               state={
                 mutationPhase === "outcome-unknown"
@@ -833,7 +914,7 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
       <ConfirmDialog
         open={confirmDelete}
         title="Delete task?"
-        message={`Delete "${task.title}"? This removes the task and can be undone from the toast while the session retains the operation.`}
+        message={`Delete "${committed.title}"? This removes the task and can be undone from the toast while the session retains the operation.`}
         confirmLabel="Delete task"
         cancelLabel="Cancel"
         pending={pending}

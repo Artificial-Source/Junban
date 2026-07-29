@@ -18,6 +18,12 @@ import type { TaskDto, TagDto } from "../api/client";
 interface UpcomingProps {
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: (
+    id: string,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
+  ) => void;
   autoFocusTrigger?: number;
   onToggleTask: (id: string) => Promise<boolean>;
 }
@@ -40,6 +46,8 @@ function formatMonthHeader(): string {
 export function Upcoming({
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   autoFocusTrigger,
   onToggleTask,
 }: UpcomingProps) {
@@ -203,6 +211,8 @@ export function Upcoming({
                 onToggle={onToggleTask}
                 onSelect={onSelectTask}
                 selectedTaskId={selectedTaskId}
+                selectedTaskIds={selectedTaskIds}
+                onMultiSelect={onMultiSelect}
                 emptyMessage="No tasks"
                 todayKey={today}
                 tagMap={tagMap}

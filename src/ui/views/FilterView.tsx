@@ -13,6 +13,12 @@ interface FilterViewProps {
   filterId: string;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: (
+    id: string,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
+  ) => void;
   onToggleTask: (id: string) => Promise<boolean>;
 }
 
@@ -20,6 +26,8 @@ export function FilterView({
   filterId,
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   onToggleTask,
 }: FilterViewProps) {
   const { catalog } = useWorkspace();
@@ -97,6 +105,8 @@ export function FilterView({
           onToggle={onToggleTask}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
           emptyMessage="No matching tasks"
           todayKey={today}
         />

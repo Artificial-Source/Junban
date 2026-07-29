@@ -17,6 +17,12 @@ interface InboxProps {
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: (
+    id: string,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
+  ) => void;
   autoFocusTrigger?: number;
 }
 
@@ -24,6 +30,8 @@ export function Inbox({
   onToggleTask,
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   autoFocusTrigger,
 }: InboxProps) {
   const today = useToday();
@@ -103,6 +111,8 @@ export function Inbox({
         onToggle={onToggleTask}
         onSelect={onSelectTask}
         selectedTaskId={selectedTaskId}
+        selectedTaskIds={selectedTaskIds}
+        onMultiSelect={onMultiSelect}
         emptyMessage="Your inbox is empty. Add a task above!"
         todayKey={today}
         tagMap={tagMap}

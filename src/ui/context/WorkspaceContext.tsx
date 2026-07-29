@@ -157,6 +157,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     sseEnabled,
   );
 
+  /** Fan a committed event through task handlers, then catalog — same path as SSE. */
+  const applyOwnCommittedEvent = useCallback(
+    (event: CommittedEventDto) => {
+      setRevision((prev) => Math.max(prev, event.revision));
+      for (const handler of taskEventHandlersRef.current) {
+        handler(event);
+      }
+      if (event.resync.catalog) {
+        requestCatalogResync();
+      } else {
+        applyCatalogEventFn(event);
+      }
+    },
+    [applyCatalogEventFn, requestCatalogResync],
+  );
+
+  /** One coalesced task + catalog resync after ambiguous network failure. */
+  const resyncAfterOutcomeUnknown = useCallback(() => {
+    for (const handler of taskResyncHandlersRef.current) {
+      handler();
+    }
+    requestCatalogResync();
+  }, [requestCatalogResync]);
+
   const runMutation = useCallback(
     async (
       execute: (operationId: string) => Promise<MutationResponse>,
@@ -167,7 +191,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
     ): Promise<MutationResponse | null> => {
       const result = await runRaw(execute, {
-        onOutcomeUnknown: options?.onOutcomeUnknown,
+        onOutcomeUnknown: async (operationId) => {
+          // Default: force authoritative task + catalog convergence. Keep the
+          // mutation phase as outcome-unknown (no invented optimistic state).
+          resyncAfterOutcomeUnknown();
+          await options?.onOutcomeUnknown?.(operationId);
+        },
       });
 
       if (result) {
@@ -191,33 +220,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           );
         }
 
-        // Apply the committed event to catalog if it has a catalog snapshot.
-        if (result.event.resync.catalog) {
-          requestCatalogResync();
-        } else {
-          applyCatalogEventFn(result.event);
-        }
+        // Own mutation responses converge through the same handlers as SSE.
+        // Monotonic revision checks make a later SSE replay of the same event harmless.
+        applyOwnCommittedEvent(result.event);
       }
 
       return result;
     },
-    [runRaw, showToast, applyCatalogEventFn, requestCatalogResync],
+    [runRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown],
   );
 
   const undo = useCallback(async (): Promise<void> => {
     if (undoStack.length === 0) return;
     const entry = undoStack[0]!;
-    const result = await undoRaw(entry.operationId);
+    const result = await undoRaw(entry.operationId, {
+      onOutcomeUnknown: async () => {
+        resyncAfterOutcomeUnknown();
+      },
+    });
     if (result) {
       setUndoStack((prev) => prev.slice(1));
       showToast("info", `Undone: ${entry.label}`);
-      if (result.event.resync.catalog) {
-        requestCatalogResync();
-      } else {
-        applyCatalogEventFn(result.event);
-      }
+      applyOwnCommittedEvent(result.event);
     }
-  }, [undoStack, undoRaw, showToast, applyCatalogEventFn, requestCatalogResync]);
+  }, [undoStack, undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({

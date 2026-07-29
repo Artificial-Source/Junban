@@ -204,6 +204,106 @@ describe("buildTaskPatch", () => {
 });
 
 describe("TaskDetailPanel", () => {
+  it("keeps unsaved draft and comment text when an unrelated committed snapshot arrives (P2-FE-001)", async () => {
+    const initial = makeTask({ title: "Sample task", revision: 1 });
+    function DetailHost() {
+      const [task, setTask] = useState(initial);
+      return createElement(
+        "div",
+        null,
+        createElement("button", {
+          type: "button",
+          id: "push-remote",
+          onClick: () =>
+            setTask(
+              makeTask({
+                title: "Remote title",
+                description: "remote body",
+                revision: 2,
+                updated_at: "2026-07-23T11:00:00Z",
+              }),
+            ),
+        }, "push"),
+        createElement(TaskDetailPanel, { task, onClose: () => {} }),
+      );
+    }
+
+    render(createElement(DetailHost));
+
+    const title = container.querySelector('input[aria-label="Task title"]') as HTMLInputElement;
+    const comment = container.querySelector('input[placeholder="Add a comment…"]') as HTMLInputElement;
+
+    await act(async () => {
+      setInputValue(title, "Local unsaved title");
+      setInputValue(comment, "Draft comment text");
+    });
+
+    await act(async () => {
+      (container.querySelector("#push-remote") as HTMLButtonElement).click();
+    });
+
+    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
+      "Local unsaved title",
+    );
+    expect(
+      (container.querySelector('input[placeholder="Add a comment…"]') as HTMLInputElement).value,
+    ).toBe("Draft comment text");
+    expect(container.textContent).toContain("This task changed elsewhere");
+    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+  });
+
+  it("shows stale notice on dirty same-task remote change and Reload restores committed fields (P2-FE-001)", async () => {
+    const initial = makeTask({ title: "Original", revision: 1 });
+    function DetailHost() {
+      const [task, setTask] = useState(initial);
+      return createElement(
+        "div",
+        null,
+        createElement("button", {
+          type: "button",
+          id: "push-remote",
+          onClick: () =>
+            setTask(
+              makeTask({
+                title: "Server wins",
+                revision: 3,
+                updated_at: "2026-07-23T12:00:00Z",
+              }),
+            ),
+        }, "push"),
+        createElement(TaskDetailPanel, { task, onClose: () => {} }),
+      );
+    }
+
+    render(createElement(DetailHost));
+
+    const title = container.querySelector('input[aria-label="Task title"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(title, "My local edit");
+    });
+
+    await act(async () => {
+      (container.querySelector("#push-remote") as HTMLButtonElement).click();
+    });
+
+    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
+      "My local edit",
+    );
+    const reload = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Reload",
+    ) as HTMLButtonElement;
+    expect(reload).toBeTruthy();
+
+    await act(async () => {
+      reload.click();
+    });
+
+    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
+      "Server wins",
+    );
+    expect(container.textContent).not.toContain("This task changed elsewhere");
+  });
+
   it("saves all draft field changes in one PATCH when Save is pressed", async () => {
     render(createElement(Host, { task: makeTask({ due_date: "2026-07-23", priority: null }) }));
 

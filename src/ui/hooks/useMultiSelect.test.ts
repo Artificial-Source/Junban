@@ -43,4 +43,16 @@ describe("useMultiSelect", () => {
     });
     expect(result.current.count).toBe(0);
   });
+
+  it("shift-click selects inclusive range over ordered ids (P2-FE-002)", () => {
+    const { result } = renderHook(() => useMultiSelect());
+    const ordered = ["a", "b", "c", "d"];
+    act(() => {
+      result.current.handleSelect("b", { ctrlKey: false, metaKey: false, shiftKey: false }, ordered);
+    });
+    act(() => {
+      result.current.handleSelect("d", { ctrlKey: false, metaKey: false, shiftKey: true }, ordered);
+    });
+    expect([...result.current.selectedIds].sort()).toEqual(["b", "c", "d"]);
+  });
 });

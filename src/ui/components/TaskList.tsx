@@ -16,6 +16,7 @@ interface TaskListProps {
   onMultiSelect?: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    orderedIds: string[],
   ) => void;
   emptyMessage: string;
   emptyDescription?: string;
@@ -88,6 +89,14 @@ export function TaskList({
     );
   }
 
+  const orderedIds = tasks.map((t) => t.id);
+  const handleItemMultiSelect = onMultiSelect
+    ? (
+        id: string,
+        event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+      ) => onMultiSelect(id, event, orderedIds)
+    : undefined;
+
   return (
     <ul aria-label="Tasks" className="space-y-0" onDragOver={(e) => e.preventDefault()}>
       {tasks.map((task) => (
@@ -103,7 +112,7 @@ export function TaskList({
             onSelect={onSelect}
             isSelected={selectedTaskId === task.id}
             isMultiSelected={selectedTaskIds?.has(task.id) ?? false}
-            onMultiSelect={onMultiSelect}
+            onMultiSelect={handleItemMultiSelect}
             todayKey={todayKey}
             projectName={projectName?.(task.id)}
             projectColor={projectColor?.(task.id)}

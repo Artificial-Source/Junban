@@ -2,8 +2,11 @@
  * View-scoped task query hook integrated with the workspace SSE fan-out.
  * Registers with the workspace to receive task events and resync signals.
  * Uses the existing useTaskQuery for keyset pagination and monotonic snapshots.
+ *
+ * Handlers always call through refs so a resync after the query identity changes
+ * (e.g. Project A → Project B) uses the current query, not the mount-time one.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { TaskListParams, TaskDto } from "../api/client";
 import { useTaskQuery } from "./useTaskQuery";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -22,22 +25,25 @@ export function useViewTasks(params?: TaskListParams): {
   const { registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
   const query = useTaskQuery(params);
 
-  // Register event handler for SSE fan-out.
+  const applyEventRef = useRef(query.applyEvent);
+  const requestResyncRef = useRef(query.requestResync);
+  applyEventRef.current = query.applyEvent;
+  requestResyncRef.current = query.requestResync;
+
+  // Register event handler for SSE fan-out (and own-mutation fan-out).
   useEffect(() => {
     const unregister = registerTaskEventHandler((event) => {
-      query.applyEvent(event);
+      applyEventRef.current(event);
     });
     return unregister;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registerTaskEventHandler]);
 
   // Register resync handler.
   useEffect(() => {
     const unregister = registerTaskResyncHandler(() => {
-      query.requestResync();
+      requestResyncRef.current();
     });
     return unregister;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registerTaskResyncHandler]);
 
   return useMemo(

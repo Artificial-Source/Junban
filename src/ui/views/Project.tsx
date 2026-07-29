@@ -15,10 +15,18 @@ import type { ProjectDto, SectionDto, TagDto } from "../api/client";
 import { Board } from "./Board";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 
+type MultiSelectHandler = (
+  id: string,
+  event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+  orderedIds: string[],
+) => void;
+
 interface ProjectProps {
   project: ProjectDto;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: MultiSelectHandler;
   autoFocusTrigger?: number;
   onToggleTask: (id: string) => Promise<boolean>;
 }
@@ -27,6 +35,8 @@ export function Project({
   project,
   onSelectTask,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   autoFocusTrigger,
   onToggleTask,
 }: ProjectProps) {
@@ -166,6 +176,8 @@ export function Project({
           onToggle={onToggleTask}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
           emptyMessage="No tasks in this project yet"
           emptyDescription="Add a task above to get started."
           todayKey={today}
@@ -186,6 +198,8 @@ export function Project({
               onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
+              selectedTaskIds={selectedTaskIds}
+              onMultiSelect={onMultiSelect}
               emptyMessage=""
               todayKey={today}
               tagMap={tagMap}
@@ -203,6 +217,8 @@ export function Project({
               onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
+              selectedTaskIds={selectedTaskIds}
+              onMultiSelect={onMultiSelect}
               todayKey={today}
               tagMap={tagMap}
               onToggleCollapse={() => patchSection(section.id, { collapsed: !section.collapsed })}
@@ -258,6 +274,8 @@ function SectionGroup({
   onToggle,
   onSelect,
   selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
   todayKey,
   tagMap,
   onToggleCollapse,
@@ -269,6 +287,8 @@ function SectionGroup({
   onToggle: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
+  selectedTaskIds?: Set<string>;
+  onMultiSelect?: MultiSelectHandler;
   todayKey: string;
   tagMap: Map<string, TagDto>;
   onToggleCollapse: () => void;
@@ -307,6 +327,8 @@ function SectionGroup({
           onToggle={onToggle}
           onSelect={onSelect}
           selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
           emptyMessage="No tasks in this section"
           todayKey={todayKey}
           tagMap={tagMap}

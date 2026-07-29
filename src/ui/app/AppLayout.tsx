@@ -41,6 +41,7 @@ import { FiltersLabels } from "../views/FiltersLabels";
 import { FilterView } from "../views/FilterView";
 import type { TaskDto } from "../api/client";
 import { getTask } from "../api/client";
+import { detailRefreshFromEvent } from "./detailRefresh";
 
 export function AppLayout() {
   const { route, view, navigate } = useRouting();
@@ -52,7 +53,7 @@ export function AppLayout() {
     dismissToast,
     undo,
     sseError,
-    revision,
+    registerTaskEventHandler,
   } = useWorkspace();
   const { completeTask, uncompleteTask, bulkTasks } = useTaskMutations();
 
@@ -69,25 +70,65 @@ export function AppLayout() {
   const [detailTask, setDetailTask] = useState<TaskDto | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const multiSelect = useMultiSelect();
+  const selectedTaskIdRef = useRef<string | null>(null);
+  selectedTaskIdRef.current = selectedTaskId;
 
-  // Focus main content on view change
+  // Focus main content on view change and clear multi-select.
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true });
     multiSelect.clear();
+    // multiSelect.clear is stable; depend on route only so selection clears once per navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
 
-  // Load task detail when selected
+  const loadDetail = useCallback(async (taskId: string, opts?: { showLoading?: boolean }) => {
+    if (opts?.showLoading) setDetailLoading(true);
+    try {
+      const task = await getTask(taskId);
+      if (selectedTaskIdRef.current === taskId) {
+        setDetailTask(task);
+      }
+    } catch {
+      if (selectedTaskIdRef.current === taskId) {
+        setDetailTask(null);
+      }
+    } finally {
+      if (selectedTaskIdRef.current === taskId) {
+        setDetailLoading(false);
+      }
+    }
+  }, []);
+
+  // Load detail when the selected task identity changes. Do not tie this to the
+  // global revision — that unmounted the panel and wiped unsaved drafts.
   useEffect(() => {
     if (!selectedTaskId) {
       setDetailTask(null);
+      setDetailLoading(false);
       return;
     }
-    setDetailLoading(true);
-    void getTask(selectedTaskId)
-      .then((task) => setDetailTask(task))
-      .catch(() => setDetailTask(null))
-      .finally(() => setDetailLoading(false));
-  }, [selectedTaskId, revision]);
+    setDetailTask((prev) => (prev?.id === selectedTaskId ? prev : null));
+    void loadDetail(selectedTaskId, { showLoading: true });
+  }, [selectedTaskId, loadDetail]);
+
+  // Refresh the open detail only when a task event actually affects it.
+  // Catalog-only revisions are ignored so the panel stays mounted with its draft.
+  useEffect(() => {
+    return registerTaskEventHandler((event) => {
+      const action = detailRefreshFromEvent(selectedTaskIdRef.current, event);
+      if (action.kind === "snapshot") {
+        setDetailTask(action.task);
+        setDetailLoading(false);
+      } else if (action.kind === "refetch") {
+        const id = selectedTaskIdRef.current;
+        if (id) void loadDetail(id, { showLoading: false });
+      } else if (action.kind === "close") {
+        setSelectedTaskId(null);
+        setDetailTask(null);
+        setDetailLoading(false);
+      }
+    });
+  }, [registerTaskEventHandler, loadDetail]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
@@ -365,6 +406,8 @@ export function AppLayout() {
                     onToggleTask={handleToggleTask}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     autoFocusTrigger={addTaskTrigger}
                   />
                 )}
@@ -373,6 +416,8 @@ export function AppLayout() {
                     onToggleTask={handleToggleTask}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     autoFocusTrigger={addTaskTrigger}
                   />
                 )}
@@ -380,6 +425,8 @@ export function AppLayout() {
                   <Upcoming
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     autoFocusTrigger={addTaskTrigger}
                     onToggleTask={handleToggleTask}
                   />
@@ -391,6 +438,8 @@ export function AppLayout() {
                   <FiltersLabels
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     onNavigate={handleNavigate}
                     onToggleTask={handleToggleTask}
                   />
@@ -400,6 +449,8 @@ export function AppLayout() {
                     filterId={route.filterId}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     onToggleTask={handleToggleTask}
                   />
                 )}
@@ -408,6 +459,8 @@ export function AppLayout() {
                     project={currentProject}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
+                    selectedTaskIds={multiSelect.selectedIds}
+                    onMultiSelect={multiSelect.handleSelect}
                     autoFocusTrigger={addTaskTrigger}
                     onToggleTask={handleToggleTask}
                   />
@@ -463,13 +516,24 @@ export function AppLayout() {
         </>
       )}
 
-      {/* Task detail panel */}
-      {detailTask && !detailLoading && (
+      {/* Task detail panel — stays mounted across background refreshes so drafts survive. */}
+      {selectedTaskId && detailTask && detailTask.id === selectedTaskId && (
         <TaskDetailPanel
           task={detailTask}
           onClose={() => setSelectedTaskId(null)}
           onOpenFullPage={handleOpenFullPage}
         />
+      )}
+      {selectedTaskId && detailLoading && (!detailTask || detailTask.id !== selectedTaskId) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          role="status"
+          aria-label="Loading task details"
+        >
+          <p className="rounded-lg bg-surface px-4 py-3 text-sm text-on-surface-secondary">
+            Loading task…
+          </p>
+        </div>
       )}
 
       {/* Modals */}

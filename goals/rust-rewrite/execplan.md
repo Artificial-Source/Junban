@@ -184,7 +184,7 @@ Tauri remains a thin native shell. It starts the same Rust server/application co
 
 The inventory is a verification checklist, not a mandate to preserve legacy implementation details. Each item receives a phase owner and at least one automated or manual acceptance case before final release.
 
-### Tasks and organization — Phases 1–2
+### Tasks and organization — Phases 1–3
 
 - create, read, edit, delete, complete, uncomplete and cancel tasks
 - title, Markdown description, priority P1–P4, due date/time, deadline, someday flag
@@ -199,7 +199,7 @@ The inventory is a verification checklist, not a mandate to preserve legacy impl
 - templates and template application
 - natural-language quick entry and query parsing
 - search, saved filters and advanced filtering
-- recurring tasks with exact undo/reversal semantics
+- recurring-task rule storage is established in Phase 2; occurrence generation and exact completion undo/reversal semantics ship in Phase 3
 
 ### Views and interaction design — Phases 1–4
 
@@ -386,7 +386,7 @@ After evidence, freeze the first native memory regression budget instead of inve
 
 Work:
 
-- all task fields, projects, sections, tags, templates, hierarchy, relations, comments and activity;
+- all Phase 2 task fields, projects, sections, tags, templates, hierarchy, relations, comments and activity; persist validated recurrence rules without generating occurrences or exposing incomplete recurrence controls before Phase 3;
 - bulk actions, ordering, drag/drop contracts and undoable mutations;
 - natural-language quick entry and search/query/filter engine;
 - saved filters and Inbox/Today/Upcoming/Someday/Completed/Cancelled/Project/Task views;
@@ -396,7 +396,7 @@ Work:
 
 Acceptance:
 
-- feature checklist rows owned by Phase 2 are automated;
+- feature checklist rows owned by Phase 2 are automated; recurrence acceptance in this phase is limited to parser/API/storage round-trip, while occurrence generation and exact reversal remain Phase 3 gates;
 - parser golden tests and property tests cover dates, priorities and invalid input;
 - hierarchy/reorder/bulk operations preserve invariants transactionally;
 - 10,000-task list/search/filter/mutation benchmark records p50/p95 and peak memory;
@@ -704,6 +704,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] User approved this plan and explicitly requested simple, functional, non-overengineered implementation.
 - [x] Phase 0 implementation, validation, architecture review and exact-head CI.
 - [x] Phase 1 implementation, validation, dogfood, benchmark, review and protected delivery through PR #5.
+- [x] Phase 2 context, behavior, UI, dependency, validation and database plan approved.
 - [ ] Phase 2 implementation (active).
 - [ ] Phase 3 implementation.
 - [ ] Phase 4 implementation.
@@ -732,6 +733,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - `PLAN-003` — **fixed**. Phase 8 and Phase 9 now require target-native package/install/launch evidence for Linux x64, macOS Intel/ARM64 and Windows x64/ARM64. Only an explicit recorded user exception can permit a missing target.
 - Focused recheck — **approved**. The planning reviewer found no remaining blocker in `PLAN-001`–`PLAN-003`.
 - Phase 10 planning review — **approved**. The final audit is bounded by evidence and stable findings, has observable DX/docs/quality acceptance, and precedes rather than follows the separately approved release tag.
+- `DBPLAN2-001`–`DBPLAN2-006` — **fixed and approved**. Phase 2 now freezes a generalized one-event-per-revision envelope, SQLite table rebuild, bounded cascade/receipt/event payloads, complete delete-undo closure, pending-only completion cascade, and explicit section deletion. Focused database recheck approved implementation.
 
 ## Decision log
 

@@ -240,10 +240,23 @@ pub struct CommittedEvent {
 }
 
 /// Mutation response carries the single committed event envelope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommittedMutation {
     pub event: CommittedEvent,
+    /// True only for a freshly committed mutation. Receipt replays stay false and
+    /// are never serialized, so HTTP bodies remain byte-identical across retries.
+    #[serde(skip, default)]
+    pub newly_committed: bool,
 }
+
+impl PartialEq for CommittedMutation {
+    fn eq(&self, other: &Self) -> bool {
+        // Publication bookkeeping is not part of the durable mutation identity.
+        self.event == other.event
+    }
+}
+
+impl Eq for CommittedMutation {}
 
 impl CommittedMutation {
     #[must_use]
@@ -253,4 +266,26 @@ impl CommittedMutation {
             .as_ref()
             .and_then(ResourceSnapshot::as_task)
     }
+}
+
+/// Maximum events returned by one catch-up page.
+pub const EVENT_CATCHUP_MAX_COUNT: usize = 100;
+/// Maximum serialized event JSON bytes returned by one catch-up page.
+pub const EVENT_CATCHUP_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum durable events retained after post-commit pruning.
+pub const EVENT_RETAIN_MAX_COUNT: usize = 2048;
+/// Maximum total durable event JSON retained after post-commit pruning.
+pub const EVENT_RETAIN_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Bounded durable event catch-up. Never scans or returns unbounded history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventCatchUp {
+    /// Page of events after the requested revision.
+    Page {
+        events: Vec<CommittedEvent>,
+        has_more: bool,
+        latest_revision: u64,
+    },
+    /// Client cursor predates retained history; full resync is required.
+    ResyncRequired { latest_revision: u64 },
 }

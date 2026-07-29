@@ -11,8 +11,9 @@ mod service;
 
 pub use error::{AppError, RepositoryError};
 pub use event::{
-    AffectedIds, CommittedEvent, CommittedMutation, EventType, ResourceRef, ResourceSnapshot,
-    ResourceType, ResyncScope,
+    AffectedIds, CommittedEvent, CommittedMutation, EVENT_CATCHUP_MAX_BYTES,
+    EVENT_CATCHUP_MAX_COUNT, EVENT_RETAIN_MAX_BYTES, EVENT_RETAIN_MAX_COUNT, EventCatchUp,
+    EventType, ResourceRef, ResourceSnapshot, ResourceType, ResyncScope,
 };
 pub use ports::{Repository, RepositoryFuture};
 pub use requests::{

@@ -8,9 +8,9 @@ use junban_app::{
     TemplatePatch,
 };
 use junban_domain::{
-    MarkdownText, OperationId, Project, ProjectId, SavedFilter, SavedFilterId, Section, SectionId,
-    Tag, TagId, TagName, Task, TaskActivityAction, TaskTitle, Template, TemplateId,
-    ValidationError, validate_project_parent_chain,
+    MAX_BULK_IDS, MarkdownText, OperationId, Project, ProjectId, SavedFilter, SavedFilterId,
+    Section, SectionId, Tag, TagId, TagName, Task, TaskActivityAction, TaskId, TaskTitle, Template,
+    TemplateId, ValidationError, validate_project_parent_chain,
 };
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -19,16 +19,17 @@ use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
     ensure_project_exists, field_activity, insert_task, load_project, load_project_parent_edges,
-    load_saved_filter, load_section, load_tag, load_template, normalize_tag_name, parse_sql,
-    resolve_tag_names, revision_to_i64, storage_error, view_style_str,
+    load_saved_filter, load_section, load_tag, load_task, load_template, normalize_tag_name,
+    parse_sql, resolve_tag_names, storage_error, update_task_row, view_style_str,
 };
 use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Req<'a> {
+    // Server-generated create IDs are intentionally excluded from canonical identity
+    // so retries/replays reuse the stored response ID rather than the freshly minted one.
     CreateProject {
-        project_id: String,
         draft: &'a ProjectDraft,
     },
     PatchProject {
@@ -39,7 +40,6 @@ enum Req<'a> {
         project_id: String,
     },
     CreateSection {
-        section_id: String,
         draft: &'a SectionDraft,
     },
     PatchSection {
@@ -50,7 +50,6 @@ enum Req<'a> {
         section_id: String,
     },
     CreateTag {
-        tag_id: String,
         draft: &'a TagDraft,
     },
     PatchTag {
@@ -61,7 +60,6 @@ enum Req<'a> {
         tag_id: String,
     },
     CreateTemplate {
-        template_id: String,
         draft: &'a TemplateDraft,
     },
     PatchTemplate {
@@ -75,7 +73,6 @@ enum Req<'a> {
         apply: &'a TemplateApply,
     },
     CreateSavedFilter {
-        filter_id: String,
         draft: &'a SavedFilterDraft,
     },
     PatchSavedFilter {
@@ -183,10 +180,7 @@ pub(crate) fn create_project(
     draft: ProjectDraft,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
-    let request = canonical_json(&Req::CreateProject {
-        project_id: project_id.to_string(),
-        draft: &draft,
-    })?;
+    let request = canonical_json(&Req::CreateProject { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
         if let Some(parent_id) = draft.parent_id {
             ensure_project_exists(tx, parent_id)?;
@@ -328,6 +322,75 @@ pub(crate) fn patch_project(
     })
 }
 
+fn load_task_ids_for_project(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: ProjectId,
+) -> Result<Vec<TaskId>, RepositoryError> {
+    let mut statement = tx
+        .prepare("SELECT id FROM tasks WHERE project_id = ?1 ORDER BY id")
+        .map_err(storage_error)?;
+    let rows = statement
+        .query_map([project_id.to_string()], |row| {
+            let id: String = row.get(0)?;
+            parse_sql(id, TaskId::parse)
+        })
+        .map_err(storage_error)?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.map_err(storage_error)?);
+        if ids.len() > MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
+    }
+    Ok(ids)
+}
+
+fn load_task_ids_for_section(
+    tx: &rusqlite::Transaction<'_>,
+    section_id: SectionId,
+) -> Result<Vec<TaskId>, RepositoryError> {
+    let mut statement = tx
+        .prepare("SELECT id FROM tasks WHERE section_id = ?1 ORDER BY id")
+        .map_err(storage_error)?;
+    let rows = statement
+        .query_map([section_id.to_string()], |row| {
+            let id: String = row.get(0)?;
+            parse_sql(id, TaskId::parse)
+        })
+        .map_err(storage_error)?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.map_err(storage_error)?);
+        if ids.len() > MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
+    }
+    Ok(ids)
+}
+
+fn load_task_ids_for_tag(
+    tx: &rusqlite::Transaction<'_>,
+    tag_id: TagId,
+) -> Result<Vec<TaskId>, RepositoryError> {
+    let mut statement = tx
+        .prepare("SELECT task_id FROM task_tags WHERE tag_id = ?1 ORDER BY task_id")
+        .map_err(storage_error)?;
+    let rows = statement
+        .query_map([tag_id.to_string()], |row| {
+            let id: String = row.get(0)?;
+            parse_sql(id, TaskId::parse)
+        })
+        .map_err(storage_error)?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.map_err(storage_error)?);
+        if ids.len() > MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
+    }
+    Ok(ids)
+}
+
 pub(crate) fn delete_project(
     c: &mut Connection,
     op: OperationId,
@@ -339,15 +402,7 @@ pub(crate) fn delete_project(
     })?;
     mutate(c, op, request, now, move |tx, revision| {
         let project = load_project(tx, project_id)?;
-        tx.execute(
-            "UPDATE projects SET parent_id = ?1, updated_at = ?2 WHERE parent_id = ?3",
-            params![
-                project.parent_id.map(|id| id.to_string()),
-                now.to_string(),
-                project_id.to_string()
-            ],
-        )
-        .map_err(storage_error)?;
+        let task_ids = load_task_ids_for_project(tx, project_id)?;
         let mut section_ids = Vec::new();
         {
             let mut statement = tx
@@ -363,9 +418,55 @@ pub(crate) fn delete_project(
                 section_ids.push(row.map_err(storage_error)?);
             }
         }
+
+        let mut activity = Vec::new();
+        let mut seq = 0u32;
+        for task_id in &task_ids {
+            let before = load_task(tx, *task_id)?;
+            let mut after = before.clone();
+            after.project_id = None;
+            after.section_id = None;
+            after.updated_at = now;
+            after.revision = revision;
+            update_task_row(tx, &after)?;
+            if before.project_id != after.project_id {
+                activity.push(field_activity(
+                    revision,
+                    seq,
+                    op,
+                    after.id,
+                    TaskActivityAction::Updated,
+                    Some("project_id"),
+                    before.project_id.map(|id| id.to_string()),
+                    None,
+                    now,
+                ));
+                seq = seq.saturating_add(1);
+            }
+            if before.section_id != after.section_id {
+                activity.push(field_activity(
+                    revision,
+                    seq,
+                    op,
+                    after.id,
+                    TaskActivityAction::Updated,
+                    Some("section_id"),
+                    before.section_id.map(|id| id.to_string()),
+                    None,
+                    now,
+                ));
+                seq = seq.saturating_add(1);
+            }
+        }
+
+        // Child projects become roots under the deleted project's former parent.
         tx.execute(
-            "UPDATE tasks SET project_id = NULL, section_id = NULL, updated_at = ?1, revision = ?2 WHERE project_id = ?3",
-            params![now.to_string(), revision_to_i64(revision)?, project_id.to_string()],
+            "UPDATE projects SET parent_id = ?1, updated_at = ?2 WHERE parent_id = ?3",
+            params![
+                project.parent_id.map(|id| id.to_string()),
+                now.to_string(),
+                project_id.to_string()
+            ],
         )
         .map_err(storage_error)?;
         tx.execute(
@@ -380,10 +481,11 @@ pub(crate) fn delete_project(
             affected: AffectedIds {
                 project_ids: vec![project_id],
                 section_ids,
+                task_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::BOTH,
-            task_activity: Vec::new(),
+            task_activity: activity,
             summary_subject: Some(("project".into(), project_id.to_string())),
             undo: None,
             mark_undone: None,
@@ -398,10 +500,7 @@ pub(crate) fn create_section(
     draft: SectionDraft,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
-    let request = canonical_json(&Req::CreateSection {
-        section_id: section_id.to_string(),
-        draft: &draft,
-    })?;
+    let request = canonical_json(&Req::CreateSection { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
         ensure_project_exists(tx, draft.project_id)?;
         let section = Section {
@@ -502,11 +601,27 @@ pub(crate) fn delete_section(
     })?;
     mutate(c, op, request, now, move |tx, revision| {
         let section = load_section(tx, section_id)?;
-        tx.execute(
-            "UPDATE tasks SET section_id = NULL, updated_at = ?1, revision = ?2 WHERE section_id = ?3",
-            params![now.to_string(), revision_to_i64(revision)?, section_id.to_string()],
-        )
-        .map_err(storage_error)?;
+        let task_ids = load_task_ids_for_section(tx, section_id)?;
+        let mut activity = Vec::new();
+        for (index, task_id) in task_ids.iter().enumerate() {
+            let before = load_task(tx, *task_id)?;
+            let mut after = before.clone();
+            after.section_id = None;
+            after.updated_at = now;
+            after.revision = revision;
+            update_task_row(tx, &after)?;
+            activity.push(field_activity(
+                revision,
+                u32::try_from(index).unwrap_or(u32::MAX),
+                op,
+                after.id,
+                TaskActivityAction::Updated,
+                Some("section_id"),
+                before.section_id.map(|id| id.to_string()),
+                None,
+                now,
+            ));
+        }
         tx.execute(
             "DELETE FROM sections WHERE id = ?1",
             [section_id.to_string()],
@@ -519,10 +634,11 @@ pub(crate) fn delete_section(
             affected: AffectedIds {
                 section_ids: vec![section_id],
                 project_ids: vec![section.project_id],
+                task_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::BOTH,
-            task_activity: Vec::new(),
+            task_activity: activity,
             summary_subject: Some(("section".into(), section_id.to_string())),
             undo: None,
             mark_undone: None,
@@ -537,10 +653,7 @@ pub(crate) fn create_tag(
     draft: TagDraft,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
-    let request = canonical_json(&Req::CreateTag {
-        tag_id: tag_id.to_string(),
-        draft: &draft,
-    })?;
+    let request = canonical_json(&Req::CreateTag { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
         let tag = Tag {
             id: tag_id,
@@ -627,8 +740,29 @@ pub(crate) fn delete_tag(
     let request = canonical_json(&Req::DeleteTag {
         tag_id: tag_id.to_string(),
     })?;
-    mutate(c, op, request, now, move |tx, _| {
+    mutate(c, op, request, now, move |tx, revision| {
         let _ = load_tag(tx, tag_id)?;
+        let task_ids = load_task_ids_for_tag(tx, tag_id)?;
+        let mut activity = Vec::new();
+        for (index, task_id) in task_ids.iter().enumerate() {
+            let before = load_task(tx, *task_id)?;
+            let mut after = before.clone();
+            after.tag_ids.retain(|id| *id != tag_id);
+            after.updated_at = now;
+            after.revision = revision;
+            update_task_row(tx, &after)?;
+            activity.push(field_activity(
+                revision,
+                u32::try_from(index).unwrap_or(u32::MAX),
+                op,
+                after.id,
+                TaskActivityAction::Updated,
+                Some("tag_ids"),
+                serde_json::to_string(&before.tag_ids).ok(),
+                serde_json::to_string(&after.tag_ids).ok(),
+                now,
+            ));
+        }
         tx.execute("DELETE FROM tags WHERE id = ?1", [tag_id.to_string()])
             .map_err(storage_error)?;
         Ok(MutationEffect {
@@ -637,10 +771,11 @@ pub(crate) fn delete_tag(
             snapshot: None,
             affected: AffectedIds {
                 tag_ids: vec![tag_id],
+                task_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::BOTH,
-            task_activity: Vec::new(),
+            task_activity: activity,
             summary_subject: Some(("tag".into(), tag_id.to_string())),
             undo: None,
             mark_undone: None,
@@ -675,10 +810,7 @@ pub(crate) fn create_template(
     draft: TemplateDraft,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
-    let request = canonical_json(&Req::CreateTemplate {
-        template_id: template_id.to_string(),
-        draft: &draft,
-    })?;
+    let request = canonical_json(&Req::CreateTemplate { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
         if let Some(project_id) = draft.project_id {
             ensure_project_exists(tx, project_id)?;
@@ -890,10 +1022,7 @@ pub(crate) fn create_saved_filter(
     draft: SavedFilterDraft,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
-    let request = canonical_json(&Req::CreateSavedFilter {
-        filter_id: filter_id.to_string(),
-        draft: &draft,
-    })?;
+    let request = canonical_json(&Req::CreateSavedFilter { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
         let filter = SavedFilter {
             id: filter_id,

@@ -11,9 +11,9 @@ use junban_domain::{
 
 use crate::{
     AppError, BulkAction, CatalogSnapshot, CommentPatch, CommittedEvent, CommittedMutation,
-    MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, Repository, RepositoryError,
-    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft, TagPatch,
-    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    EventCatchUp, MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, Repository,
+    RepositoryError, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft,
+    TagPatch, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
 };
 
 pub trait EventSink: Send + Sync + 'static {
@@ -547,7 +547,7 @@ where
             .map_err(Into::into)
     }
 
-    pub async fn list_events(&self, since: u64) -> Result<Vec<CommittedEvent>, AppError> {
+    pub async fn list_events(&self, since: u64) -> Result<EventCatchUp, AppError> {
         self.repository.list_events(since).await.map_err(Into::into)
     }
 
@@ -568,7 +568,10 @@ where
         result: Result<CommittedMutation, RepositoryError>,
     ) -> Result<CommittedMutation, AppError> {
         let mutation = result.map_err(AppError::from)?;
-        self.events.publish(mutation.event.clone());
+        // Receipt replays must not republish; only freshly committed mutations fan out.
+        if mutation.newly_committed {
+            self.events.publish(mutation.event.clone());
+        }
         Ok(mutation)
     }
 }
@@ -616,7 +619,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::{AffectedIds, EventType, ResourceRef, ResourceSnapshot, ResyncScope};
+    use crate::{AffectedIds, EventCatchUp, EventType, ResourceRef, ResourceSnapshot, ResyncScope};
     use junban_domain::TaskStatus;
     use uuid::Uuid;
 
@@ -944,9 +947,15 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, Vec<TaskActivity>> {
             Box::pin(async { Ok(Vec::new()) })
         }
-        fn list_events(&self, _: u64) -> crate::RepositoryFuture<'_, Vec<CommittedEvent>> {
+        fn list_events(&self, _: u64) -> crate::RepositoryFuture<'_, EventCatchUp> {
             self.calls.lock().unwrap().push("events");
-            Box::pin(async { Ok(Vec::new()) })
+            Box::pin(async {
+                Ok(EventCatchUp::Page {
+                    events: Vec::new(),
+                    has_more: false,
+                    latest_revision: 0,
+                })
+            })
         }
         fn undo(
             &self,
@@ -972,6 +981,10 @@ mod tests {
     }
 
     fn mutation() -> CommittedMutation {
+        mutation_with_flag(true)
+    }
+
+    fn mutation_with_flag(newly_committed: bool) -> CommittedMutation {
         let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
         let task = Task::new(TaskId::new(), TaskTitle::new("Task").unwrap(), None, now, 1);
         CommittedMutation {
@@ -985,6 +998,7 @@ mod tests {
                 affected: AffectedIds::default(),
                 resync: ResyncScope::NONE,
             },
+            newly_committed,
         }
     }
 
@@ -1050,9 +1064,43 @@ mod tests {
         let service = JunbanService::new(Arc::clone(&repository), Arc::clone(&sink));
 
         assert_eq!(service.list_tasks_simple().await.unwrap().revision, 0);
-        assert!(service.list_events(12).await.unwrap().is_empty());
+        assert_eq!(
+            service.list_events(12).await.unwrap(),
+            EventCatchUp::Page {
+                events: Vec::new(),
+                has_more: false,
+                latest_revision: 0,
+            }
+        );
         assert_eq!(*repository.calls.lock().unwrap(), vec!["list", "events"]);
         assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn receipt_replays_do_not_republish_events() {
+        let expected = mutation_with_flag(false);
+        let repository = Arc::new(FakeRepository::new(Ok(expected.clone())));
+        let sink = Arc::new(RecordingSink::default());
+        let service = JunbanService::new(repository, Arc::clone(&sink));
+
+        let actual = service
+            .create_task_simple(operation_id(), "Task".to_owned(), None)
+            .await
+            .unwrap();
+
+        assert_eq!(actual, expected);
+        assert!(!actual.newly_committed);
+        assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn committed_mutation_serialization_omits_replay_flag() {
+        let mutation = mutation_with_flag(true);
+        let json = serde_json::to_string(&mutation).unwrap();
+        assert!(!json.contains("newly_committed"));
+        let replay: CommittedMutation = serde_json::from_str(&json).unwrap();
+        assert!(!replay.newly_committed);
+        assert_eq!(replay.event, mutation.event);
     }
 
     #[tokio::test]

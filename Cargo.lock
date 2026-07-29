@@ -515,6 +515,7 @@ dependencies = [
  "jiff",
  "junban-domain",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "uuid",

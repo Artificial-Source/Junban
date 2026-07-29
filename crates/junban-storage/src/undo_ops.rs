@@ -25,6 +25,13 @@ struct UndoReq {
     source_operation_id: String,
 }
 
+fn missing_as_conflict(error: RepositoryError) -> RepositoryError {
+    match error {
+        RepositoryError::NotFound => RepositoryError::Conflict,
+        other => other,
+    }
+}
+
 fn validate_post_image(
     tx: &rusqlite::Transaction<'_>,
     post: &PostImage,
@@ -36,7 +43,7 @@ fn validate_post_image(
     }
     for (id, expected) in &post.tasks {
         let task_id = TaskId::parse(id).map_err(storage_error)?;
-        let actual = load_task(tx, task_id)?;
+        let actual = load_task(tx, task_id).map_err(missing_as_conflict)?;
         if &actual != expected {
             return Err(RepositoryError::Conflict);
         }
@@ -48,7 +55,7 @@ fn validate_post_image(
     }
     for (id, expected) in &post.comments {
         let comment_id = CommentId::parse(id).map_err(storage_error)?;
-        let actual = load_comment(tx, comment_id)?;
+        let actual = load_comment(tx, comment_id).map_err(missing_as_conflict)?;
         if &actual != expected {
             return Err(RepositoryError::Conflict);
         }
@@ -72,7 +79,7 @@ fn validate_post_image(
     }
     for (id, order) in &post.orders {
         let task_id = TaskId::parse(id).map_err(storage_error)?;
-        let actual = load_task(tx, task_id)?;
+        let actual = load_task(tx, task_id).map_err(missing_as_conflict)?;
         if actual.sort_order.get() != *order {
             return Err(RepositoryError::Conflict);
         }
@@ -251,8 +258,16 @@ fn apply_inverse(
             let mut seq = 0u32;
             let mut snapshot = None;
             for task in tasks {
-                let before = load_task(tx, task.id).ok();
+                let before = match load_task(tx, task.id) {
+                    Ok(task) => Some(task),
+                    Err(RepositoryError::NotFound) => None,
+                    Err(error) => return Err(error),
+                };
                 let mut restored = task.clone();
+                // Validate external references before any insert/update write.
+                if let Err(error) = validate_task_refs(tx, &restored) {
+                    return Err(missing_as_conflict(error));
+                }
                 restored.revision = revision;
                 restored.updated_at = now;
                 if before.is_some() {
@@ -302,7 +317,7 @@ fn apply_inverse(
             let mut affected = Vec::new();
             let mut activity = Vec::new();
             for (index, (id, order)) in orders.iter().enumerate() {
-                let mut task = load_task(tx, *id)?;
+                let mut task = load_task(tx, *id).map_err(missing_as_conflict)?;
                 task.sort_order = *order;
                 task.updated_at = now;
                 task.revision = revision;
@@ -332,7 +347,7 @@ fn apply_inverse(
         }
         Inverse::RestoreComment { before, after_id } => match before {
             None => {
-                let current = load_comment(tx, *after_id)?;
+                let current = load_comment(tx, *after_id).map_err(missing_as_conflict)?;
                 tx.execute("DELETE FROM comments WHERE id=?1", [after_id.to_string()])
                     .map_err(storage_error)?;
                 Ok((
@@ -357,6 +372,9 @@ fn apply_inverse(
                 ))
             }
             Some(comment) => {
+                if !task_exists(tx, comment.task_id)? {
+                    return Err(RepositoryError::Conflict);
+                }
                 if load_comment(tx, comment.id).is_ok() {
                     tx.execute(
                         "UPDATE comments SET content=?1, updated_at=?2 WHERE id=?3",
@@ -378,9 +396,9 @@ fn apply_inverse(
                             now.to_string(),
                         ],
                     )
-                    .map_err(storage_error)?;
+                    .map_err(|_| RepositoryError::Conflict)?;
                 }
-                let restored = load_comment(tx, comment.id)?;
+                let restored = load_comment(tx, comment.id).map_err(missing_as_conflict)?;
                 Ok((
                     AffectedIds {
                         comment_ids: vec![comment.id],
@@ -405,6 +423,11 @@ fn apply_inverse(
         },
         Inverse::RestoreRelation { relation, present } => {
             if *present {
+                if !task_exists(tx, relation.from_task_id)?
+                    || !task_exists(tx, relation.to_task_id)?
+                {
+                    return Err(RepositoryError::Conflict);
+                }
                 tx.execute(
                     "INSERT OR IGNORE INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,'blocks')",
                     params![

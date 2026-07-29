@@ -29,7 +29,9 @@ use axum::{
 };
 use futures_core::Stream;
 use jiff::{Timestamp, civil::Date};
-use junban_app::{AppError, CommittedEvent, CommittedMutation, EventSink, TaskService};
+use junban_app::{
+    AppError, CommittedEvent, CommittedMutation, EventCatchUp, EventSink, TaskService,
+};
 use junban_domain::{OperationId, Task, TaskId, TaskStatus, ValidationError};
 use junban_storage::{SqliteRepository, write_private_file};
 use serde::{Deserialize, Serialize};
@@ -889,9 +891,7 @@ async fn events(
 
     // Subscribe first so commits racing with durable catch-up remain queued.
     let receiver = state.events.subscribe();
-    let catch_up = state
-        .service
-        .list_events(since)
+    let catch_up = load_catch_up_pages(&state.service, since)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let (sender, stream_receiver) = mpsc::channel(32);
@@ -912,6 +912,54 @@ async fn events(
             .interval(Duration::from_secs(15))
             .text("keepalive"),
     ))
+}
+
+/// Expand bounded catch-up pages. Stale clients get one synthetic resync marker.
+async fn load_catch_up_pages(
+    service: &AppService,
+    since: u64,
+) -> Result<Vec<CommittedEvent>, AppError> {
+    let mut cursor = since;
+    let mut out = Vec::new();
+    loop {
+        match service.list_events(cursor).await? {
+            EventCatchUp::ResyncRequired { latest_revision } => {
+                // Phase 2 HTTP replacement owns the public resync envelope; for now emit
+                // one unknown-typed marker so clients perform a safe coalesced resync.
+                out.push(resync_required_event(latest_revision));
+                return Ok(out);
+            }
+            EventCatchUp::Page {
+                events, has_more, ..
+            } => {
+                if let Some(last) = events.last() {
+                    cursor = last.revision;
+                }
+                out.extend(events);
+                if !has_more {
+                    return Ok(out);
+                }
+                if out.len() > 10_000 {
+                    // Defensive ceiling; durable pages are already bounded.
+                    return Ok(out);
+                }
+            }
+        }
+    }
+}
+
+fn resync_required_event(latest_revision: u64) -> CommittedEvent {
+    CommittedEvent {
+        revision: latest_revision,
+        operation_id: OperationId::parse(&Uuid::nil().to_string())
+            .expect("nil UUID is a valid operation id"),
+        event_type: junban_app::EventType::new("sync.resync_required"),
+        occurred_at: Timestamp::now(),
+        primary: None,
+        snapshot: None,
+        affected: junban_app::AffectedIds::default(),
+        resync: junban_app::ResyncScope::BOTH,
+    }
 }
 
 async fn forward_events(
@@ -944,7 +992,7 @@ async fn forward_events(
                         biased;
                         () = sender.closed() => return,
                         () = shutdown.cancelled() => return,
-                        result = service.list_events(last_sent) => {
+                        result = load_catch_up_pages(&service, last_sent) => {
                             let Ok(events) = result else {
                                 return;
                             };

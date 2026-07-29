@@ -2,8 +2,8 @@
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
-    AffectedIds, CommittedEvent, CommittedMutation, EventType, RepositoryError, ResourceRef,
-    ResourceSnapshot, ResyncScope,
+    AffectedIds, CommittedEvent, CommittedMutation, EVENT_RETAIN_MAX_BYTES, EVENT_RETAIN_MAX_COUNT,
+    EventType, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
 };
 use junban_domain::{OperationId, TaskActivity};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -47,6 +47,8 @@ pub(crate) fn mutate(
         .map_err(storage_error)?;
 
     if let Some(replay) = read_receipt(&transaction, operation_id, &request_json)? {
+        // Drop the open transaction without writing; replay is never newly committed.
+        drop(transaction);
         return Ok(replay);
     }
 
@@ -75,6 +77,7 @@ pub(crate) fn mutate(
     };
     let response = CommittedMutation {
         event: event.clone(),
+        newly_committed: true,
     };
     let event_json = serde_json::to_string(&event).map_err(storage_error)?;
     if event_json.len() > EVENT_JSON_MAX_BYTES {
@@ -216,11 +219,9 @@ pub(crate) fn mutate(
 
     transaction.commit().map_err(storage_error)?;
 
-    // Conservative cleanup only after the new receipt is durable.
-    if let Err(error) = cleanup_expired_receipts(connection, now) {
-        // Cleanup failure must not fail the committed mutation.
-        let _ = error;
-    }
+    // Cleanup/pruning only after the mutation is durable; failures never roll it back.
+    let _ = cleanup_expired_receipts(connection, now);
+    let _ = prune_retained_events(connection);
 
     Ok(response)
 }
@@ -249,26 +250,62 @@ fn read_receipt(
 }
 
 fn cleanup_expired_receipts(
-    connection: &Connection,
+    connection: &mut Connection,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
-    // Delete expired receipts that are not still referenced as an undo target linkage.
-    connection
+    let transaction = connection.transaction().map_err(storage_error)?;
+    // Remove expired undo rows first (by source or undone_by link) so FK RESTRICT cannot
+    // pin open, undone, or undo-of-undo receipts past the retention window.
+    transaction
         .execute(
-            "DELETE FROM operation_receipts
-             WHERE expires_at IS NOT NULL
-               AND expires_at < ?1
-               AND operation_id NOT IN (
-                    SELECT source_operation_id FROM operation_undo
-                    WHERE undone_by_operation_id IS NULL
-               )
-               AND operation_id NOT IN (
-                    SELECT undone_by_operation_id FROM operation_undo
-                    WHERE undone_by_operation_id IS NOT NULL
-               )",
+            "DELETE FROM operation_undo
+             WHERE source_operation_id IN (
+                SELECT operation_id FROM operation_receipts
+                WHERE expires_at IS NOT NULL AND expires_at < ?1
+             )
+             OR undone_by_operation_id IN (
+                SELECT operation_id FROM operation_receipts
+                WHERE expires_at IS NOT NULL AND expires_at < ?1
+             )",
             [now.to_string()],
         )
         .map_err(storage_error)?;
+    transaction
+        .execute(
+            "DELETE FROM operation_receipts
+             WHERE expires_at IS NOT NULL AND expires_at < ?1",
+            [now.to_string()],
+        )
+        .map_err(storage_error)?;
+    transaction.commit().map_err(storage_error)?;
+    Ok(())
+}
+
+fn prune_retained_events(connection: &Connection) -> Result<(), RepositoryError> {
+    loop {
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+            .map_err(storage_error)?;
+        let bytes: i64 = connection
+            .query_row(
+                "SELECT COALESCE(SUM(LENGTH(event_json)), 0) FROM events",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        if count <= EVENT_RETAIN_MAX_COUNT as i64 && bytes <= EVENT_RETAIN_MAX_BYTES as i64 {
+            break;
+        }
+        let deleted = connection
+            .execute(
+                "DELETE FROM events WHERE revision = (SELECT MIN(revision) FROM events)",
+                [],
+            )
+            .map_err(storage_error)?;
+        if deleted == 0 {
+            break;
+        }
+    }
     Ok(())
 }
 

@@ -2,14 +2,15 @@
 
 use std::{env, fs, path::PathBuf, time::SystemTime};
 
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan};
 use junban_app::{
-    BulkAction, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope, Repository, RepositoryError,
-    SectionDraft, TagDraft, TaskPatch, TemplateApply, TemplateDraft,
+    BulkAction, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope, Repository,
+    RepositoryError, SectionDraft, TagDraft, TaskPatch, TemplateApply, TemplateDraft,
 };
 use junban_domain::{
-    EntityName, HexColor, MAX_BULK_IDS, OperationId, ProjectId, SortOrder, TagId, TagName,
-    TaskDraft, TaskId, TaskQuery, TaskStatus, TaskTitle, TemplateId,
+    CommentBody, CommentId, EntityName, HexColor, MAX_BULK_IDS, OperationId, ProjectId,
+    RelationKind, SortOrder, TagId, TagName, TaskCursor, TaskDraft, TaskId, TaskQuery, TaskSort,
+    TaskStatus, TaskTitle, TemplateId,
 };
 use uuid::Uuid;
 
@@ -153,8 +154,19 @@ async fn mutations_write_effect_receipt_activity_revision_and_event_atomically()
         (2, 2, 2)
     );
     let events = repository.list_events(1).await.unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].event_type.as_str(), "task.completed");
+    match events {
+        EventCatchUp::Page {
+            events,
+            has_more,
+            latest_revision,
+        } => {
+            assert_eq!(events.len(), 1);
+            assert!(!has_more);
+            assert_eq!(latest_revision, 2);
+            assert_eq!(events[0].event_type.as_str(), "task.completed");
+        }
+        EventCatchUp::ResyncRequired { .. } => panic!("expected page"),
+    }
 }
 
 #[tokio::test]
@@ -186,7 +198,10 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
             .tasks
             .is_empty()
     );
-    assert_eq!(repository.list_events(0).await.unwrap().len(), 2);
+    match repository.list_events(0).await.unwrap() {
+        EventCatchUp::Page { events, .. } => assert_eq!(events.len(), 2),
+        EventCatchUp::ResyncRequired { .. } => panic!("expected page"),
+    }
     assert_eq!(
         repository
             .delete_task(delete_op, id, Timestamp::now())
@@ -784,6 +799,876 @@ fn profile_files_are_owner_only() {
                 .mode()
                 & 0o777,
             0o600
+        );
+    }
+}
+
+// --- Phase 2 core review regressions (DB-P2-001 .. DB-P2-011) ---
+
+fn project_draft(name: &str) -> ProjectDraft {
+    ProjectDraft {
+        name: EntityName::new(name).unwrap(),
+        color: HexColor::new("#112233").unwrap(),
+        icon: None,
+        parent_id: None,
+        favorite: false,
+        archived: false,
+        view: Default::default(),
+        sort_order: SortOrder::default(),
+    }
+}
+
+#[tokio::test]
+async fn db_p2_001_catalog_and_comment_create_ids_replay_stably() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+
+    let project_op = operation();
+    let first = repository
+        .create_project(project_op, ProjectId::new(), project_draft("Work"), now())
+        .await
+        .unwrap();
+    let original_id = match &first.event.snapshot {
+        Some(junban_app::ResourceSnapshot::Project { project }) => project.id,
+        _ => panic!("expected project snapshot"),
+    };
+    let replay = repository
+        .create_project(project_op, ProjectId::new(), project_draft("Work"), now())
+        .await
+        .unwrap();
+    assert_eq!(replay, first);
+    assert!(!replay.newly_committed);
+    assert!(first.newly_committed);
+    match &replay.event.snapshot {
+        Some(junban_app::ResourceSnapshot::Project { project }) => {
+            assert_eq!(project.id, original_id);
+        }
+        _ => panic!("expected project snapshot"),
+    }
+    assert_eq!(
+        repository
+            .create_project(project_op, ProjectId::new(), project_draft("Other"), now())
+            .await,
+        Err(RepositoryError::IdempotencyMismatch)
+    );
+
+    let section_op = operation();
+    let section_first = repository
+        .create_section(
+            section_op,
+            junban_domain::SectionId::new(),
+            SectionDraft {
+                project_id: original_id,
+                name: EntityName::new("Todo").unwrap(),
+                collapsed: false,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let section_replay = repository
+        .create_section(
+            section_op,
+            junban_domain::SectionId::new(),
+            SectionDraft {
+                project_id: original_id,
+                name: EntityName::new("Todo").unwrap(),
+                collapsed: false,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(section_replay, section_first);
+
+    let tag_op = operation();
+    let tag_first = repository
+        .create_tag(
+            tag_op,
+            TagId::new(),
+            TagDraft {
+                name: TagName::new("rust").unwrap(),
+                color: HexColor::new("#abcdef").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .create_tag(
+                tag_op,
+                TagId::new(),
+                TagDraft {
+                    name: TagName::new("rust").unwrap(),
+                    color: HexColor::new("#abcdef").unwrap(),
+                },
+                now(),
+            )
+            .await
+            .unwrap(),
+        tag_first
+    );
+
+    let template_op = operation();
+    let template_id = TemplateId::new();
+    repository
+        .create_template(
+            template_op,
+            template_id,
+            TemplateDraft {
+                name: EntityName::new("Bug").unwrap(),
+                title: TaskTitle::new("Fix {{area}}").unwrap(),
+                description: junban_domain::MarkdownText::empty(),
+                priority: None,
+                tag_names: vec![],
+                project_id: None,
+                recurrence_rule: None,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    // Restart-style: reopen and replay template apply with a generated task id.
+    drop(repository);
+    drop(owner);
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let apply_op = operation();
+    let applied = repository
+        .apply_template(
+            apply_op,
+            TemplateApply {
+                template_id,
+                variables: vec![("area".into(), "parser".into())],
+                task_id: None,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let task_id = applied.task().unwrap().id;
+    let applied_replay = repository
+        .apply_template(
+            apply_op,
+            TemplateApply {
+                template_id,
+                variables: vec![("area".into(), "parser".into())],
+                task_id: None,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied_replay.task().unwrap().id, task_id);
+    assert!(!applied_replay.newly_committed);
+
+    let comment_op = operation();
+    let comment_first = repository
+        .create_comment(
+            comment_op,
+            CommentId::new(),
+            task_id,
+            CommentBody::new("note").unwrap(),
+            now(),
+        )
+        .await
+        .unwrap();
+    let comment_replay = repository
+        .create_comment(
+            comment_op,
+            CommentId::new(),
+            task_id,
+            CommentBody::new("note").unwrap(),
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(comment_replay, comment_first);
+    assert_eq!(repository.list_comments(task_id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn db_p2_002_bulk_complete_cascades_pending_descendants_and_caps() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let parent = create_simple(&repository, "P").await.task().unwrap().id;
+    let mut child_draft = draft("C");
+    child_draft.parent_id = Some(parent);
+    let child = repository
+        .create_task(operation(), TaskId::new(), child_draft, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    let mut cancelled_draft = draft("X");
+    cancelled_draft.parent_id = Some(parent);
+    let cancelled = repository
+        .create_task(operation(), TaskId::new(), cancelled_draft, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    repository
+        .cancel_task(operation(), cancelled, now())
+        .await
+        .unwrap();
+    let other = create_simple(&repository, "O").await.task().unwrap().id;
+
+    let complete_op = operation();
+    let mutation = repository
+        .bulk_tasks(
+            complete_op,
+            vec![parent, other],
+            BulkAction::Complete,
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mutation.event.affected.task_ids.len(), 3);
+    assert!(mutation.event.affected.task_ids.contains(&parent));
+    assert!(mutation.event.affected.task_ids.contains(&child));
+    assert!(mutation.event.affected.task_ids.contains(&other));
+    assert!(!mutation.event.affected.task_ids.contains(&cancelled));
+    assert_eq!(
+        repository.get_task(child).await.unwrap().status,
+        TaskStatus::Completed
+    );
+    assert_eq!(
+        repository.get_task(cancelled).await.unwrap().status,
+        TaskStatus::Cancelled
+    );
+
+    repository
+        .undo(complete_op, operation(), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository.get_task(child).await.unwrap().status,
+        TaskStatus::Pending
+    );
+
+    // Selected completed task is still a conflict.
+    repository
+        .complete_task(operation(), other, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .bulk_tasks(operation(), vec![other], BulkAction::Complete, now())
+            .await,
+        Err(RepositoryError::Conflict)
+    );
+
+    // Over-cap expanded set is rejected before write.
+    let root = create_simple(&repository, "root-cap")
+        .await
+        .task()
+        .unwrap()
+        .id;
+    for index in 0..MAX_BULK_IDS {
+        let mut child = draft(&format!("d{index}"));
+        child.parent_id = Some(root);
+        repository
+            .create_task(operation(), TaskId::new(), child, now())
+            .await
+            .unwrap();
+    }
+    let before = repository.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repository
+            .bulk_tasks(operation(), vec![root], BulkAction::Complete, now())
+            .await,
+        Err(RepositoryError::OperationTooLarge)
+    );
+    assert_eq!(repository.diagnostics().await.unwrap().revision, before);
+    assert_eq!(
+        repository.get_task(root).await.unwrap().status,
+        TaskStatus::Pending
+    );
+}
+
+#[tokio::test]
+async fn db_p2_003_move_order_anchors_restore_sibling_order_on_undo() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut ids = Vec::new();
+    for title in ["a", "b", "c", "d"] {
+        ids.push(create_simple(&repository, title).await.task().unwrap().id);
+    }
+    // Establish deterministic starting order a,b,c,d.
+    repository
+        .reorder_tasks(
+            operation(),
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            ids.clone(),
+            now(),
+        )
+        .await
+        .unwrap();
+
+    async fn orders(repo: &SqliteRepository, ids: &[TaskId]) -> Vec<(TaskId, i64)> {
+        let mut out = Vec::new();
+        for id in ids {
+            let task = repo.get_task(*id).await.unwrap();
+            out.push((*id, task.sort_order.get()));
+        }
+        out.sort_by_key(|(_, order)| *order);
+        out
+    }
+
+    let before = orders(&repository, &ids).await;
+    let move_op = operation();
+    repository
+        .move_task(
+            move_op,
+            ids[3],
+            MoveTarget {
+                parent_id: None,
+                project_id: None,
+                section_id: None,
+                order: OrderAnchor::First,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(orders(&repository, &ids).await[0].0, ids[3]);
+    repository.undo(move_op, operation(), now()).await.unwrap();
+    assert_eq!(orders(&repository, &ids).await, before);
+
+    let move_last = operation();
+    repository
+        .move_task(
+            move_last,
+            ids[0],
+            MoveTarget {
+                parent_id: None,
+                project_id: None,
+                section_id: None,
+                order: OrderAnchor::Last,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(orders(&repository, &ids).await.last().unwrap().0, ids[0]);
+    repository
+        .undo(move_last, operation(), now())
+        .await
+        .unwrap();
+
+    let move_before = operation();
+    repository
+        .move_task(
+            move_before,
+            ids[3],
+            MoveTarget {
+                parent_id: None,
+                project_id: None,
+                section_id: None,
+                order: OrderAnchor::Before { task_id: ids[1] },
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let ordered = orders(&repository, &ids).await;
+    let pos_d = ordered.iter().position(|(id, _)| *id == ids[3]).unwrap();
+    let pos_b = ordered.iter().position(|(id, _)| *id == ids[1]).unwrap();
+    assert_eq!(pos_d + 1, pos_b);
+    repository
+        .undo(move_before, operation(), now())
+        .await
+        .unwrap();
+
+    let move_after = operation();
+    repository
+        .move_task(
+            move_after,
+            ids[0],
+            MoveTarget {
+                parent_id: None,
+                project_id: None,
+                section_id: None,
+                order: OrderAnchor::After { task_id: ids[2] },
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let ordered = orders(&repository, &ids).await;
+    let pos_a = ordered.iter().position(|(id, _)| *id == ids[0]).unwrap();
+    let pos_c = ordered.iter().position(|(id, _)| *id == ids[2]).unwrap();
+    assert_eq!(pos_c + 1, pos_a);
+    repository
+        .undo(move_after, operation(), now())
+        .await
+        .unwrap();
+    assert_eq!(orders(&repository, &ids).await, before);
+}
+
+#[tokio::test]
+async fn db_p2_004_catalog_delete_enforces_task_ceiling_and_activity() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project_id = ProjectId::new();
+    repository
+        .create_project(operation(), project_id, project_draft("Cap"), now())
+        .await
+        .unwrap();
+    let section_id = junban_domain::SectionId::new();
+    repository
+        .create_section(
+            operation(),
+            section_id,
+            SectionDraft {
+                project_id,
+                name: EntityName::new("S").unwrap(),
+                collapsed: false,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let tag_id = TagId::new();
+    repository
+        .create_tag(
+            operation(),
+            tag_id,
+            TagDraft {
+                name: TagName::new("keep").unwrap(),
+                color: HexColor::new("#010203").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+
+    // 500 tasks: delete succeeds with activity and affected ids.
+    let mut task_ids = Vec::new();
+    for index in 0..MAX_BULK_IDS {
+        let mut d = draft(&format!("t{index}"));
+        d.project_id = Some(project_id);
+        d.section_id = Some(section_id);
+        d.tag_ids = vec![tag_id];
+        task_ids.push(
+            repository
+                .create_task(operation(), TaskId::new(), d, now())
+                .await
+                .unwrap()
+                .task()
+                .unwrap()
+                .id,
+        );
+    }
+    let deleted_section = repository
+        .delete_section(operation(), section_id, now())
+        .await
+        .unwrap();
+    assert_eq!(deleted_section.event.affected.task_ids.len(), MAX_BULK_IDS);
+    let sample = repository.get_task(task_ids[0]).await.unwrap();
+    assert_eq!(sample.project_id, Some(project_id));
+    assert_eq!(sample.section_id, None);
+    let activity = repository
+        .list_task_activity(task_ids[0], None, None, 20)
+        .await
+        .unwrap();
+    assert!(
+        activity
+            .iter()
+            .any(|row| row.field.as_deref() == Some("section_id"))
+    );
+
+    // 501st task makes project delete too large and rolls back.
+    let mut extra = draft("overflow");
+    extra.project_id = Some(project_id);
+    extra.tag_ids = vec![tag_id];
+    repository
+        .create_task(operation(), TaskId::new(), extra, now())
+        .await
+        .unwrap();
+    let before = repository.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repository
+            .delete_project(operation(), project_id, now())
+            .await,
+        Err(RepositoryError::OperationTooLarge)
+    );
+    assert_eq!(repository.diagnostics().await.unwrap().revision, before);
+    assert!(
+        repository
+            .list_catalog()
+            .await
+            .unwrap()
+            .projects
+            .iter()
+            .any(|project| project.id == project_id)
+    );
+
+    // Tag detach path also caps at 501 linked tasks.
+    let before = repository.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repository.delete_tag(operation(), tag_id, now()).await,
+        Err(RepositoryError::OperationTooLarge)
+    );
+    assert_eq!(repository.diagnostics().await.unwrap().revision, before);
+}
+
+#[tokio::test]
+async fn db_p2_005_event_catch_up_is_bounded_and_can_require_resync() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    for index in 0..5 {
+        create_simple(&repository, &format!("e{index}")).await;
+    }
+    match repository.list_events(0).await.unwrap() {
+        EventCatchUp::Page {
+            events,
+            has_more,
+            latest_revision,
+        } => {
+            assert_eq!(events.len(), 5);
+            assert!(!has_more);
+            assert_eq!(latest_revision, 5);
+        }
+        EventCatchUp::ResyncRequired { .. } => panic!("expected page"),
+    }
+
+    // Force retained history to start after revision 2.
+    repository
+        .execute_batch("DELETE FROM events WHERE revision <= 2".into())
+        .await
+        .unwrap();
+    match repository.list_events(0).await.unwrap() {
+        EventCatchUp::ResyncRequired { latest_revision } => assert_eq!(latest_revision, 5),
+        EventCatchUp::Page { .. } => panic!("expected resync"),
+    }
+    match repository.list_events(2).await.unwrap() {
+        EventCatchUp::Page { events, .. } => {
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0].revision, 3);
+        }
+        EventCatchUp::ResyncRequired { .. } => panic!("cursor at retained edge should page"),
+    }
+
+    // Pruning keeps at most 2048 events after commits.
+    repository
+        .execute_batch(
+            "DELETE FROM events; DELETE FROM activity; DELETE FROM operation_receipts; DELETE FROM operation_undo; UPDATE app_state SET global_revision = 0;".into(),
+        )
+        .await
+        .unwrap();
+    // Insert just over the retain count using mutations would be slow; seed rows then commit one.
+    let mut seed = String::from("BEGIN;");
+    for revision in 1..=2050 {
+        seed.push_str(&format!(
+            "INSERT INTO events(revision, event_type, operation_id, event_json, occurred_at) \
+             VALUES ({revision}, 'task.created', '00000000-0000-4000-8000-000000000001', '{{\"revision\":{revision}}}', '2026-07-28T12:00:00Z');"
+        ));
+    }
+    seed.push_str("UPDATE app_state SET global_revision = 2050; COMMIT;");
+    repository.execute_batch(seed).await.unwrap();
+    create_simple(&repository, "prune-trigger").await;
+    let count: i64 = {
+        // diagnostics.events after prune
+        repository.diagnostics().await.unwrap().events
+    };
+    assert!(count <= junban_app::EVENT_RETAIN_MAX_COUNT as i64);
+    assert!(count <= 2048);
+}
+
+#[tokio::test]
+async fn db_p2_006_expired_open_undone_and_redo_receipts_are_cleaned() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+
+    let open_op = operation();
+    let task = repository
+        .create_task(open_op, TaskId::new(), draft("open"), now())
+        .await
+        .unwrap();
+    let task_id = task.task().unwrap().id;
+
+    let patch_op = operation();
+    repository
+        .patch_task(
+            patch_op,
+            task_id,
+            TaskPatch {
+                title: Some(TaskTitle::new("patched").unwrap()),
+                ..TaskPatch::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let undo_op = operation();
+    repository.undo(patch_op, undo_op, now()).await.unwrap();
+    let redo_op = operation();
+    repository.undo(undo_op, redo_op, now()).await.unwrap();
+
+    let expired = now().checked_sub((31 * 24).hours()).unwrap().to_string();
+    repository
+        .execute_batch(format!(
+            "UPDATE operation_receipts SET expires_at = '{expired}';"
+        ))
+        .await
+        .unwrap();
+
+    // Trigger post-commit cleanup.
+    create_simple(&repository, "cleanup-trigger").await;
+
+    let diagnostics = repository.diagnostics().await.unwrap();
+    assert_eq!(
+        diagnostics.receipts, 1,
+        "expected only cleanup-trigger receipt after expiry cleanup"
+    );
+    // Open, undone, and undo-of-undo rows must all expire without leak.
+    for op in [open_op, patch_op, undo_op, redo_op] {
+        assert_eq!(
+            repository.undo(op, operation(), now()).await.unwrap_err(),
+            RepositoryError::NotFound,
+            "expired receipt {op} should not remain undoable"
+        );
+    }
+}
+
+#[tokio::test]
+async fn db_p2_007_overlapping_bulk_delete_dedupes_closure_and_undoes() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let parent = create_simple(&repository, "P").await.task().unwrap().id;
+    let mut child_draft = draft("C");
+    child_draft.parent_id = Some(parent);
+    let child = repository
+        .create_task(operation(), TaskId::new(), child_draft, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    repository
+        .create_comment(
+            operation(),
+            CommentId::new(),
+            parent,
+            CommentBody::new("shared").unwrap(),
+            now(),
+        )
+        .await
+        .unwrap();
+    repository
+        .add_relation(operation(), parent, child, RelationKind::Blocks, now())
+        .await
+        .unwrap();
+
+    let delete_op = operation();
+    repository
+        .bulk_tasks(delete_op, vec![parent, child], BulkAction::Delete, now())
+        .await
+        .unwrap();
+    assert!(matches!(
+        repository.get_task(parent).await,
+        Err(RepositoryError::NotFound)
+    ));
+    repository
+        .undo(delete_op, operation(), now())
+        .await
+        .unwrap();
+    assert_eq!(repository.list_comments(parent).await.unwrap().len(), 1);
+    assert_eq!(repository.list_relations(parent).await.unwrap().len(), 1);
+    assert_eq!(
+        repository.get_task(child).await.unwrap().parent_id,
+        Some(parent)
+    );
+}
+
+#[tokio::test]
+async fn db_p2_008_undo_missing_post_image_and_refs_are_conflicts() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project_id = ProjectId::new();
+    repository
+        .create_project(operation(), project_id, project_draft("Temp"), now())
+        .await
+        .unwrap();
+    let mut d = draft("linked");
+    d.project_id = Some(project_id);
+    let task_id = repository
+        .create_task(operation(), TaskId::new(), d, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    let patch_op = operation();
+    repository
+        .patch_task(
+            patch_op,
+            task_id,
+            TaskPatch {
+                title: Some(TaskTitle::new("changed").unwrap()),
+                ..TaskPatch::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    // Break expected post-image by mutating the task outside undo validation.
+    repository
+        .patch_task(
+            operation(),
+            task_id,
+            TaskPatch {
+                title: Some(TaskTitle::new("newer").unwrap()),
+                ..TaskPatch::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        repository.undo(patch_op, operation(), now()).await,
+        Err(RepositoryError::Conflict)
+    );
+
+    // Delete then remove required project reference before undo => Conflict.
+    let mut d2 = draft("to-delete");
+    d2.project_id = Some(project_id);
+    let doomed = repository
+        .create_task(operation(), TaskId::new(), d2, now())
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    let delete_op = operation();
+    repository
+        .delete_task(delete_op, doomed, now())
+        .await
+        .unwrap();
+    repository
+        .delete_project(operation(), project_id, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository.undo(delete_op, operation(), now()).await,
+        Err(RepositoryError::Conflict)
+    );
+}
+
+#[tokio::test]
+async fn db_p2_009_bulk_move_rejects_non_keep_order_without_revision() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let id = create_simple(&repository, "m").await.task().unwrap().id;
+    let before = repository.diagnostics().await.unwrap().revision;
+    let err = repository
+        .bulk_tasks(
+            operation(),
+            vec![id],
+            BulkAction::Move {
+                target: MoveTarget {
+                    parent_id: None,
+                    project_id: None,
+                    section_id: None,
+                    order: OrderAnchor::First,
+                },
+            },
+            now(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RepositoryError::Validation(_)));
+    assert_eq!(repository.diagnostics().await.unwrap().revision, before);
+    assert_eq!(repository.get_task(id).await.unwrap().sort_order.get(), 0);
+}
+
+#[tokio::test]
+async fn db_p2_010_replay_flag_and_serialized_response_are_stable() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let op = operation();
+    let first = repository
+        .create_task(op, TaskId::new(), draft("flag"), now())
+        .await
+        .unwrap();
+    assert!(first.newly_committed);
+    let json = serde_json::to_string(&first).unwrap();
+    assert!(!json.contains("newly_committed"));
+    let replay = repository
+        .create_task(op, TaskId::new(), draft("flag"), now())
+        .await
+        .unwrap();
+    assert!(!replay.newly_committed);
+    assert_eq!(serde_json::to_string(&replay).unwrap(), json);
+}
+
+#[tokio::test]
+async fn db_p2_011_cursor_validation_covers_each_sort() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let task_id = create_simple(&repository, "cursor")
+        .await
+        .task()
+        .unwrap()
+        .id;
+    let as_of = "2026-07-28".parse().unwrap();
+
+    let cases = [
+        (TaskSort::SortOrderAsc, "0", "nope"),
+        (TaskSort::CreatedAsc, "2026-07-28T12:00:00Z", "yesterday"),
+        (TaskSort::CreatedDesc, "2026-07-28T12:00:00Z", "not-a-time"),
+        (TaskSort::UpdatedDesc, "2026-07-28T12:00:00Z", ""),
+        (TaskSort::DueAsc, "9999-99-99", "tomorrow"),
+        (TaskSort::DueDesc, "", "32"),
+        (TaskSort::PriorityAsc, "99", "7"),
+        (TaskSort::TitleAsc, "cursor", ""),
+    ];
+    for (sort, valid, invalid) in cases {
+        let mut ok = TaskQuery::new().with_limit(10).unwrap();
+        ok.sort = sort;
+        ok.cursor = Some(TaskCursor {
+            sort_value: valid.into(),
+            task_id,
+        });
+        assert!(
+            repository.list_tasks(ok, as_of).await.is_ok(),
+            "valid cursor rejected for {sort:?}"
+        );
+
+        let mut bad = TaskQuery::new().with_limit(10).unwrap();
+        bad.sort = sort;
+        bad.cursor = Some(TaskCursor {
+            sort_value: invalid.into(),
+            task_id,
+        });
+        let err = repository.list_tasks(bad, as_of).await.unwrap_err();
+        assert!(
+            matches!(err, RepositoryError::Validation(_)),
+            "invalid cursor not validated for {sort:?}: {err:?}"
         );
     }
 }

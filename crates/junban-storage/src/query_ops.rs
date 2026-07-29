@@ -1,9 +1,10 @@
 //! Task list queries with typed filters and keyset pagination.
 
-use jiff::civil::Date;
+use jiff::{Timestamp, civil::Date};
 use junban_app::{RepositoryError, TaskListPage};
 use junban_domain::{
-    MAX_QUERY_PAGE_LIMIT, ProjectId, TaskCursor, TaskId, TaskQuery, TaskSort, TaskStatus,
+    MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TaskCursor, TaskId, TaskQuery,
+    TaskSort, TaskStatus, ValidationError,
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -55,7 +56,71 @@ fn resolve_query_names(
     Ok(())
 }
 
-// Fix: I used TaskId::as_uuid incorrectly above - TagId has as_uuid. Fixed in second sort.
+fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), ValidationError> {
+    match sort {
+        TaskSort::SortOrderAsc => {
+            if cursor.sort_value.parse::<i64>().is_err() {
+                return Err(ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "integer sort_order",
+                });
+            }
+        }
+        TaskSort::CreatedAsc | TaskSort::CreatedDesc | TaskSort::UpdatedDesc => {
+            if cursor.sort_value.parse::<Timestamp>().is_err() {
+                return Err(ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "RFC3339 timestamp",
+                });
+            }
+        }
+        TaskSort::DueAsc => {
+            // Null due dates use the documented high sentinel.
+            if cursor.sort_value != "9999-99-99" && cursor.sort_value.parse::<Date>().is_err() {
+                return Err(ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "YYYY-MM-DD or 9999-99-99",
+                });
+            }
+        }
+        TaskSort::DueDesc => {
+            // Null due dates use the empty-string sentinel.
+            if !cursor.sort_value.is_empty() && cursor.sort_value.parse::<Date>().is_err() {
+                return Err(ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "YYYY-MM-DD or empty null sentinel",
+                });
+            }
+        }
+        TaskSort::PriorityAsc => {
+            if cursor.sort_value == "99" {
+                // Documented null-priority sentinel.
+            } else {
+                let value = cursor.sort_value.parse::<u8>().map_err(|_| {
+                    ValidationError::InvalidFormat {
+                        field: "cursor",
+                        expected: "priority 1-4 or 99",
+                    }
+                })?;
+                Priority::new(value).map_err(|_| ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "priority 1-4 or 99",
+                })?;
+            }
+        }
+        TaskSort::TitleAsc => {
+            if cursor.sort_value.is_empty()
+                || cursor.sort_value.chars().count() > MAX_TASK_TITLE_CHARS
+            {
+                return Err(ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "non-empty title within task title limits",
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn list_tasks(
     connection: &Connection,
@@ -63,6 +128,9 @@ pub(crate) fn list_tasks(
     as_of_date: Date,
 ) -> Result<TaskListPage, RepositoryError> {
     query.validate().map_err(validation)?;
+    if let Some(cursor) = &query.cursor {
+        validate_cursor(query.sort, cursor).map_err(validation)?;
+    }
     let limit = query
         .limit
         .unwrap_or(MAX_QUERY_PAGE_LIMIT)
@@ -167,7 +235,10 @@ pub(crate) fn list_tasks(
     if let Some(cursor) = &query.cursor {
         match query.sort {
             TaskSort::SortOrderAsc => {
-                let order: i64 = cursor.sort_value.parse().unwrap_or(0);
+                let order: i64 = cursor
+                    .sort_value
+                    .parse()
+                    .expect("cursor validated as integer sort_order");
                 sql.push_str(" AND (t.sort_order > ");
                 bind_i64!(order);
                 sql.push_str(" OR (t.sort_order = ");
@@ -222,7 +293,10 @@ pub(crate) fn list_tasks(
                 sql.push_str("))");
             }
             TaskSort::PriorityAsc => {
-                let p: i64 = cursor.sort_value.parse().unwrap_or(99);
+                let p: i64 = cursor
+                    .sort_value
+                    .parse()
+                    .expect("cursor validated as priority integer");
                 sql.push_str(" AND (ifnull(t.priority, 99) > ");
                 bind_i64!(p);
                 sql.push_str(" OR (ifnull(t.priority, 99) = ");

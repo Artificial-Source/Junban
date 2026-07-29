@@ -2,8 +2,9 @@
 
 use jiff::Timestamp;
 use junban_app::{
-    AffectedIds, CommentPatch, CommittedEvent, CommittedMutation, EventType, RepositoryError,
-    ResourceRef, ResourceSnapshot, ResyncScope,
+    AffectedIds, CommentPatch, CommittedEvent, CommittedMutation, EVENT_CATCHUP_MAX_BYTES,
+    EVENT_CATCHUP_MAX_COUNT, EventCatchUp, EventType, RepositoryError, ResourceRef,
+    ResourceSnapshot, ResyncScope,
 };
 use junban_domain::{
     Comment, CommentBody, CommentId, OperationId, RelationKind, TaskActivity, TaskActivityAction,
@@ -18,13 +19,13 @@ use crate::rows::{
     field_activity, load_blocks_edges, load_comment, load_comments_for_tasks,
     load_relations_touching, parse_sql, revision_to_i64, storage_error, task_exists,
 };
-use crate::tx::{MutationEffect, canonical_json, mutate};
+use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Req<'a> {
+    // comment_id is server-generated and excluded from canonical identity for replay.
     CreateComment {
-        comment_id: String,
         task_id: String,
         content: &'a str,
     },
@@ -56,7 +57,6 @@ pub(crate) fn create_comment(
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::CreateComment {
-        comment_id: comment_id.to_string(),
         task_id: task_id.to_string(),
         content: content.as_str(),
     })?;
@@ -467,17 +467,72 @@ pub(crate) fn list_task_activity(
 pub(crate) fn list_events(
     connection: &Connection,
     since: u64,
-) -> Result<Vec<CommittedEvent>, RepositoryError> {
+) -> Result<EventCatchUp, RepositoryError> {
+    let latest_revision = global_revision(connection)?;
+    if since >= latest_revision {
+        return Ok(EventCatchUp::Page {
+            events: Vec::new(),
+            has_more: false,
+            latest_revision,
+        });
+    }
+
+    let oldest: Option<i64> = connection
+        .query_row("SELECT MIN(revision) FROM events", [], |row| row.get(0))
+        .map_err(storage_error)?;
+    match oldest {
+        None => {
+            // Revisions advanced but no retained events remain.
+            return Ok(EventCatchUp::ResyncRequired { latest_revision });
+        }
+        Some(oldest) => {
+            let oldest = u64::try_from(oldest)
+                .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+            if oldest > since.saturating_add(1) {
+                return Ok(EventCatchUp::ResyncRequired { latest_revision });
+            }
+        }
+    }
+
     let mut statement = connection
-        .prepare("SELECT event_json FROM events WHERE revision > ?1 ORDER BY revision")
+        .prepare("SELECT event_json FROM events WHERE revision > ?1 ORDER BY revision LIMIT ?2")
         .map_err(storage_error)?;
+    // Fetch one extra row to detect has_more without an unbounded scan.
+    let limit = i64::try_from(EVENT_CATCHUP_MAX_COUNT + 1)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
     let rows = statement
-        .query_map([revision_to_i64(since)?], |row| row.get::<_, String>(0))
+        .query_map(params![revision_to_i64(since)?, limit], |row| {
+            row.get::<_, String>(0)
+        })
         .map_err(storage_error)?;
-    let mut out = Vec::new();
+
+    let mut events = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut saw_extra = false;
     for row in rows {
         let json = row.map_err(storage_error)?;
-        out.push(serde_json::from_str(&json).map_err(storage_error)?);
+        if events.len() == EVENT_CATCHUP_MAX_COUNT {
+            saw_extra = true;
+            break;
+        }
+        let next_bytes = total_bytes.saturating_add(json.len());
+        if !events.is_empty() && next_bytes > EVENT_CATCHUP_MAX_BYTES {
+            saw_extra = true;
+            break;
+        }
+        if json.len() > EVENT_CATCHUP_MAX_BYTES && events.is_empty() {
+            // A single oversized event still cannot blow the page contract.
+            return Err(RepositoryError::Storage(
+                "retained event exceeds catch-up byte budget".to_owned(),
+            ));
+        }
+        total_bytes = next_bytes;
+        events.push(serde_json::from_str::<CommittedEvent>(&json).map_err(storage_error)?);
     }
-    Ok(out)
+
+    Ok(EventCatchUp::Page {
+        events,
+        has_more: saw_extra,
+        latest_revision,
+    })
 }

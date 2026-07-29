@@ -30,7 +30,10 @@
             "in": "header",
             "required": false,
             "schema": {
-              "type": ["integer", "null"],
+              "type": [
+                "integer",
+                "null"
+              ],
               "format": "int64",
               "minimum": 0
             }
@@ -649,10 +652,15 @@
     "schemas": {
       "CreateTaskRequest": {
         "type": "object",
-        "required": ["title"],
+        "required": [
+          "title"
+        ],
         "properties": {
           "due_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           },
           "title": {
@@ -662,13 +670,20 @@
       },
       "ErrorBody": {
         "type": "object",
-        "required": ["code", "message", "retryable"],
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
         "properties": {
           "code": {
             "type": "string"
           },
           "fields": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": {
               "type": "string"
             },
@@ -686,7 +701,10 @@
       },
       "ErrorEnvelope": {
         "type": "object",
-        "required": ["error", "request_id"],
+        "required": [
+          "error",
+          "request_id"
+        ],
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorBody"
@@ -698,7 +716,9 @@
       },
       "HealthResponse": {
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "properties": {
           "status": {
             "type": "string"
@@ -707,7 +727,9 @@
       },
       "MutationResponse": {
         "type": "object",
-        "required": ["event"],
+        "required": [
+          "event"
+        ],
         "properties": {
           "event": {
             "$ref": "#/components/schemas/TaskEventDto"
@@ -726,10 +748,15 @@
       },
       "ReplaceTaskRequest": {
         "type": "object",
-        "required": ["title"],
+        "required": [
+          "title"
+        ],
         "properties": {
           "due_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           },
           "title": {
@@ -739,10 +766,20 @@
       },
       "TaskDto": {
         "type": "object",
-        "required": ["id", "title", "status", "created_at", "updated_at", "revision"],
+        "required": [
+          "id",
+          "title",
+          "status",
+          "created_at",
+          "updated_at",
+          "revision"
+        ],
         "properties": {
           "completed_at": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "created_at": {
@@ -750,7 +787,10 @@
             "format": "date-time"
           },
           "due_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           },
           "id": {
@@ -776,7 +816,12 @@
       },
       "TaskEventDto": {
         "type": "object",
-        "required": ["revision", "operation_id", "event_type", "task_id", "occurred_at"],
+        "required": [
+          "revision",
+          "operation_id",
+          "event_type",
+          "occurred_at"
+        ],
         "properties": {
           "event_type": {
             "type": "string"
@@ -812,7 +857,10 @@
       },
       "TaskListResponse": {
         "type": "object",
-        "required": ["tasks", "revision"],
+        "required": [
+          "tasks",
+          "revision"
+        ],
         "properties": {
           "revision": {
             "type": "integer",
@@ -829,7 +877,11 @@
       },
       "TaskStatusDto": {
         "type": "string",
-        "enum": ["pending", "completed", "cancelled"]
+        "enum": [
+          "pending",
+          "completed",
+          "cancelled"
+        ]
       }
     },
     "securitySchemes": {

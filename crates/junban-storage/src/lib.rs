@@ -23,7 +23,7 @@ use std::{
 use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
-    BulkAction, CatalogSnapshot, CommentPatch, CommittedEvent, CommittedMutation, MoveTarget,
+    BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
     ProjectDraft, ProjectPatch, ReorderScope, Repository, RepositoryError, RepositoryFuture,
     SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft, TagPatch,
     TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
@@ -776,7 +776,7 @@ impl Repository for SqliteRepository {
             }
         )
     }
-    fn list_events(&self, since: u64) -> RepositoryFuture<'_, Vec<CommittedEvent>> {
+    fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp> {
         mut_cmd!(self, ListEvents { since })
     }
     fn undo(
@@ -1033,7 +1033,7 @@ enum Command {
     },
     ListEvents {
         since: u64,
-        reply: oneshot::Sender<Result<Vec<CommittedEvent>, RepositoryError>>,
+        reply: oneshot::Sender<Result<EventCatchUp, RepositoryError>>,
     },
     Undo {
         source_operation_id: OperationId,

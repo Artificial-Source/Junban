@@ -9,7 +9,7 @@ use junban_domain::{
 };
 
 use crate::{
-    BulkAction, CatalogSnapshot, CommentPatch, CommittedEvent, CommittedMutation, MoveTarget,
+    BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
     ProjectDraft, ProjectPatch, ReorderScope, RepositoryError, SavedFilterDraft, SavedFilterPatch,
     SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListPage, TaskPatch, TemplateApply,
     TemplateDraft, TemplatePatch,
@@ -277,7 +277,7 @@ pub trait Repository: Send + Sync + 'static {
         limit: u32,
     ) -> RepositoryFuture<'_, Vec<TaskActivity>>;
 
-    fn list_events(&self, since: u64) -> RepositoryFuture<'_, Vec<CommittedEvent>>;
+    fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp>;
 
     fn undo(
         &self,

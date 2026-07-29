@@ -458,6 +458,7 @@ pub(crate) fn scope_siblings(
     rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
 }
 
+/// Rewrite target-sibling order. Returns pre-images of every sibling whose order changes.
 #[allow(clippy::too_many_arguments)]
 fn apply_order_anchor(
     tx: &Transaction<'_>,
@@ -468,11 +469,22 @@ fn apply_order_anchor(
     order: &OrderAnchor,
     now: Timestamp,
     revision: u64,
-) -> Result<(), RepositoryError> {
+) -> Result<Vec<Task>, RepositoryError> {
     if matches!(order, OrderAnchor::Keep) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let siblings = scope_siblings(tx, parent_id, project_id, section_id)?;
+    // Include the moved task once it is already in the target scope.
+    let mut affected_before = Vec::with_capacity(siblings.len().saturating_add(1));
+    let mut seen = HashSet::new();
+    for id in siblings.iter().copied().chain(std::iter::once(task_id)) {
+        if seen.insert(id) {
+            affected_before.push(load_task(tx, id)?);
+        }
+    }
+    if affected_before.len() > MAX_BULK_IDS {
+        return Err(RepositoryError::OperationTooLarge);
+    }
     let mut ordered: Vec<TaskId> = siblings.into_iter().filter(|id| *id != task_id).collect();
     match order {
         OrderAnchor::Keep => {}
@@ -498,7 +510,7 @@ fn apply_order_anchor(
         task.revision = revision;
         update_task_row(tx, &task)?;
     }
-    Ok(())
+    Ok(affected_before)
 }
 
 pub(crate) fn move_task(
@@ -531,7 +543,8 @@ pub(crate) fn move_task(
         after.revision = revision;
         validate_task_refs(tx, &after)?;
         update_task_row(tx, &after)?;
-        apply_order_anchor(
+        let mut restored = vec![before.clone()];
+        let sibling_before = apply_order_anchor(
             tx,
             task_id,
             after.parent_id,
@@ -541,17 +554,43 @@ pub(crate) fn move_task(
             now,
             revision,
         )?;
+        for sibling in sibling_before {
+            if sibling.id != before.id {
+                restored.push(sibling);
+            }
+        }
+        if restored.len() > MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
+
         let after = load_task(tx, task_id)?;
-        let activity = diff_task_fields(&before, &after, revision, op, now, 0);
+        let mut activity = diff_task_fields(&before, &after, revision, op, now, 0);
+        let mut seq = u32::try_from(activity.len()).unwrap_or(u32::MAX);
         let siblings = scope_siblings(tx, after.parent_id, after.project_id, after.section_id)?;
+        if siblings.len() > MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
         let mut post_tasks = Vec::new();
-        for id in &siblings {
-            post_tasks.push(load_task(tx, *id)?);
+        let mut affected_ids = Vec::new();
+        let mut seen = HashSet::new();
+        // Always include the moved task, then every rewritten target sibling.
+        for id in std::iter::once(task_id).chain(siblings.iter().copied()) {
+            if !seen.insert(id) {
+                continue;
+            }
+            let current = load_task(tx, id)?;
+            if id != task_id
+                && let Some(prior) = restored.iter().find(|task| task.id == id)
+            {
+                let diffs = diff_task_fields(prior, &current, revision, op, now, seq);
+                seq = seq.saturating_add(u32::try_from(diffs.len()).unwrap_or(0));
+                activity.extend(diffs);
+            }
+            affected_ids.push(id);
+            post_tasks.push(current);
         }
         let undo = undo_pair(
-            &Inverse::RestoreTasks {
-                tasks: vec![before],
-            },
+            &Inverse::RestoreTasks { tasks: restored },
             &post_from_tasks(post_tasks),
         )?;
         Ok(MutationEffect {
@@ -559,7 +598,7 @@ pub(crate) fn move_task(
             primary: Some(ResourceRef::task(task_id)),
             snapshot: None,
             affected: AffectedIds {
-                task_ids: siblings,
+                task_ids: affected_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::TASKS,
@@ -660,6 +699,14 @@ pub(crate) fn bulk_tasks(
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
     validate_unique_bulk_ids(&task_ids).map_err(validation)?;
+    if let BulkAction::Move { target } = &action
+        && !matches!(target.order, OrderAnchor::Keep)
+    {
+        return Err(validation(ValidationError::Invalid {
+            field: "order",
+            reason: "bulk move supports order keep only",
+        }));
+    }
     let request = canonical_json(&Req::BulkTasks {
         task_ids: &task_ids,
         action: &action,
@@ -675,6 +722,9 @@ pub(crate) fn bulk_tasks(
                 activity: vec![],
             };
             let mut task_seen = HashSet::new();
+            let mut comment_seen = HashSet::new();
+            let mut relation_seen = HashSet::new();
+            let mut activity_seen = HashSet::new();
             for task_id in &task_ids {
                 if !task_exists(tx, *task_id)? {
                     return Err(RepositoryError::NotFound);
@@ -693,9 +743,27 @@ pub(crate) fn bulk_tasks(
                         merged.tasks.push(task);
                     }
                 }
-                merged.comments.extend(closure.comments);
-                merged.relations.extend(closure.relations);
-                merged.activity.extend(closure.activity);
+                for comment in closure.comments {
+                    if comment_seen.insert(comment.id) {
+                        merged.comments.push(comment);
+                    }
+                }
+                for relation in closure.relations {
+                    let key = (
+                        relation.from_task_id,
+                        relation.to_task_id,
+                        format!("{:?}", relation.kind),
+                    );
+                    if relation_seen.insert(key) {
+                        merged.relations.push(relation);
+                    }
+                }
+                for entry in closure.activity {
+                    let key = (entry.revision, entry.sequence, entry.task_id);
+                    if activity_seen.insert(key) {
+                        merged.activity.push(entry);
+                    }
+                }
             }
             for id in all_ids.iter().rev() {
                 if task_exists(tx, *id)? {
@@ -740,11 +808,45 @@ pub(crate) fn bulk_tasks(
             });
         }
 
+        // Bulk complete expands pending descendants of each selected pending parent.
+        let effective_ids = if matches!(action, BulkAction::Complete) {
+            let mut expanded = Vec::new();
+            let mut seen = HashSet::new();
+            for task_id in &task_ids {
+                let selected = load_task(tx, *task_id)?;
+                // Selected non-pending tasks remain hard conflicts.
+                if selected.status != TaskStatus::Pending {
+                    return Err(RepositoryError::Conflict);
+                }
+                if seen.insert(selected.id) {
+                    expanded.push(selected.id);
+                }
+                for descendant_id in collect_descendants(tx, selected.id)?.into_iter().skip(1) {
+                    let descendant = load_task(tx, descendant_id)?;
+                    if descendant.status != TaskStatus::Pending {
+                        continue;
+                    }
+                    if seen.insert(descendant.id) {
+                        expanded.push(descendant.id);
+                    }
+                    if expanded.len() > MAX_BULK_IDS {
+                        return Err(RepositoryError::OperationTooLarge);
+                    }
+                }
+                if expanded.len() > MAX_BULK_IDS {
+                    return Err(RepositoryError::OperationTooLarge);
+                }
+            }
+            expanded
+        } else {
+            task_ids.clone()
+        };
+
         let mut before_tasks = Vec::new();
         let mut after_tasks = Vec::new();
         let mut activity = Vec::new();
         let mut seq = 0u32;
-        for task_id in &task_ids {
+        for task_id in &effective_ids {
             let before = load_task(tx, *task_id)?;
             let mut after = before.clone();
             match &action {
@@ -754,6 +856,12 @@ pub(crate) fn bulk_tasks(
                 BulkAction::Reopen => after.try_reopen(now).map_err(map_transition)?,
                 BulkAction::Delete => unreachable!(),
                 BulkAction::Move { target } => {
+                    if !matches!(target.order, OrderAnchor::Keep) {
+                        return Err(validation(ValidationError::Invalid {
+                            field: "order",
+                            reason: "bulk move supports order keep only",
+                        }));
+                    }
                     if let Some(parent_id) = target.parent_id {
                         after.parent_id = parent_id;
                     }
@@ -824,7 +932,7 @@ pub(crate) fn bulk_tasks(
             primary: None,
             snapshot: None,
             affected: AffectedIds {
-                task_ids,
+                task_ids: effective_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::TASKS,

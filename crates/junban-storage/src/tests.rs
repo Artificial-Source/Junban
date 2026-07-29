@@ -1221,6 +1221,49 @@ async fn db_p2_003_move_order_anchors_restore_sibling_order_on_undo() {
 }
 
 #[tokio::test]
+async fn db_p2_003_keep_move_does_not_rewrite_or_cap_untouched_siblings() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project_id = ProjectId::new();
+    repository
+        .create_project(operation(), project_id, project_draft("Source"), now())
+        .await
+        .unwrap();
+    let mut source_draft = draft("move me");
+    source_draft.project_id = Some(project_id);
+    let moved_id = TaskId::new();
+    repository
+        .create_task(operation(), moved_id, source_draft, now())
+        .await
+        .unwrap();
+    for index in 0..=MAX_BULK_IDS {
+        create_simple(&repository, &format!("untouched-{index}")).await;
+    }
+
+    let mutation = repository
+        .move_task(
+            operation(),
+            moved_id,
+            MoveTarget {
+                parent_id: None,
+                project_id: Some(None),
+                section_id: Some(None),
+                order: OrderAnchor::Keep,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(mutation.event.affected.task_ids, vec![moved_id]);
+    assert_eq!(
+        repository.get_task(moved_id).await.unwrap().project_id,
+        None
+    );
+}
+
+#[tokio::test]
 async fn db_p2_004_catalog_delete_enforces_task_ceiling_and_activity() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

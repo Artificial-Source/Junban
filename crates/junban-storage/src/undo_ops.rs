@@ -49,8 +49,10 @@ fn validate_post_image(
         }
     }
     for id in &post.absent_comment_ids {
-        if load_comment(tx, *id).is_ok() {
-            return Err(RepositoryError::Conflict);
+        match load_comment(tx, *id) {
+            Ok(_) => return Err(RepositoryError::Conflict),
+            Err(RepositoryError::NotFound) => {}
+            Err(error) => return Err(error),
         }
     }
     for (id, expected) in &post.comments {

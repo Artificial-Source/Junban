@@ -566,27 +566,17 @@ pub(crate) fn move_task(
         let after = load_task(tx, task_id)?;
         let mut activity = diff_task_fields(&before, &after, revision, op, now, 0);
         let mut seq = u32::try_from(activity.len()).unwrap_or(u32::MAX);
-        let siblings = scope_siblings(tx, after.parent_id, after.project_id, after.section_id)?;
-        if siblings.len() > MAX_BULK_IDS {
-            return Err(RepositoryError::OperationTooLarge);
-        }
-        let mut post_tasks = Vec::new();
-        let mut affected_ids = Vec::new();
-        let mut seen = HashSet::new();
-        // Always include the moved task, then every rewritten target sibling.
-        for id in std::iter::once(task_id).chain(siblings.iter().copied()) {
-            if !seen.insert(id) {
-                continue;
-            }
-            let current = load_task(tx, id)?;
-            if id != task_id
-                && let Some(prior) = restored.iter().find(|task| task.id == id)
-            {
+        let mut post_tasks = Vec::with_capacity(restored.len());
+        let mut affected_ids = Vec::with_capacity(restored.len());
+        // Only anchored moves rewrite siblings. `Keep` touches the moved task alone.
+        for prior in &restored {
+            let current = load_task(tx, prior.id)?;
+            if prior.id != task_id {
                 let diffs = diff_task_fields(prior, &current, revision, op, now, seq);
                 seq = seq.saturating_add(u32::try_from(diffs.len()).unwrap_or(0));
                 activity.extend(diffs);
             }
-            affected_ids.push(id);
+            affected_ids.push(prior.id);
             post_tasks.push(current);
         }
         let undo = undo_pair(

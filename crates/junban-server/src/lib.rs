@@ -891,7 +891,9 @@ async fn events(
 
     // Subscribe first so commits racing with durable catch-up remain queued.
     let receiver = state.events.subscribe();
-    let catch_up = load_catch_up_pages(&state.service, since)
+    let catch_up = state
+        .service
+        .list_events(since)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let (sender, stream_receiver) = mpsc::channel(32);
@@ -914,40 +916,6 @@ async fn events(
     ))
 }
 
-/// Expand bounded catch-up pages. Stale clients get one synthetic resync marker.
-async fn load_catch_up_pages(
-    service: &AppService,
-    since: u64,
-) -> Result<Vec<CommittedEvent>, AppError> {
-    let mut cursor = since;
-    let mut out = Vec::new();
-    loop {
-        match service.list_events(cursor).await? {
-            EventCatchUp::ResyncRequired { latest_revision } => {
-                // Phase 2 HTTP replacement owns the public resync envelope; for now emit
-                // one unknown-typed marker so clients perform a safe coalesced resync.
-                out.push(resync_required_event(latest_revision));
-                return Ok(out);
-            }
-            EventCatchUp::Page {
-                events, has_more, ..
-            } => {
-                if let Some(last) = events.last() {
-                    cursor = last.revision;
-                }
-                out.extend(events);
-                if !has_more {
-                    return Ok(out);
-                }
-                if out.len() > 10_000 {
-                    // Defensive ceiling; durable pages are already bounded.
-                    return Ok(out);
-                }
-            }
-        }
-    }
-}
-
 fn resync_required_event(latest_revision: u64) -> CommittedEvent {
     CommittedEvent {
         revision: latest_revision,
@@ -965,16 +933,14 @@ fn resync_required_event(latest_revision: u64) -> CommittedEvent {
 async fn forward_events(
     service: AppService,
     mut live: broadcast::Receiver<CommittedEvent>,
-    catch_up: Vec<CommittedEvent>,
+    catch_up: EventCatchUp,
     since: u64,
     sender: mpsc::Sender<Result<SseEvent, Infallible>>,
     shutdown: CancellationToken,
 ) {
     let mut last_sent = since;
-    for event in catch_up {
-        if !send_event(&sender, &event, &mut last_sent, &shutdown).await {
-            return;
-        }
+    if !forward_catch_up(&service, catch_up, &sender, &mut last_sent, &shutdown).await {
+        return;
     }
     loop {
         tokio::select! {
@@ -988,24 +954,77 @@ async fn forward_events(
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let events = tokio::select! {
+                    let catch_up = tokio::select! {
                         biased;
                         () = sender.closed() => return,
                         () = shutdown.cancelled() => return,
-                        result = load_catch_up_pages(&service, last_sent) => {
-                            let Ok(events) = result else {
+                        result = service.list_events(last_sent) => {
+                            let Ok(catch_up) = result else {
                                 return;
                             };
-                            events
+                            catch_up
                         }
                     };
-                    for event in events {
-                        if !send_event(&sender, &event, &mut last_sent, &shutdown).await {
-                            return;
-                        }
+                    if !forward_catch_up(
+                        &service,
+                        catch_up,
+                        &sender,
+                        &mut last_sent,
+                        &shutdown,
+                    ).await {
+                        return;
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
+}
+
+async fn forward_catch_up(
+    service: &AppService,
+    mut catch_up: EventCatchUp,
+    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
+    last_sent: &mut u64,
+    shutdown: &CancellationToken,
+) -> bool {
+    loop {
+        match catch_up {
+            EventCatchUp::ResyncRequired { latest_revision } => {
+                return send_event(
+                    sender,
+                    &resync_required_event(latest_revision),
+                    last_sent,
+                    shutdown,
+                )
+                .await;
+            }
+            EventCatchUp::Page {
+                events, has_more, ..
+            } => {
+                let previous_revision = *last_sent;
+                for event in events {
+                    if !send_event(sender, &event, last_sent, shutdown).await {
+                        return false;
+                    }
+                }
+                if !has_more {
+                    return true;
+                }
+                if *last_sent == previous_revision {
+                    return false;
+                }
+                catch_up = tokio::select! {
+                    biased;
+                    () = sender.closed() => return false,
+                    () = shutdown.cancelled() => return false,
+                    result = service.list_events(*last_sent) => {
+                        let Ok(next) = result else {
+                            return false;
+                        };
+                        next
+                    }
+                };
             }
         }
     }

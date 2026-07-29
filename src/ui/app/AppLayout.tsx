@@ -89,10 +89,6 @@ export function AppLayout() {
       .finally(() => setDetailLoading(false));
   }, [selectedTaskId, revision]);
 
-  // Compute counts
-  const inboxCount = 0; // Updated by view queries
-  const todayCount = 0;
-
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
       navigate(target);
@@ -329,8 +325,6 @@ export function AppLayout() {
               collapsed={sidebarCollapsed}
               onToggleCollapsed={() => setSidebarCollapsed(!sidebarCollapsed)}
               catalog={catalog}
-              inboxCount={inboxCount}
-              todayCount={todayCount}
               onOpenProjectModal={() => setProjectModalOpen(true)}
             />
           </ErrorBoundary>
@@ -449,8 +443,6 @@ export function AppLayout() {
             collapsed={false}
             onToggleCollapsed={() => {}}
             catalog={catalog}
-            inboxCount={inboxCount}
-            todayCount={todayCount}
             onOpenProjectModal={() => {
               setDrawerOpen(false);
               setProjectModalOpen(true);
@@ -467,8 +459,6 @@ export function AppLayout() {
             currentView={view}
             onNavigate={handleNavigate}
             onMenuOpen={() => setDrawerOpen(true)}
-            inboxCount={inboxCount}
-            todayCount={todayCount}
           />
         </>
       )}
@@ -477,7 +467,6 @@ export function AppLayout() {
       {detailTask && !detailLoading && (
         <TaskDetailPanel
           task={detailTask}
-          allTasks={[]}
           onClose={() => setSelectedTaskId(null)}
           onOpenFullPage={handleOpenFullPage}
         />

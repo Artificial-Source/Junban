@@ -10,8 +10,9 @@ interface BottomNavBarProps {
   currentView: View;
   onNavigate: (view: View) => void;
   onMenuOpen: () => void;
-  inboxCount: number;
-  todayCount: number;
+  /** Omit when a real count is unavailable — never pass a fabricated zero. */
+  inboxCount?: number;
+  todayCount?: number;
 }
 
 const LEFT_ITEMS = [
@@ -28,7 +29,10 @@ export function BottomNavBar({
   inboxCount,
   todayCount,
 }: BottomNavBarProps) {
-  const counts: Record<string, number> = { inbox: inboxCount, today: todayCount };
+  const counts: Record<string, number | undefined> = {
+    inbox: inboxCount,
+    today: todayCount,
+  };
 
   const renderNavItem = (item: {
     id: View;
@@ -50,7 +54,7 @@ export function BottomNavBar({
       >
         <span className="relative">
           <Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
-          {count !== undefined && count > 0 && (
+          {typeof count === "number" && count > 0 && (
             <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold bg-accent-action text-on-accent-action rounded-full">
               {count > 99 ? "99+" : count}
             </span>

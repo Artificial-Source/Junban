@@ -41,8 +41,9 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   catalog: CatalogResponse | null;
-  inboxCount: number;
-  todayCount: number;
+  /** Omit when a real count is unavailable — never pass a fabricated zero. */
+  inboxCount?: number;
+  todayCount?: number;
   onOpenProjectModal: () => void;
 }
 
@@ -64,7 +65,10 @@ export function Sidebar({
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.userAgent);
 
-  const countMap: Record<string, number> = { inbox: inboxCount, today: todayCount };
+  const countMap: Record<string, number | undefined> = {
+    inbox: inboxCount,
+    today: todayCount,
+  };
 
   const projects = useMemo(
     () =>
@@ -222,6 +226,7 @@ export function Sidebar({
             const Icon = item.icon;
             const isActive = currentView === item.id;
             const count = item.countKey ? countMap[item.countKey] : undefined;
+            const showCount = typeof count === "number" && count > 0;
             return (
               <button
                 key={item.id}
@@ -238,7 +243,7 @@ export function Sidebar({
               >
                 <Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
                 {!collapsed && <span className="flex-1">{item.label}</span>}
-                {!collapsed && count !== undefined && count > 0 && (
+                {!collapsed && showCount && (
                   <span className="text-xs tabular-nums text-on-surface-muted">{count}</span>
                 )}
                 {collapsed && (

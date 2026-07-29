@@ -131,9 +131,13 @@ test("authenticated CRUD: create, edit, complete, uncomplete, delete", async ({ 
     timeout: 5000,
   });
 
-  // Delete the task
+  // Delete the task (custom confirm dialog — not window.confirm)
   await dialog.getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByText("E2E edited task")).not.toBeVisible({ timeout: 5000 });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
+  await expect(page.getByRole("alertdialog")).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit task: E2E edited task" }),
+  ).not.toBeVisible({ timeout: 5000 });
 });
 
 test("nullable due-date clearing", async ({ page }) => {
@@ -166,10 +170,9 @@ test("nullable due-date clearing", async ({ page }) => {
 
   // Clean up — open detail and delete from dialog
   await page.getByRole("button", { name: "Edit task: Due date clear test" }).click();
-  await page
-    .getByRole("dialog", { name: /Task: Due date clear test/ })
-    .getByRole("button", { name: "Delete task" })
-    .click();
+  const clearDialog = page.getByRole("dialog", { name: /Task: Due date clear test/ });
+  await clearDialog.getByRole("button", { name: "Delete task" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
 });
 
 test("completion reversal works", async ({ page }) => {
@@ -198,6 +201,7 @@ test("completion reversal works", async ({ page }) => {
 
   // Clean up
   await dialog.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
 });
 
 test("idempotent transport retry: same operation ID does not duplicate", async ({ page }) => {
@@ -243,7 +247,8 @@ test("idempotent transport retry: same operation ID does not duplicate", async (
   );
 
   expect(response2.status).toBe(201);
-  expect(response2.body.task.id).toBe(response1.body.task.id);
+  // Phase 2 mutation envelope: event.snapshot.task (not Phase 1 body.task).
+  expect(response2.body.event.snapshot.task.id).toBe(response1.body.event.snapshot.task.id);
 });
 
 test("unauthorized API calls return 401", async ({ page }) => {
@@ -319,6 +324,7 @@ test("cross-tab SSE convergence covers create, update, completion reversal, and 
   });
 
   await dialog.getByRole("button", { name: "Delete" }).click();
+  await page1.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
   await expect(page2.getByText("Cross-tab updated task")).not.toBeVisible({ timeout: 10000 });
   await page1.close();
   await page2.close();

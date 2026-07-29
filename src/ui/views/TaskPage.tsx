@@ -63,9 +63,8 @@ export function TaskPage() {
   return (
     <TaskDetailPanel
       task={task}
-      allTasks={[]}
       onClose={() => navigate({ name: "today" })}
-      onOpenFullPage={() => {}}
+      onOpenFullPage={(id) => navigate({ name: "task", taskId: id })}
     />
   );
 }

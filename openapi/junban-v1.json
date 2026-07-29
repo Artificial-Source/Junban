@@ -2091,6 +2091,16 @@
           {
             "name": "tag_id",
             "in": "query",
+            "description": "Single tag ID filter (AND-combined with `tag_ids` when both are set).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag_ids",
+            "in": "query",
+            "description": "Comma-separated tag IDs. Tasks must include every listed tag (AND).",
             "required": false,
             "schema": {
               "type": "string"

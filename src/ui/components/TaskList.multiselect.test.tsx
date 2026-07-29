@@ -26,11 +26,7 @@ function makeTask(id: string, title: string): TaskDto {
   };
 }
 
-const tasks = [
-  makeTask("t1", "Alpha"),
-  makeTask("t2", "Bravo"),
-  makeTask("t3", "Charlie"),
-];
+const tasks = [makeTask("t1", "Alpha"), makeTask("t2", "Bravo"), makeTask("t3", "Charlie")];
 
 let container: HTMLDivElement;
 let root: Root;
@@ -70,6 +66,7 @@ function InboxLikeView() {
           onAddTag: async () => true,
           onClear: multiSelect.clear,
           projects: [],
+          tags: [],
         })
       : null,
     createElement(TaskList, {
@@ -86,8 +83,8 @@ function InboxLikeView() {
 }
 
 function clickRow(title: string, init: MouseEventInit) {
-  const rowButton = Array.from(container.querySelectorAll("button")).find((btn) =>
-    btn.getAttribute("aria-label") === `Task: ${title}`,
+  const rowButton = Array.from(container.querySelectorAll("button")).find(
+    (btn) => btn.getAttribute("aria-label") === `Task: ${title}`,
   );
   // Multi-select is on the row container (parent of the open-details button).
   const row = rowButton?.closest("div.group") as HTMLElement | null;

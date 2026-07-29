@@ -803,6 +803,93 @@ async fn query_preserves_project_filter_escapes_like_and_paginates() {
 }
 
 #[tokio::test]
+async fn query_and_combines_two_tags_with_status_list_and_project() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of: jiff::civil::Date = "2026-07-28".parse().unwrap();
+
+    let project_id = ProjectId::new();
+    repository
+        .create_project(
+            operation(),
+            project_id,
+            ProjectDraft {
+                name: EntityName::new("Workbench").unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: false,
+                archived: false,
+                view: Default::default(),
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+
+    let tag_a = TagId::new();
+    let tag_b = TagId::new();
+    for (id, name) in [(tag_a, "alpha"), (tag_b, "beta")] {
+        repository
+            .create_tag(
+                operation(),
+                id,
+                TagDraft {
+                    name: TagName::new(name).unwrap(),
+                    color: HexColor::new("#abcdef").unwrap(),
+                },
+                now(),
+            )
+            .await
+            .unwrap();
+    }
+
+    let mut both = draft("both-tags-pending");
+    both.project_id = Some(project_id);
+    both.tag_ids = vec![tag_a, tag_b];
+    create_draft(&repository, both).await;
+
+    let mut only_a = draft("only-alpha");
+    only_a.project_id = Some(project_id);
+    only_a.tag_ids = vec![tag_a];
+    create_draft(&repository, only_a).await;
+
+    let mut completed_both = draft("both-completed");
+    completed_both.project_id = Some(project_id);
+    completed_both.tag_ids = vec![tag_a, tag_b];
+    let completed_id = create_draft(&repository, completed_both).await;
+    repository
+        .complete_task(operation(), completed_id, now())
+        .await
+        .unwrap();
+
+    let mut other_project = draft("other-project");
+    other_project.tag_ids = vec![tag_a, tag_b];
+    create_draft(&repository, other_project).await;
+
+    let mut query = TaskQuery::new().with_limit(100).unwrap();
+    query.filter.tag_ids = vec![tag_a, tag_b];
+    query.filter.statuses = vec![TaskStatus::Pending, TaskStatus::Completed];
+    query.filter.project_id = Some(Some(project_id));
+
+    let mut titles = repository
+        .list_tasks(query, as_of)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|task| task.title.to_string())
+        .collect::<Vec<_>>();
+    titles.sort();
+    assert_eq!(
+        titles,
+        vec!["both-completed".to_owned(), "both-tags-pending".to_owned()]
+    );
+}
+
+#[tokio::test]
 async fn relations_reject_self_and_cycles_and_duplicates() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

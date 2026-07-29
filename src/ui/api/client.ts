@@ -352,6 +352,7 @@ function toQuery(params: TaskListParams | undefined): string {
     ["section_id", params.section_id],
     ["parent_id", params.parent_id],
     ["tag_id", params.tag_id],
+    ["tag_ids", params.tag_ids],
     ["priority", params.priority],
     ["due_on", params.due_on],
     ["due_before", params.due_before],

@@ -2595,7 +2595,10 @@ export interface operations {
         project_id?: string;
         section_id?: string;
         parent_id?: string;
+        /** @description Single tag ID filter (AND-combined with `tag_ids` when both are set). */
         tag_id?: string;
+        /** @description Comma-separated tag IDs. Tasks must include every listed tag (AND). */
+        tag_ids?: string;
         priority?: number;
         due_on?: string;
         due_before?: string;

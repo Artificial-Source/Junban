@@ -8,9 +8,9 @@ use axum::{
 };
 use jiff::{Zoned, civil::Date};
 use junban_domain::{
-    CommentId, MAX_QUERY_PAGE_LIMIT, OperationId, ProjectId, SavedFilterId, SectionId, TagId,
-    TaskId, TaskQuery, TaskSort, TaskStatus, TemplateId, parse_filter, parse_quick_entry,
-    parse_text_import, validate_page_limit,
+    CommentId, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId, ProjectId, SavedFilterId,
+    SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus, TemplateId, parse_filter,
+    parse_quick_entry, parse_text_import, validate_page_limit,
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -89,7 +89,10 @@ pub struct ListTasksQuery {
     pub project_id: Option<String>,
     pub section_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Single tag ID filter (AND-combined with `tag_ids` when both are set).
     pub tag_id: Option<String>,
+    /// Comma-separated tag IDs. Tasks must include every listed tag (AND).
+    pub tag_ids: Option<String>,
     pub priority: Option<u8>,
     pub due_on: Option<String>,
     pub due_before: Option<String>,
@@ -99,6 +102,12 @@ pub struct ListTasksQuery {
     pub sort: Option<TaskSortDto>,
     pub cursor: Option<String>,
     pub limit: Option<u32>,
+}
+
+fn push_unique_tag_id(tag_ids: &mut Vec<TagId>, tag_id: TagId) {
+    if !tag_ids.contains(&tag_id) {
+        tag_ids.push(tag_id);
+    }
 }
 
 fn parse_nullable_id_filter<T, F>(
@@ -189,10 +198,32 @@ fn build_task_query(
         query.filter.parent_id = Some(parent);
     }
     if let Some(tag_id) = &params.tag_id {
-        query
-            .filter
-            .tag_ids
-            .push(TagId::parse(tag_id).map_err(|e| validation_error(e, request_id))?);
+        push_unique_tag_id(
+            &mut query.filter.tag_ids,
+            TagId::parse(tag_id).map_err(|e| validation_error(e, request_id))?,
+        );
+    }
+    if let Some(tag_ids) = &params.tag_ids {
+        for part in tag_ids.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            push_unique_tag_id(
+                &mut query.filter.tag_ids,
+                TagId::parse(part).map_err(|e| validation_error(e, request_id))?,
+            );
+        }
+    }
+    if query.filter.tag_ids.len() > MAX_TAGS_PER_TASK {
+        return Err(validation_error(
+            junban_domain::ValidationError::TooMany {
+                field: "tag_ids",
+                count: query.filter.tag_ids.len(),
+                max: MAX_TAGS_PER_TASK,
+            },
+            request_id,
+        ));
     }
     if let Some(priority) = params.priority {
         query.filter.priority = Some(

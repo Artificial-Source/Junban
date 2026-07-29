@@ -1,6 +1,9 @@
 /**
  * Task mutation helpers bound to the workspace context.
  * Each helper mints one operation ID, runs the mutation, and tracks undo.
+ *
+ * Quick-entry tag/project names are resolved against the live catalog here.
+ * Domain parsing stays on the Rust side; this hook only maps names → IDs.
  */
 import { useCallback } from "react";
 import type {
@@ -9,10 +12,14 @@ import type {
   MoveTaskRequest,
   ReorderTasksRequest,
   BulkTasksRequest,
+  MutationResponse,
   QuickEntryDto,
+  TagDto,
 } from "../api/client";
 import {
   createTask as createTaskApi,
+  createTag as createTagApi,
+  getCatalog,
   patchTask as patchTaskApi,
   deleteTask as deleteTaskApi,
   completeTask as completeTaskApi,
@@ -26,9 +33,25 @@ import {
   applyTemplate as applyTemplateApi,
 } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
+import {
+  formatCatalogResolveError,
+  resolveCatalogEntity,
+  trimCatalogName,
+} from "../lib/catalogResolve";
+
+/** Default color for tags auto-created from quick-entry `#tag` tokens. */
+const QUICK_ENTRY_TAG_COLOR = "#8a2be2";
+
+function tagIdFromMutation(result: MutationResponse): string | null {
+  const snapshot = result.event.snapshot;
+  if (snapshot && snapshot.resource_type === "tag") {
+    return snapshot.tag.id;
+  }
+  return null;
+}
 
 export function useTaskMutations() {
-  const { runMutation } = useWorkspace();
+  const { runMutation, catalog, refreshCatalog } = useWorkspace();
 
   const createTask = useCallback(
     async (body: CreateTaskRequest, undoLabel?: string) =>
@@ -39,8 +62,71 @@ export function useTaskMutations() {
     [runMutation],
   );
 
+  const resolveOrCreateTagId = useCallback(
+    async (name: string, workingTags: TagDto[]): Promise<string> => {
+      const existing = resolveCatalogEntity(workingTags, name);
+      if (existing.kind === "found") return existing.id;
+      if (existing.kind === "ambiguous") {
+        throw new Error(formatCatalogResolveError("tag", name, existing));
+      }
+
+      const created = await runMutation(
+        (opId) =>
+          createTagApi(
+            {
+              name: trimCatalogName(name),
+              color: QUICK_ENTRY_TAG_COLOR,
+            },
+            opId,
+          ),
+        {
+          // Receipt is still tracked for undo; avoid a separate toast before the task lands.
+          undoLabel: "Create tag",
+        },
+      );
+      const createdId = created ? tagIdFromMutation(created) : null;
+      if (createdId) {
+        const snapshot = created!.event.snapshot;
+        if (snapshot && snapshot.resource_type === "tag") {
+          workingTags.push(snapshot.tag);
+        }
+        return createdId;
+      }
+
+      // Concurrent create or other failure: reload authoritative catalog and re-resolve.
+      const fresh = await getCatalog();
+      refreshCatalog();
+      workingTags.splice(0, workingTags.length, ...fresh.tags);
+      const retry = resolveCatalogEntity(fresh.tags, name);
+      if (retry.kind === "found") return retry.id;
+      if (retry.kind === "ambiguous") {
+        throw new Error(formatCatalogResolveError("tag", name, retry));
+      }
+      throw new Error(`Could not create or find tag "${trimCatalogName(name)}".`);
+    },
+    [runMutation, refreshCatalog],
+  );
+
   const createFromQuickEntry = useCallback(
     async (parsed: QuickEntryDto, defaults?: Partial<CreateTaskRequest>) => {
+      const workingTags = [...(catalog?.tags ?? [])];
+      const projects = catalog?.projects ?? [];
+
+      let projectId: string | null | undefined = defaults?.project_id;
+      if (parsed.project_name) {
+        const resolved = resolveCatalogEntity(projects, parsed.project_name);
+        if (resolved.kind !== "found") {
+          throw new Error(formatCatalogResolveError("project", parsed.project_name, resolved));
+        }
+        projectId = resolved.id;
+      }
+
+      const tagIds: string[] = [];
+      for (const tagName of parsed.tag_names) {
+        const tagId = await resolveOrCreateTagId(tagName, workingTags);
+        if (!tagIds.includes(tagId)) tagIds.push(tagId);
+      }
+
       const body: CreateTaskRequest = {
         title: parsed.title,
         priority: parsed.priority ?? null,
@@ -51,13 +137,16 @@ export function useTaskMutations() {
         dread: parsed.dread ?? null,
         recurrence_rule: parsed.recurrence_rule ?? null,
         ...defaults,
+        // Resolved IDs always win over view defaults so `#tag` / `@project` are not dropped.
+        tag_ids: tagIds,
+        ...(projectId !== undefined ? { project_id: projectId } : {}),
       };
       return runMutation((opId) => createTaskApi(body, opId), {
         undoLabel: "Create task",
         successToast: "Task created",
       });
     },
-    [runMutation],
+    [runMutation, catalog, resolveOrCreateTagId],
   );
 
   const patchTask = useCallback(

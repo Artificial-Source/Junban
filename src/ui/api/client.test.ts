@@ -263,6 +263,8 @@ describe("endpoint request shapes", () => {
       view: "today",
       project_id: "-",
       section_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      tag_ids: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      status: "pending,completed",
       limit: 500,
       cursor: "opaque-cursor",
       sort: "due_asc",
@@ -273,6 +275,10 @@ describe("endpoint request shapes", () => {
     expect(url).toContain("/api/v1/tasks?");
     expect(url).toContain("view=today");
     expect(url).toContain("project_id=-");
+    expect(url).toContain(
+      "tag_ids=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%2Cbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    );
+    expect(url).toContain("status=pending%2Ccompleted");
     expect(url).toContain("limit=100");
     expect(url).toContain("cursor=opaque-cursor");
     expect(url).toContain("overdue=true");

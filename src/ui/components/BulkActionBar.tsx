@@ -2,21 +2,24 @@
  * Bulk action bar for multiselected tasks.
  * Named region with complete, delete, move, and tag actions.
  * Preserves the legacy sticky bar layout and responsive behavior.
+ *
+ * Tag actions pick an existing catalog tag ID — free text is never sent as an ID.
  */
 import { useState, useRef } from "react";
 import { CheckCircle, Trash2, FolderOpen, Tag, X } from "lucide-react";
-import type { ProjectDto } from "../api/client";
+import type { ProjectDto, TagDto } from "../api/client";
 
 interface BulkActionBarProps {
   selectedCount: number;
   onComplete: () => Promise<boolean>;
   onDelete: () => Promise<boolean>;
   onMoveToProject: (projectId: string | null) => Promise<boolean>;
-  onAddTag: (tag: string) => Promise<boolean>;
+  onAddTag: (tagId: string) => Promise<boolean>;
   onSetPriority?: (priority: number) => Promise<boolean>;
   pending?: boolean;
   onClear: () => void;
   projects: ProjectDto[];
+  tags: TagDto[];
 }
 
 export function BulkActionBar({
@@ -29,14 +32,14 @@ export function BulkActionBar({
   pending = false,
   onClear,
   projects,
+  tags,
 }: BulkActionBarProps) {
   const [showProjectMenu, setShowProjectMenu] = useState(false);
-  const [showTagInput, setShowTagInput] = useState(false);
-  const [tagInput, setTagInput] = useState("");
+  const [showTagMenu, setShowTagMenu] = useState(false);
   const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const projectMenuRef = useRef<HTMLDivElement>(null);
-  const tagInputRef = useRef<HTMLInputElement>(null);
+  const tagMenuRef = useRef<HTMLDivElement>(null);
 
   const runAction = async (action: () => Promise<boolean>) => {
     if (localPending || pending) return;
@@ -55,6 +58,7 @@ export function BulkActionBar({
   if (selectedCount === 0) return null;
 
   const busy = localPending || pending;
+  const sortedTags = [...tags].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div
@@ -88,7 +92,10 @@ export function BulkActionBar({
         {/* Move to project dropdown */}
         <div className="relative" ref={projectMenuRef}>
           <button
-            onClick={() => setShowProjectMenu((v) => !v)}
+            onClick={() => {
+              setShowProjectMenu((v) => !v);
+              setShowTagMenu(false);
+            }}
             disabled={busy}
             aria-label="Move selected tasks"
             aria-expanded={showProjectMenu}
@@ -133,51 +140,48 @@ export function BulkActionBar({
             </div>
           )}
         </div>
-        {/* Tag input */}
-        <div className="relative">
+        {/* Catalog tag picker — UUIDs only */}
+        <div className="relative" ref={tagMenuRef}>
           <button
             onClick={() => {
-              setShowTagInput((v) => !v);
-              if (!showTagInput) setTimeout(() => tagInputRef.current?.focus(), 0);
+              setShowTagMenu((v) => !v);
+              setShowProjectMenu(false);
             }}
             disabled={busy}
             aria-label="Add tag to selected tasks"
-            aria-expanded={showTagInput}
+            aria-expanded={showTagMenu}
             className="flex min-h-6 items-center gap-1.5 rounded-md bg-surface-tertiary px-3 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-border disabled:opacity-50"
           >
             <Tag size={14} aria-hidden="true" />
             <span>Tag</span>
           </button>
-          {showTagInput && (
-            <div className="absolute right-0 top-full mt-1 flex gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg z-20">
-              <input
-                ref={tagInputRef}
-                type="text"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                placeholder="Tag name"
-                className="w-32 px-2 py-1 text-sm border border-border rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && tagInput.trim()) {
-                    void runAction(() => onAddTag(tagInput.trim()));
-                    setTagInput("");
-                    setShowTagInput(false);
-                  }
-                }}
-              />
-              <button
-                onClick={() => {
-                  if (tagInput.trim()) {
-                    void runAction(() => onAddTag(tagInput.trim()));
-                    setTagInput("");
-                    setShowTagInput(false);
-                  }
-                }}
-                disabled={busy || !tagInput.trim()}
-                className="rounded-md bg-accent-action px-2 py-1 text-xs text-on-accent-action disabled:opacity-50"
-              >
-                Add
-              </button>
+          {showTagMenu && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full mt-1 max-h-60 w-48 overflow-auto rounded-lg border border-border bg-surface shadow-lg z-20"
+            >
+              {sortedTags.length === 0 ? (
+                <p className="px-3 py-2 text-sm text-on-surface-muted">No tags yet</p>
+              ) : (
+                sortedTags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    onClick={() => {
+                      void runAction(() => onAddTag(tag.id));
+                      setShowTagMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary"
+                    role="menuitem"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full flex-shrink-0"
+                      style={{ backgroundColor: tag.color }}
+                    />
+                    {tag.name}
+                  </button>
+                ))
+              )}
             </div>
           )}
         </div>

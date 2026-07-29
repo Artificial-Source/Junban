@@ -4,13 +4,14 @@
  */
 import { useState, useMemo } from "react";
 import { SlidersHorizontal, Hash, Plus, Trash2, Save } from "lucide-react";
-import type { TagDto, SavedFilterDto, ParsedFilterResponse } from "../api/client";
+import type { TagDto, SavedFilterDto, ParsedFilterResponse, TaskListParams } from "../api/client";
 import { parseFilter } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { TaskList } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
+import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 import type { AppRoute } from "../hooks/useRouting";
 
 interface FiltersLabelsProps {
@@ -64,6 +65,17 @@ export function FiltersLabels({
     }
     try {
       const result = await parseFilter({ input: query.trim() });
+      if (!catalog) {
+        setParsedFilter(null);
+        setParseError("Catalog is still loading.");
+        return;
+      }
+      const resolved = taskListParamsFromParsedFilter(result.filter, catalog);
+      if (!resolved.ok) {
+        setParsedFilter(null);
+        setParseError(resolved.error);
+        return;
+      }
       setParsedFilter(result);
       setParseError(null);
     } catch (err) {
@@ -85,22 +97,18 @@ export function FiltersLabels({
     setNewTagName("");
   };
 
-  // Build query params from parsed filter for live results
-  const queryParams = useMemo(() => {
-    if (!parsedFilter) return undefined;
-    const f = parsedFilter.filter;
-    return {
-      search: f.search ?? undefined,
-      priority: f.priority ?? undefined,
-      tag_id: f.tag_names?.length ? f.tag_names[0] : undefined,
-      overdue: f.overdue ?? undefined,
-      due_on: f.due_on ?? undefined,
-      due_before: f.due_before ?? undefined,
-      due_after: f.due_after ?? undefined,
-      someday: f.someday ?? undefined,
-      limit: 100,
-    };
-  }, [parsedFilter]);
+  // Resolve names against the live catalog so list requests only carry UUIDs.
+  const queryParams = useMemo((): TaskListParams | undefined => {
+    if (!parsedFilter || !catalog) return undefined;
+    const resolved = taskListParamsFromParsedFilter(parsedFilter.filter, catalog);
+    return resolved.ok ? resolved.params : undefined;
+  }, [parsedFilter, catalog]);
+
+  const resolveError = useMemo(() => {
+    if (!parsedFilter || !catalog) return null;
+    const resolved = taskListParamsFromParsedFilter(parsedFilter.filter, catalog);
+    return resolved.ok ? null : resolved.error;
+  }, [parsedFilter, catalog]);
 
   const { tasks, loading, error } = useViewTasks(queryParams);
 
@@ -144,16 +152,19 @@ export function FiltersLabels({
             </button>
           )}
         </div>
-        {parseError && (
+        {(parseError || resolveError) && (
           <p role="alert" className="mt-1 text-xs text-error">
-            {parseError}
+            {parseError ?? resolveError}
           </p>
         )}
-        {parsedFilter && (
+        {parsedFilter && !resolveError && (
           <p className="mt-1 text-xs text-on-surface-muted" aria-live="polite">
             Filter active: {parsedFilter.filter.statuses.join(", ") || "all statuses"}
             {parsedFilter.filter.priority && ` · P${parsedFilter.filter.priority}`}
             {parsedFilter.filter.overdue && " · overdue"}
+            {parsedFilter.filter.project_name && ` · @${parsedFilter.filter.project_name}`}
+            {(parsedFilter.filter.tag_names?.length ?? 0) > 0 &&
+              ` · ${parsedFilter.filter.tag_names.map((name) => `#${name}`).join(" ")}`}
           </p>
         )}
       </div>
@@ -189,7 +200,7 @@ export function FiltersLabels({
       )}
 
       {/* Live results */}
-      {parsedFilter && (
+      {parsedFilter && !resolveError && queryParams && (
         <div className="mb-6">
           <h2 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
             Results ({tasks.length})

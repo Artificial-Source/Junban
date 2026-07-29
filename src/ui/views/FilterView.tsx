@@ -3,11 +3,13 @@
  */
 import { useState, useMemo, useEffect } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import type { TaskListParams } from "../api/client";
 import { parseFilter } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { TaskList } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
+import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 
 interface FilterViewProps {
   filterId: string;
@@ -39,30 +41,33 @@ export function FilterView({
     [catalog, filterId],
   );
 
-  const [queryParams, setQueryParams] = useState<Record<string, unknown> | undefined>(undefined);
+  const [queryParams, setQueryParams] = useState<TaskListParams | undefined>(undefined);
 
   useEffect(() => {
-    if (!savedFilter) return;
+    if (!savedFilter || !catalog) return;
     setParseError(null);
+    setQueryParams(undefined);
+    let cancelled = false;
     void parseFilter({ input: savedFilter.query })
       .then((result) => {
-        const f = result.filter;
-        setQueryParams({
-          search: f.search ?? undefined,
-          priority: f.priority ?? undefined,
-          tag_id: f.tag_names?.length ? f.tag_names[0] : undefined,
-          overdue: f.overdue ?? undefined,
-          due_on: f.due_on ?? undefined,
-          due_before: f.due_before ?? undefined,
-          due_after: f.due_after ?? undefined,
-          someday: f.someday ?? undefined,
-          limit: 100,
-        });
+        if (cancelled) return;
+        const resolved = taskListParamsFromParsedFilter(result.filter, catalog);
+        if (!resolved.ok) {
+          setParseError(resolved.error);
+          setQueryParams(undefined);
+          return;
+        }
+        setQueryParams(resolved.params);
       })
       .catch((err) => {
+        if (cancelled) return;
         setParseError(err instanceof Error ? err.message : "Invalid filter query.");
+        setQueryParams(undefined);
       });
-  }, [savedFilter]);
+    return () => {
+      cancelled = true;
+    };
+  }, [savedFilter, catalog]);
 
   const { tasks, loading, error } = useViewTasks(queryParams);
 
@@ -91,15 +96,15 @@ export function FilterView({
         </p>
       )}
 
-      {loading ? (
+      {!parseError && loading ? (
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
         </p>
-      ) : error ? (
+      ) : !parseError && error ? (
         <p role="alert" className="text-sm text-error">
           {error}
         </p>
-      ) : (
+      ) : !parseError ? (
         <TaskList
           tasks={tasks}
           onToggle={onToggleTask}
@@ -110,7 +115,7 @@ export function FilterView({
           emptyMessage="No matching tasks"
           todayKey={today}
         />
-      )}
+      ) : null}
     </div>
   );
 }

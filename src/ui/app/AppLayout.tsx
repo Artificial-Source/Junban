@@ -202,10 +202,10 @@ export function AppLayout() {
   );
 
   const handleBulkTag = useCallback(
-    async (tag: string) => {
+    async (tagId: string) => {
       const ids = [...multiSelect.selectedIds];
       const result = await bulkTasks({
-        action: { type: "tag", change: { add: [tag] } },
+        action: { type: "tag", change: { add: [tagId] } },
         task_ids: ids,
       });
       if (result) multiSelect.clear();
@@ -397,6 +397,7 @@ export function AppLayout() {
                     onAddTag={handleBulkTag}
                     onClear={multiSelect.clear}
                     projects={catalog?.projects ?? []}
+                    tags={catalog?.tags ?? []}
                   />
                 )}
 

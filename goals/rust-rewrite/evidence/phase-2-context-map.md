@@ -168,6 +168,25 @@ All mutations retain `Idempotency-Key`. Prefer one partial task update style, re
 
 React grows the existing API facade into view-scoped task queries, catalog state, task detail and a bounded undo stack. It does not retain a parallel all-task authority. The contract is frozen before presentation-heavy work begins, then OpenAPI and TypeScript are regenerated once per coherent contract change.
 
+### Frozen Phase 2 transport details
+
+Phase 2 replaces the task-only Phase 1 transport in one hard cut; it does not retain parallel `PUT` and `PATCH` semantics. All paths remain under `/api/v1`, Phase 1 Host/Origin/auth/error protections remain in force, and every mutation requires a UUID `Idempotency-Key`. Typed canonical request serialization—not incidental JSON whitespace—is the receipt identity. Exact replay returns the original status and body without a second revision; it does not change the response merely to label it a replay.
+
+- `GET/POST /tasks`, `GET/PATCH/DELETE /tasks/{id}`, explicit status routes, `POST /tasks/actions`, `POST /tasks/reorder`, and `POST /tasks/{id}/move` cover task mutation. Move carries the explicit target parent/scope/order anchor; the server does not infer an indent target from an unknown client view.
+- `GET /tasks/{id}/activity`, task comment routes, and directed `blocks` relation routes cover detail resources.
+- `GET /catalog` returns the small organization snapshot and current revision; conventional collection/detail routes mutate projects, project sections, tags, templates and saved filters. Template apply performs substitution on the server and creates one task.
+- `POST /parse/quick-entry` and `POST /parse/filter` are read-only parser routes and do not create receipts.
+- `POST /operations/{source_operation_id}/undo` accepts a new operation ID. The OpenAPI contract lists supported task/comment/relation operations; catalog deletion is not promised undo.
+- `GET /events` remains authenticated fetch SSE with revision catch-up, a 64-stream cap and one event per committed revision.
+
+`GET /tasks` accepts a view preset plus structured filters, opaque keyset cursor and limit 1–100. Omitted project/section/parent filters mean any; the token `-` means null; a UUID means exact match. The response contains the current revision, server civil `as_of_date`, tasks and optional next cursor. Saved-filter evaluation uses the same typed query model. Completed and Cancelled remain distinct routes/views even though the approved Completed presentation may include cancelled history.
+
+A mutation response contains one `CommittedEvent`; there is no second, competing resource envelope. The event has revision, operation ID, event type, occurrence instant, optional primary resource, at most one tagged resource snapshot, bounded affected-ID sets, and explicit task-query/catalog resync scopes. Single-resource operations include a snapshot. Bulk, cascade, hierarchy and delete-closure operations omit task arrays and request one coalesced query resync. Unknown event types trigger one safe coalesced resync rather than terminating the stream. The frontend's Phase 1 task-only SSE guard is removed in the same contract change.
+
+The HTTP body cap is 512 KiB. A transaction rejects more than 500 task IDs/cascade rows, event JSON over 512 KiB, or combined canonical request/response/inverse/post-image material over 4 MiB before mutation. Relation duplicates and invalid status transitions are conflicts; only replaying the same operation ID is idempotent success. Activity DTOs include revision, sequence and operation ID so history has a stable cursor and undo link.
+
+Recurrence rule round-trip is contract-visible for storage/editor continuity, but occurrence controls and generation remain hidden until Phase 3. Reminder, planning, settings, CLI/MCP, AI, plugin and desktop routes remain absent until their owning phases.
+
 ## Preserved UI map
 
 The visual authority is `Junban-legacy@5e2b2b5`; only presentation and visible behavior are references. Phase 1's eight Today/Inbox authorities remain immutable regression anchors.

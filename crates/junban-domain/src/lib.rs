@@ -6,7 +6,9 @@ mod catalog;
 mod ids;
 mod invariants;
 mod query;
+mod quick_entry;
 mod task;
+mod text_import;
 mod values;
 
 pub use catalog::{
@@ -20,8 +22,13 @@ pub use invariants::{
     blocks_edge_creates_cycle, validate_parent_chain, validate_reorder_permutation,
     validate_task_tags, validate_unique_bulk_ids,
 };
-pub use query::{TaskCursor, TaskFilter, TaskQuery, TaskSort, validate_page_limit};
+pub use query::{
+    MAX_FILTER_INPUT_CHARS, TaskCursor, TaskFilter, TaskQuery, TaskSort, parse_filter,
+    validate_page_limit,
+};
+pub use quick_entry::{MAX_QUICK_ENTRY_CHARS, QuickEntry, parse_quick_entry};
 pub use task::{Task, TaskDraft, TaskStatus};
+pub use text_import::{MAX_TEXT_IMPORT_CHARS, TextImportDraft, parse_text_import};
 pub use values::{
     ActualMinutes, CommentBody, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,
     IconText, LocalDueTime, MAX_BULK_IDS, MAX_ENTITY_NAME_CHARS, MAX_ICON_CHARS,

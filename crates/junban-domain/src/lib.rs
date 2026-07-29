@@ -19,8 +19,8 @@ pub use ids::{
     CommentId, OperationId, ProjectId, SavedFilterId, SectionId, TagId, TaskId, TemplateId,
 };
 pub use invariants::{
-    blocks_edge_creates_cycle, validate_parent_chain, validate_reorder_permutation,
-    validate_task_tags, validate_unique_bulk_ids,
+    blocks_edge_creates_cycle, validate_parent_chain, validate_project_parent_chain,
+    validate_reorder_permutation, validate_task_tags, validate_unique_bulk_ids,
 };
 pub use query::{
     MAX_FILTER_INPUT_CHARS, TaskCursor, TaskFilter, TaskQuery, TaskSort, parse_filter,

@@ -243,10 +243,38 @@ impl Task {
         self.updated_at = now;
     }
 
+    /// Complete only from pending. Invalid transitions return [`ValidationError::Invalid`].
+    pub fn try_complete(&mut self, now: Timestamp) -> Result<(), ValidationError> {
+        match self.status {
+            TaskStatus::Pending => {
+                self.complete(now);
+                Ok(())
+            }
+            TaskStatus::Completed | TaskStatus::Cancelled => Err(ValidationError::Invalid {
+                field: "status",
+                reason: "only pending tasks can be completed",
+            }),
+        }
+    }
+
     pub fn uncomplete(&mut self, now: Timestamp) {
         self.status = TaskStatus::Pending;
         self.completed_at = None;
         self.updated_at = now;
+    }
+
+    /// Uncomplete only from completed.
+    pub fn try_uncomplete(&mut self, now: Timestamp) -> Result<(), ValidationError> {
+        match self.status {
+            TaskStatus::Completed => {
+                self.uncomplete(now);
+                Ok(())
+            }
+            TaskStatus::Pending | TaskStatus::Cancelled => Err(ValidationError::Invalid {
+                field: "status",
+                reason: "only completed tasks can be uncompleted",
+            }),
+        }
     }
 
     pub fn cancel(&mut self, now: Timestamp) {
@@ -255,11 +283,39 @@ impl Task {
         self.updated_at = now;
     }
 
+    /// Cancel only from pending.
+    pub fn try_cancel(&mut self, now: Timestamp) -> Result<(), ValidationError> {
+        match self.status {
+            TaskStatus::Pending => {
+                self.cancel(now);
+                Ok(())
+            }
+            TaskStatus::Completed | TaskStatus::Cancelled => Err(ValidationError::Invalid {
+                field: "status",
+                reason: "only pending tasks can be cancelled",
+            }),
+        }
+    }
+
     /// Return a cancelled or completed task to pending.
     pub fn reopen(&mut self, now: Timestamp) {
         self.status = TaskStatus::Pending;
         self.completed_at = None;
         self.updated_at = now;
+    }
+
+    /// Reopen only from completed or cancelled.
+    pub fn try_reopen(&mut self, now: Timestamp) -> Result<(), ValidationError> {
+        match self.status {
+            TaskStatus::Completed | TaskStatus::Cancelled => {
+                self.reopen(now);
+                Ok(())
+            }
+            TaskStatus::Pending => Err(ValidationError::Invalid {
+                field: "status",
+                reason: "only completed or cancelled tasks can be reopened",
+            }),
+        }
     }
 
     #[must_use]

@@ -358,6 +358,8 @@ ALTER TABLE activity_v2 RENAME TO activity;
 ",
     )?;
 
+    migrate_events_to_envelope(transaction)?;
+
     // Extend receipts for retention metadata without rewriting request/response bodies.
     // Migrated v1 rows keep NULL timestamps; later writers supply both together.
     transaction.execute_batch(
@@ -389,6 +391,7 @@ CREATE TABLE operation_undo (
         REFERENCES operation_receipts(operation_id) ON DELETE CASCADE,
     source_revision INTEGER NOT NULL CHECK (source_revision > 0),
     inverse_json TEXT NOT NULL,
+    post_image_json TEXT NOT NULL,
     undone_by_operation_id TEXT UNIQUE
         REFERENCES operation_receipts(operation_id) ON DELETE RESTRICT,
     undone_at TEXT,
@@ -401,6 +404,91 @@ CREATE INDEX idx_operation_undo_revision ON operation_undo(source_revision);
 ",
     )?;
 
+    Ok(())
+}
+
+/// Rebuild `events` into one typed JSON envelope per revision.
+fn migrate_events_to_envelope(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(
+        "CREATE TABLE events_new (
+            revision INTEGER PRIMARY KEY CHECK (revision > 0),
+            event_type TEXT NOT NULL,
+            operation_id TEXT NOT NULL,
+            event_json TEXT NOT NULL,
+            occurred_at TEXT NOT NULL
+        );",
+    )?;
+
+    {
+        let mut statement = transaction.prepare(
+            "SELECT revision, event_type, operation_id, task_id, task_json, occurred_at
+             FROM events ORDER BY revision",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+
+        for row in rows {
+            let (revision, event_type, operation_id, task_id, task_json, occurred_at) = row?;
+            let snapshot = match task_json.as_deref() {
+                Some(raw) if !raw.is_empty() => {
+                    let task_value: serde_json::Value =
+                        serde_json::from_str(raw).map_err(|error| {
+                            rusqlite::Error::ToSqlConversionFailure(Box::new(error))
+                        })?;
+                    Some(serde_json::json!({
+                        "resource_type": "task",
+                        "task": task_value,
+                    }))
+                }
+                _ => None,
+            };
+            let envelope = serde_json::json!({
+                "revision": revision,
+                "operation_id": operation_id.as_str(),
+                "event_type": event_type.as_str(),
+                "occurred_at": occurred_at.as_str(),
+                "primary": {
+                    "resource_type": "task",
+                    "id": task_id.as_str(),
+                },
+                "snapshot": snapshot,
+                "affected": {
+                    "task_ids": [task_id.as_str()],
+                },
+                "resync": {
+                    "tasks": false,
+                    "catalog": false,
+                },
+            });
+            let event_json = serde_json::to_string(&envelope)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+            transaction.execute(
+                "INSERT INTO events_new(
+                    revision, event_type, operation_id, event_json, occurred_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    revision,
+                    event_type.as_str(),
+                    operation_id.as_str(),
+                    event_json,
+                    occurred_at.as_str()
+                ],
+            )?;
+        }
+    }
+
+    transaction.execute_batch(
+        "DROP TABLE events;
+         ALTER TABLE events_new RENAME TO events;",
+    )?;
     Ok(())
 }
 
@@ -653,6 +741,7 @@ mod tests {
             "source_operation_id",
             "source_revision",
             "inverse_json",
+            "post_image_json",
             "undone_by_operation_id",
             "undone_at",
         ] {
@@ -777,14 +866,16 @@ mod tests {
             assert_eq!(activity_action, "created");
             assert_eq!(activity_operation, "22222222-2222-7222-8222-222222222222");
 
-            let event_type: String = connection
+            let (event_type, event_json): (String, String) = connection
                 .query_row(
-                    "SELECT event_type FROM events WHERE revision = 1",
+                    "SELECT event_type, event_json FROM events WHERE revision = 1",
                     [],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .unwrap();
             assert_eq!(event_type, "task.created");
+            assert!(event_json.contains("task.created"));
+            assert!(event_json.contains("11111111-1111-7111-8111-111111111111"));
 
             let revision: i64 = connection
                 .query_row(
@@ -1190,8 +1281,8 @@ INSERT INTO task_activity(
         // Undo rows require an existing source receipt.
         let orphan_undo = connection.execute(
             "INSERT INTO operation_undo(
-                source_operation_id, source_revision, inverse_json
-             ) VALUES ('missing', 1, '{\"inverse\":true}')",
+                source_operation_id, source_revision, inverse_json, post_image_json
+             ) VALUES ('missing', 1, '{\"inverse\":true}', '{\"post\":true}')",
             [],
         );
         assert!(orphan_undo.is_err());
@@ -1199,8 +1290,8 @@ INSERT INTO task_activity(
         connection
             .execute(
                 "INSERT INTO operation_undo(
-                    source_operation_id, source_revision, inverse_json
-                 ) VALUES ('op-source', 1, '{\"inverse\":true}')",
+                    source_operation_id, source_revision, inverse_json, post_image_json
+                 ) VALUES ('op-source', 1, '{\"inverse\":true}', '{\"post\":true}')",
                 [],
             )
             .unwrap();
@@ -1254,8 +1345,8 @@ INSERT INTO task_activity(
         connection
             .execute(
                 "INSERT INTO operation_undo(
-                    source_operation_id, source_revision, inverse_json
-                 ) VALUES ('op-other', 2, '{}')",
+                    source_operation_id, source_revision, inverse_json, post_image_json
+                 ) VALUES ('op-other', 2, '{}', '{}')",
                 [],
             )
             .unwrap();

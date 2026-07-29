@@ -29,7 +29,7 @@ use axum::{
 };
 use futures_core::Stream;
 use jiff::{Timestamp, civil::Date};
-use junban_app::{AppError, CommittedMutation, EventSink, TaskEvent, TaskService};
+use junban_app::{AppError, CommittedEvent, CommittedMutation, EventSink, TaskService};
 use junban_domain::{OperationId, Task, TaskId, TaskStatus, ValidationError};
 use junban_storage::{SqliteRepository, write_private_file};
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub const RUNTIME_FILE: &str = "runtime.json";
 
 #[derive(Clone)]
 pub struct BroadcastEventSink {
-    sender: broadcast::Sender<TaskEvent>,
+    sender: broadcast::Sender<CommittedEvent>,
 }
 
 impl BroadcastEventSink {
@@ -62,13 +62,13 @@ impl BroadcastEventSink {
         Self { sender }
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<TaskEvent> {
+    fn subscribe(&self) -> broadcast::Receiver<CommittedEvent> {
         self.sender.subscribe()
     }
 }
 
 impl EventSink for BroadcastEventSink {
-    fn publish(&self, event: TaskEvent) {
+    fn publish(&self, event: CommittedEvent) {
         // No active SSE client is a normal state; durability lives in SQLite.
         let _ = self.sender.send(event);
     }
@@ -425,10 +425,24 @@ impl ApiError {
                 false,
                 request_id,
             ),
+            AppError::Conflict => Self::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "operation conflicts with current state",
+                false,
+                request_id,
+            ),
             AppError::IdempotencyMismatch => Self::new(
                 StatusCode::CONFLICT,
                 "idempotency_mismatch",
                 "Idempotency-Key was already used for a different request",
+                false,
+                request_id,
+            ),
+            AppError::OperationTooLarge => Self::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "operation_too_large",
+                "operation exceeds size or row limits",
                 false,
                 request_id,
             ),
@@ -597,7 +611,7 @@ pub struct MutationResponse {
 impl From<CommittedMutation> for MutationResponse {
     fn from(mutation: CommittedMutation) -> Self {
         Self {
-            task: mutation.task.map(Into::into),
+            task: mutation.task().cloned().map(Into::into),
             event: mutation.event.into(),
         }
     }
@@ -608,23 +622,34 @@ pub struct TaskEventDto {
     revision: u64,
     #[schema(value_type = String, format = Uuid)]
     operation_id: String,
-    event_type: &'static str,
+    event_type: String,
     #[schema(value_type = String, format = Uuid)]
-    task_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     task: Option<TaskDto>,
     #[schema(value_type = String, format = DateTime)]
     occurred_at: Timestamp,
 }
 
-impl From<TaskEvent> for TaskEventDto {
-    fn from(event: TaskEvent) -> Self {
+impl From<CommittedEvent> for TaskEventDto {
+    fn from(event: CommittedEvent) -> Self {
+        let task = event
+            .snapshot
+            .as_ref()
+            .and_then(junban_app::ResourceSnapshot::as_task)
+            .cloned();
+        let task_id = event
+            .primary
+            .as_ref()
+            .map(|primary| primary.id.clone())
+            .or_else(|| task.as_ref().map(|task| task.id.to_string()));
         Self {
             revision: event.revision,
             operation_id: event.operation_id.to_string(),
-            event_type: event.kind.as_str(),
-            task_id: event.task_id.to_string(),
-            task: event.task.map(Into::into),
+            event_type: event.event_type.as_str().to_owned(),
+            task_id,
+            task: task.map(Into::into),
             occurred_at: event.occurred_at,
         }
     }
@@ -656,7 +681,7 @@ async fn create_task(
     let payload = extract_json(payload, &request_id)?;
     let mutation = state
         .service
-        .create_task(operation_id, payload.title, payload.due_date)
+        .create_task_simple(operation_id, payload.title, payload.due_date)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -678,7 +703,7 @@ async fn list_tasks(
 ) -> Result<Json<TaskListResponse>, ApiError> {
     let tasks = state
         .service
-        .list_tasks()
+        .list_tasks_simple()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(TaskListResponse {
@@ -891,8 +916,8 @@ async fn events(
 
 async fn forward_events(
     service: AppService,
-    mut live: broadcast::Receiver<TaskEvent>,
-    catch_up: Vec<TaskEvent>,
+    mut live: broadcast::Receiver<CommittedEvent>,
+    catch_up: Vec<CommittedEvent>,
     since: u64,
     sender: mpsc::Sender<Result<SseEvent, Infallible>>,
     shutdown: CancellationToken,
@@ -940,7 +965,7 @@ async fn forward_events(
 
 async fn send_event(
     sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
-    event: &TaskEvent,
+    event: &CommittedEvent,
     last_sent: &mut u64,
     shutdown: &CancellationToken,
 ) -> bool {
@@ -952,7 +977,7 @@ async fn send_event(
     };
     let message = Ok(SseEvent::default()
         .id(event.revision.to_string())
-        .event(event.kind.as_str())
+        .event(event.event_type.as_str())
         .data(data));
     // A full mpsc buffer must not ignore shutdown or client disconnect.
     tokio::select! {
@@ -1149,7 +1174,7 @@ mod tests {
     use std::{env, time::SystemTime};
 
     use http_body_util::BodyExt;
-    use junban_app::TaskEventKind;
+    use junban_app::{EventType, ResourceRef, ResyncScope};
     use junban_storage::ProfileOwner;
     use serde_json::Value;
     use tower::ServiceExt;
@@ -1613,13 +1638,16 @@ mod tests {
             .unwrap();
 
         let shutdown = CancellationToken::new();
-        let event = TaskEvent {
+        let task_id = TaskId::new();
+        let event = CommittedEvent {
             revision: 1,
             operation_id: OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
-            kind: TaskEventKind::Created,
-            task_id: TaskId::new(),
-            task: None,
+            event_type: EventType::new(EventType::TASK_CREATED),
             occurred_at: Timestamp::now(),
+            primary: Some(ResourceRef::task(task_id)),
+            snapshot: None,
+            affected: Default::default(),
+            resync: ResyncScope::NONE,
         };
 
         let send_task = {

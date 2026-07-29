@@ -136,6 +136,20 @@ impl Template {
         draft.recurrence_rule = self.recurrence_rule.clone();
         draft
     }
+
+    /// Substitute `{{name}}` placeholders using exact key matches. Unknown keys stay literal.
+    #[must_use]
+    pub fn substitute(input: &str, variables: &[(&str, &str)]) -> String {
+        if !input.contains("{{") {
+            return input.to_owned();
+        }
+        let mut output = input.to_owned();
+        for &(key, value) in variables {
+            let needle = format!("{{{{{key}}}}}");
+            output = output.replace(&needle, value);
+        }
+        output
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

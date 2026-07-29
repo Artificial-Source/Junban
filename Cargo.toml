@@ -11,6 +11,7 @@ repository = "https://github.com/Artificial-Source/Junban"
 
 [workspace.dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = { version = "0.22.1", default-features = false, features = ["alloc", "std"] }
 clap = { version = "4.5.60", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 futures-core = { version = "0.3.32", default-features = false, features = ["std"] }

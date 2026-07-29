@@ -42,6 +42,10 @@ pub(crate) fn mutate(
     now: Timestamp,
     apply: impl FnOnce(&Transaction<'_>, u64) -> Result<MutationEffect, RepositoryError>,
 ) -> Result<CommittedMutation, RepositoryError> {
+    // Expiry is an authority boundary, not best-effort housekeeping. Commit cleanup
+    // before receipt/undo lookup so stale operations cannot replay after 30 days,
+    // even when the requested mutation later fails.
+    cleanup_expired_receipts(connection, now)?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
@@ -219,8 +223,8 @@ pub(crate) fn mutate(
 
     transaction.commit().map_err(storage_error)?;
 
-    // Cleanup/pruning only after the mutation is durable; failures never roll it back.
-    let _ = cleanup_expired_receipts(connection, now);
+    // Event pruning is housekeeping after the mutation is durable; failure cannot
+    // roll back the committed user operation.
     let _ = prune_retained_events(connection);
 
     Ok(response)
@@ -253,6 +257,21 @@ fn cleanup_expired_receipts(
     connection: &mut Connection,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
+    let now = now.to_string();
+    let has_expired: bool = connection
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM operation_receipts
+                WHERE expires_at IS NOT NULL AND expires_at <= ?1
+            )",
+            [&now],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    if !has_expired {
+        return Ok(());
+    }
+
     let transaction = connection.transaction().map_err(storage_error)?;
     // Remove expired undo rows first (by source or undone_by link) so FK RESTRICT cannot
     // pin open, undone, or undo-of-undo receipts past the retention window.
@@ -261,24 +280,34 @@ fn cleanup_expired_receipts(
             "DELETE FROM operation_undo
              WHERE source_operation_id IN (
                 SELECT operation_id FROM operation_receipts
-                WHERE expires_at IS NOT NULL AND expires_at < ?1
+                WHERE expires_at IS NOT NULL AND expires_at <= ?1
              )
              OR undone_by_operation_id IN (
                 SELECT operation_id FROM operation_receipts
-                WHERE expires_at IS NOT NULL AND expires_at < ?1
+                WHERE expires_at IS NOT NULL AND expires_at <= ?1
              )",
-            [now.to_string()],
+            [&now],
         )
         .map_err(storage_error)?;
     transaction
         .execute(
             "DELETE FROM operation_receipts
-             WHERE expires_at IS NOT NULL AND expires_at < ?1",
-            [now.to_string()],
+             WHERE expires_at IS NOT NULL AND expires_at <= ?1",
+            [&now],
         )
         .map_err(storage_error)?;
     transaction.commit().map_err(storage_error)?;
     Ok(())
+}
+
+pub(crate) fn retained_event_bytes(connection: &Connection) -> Result<i64, RepositoryError> {
+    connection
+        .query_row(
+            "SELECT COALESCE(SUM(LENGTH(CAST(event_json AS BLOB))), 0) FROM events",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)
 }
 
 fn prune_retained_events(connection: &Connection) -> Result<(), RepositoryError> {
@@ -286,13 +315,7 @@ fn prune_retained_events(connection: &Connection) -> Result<(), RepositoryError>
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
             .map_err(storage_error)?;
-        let bytes: i64 = connection
-            .query_row(
-                "SELECT COALESCE(SUM(LENGTH(event_json)), 0) FROM events",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(storage_error)?;
+        let bytes = retained_event_bytes(connection)?;
         if count <= EVENT_RETAIN_MAX_COUNT as i64 && bytes <= EVENT_RETAIN_MAX_BYTES as i64 {
             break;
         }
@@ -322,4 +345,29 @@ pub(crate) fn global_revision(connection: &Connection) -> Result<u64, Repository
         )
         .map_err(storage_error)?;
     u64::try_from(revision).map_err(|error| RepositoryError::Storage(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::retained_event_bytes;
+
+    #[test]
+    fn retained_event_budget_counts_utf8_bytes_not_characters() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE events(event_json TEXT NOT NULL);")
+            .unwrap();
+        let json = r#"{"title":"予定📅"}"#;
+        connection
+            .execute("INSERT INTO events(event_json) VALUES (?1)", [json])
+            .unwrap();
+
+        assert_eq!(
+            retained_event_bytes(&connection).unwrap(),
+            i64::try_from(json.len()).unwrap()
+        );
+        assert!(json.len() > json.chars().count());
+    }
 }

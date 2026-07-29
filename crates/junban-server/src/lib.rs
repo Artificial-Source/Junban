@@ -1627,6 +1627,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sse_forwards_more_than_one_bounded_catch_up_page() {
+        let context = TestContext::new();
+        for index in 1..=105 {
+            create(&context, &format!("Page {index}")).await;
+        }
+
+        let response = context
+            .request(
+                authenticated(Method::GET, "/api/v1/events")
+                    .header("last-event-id", "0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body();
+        let mut text = String::new();
+        while !text.contains("id: 105") {
+            let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+                .await
+                .expect("catch-up page stalled")
+                .expect("SSE body ended before catch-up completed")
+                .expect("SSE frame failed");
+            if let Ok(data) = frame.into_data() {
+                text.push_str(std::str::from_utf8(&data).unwrap());
+            }
+        }
+        assert!(text.contains("id: 1"), "{text}");
+        assert_eq!(text.matches("id: ").count(), 105, "{text}");
+    }
+
+    #[tokio::test]
     async fn dropping_sse_body_without_mutations_releases_forwarder() {
         let context = TestContext::new();
         let response = context.open_sse().await;

@@ -8,9 +8,9 @@ use junban_app::{
     RepositoryError, SectionDraft, TagDraft, TaskPatch, TemplateApply, TemplateDraft,
 };
 use junban_domain::{
-    CommentBody, CommentId, EntityName, HexColor, MAX_BULK_IDS, OperationId, ProjectId,
-    RelationKind, SortOrder, TagId, TagName, TaskCursor, TaskDraft, TaskId, TaskQuery, TaskSort,
-    TaskStatus, TaskTitle, TemplateId,
+    CommentBody, CommentId, EntityName, HexColor, MAX_BULK_IDS, MarkdownText, OperationId,
+    ProjectId, RelationKind, SortOrder, TagId, TagName, TaskCursor, TaskDraft, TaskId, TaskQuery,
+    TaskSort, TaskStatus, TaskTitle, TemplateId,
 };
 use uuid::Uuid;
 
@@ -1221,6 +1221,102 @@ async fn db_p2_003_move_order_anchors_restore_sibling_order_on_undo() {
 }
 
 #[tokio::test]
+async fn db_p2_004_anchored_move_enforces_exact_affected_task_ceiling() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project_id = ProjectId::new();
+    repository
+        .create_project(
+            operation(),
+            project_id,
+            project_draft("Anchor source"),
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut source_draft = draft("anchored move");
+    source_draft.project_id = Some(project_id);
+    let moved_id = TaskId::new();
+    repository
+        .create_task(operation(), moved_id, source_draft, now())
+        .await
+        .unwrap();
+    let mut target_ids = Vec::new();
+    for index in 0..(MAX_BULK_IDS - 1) {
+        target_ids.push(
+            create_simple(&repository, &format!("anchor-target-{index}"))
+                .await
+                .task()
+                .unwrap()
+                .id,
+        );
+    }
+
+    let before = repository.diagnostics().await.unwrap();
+    let move_operation = operation();
+    let mutation = repository
+        .move_task(
+            move_operation,
+            moved_id,
+            MoveTarget {
+                parent_id: None,
+                project_id: Some(None),
+                section_id: Some(None),
+                order: OrderAnchor::First,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mutation.event.affected.task_ids.len(), MAX_BULK_IDS);
+    let after = repository.diagnostics().await.unwrap();
+    assert_eq!(after.revision, before.revision + 1);
+    let sibling_activity = repository
+        .list_task_activity(target_ids[0], None, None, 100)
+        .await
+        .unwrap();
+    assert!(sibling_activity.iter().any(|entry| {
+        entry.operation_id == move_operation && entry.field.as_deref() == Some("sort_order")
+    }));
+    repository
+        .undo(move_operation, operation(), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository.get_task(moved_id).await.unwrap().project_id,
+        Some(project_id)
+    );
+
+    // One more target sibling makes the anchored rewrite 501 tasks and must roll back.
+    create_simple(&repository, "anchor-over-cap").await;
+    let before_rejection = repository.diagnostics().await.unwrap();
+    assert_eq!(
+        repository
+            .move_task(
+                operation(),
+                moved_id,
+                MoveTarget {
+                    parent_id: None,
+                    project_id: Some(None),
+                    section_id: Some(None),
+                    order: OrderAnchor::Last,
+                },
+                now(),
+            )
+            .await,
+        Err(RepositoryError::OperationTooLarge)
+    );
+    let after_rejection = repository.diagnostics().await.unwrap();
+    assert_eq!(after_rejection.revision, before_rejection.revision);
+    assert_eq!(after_rejection.activity, before_rejection.activity);
+    assert_eq!(
+        repository.get_task(moved_id).await.unwrap().project_id,
+        Some(project_id)
+    );
+}
+
+#[tokio::test]
 async fn db_p2_003_keep_move_does_not_rewrite_or_cap_untouched_siblings() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
@@ -1437,6 +1533,51 @@ async fn db_p2_005_event_catch_up_is_bounded_and_can_require_resync() {
 }
 
 #[tokio::test]
+async fn db_p2_005_event_pages_enforce_serialized_byte_budget() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let payload = "💾".repeat(9_000);
+    for index in 0..110 {
+        let mut task = draft(&format!("large-event-{index}"));
+        task.description = MarkdownText::new(payload.clone()).unwrap();
+        repository
+            .create_task(operation(), TaskId::new(), task, now())
+            .await
+            .unwrap();
+    }
+
+    let mut cursor = 0;
+    let mut total = 0;
+    let mut first_page_count = None;
+    loop {
+        let EventCatchUp::Page {
+            events, has_more, ..
+        } = repository.list_events(cursor).await.unwrap()
+        else {
+            panic!("retained cursor should return a page");
+        };
+        let bytes: usize = events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap().len())
+            .sum();
+        assert!(events.len() <= junban_app::EVENT_CATCHUP_MAX_COUNT);
+        assert!(bytes <= junban_app::EVENT_CATCHUP_MAX_BYTES);
+        if first_page_count.is_none() {
+            first_page_count = Some(events.len());
+            assert!(has_more);
+            assert!(events.len() < junban_app::EVENT_CATCHUP_MAX_COUNT);
+        }
+        total += events.len();
+        cursor = events.last().map_or(cursor, |event| event.revision);
+        if !has_more {
+            break;
+        }
+    }
+    assert_eq!(total, 110);
+}
+
+#[tokio::test]
 async fn db_p2_006_expired_open_undone_and_redo_receipts_are_cleaned() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
@@ -1475,15 +1616,8 @@ async fn db_p2_006_expired_open_undone_and_redo_receipts_are_cleaned() {
         .await
         .unwrap();
 
-    // Trigger post-commit cleanup.
-    create_simple(&repository, "cleanup-trigger").await;
-
-    let diagnostics = repository.diagnostics().await.unwrap();
-    assert_eq!(
-        diagnostics.receipts, 1,
-        "expected only cleanup-trigger receipt after expiry cleanup"
-    );
-    // Open, undone, and undo-of-undo rows must all expire without leak.
+    // The next request must enforce expiry before replay/undo lookup; no separate
+    // successful mutation is needed to trigger cleanup.
     for op in [open_op, patch_op, undo_op, redo_op] {
         assert_eq!(
             repository.undo(op, operation(), now()).await.unwrap_err(),
@@ -1491,6 +1625,17 @@ async fn db_p2_006_expired_open_undone_and_redo_receipts_are_cleaned() {
             "expired receipt {op} should not remain undoable"
         );
     }
+    let diagnostics = repository.diagnostics().await.unwrap();
+    assert_eq!(diagnostics.receipts, 0);
+
+    // Reusing an expired operation ID is a new commit, never a stale replay.
+    let revision = diagnostics.revision;
+    let retried = repository
+        .create_task(open_op, TaskId::new(), draft("open"), now())
+        .await
+        .unwrap();
+    assert!(retried.newly_committed);
+    assert_eq!(retried.event.revision, u64::try_from(revision).unwrap() + 1);
 }
 
 #[tokio::test]

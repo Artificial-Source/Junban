@@ -829,7 +829,7 @@
       },
       "TaskStatusDto": {
         "type": "string",
-        "enum": ["pending", "completed"]
+        "enum": ["pending", "completed", "cancelled"]
       }
     },
     "securitySchemes": {

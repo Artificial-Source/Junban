@@ -167,7 +167,7 @@ export interface components {
       tasks: components["schemas"]["TaskDto"][];
     };
     /** @enum {string} */
-    TaskStatusDto: "pending" | "completed";
+    TaskStatusDto: "pending" | "completed" | "cancelled";
   };
   responses: never;
   parameters: never;

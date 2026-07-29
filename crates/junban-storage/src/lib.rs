@@ -857,24 +857,26 @@ fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let updated_at: String = row.get(6)?;
     let revision: i64 = row.get(7)?;
 
-    Ok(Task {
-        id: parse_sql(id, TaskId::parse)?,
-        title: parse_sql(title, |raw| TaskTitle::new(raw.to_owned()))?,
-        due_date: due_date
+    let created_at = parse_sql(created_at, |raw| raw.parse::<Timestamp>())?;
+    let mut task = Task::new(
+        parse_sql(id, TaskId::parse)?,
+        parse_sql(title, |raw| TaskTitle::new(raw.to_owned()))?,
+        due_date
             .map(|value| parse_sql(value, |raw| raw.parse::<Date>()))
             .transpose()?,
-        status: match status.as_str() {
-            "pending" => TaskStatus::Pending,
-            "completed" => TaskStatus::Completed,
-            _ => return Err(invalid_sql("invalid task status")),
-        },
-        completed_at: completed_at
-            .map(|value| parse_sql(value, |raw| raw.parse::<Timestamp>()))
-            .transpose()?,
-        created_at: parse_sql(created_at, |raw| raw.parse::<Timestamp>())?,
-        updated_at: parse_sql(updated_at, |raw| raw.parse::<Timestamp>())?,
-        revision: u64::try_from(revision).map_err(|error| invalid_sql(error.to_string()))?,
-    })
+        created_at,
+        u64::try_from(revision).map_err(|error| invalid_sql(error.to_string()))?,
+    );
+    task.status = match status.as_str() {
+        "pending" => TaskStatus::Pending,
+        "completed" => TaskStatus::Completed,
+        _ => return Err(invalid_sql("invalid task status")),
+    };
+    task.completed_at = completed_at
+        .map(|value| parse_sql(value, |raw| raw.parse::<Timestamp>()))
+        .transpose()?;
+    task.updated_at = parse_sql(updated_at, |raw| raw.parse::<Timestamp>())?;
+    Ok(task)
 }
 
 fn list_events(connection: &Connection, since: u64) -> Result<Vec<TaskEvent>, RepositoryError> {

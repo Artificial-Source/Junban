@@ -450,10 +450,6 @@ impl IntoResponse for ApiError {
 }
 
 fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiError {
-    let field = match error {
-        ValidationError::InvalidId { field } => field,
-        ValidationError::EmptyTitle | ValidationError::TitleTooLong { .. } => "title",
-    };
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation_error",
@@ -461,7 +457,7 @@ fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiError 
         false,
         request_id,
     )
-    .with_field(field, error.to_string())
+    .with_field(error.field(), error.to_string())
 }
 
 fn parse_task_id(raw: &str, request_id: &RequestId) -> Result<TaskId, ApiError> {
@@ -546,6 +542,7 @@ pub struct ReplaceTaskRequest {
 pub enum TaskStatusDto {
     Pending,
     Completed,
+    Cancelled,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -574,6 +571,7 @@ impl From<Task> for TaskDto {
             status: match task.status {
                 TaskStatus::Pending => TaskStatusDto::Pending,
                 TaskStatus::Completed => TaskStatusDto::Completed,
+                TaskStatus::Cancelled => TaskStatusDto::Cancelled,
             },
             completed_at: task.completed_at,
             created_at: task.created_at,

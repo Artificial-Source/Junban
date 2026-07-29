@@ -606,6 +606,7 @@ macro_rules! catalog_create {
                                         (status = 400, body = crate::error::ErrorEnvelope),
                                         (status = 401, body = crate::error::ErrorEnvelope),
                                         (status = 409, body = crate::error::ErrorEnvelope),
+                                        (status = 413, body = crate::error::ErrorEnvelope),
                                         (status = 422, body = crate::error::ErrorEnvelope),
                                         (status = 503, body = crate::error::ErrorEnvelope)
                                     ),
@@ -683,6 +684,7 @@ macro_rules! catalog_patch {
                                                 (status = 401, body = crate::error::ErrorEnvelope),
                                                 (status = 404, body = crate::error::ErrorEnvelope),
                                                 (status = 409, body = crate::error::ErrorEnvelope),
+                                                (status = 413, body = crate::error::ErrorEnvelope),
                                                 (status = 422, body = crate::error::ErrorEnvelope),
                                                 (status = 503, body = crate::error::ErrorEnvelope)
                                             ),
@@ -852,6 +854,7 @@ catalog_delete!(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -921,6 +924,7 @@ pub async fn list_comments(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -959,6 +963,7 @@ pub async fn create_comment(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -1061,6 +1066,7 @@ pub async fn list_relations(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -1248,6 +1254,7 @@ pub async fn undo_operation(
         (status = 200, body = QuickEntryDto),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))
@@ -1272,6 +1279,7 @@ pub async fn parse_quick_entry_route(
         (status = 200, body = ParsedFilterResponse),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))
@@ -1298,6 +1306,7 @@ pub async fn parse_filter_route(
         (status = 200, body = TextImportResponse),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))

@@ -1178,6 +1178,20 @@ fn p2_api_003_openapi_documents_the_view_enum() {
 #[test]
 fn p2_api_005_openapi_documents_operation_too_large_responses() {
     let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for method in ["post", "patch", "put"] {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            if operation.get("requestBody").is_some() {
+                assert!(
+                    operation["responses"].get("413").is_some(),
+                    "missing body-limit 413 response for {method} {path}"
+                );
+            }
+        }
+    }
+
     for (path, method) in [
         ("/api/v1/tasks/{task_id}/complete", "post"),
         ("/api/v1/tasks/{task_id}/uncomplete", "post"),

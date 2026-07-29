@@ -293,13 +293,21 @@ fn catalog_entities_round_trip_with_timestamps() {
     assert_eq!(relation.kind, RelationKind::Blocks);
     assert!(TaskRelation::blocks(relation.from_task_id, relation.from_task_id).is_err());
 
-    let activity = TaskActivity::field_change(
-        TaskId::new(),
-        "title",
-        Some("old".into()),
-        Some("new".into()),
-        now,
-    );
+    let operation_id = OperationId::parse("68be2544-16f2-4d50-905c-e50a10c60820").unwrap();
+    let activity = TaskActivity {
+        revision: 7,
+        sequence: 2,
+        operation_id,
+        task_id: TaskId::new(),
+        action: TaskActivityAction::Updated,
+        field: Some("title".into()),
+        old_value: Some("old".into()),
+        new_value: Some("new".into()),
+        created_at: now,
+    };
+    assert_eq!(activity.revision, 7);
+    assert_eq!(activity.sequence, 2);
+    assert_eq!(activity.operation_id, operation_id);
     assert_eq!(activity.action, TaskActivityAction::Updated);
     assert_eq!(activity.field.as_deref(), Some("title"));
 }

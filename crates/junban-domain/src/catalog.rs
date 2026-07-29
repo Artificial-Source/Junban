@@ -4,9 +4,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommentBody, CommentId, EntityName, FilterQuery, HexColor, IconText, MarkdownText, Priority,
-    ProjectId, ProjectView, RecurrenceRule, RelationKind, SavedFilterId, SectionId, SortOrder,
-    TagId, TagName, TaskDraft, TaskId, TaskTitle, TemplateId, ValidationError,
+    CommentBody, CommentId, EntityName, FilterQuery, HexColor, IconText, MarkdownText, OperationId,
+    Priority, ProjectId, ProjectView, RecurrenceRule, RelationKind, SavedFilterId, SectionId,
+    SortOrder, TagId, TagName, TaskDraft, TaskId, TaskTitle, TemplateId, ValidationError,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +217,11 @@ pub enum TaskActivityAction {
 /// Field-level task activity value written beside mutations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskActivity {
+    /// Global committed revision; the first half of the stable page cursor.
+    pub revision: u64,
+    /// Deterministic order among activity rows in the same committed operation.
+    pub sequence: u32,
+    pub operation_id: OperationId,
     pub task_id: TaskId,
     pub action: TaskActivityAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,23 +231,4 @@ pub struct TaskActivity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_value: Option<String>,
     pub created_at: Timestamp,
-}
-
-impl TaskActivity {
-    pub fn field_change(
-        task_id: TaskId,
-        field: impl Into<String>,
-        old_value: Option<String>,
-        new_value: Option<String>,
-        now: Timestamp,
-    ) -> Self {
-        Self {
-            task_id,
-            action: TaskActivityAction::Updated,
-            field: Some(field.into()),
-            old_value,
-            new_value,
-            created_at: now,
-        }
-    }
 }

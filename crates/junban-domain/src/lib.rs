@@ -5,6 +5,7 @@
 mod catalog;
 mod ids;
 mod invariants;
+mod parse;
 mod query;
 mod task;
 mod values;
@@ -19,6 +20,11 @@ pub use ids::{
 pub use invariants::{
     blocks_edge_creates_cycle, validate_parent_chain, validate_reorder_permutation,
     validate_task_tags, validate_unique_bulk_ids,
+};
+pub use parse::{
+    CatalogName, FilterResolveContext, MarkdownTaskLine, ParseError, QuickEntry, UnresolvedFilter,
+    UnresolvedFilterClause, parse_filter, parse_markdown_task_line, parse_quick_entry,
+    resolve_filter,
 };
 pub use query::{TaskCursor, TaskFilter, TaskQuery, TaskSort, validate_page_limit};
 pub use task::{Task, TaskDraft, TaskStatus};

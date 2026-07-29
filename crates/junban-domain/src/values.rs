@@ -584,7 +584,7 @@ pub enum RelationKind {
     Blocks,
 }
 
-/// Opaque saved-filter query text. Parsing is owned by a later wave.
+/// Canonical saved-filter query text produced or validated by [`crate::parse_filter`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct FilterQuery(String);

@@ -167,9 +167,7 @@ describe("WorkspaceContext runMutation (P2-FE-009)", () => {
         return ws.registerTaskEventHandler((event) => {
           applyCount += 1;
           const task =
-            event.snapshot && event.snapshot.resource_type === "task"
-              ? event.snapshot.task
-              : null;
+            event.snapshot && event.snapshot.resource_type === "task" ? event.snapshot.task : null;
           if (task) {
             setLabel(task.title);
             titles.push(task.title);

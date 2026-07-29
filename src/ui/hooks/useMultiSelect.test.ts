@@ -48,7 +48,11 @@ describe("useMultiSelect", () => {
     const { result } = renderHook(() => useMultiSelect());
     const ordered = ["a", "b", "c", "d"];
     act(() => {
-      result.current.handleSelect("b", { ctrlKey: false, metaKey: false, shiftKey: false }, ordered);
+      result.current.handleSelect(
+        "b",
+        { ctrlKey: false, metaKey: false, shiftKey: false },
+        ordered,
+      );
     });
     act(() => {
       result.current.handleSelect("d", { ctrlKey: false, metaKey: false, shiftKey: true }, ordered);

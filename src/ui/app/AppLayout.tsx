@@ -538,7 +538,11 @@ export function AppLayout() {
       )}
 
       {/* Modals */}
-      <QuickAddModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+      <QuickAddModal
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        onManageTemplates={() => handleNavigate("filters-labels")}
+      />
       <SearchModal
         isOpen={searchOpen}
         onClose={() => setSearchOpen(false)}

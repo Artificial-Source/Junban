@@ -1,9 +1,10 @@
 /**
  * Phase 2 TaskList with multiselect support and optional drag-and-drop reorder.
  */
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useMemo } from "react";
 import { ClipboardList } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
+import { depthsFromParentGraph } from "../lib/taskHierarchy";
 import { TaskItem } from "./TaskItem";
 import { EmptyState } from "./Skeleton";
 
@@ -79,6 +80,9 @@ export function TaskList({
     [draggingId, tasks, onReorder],
   );
 
+  const orderedIds = useMemo(() => tasks.map((t) => t.id), [tasks]);
+  const depthById = useMemo(() => depthsFromParentGraph(tasks), [tasks]);
+
   if (tasks.length === 0) {
     return (
       <EmptyState
@@ -89,12 +93,9 @@ export function TaskList({
     );
   }
 
-  const orderedIds = tasks.map((t) => t.id);
   const handleItemMultiSelect = onMultiSelect
-    ? (
-        id: string,
-        event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
-      ) => onMultiSelect(id, event, orderedIds)
+    ? (id: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
+        onMultiSelect(id, event, orderedIds)
     : undefined;
 
   return (
@@ -117,10 +118,10 @@ export function TaskList({
             projectName={projectName?.(task.id)}
             projectColor={projectColor?.(task.id)}
             tagMap={tagMap}
-            depth={task.parent_id ? 1 : 0}
+            depth={depthById.get(task.id) ?? 0}
             onIndent={onIndent}
             onOutdent={onOutdent}
-            showDragHandle={!!onReorder}
+            showDragHandle={!!onReorder || !!(onIndent || onOutdent)}
             onDragStart={handleDragStart}
           />
         </li>

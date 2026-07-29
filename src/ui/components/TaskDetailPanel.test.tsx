@@ -10,9 +10,7 @@ import { buildTaskPatch } from "./taskDraft";
 
 function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto =
-    el instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
   descriptor?.set?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -30,8 +28,13 @@ const completeTask = vi.fn();
 const uncompleteTask = vi.fn();
 const cancelTask = vi.fn();
 const reopenTask = vi.fn();
+const createTask = vi.fn();
+const moveTask = vi.fn();
+const addRelation = vi.fn();
+const removeRelation = vi.fn();
 const getTask = vi.fn();
 const listTasks = vi.fn();
+const reloadRelations = vi.fn();
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
@@ -41,6 +44,10 @@ vi.mock("../hooks/useTaskMutations", () => ({
     uncompleteTask: (...args: unknown[]) => uncompleteTask(...args),
     cancelTask: (...args: unknown[]) => cancelTask(...args),
     reopenTask: (...args: unknown[]) => reopenTask(...args),
+    createTask: (...args: unknown[]) => createTask(...args),
+    moveTask: (...args: unknown[]) => moveTask(...args),
+    addRelation: (...args: unknown[]) => addRelation(...args),
+    removeRelation: (...args: unknown[]) => removeRelation(...args),
   }),
 }));
 
@@ -63,9 +70,17 @@ vi.mock("../context/WorkspaceContext", () => ({
   }),
 }));
 
+let mockBlocks: Array<{ from_task_id: string; to_task_id: string; kind: string }> = [];
+let mockBlockedBy: Array<{ from_task_id: string; to_task_id: string; kind: string }> = [];
+
 vi.mock("../hooks/useTaskDetail", () => ({
   useComments: () => ({ comments: [], loading: "ready", reload: vi.fn() }),
-  useRelations: () => ({ blocks: [], blockedBy: [], loading: "ready" }),
+  useRelations: () => ({
+    blocks: mockBlocks,
+    blockedBy: mockBlockedBy,
+    loading: "ready",
+    reload: (...args: unknown[]) => reloadRelations(...args),
+  }),
   useTaskActivity: () => ({ activity: [], loading: "ready" }),
 }));
 
@@ -136,13 +151,28 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  mockBlocks = [];
+  mockBlockedBy = [];
   patchTask.mockReset().mockResolvedValue(mutationOk());
   deleteTask.mockReset().mockResolvedValue(mutationOk());
   completeTask.mockReset();
   uncompleteTask.mockReset();
   cancelTask.mockReset();
   reopenTask.mockReset();
-  getTask.mockReset().mockRejectedValue(new Error("none"));
+  createTask.mockReset().mockResolvedValue(mutationOk());
+  moveTask.mockReset().mockResolvedValue(mutationOk());
+  addRelation.mockReset().mockResolvedValue(mutationOk());
+  removeRelation.mockReset().mockResolvedValue(mutationOk());
+  reloadRelations.mockReset();
+  getTask.mockReset().mockImplementation(async (id: string) => {
+    if (id === "22222222-2222-4222-8222-222222222222") {
+      return makeTask({ id, title: "Parent task" });
+    }
+    if (id === "33333333-3333-4333-8333-333333333333") {
+      return makeTask({ id, title: "Blocking task" });
+    }
+    throw new Error("none");
+  });
   listTasks.mockReset().mockResolvedValue({
     tasks: [],
     revision: 1,
@@ -211,19 +241,23 @@ describe("TaskDetailPanel", () => {
       return createElement(
         "div",
         null,
-        createElement("button", {
-          type: "button",
-          id: "push-remote",
-          onClick: () =>
-            setTask(
-              makeTask({
-                title: "Remote title",
-                description: "remote body",
-                revision: 2,
-                updated_at: "2026-07-23T11:00:00Z",
-              }),
-            ),
-        }, "push"),
+        createElement(
+          "button",
+          {
+            type: "button",
+            id: "push-remote",
+            onClick: () =>
+              setTask(
+                makeTask({
+                  title: "Remote title",
+                  description: "remote body",
+                  revision: 2,
+                  updated_at: "2026-07-23T11:00:00Z",
+                }),
+              ),
+          },
+          "push",
+        ),
         createElement(TaskDetailPanel, { task, onClose: () => {} }),
       );
     }
@@ -231,7 +265,9 @@ describe("TaskDetailPanel", () => {
     render(createElement(DetailHost));
 
     const title = container.querySelector('input[aria-label="Task title"]') as HTMLInputElement;
-    const comment = container.querySelector('input[placeholder="Add a comment…"]') as HTMLInputElement;
+    const comment = container.querySelector(
+      'input[placeholder="Add a comment…"]',
+    ) as HTMLInputElement;
 
     await act(async () => {
       setInputValue(title, "Local unsaved title");
@@ -242,9 +278,9 @@ describe("TaskDetailPanel", () => {
       (container.querySelector("#push-remote") as HTMLButtonElement).click();
     });
 
-    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
-      "Local unsaved title",
-    );
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("Local unsaved title");
     expect(
       (container.querySelector('input[placeholder="Add a comment…"]') as HTMLInputElement).value,
     ).toBe("Draft comment text");
@@ -259,18 +295,22 @@ describe("TaskDetailPanel", () => {
       return createElement(
         "div",
         null,
-        createElement("button", {
-          type: "button",
-          id: "push-remote",
-          onClick: () =>
-            setTask(
-              makeTask({
-                title: "Server wins",
-                revision: 3,
-                updated_at: "2026-07-23T12:00:00Z",
-              }),
-            ),
-        }, "push"),
+        createElement(
+          "button",
+          {
+            type: "button",
+            id: "push-remote",
+            onClick: () =>
+              setTask(
+                makeTask({
+                  title: "Server wins",
+                  revision: 3,
+                  updated_at: "2026-07-23T12:00:00Z",
+                }),
+              ),
+          },
+          "push",
+        ),
         createElement(TaskDetailPanel, { task, onClose: () => {} }),
       );
     }
@@ -286,9 +326,9 @@ describe("TaskDetailPanel", () => {
       (container.querySelector("#push-remote") as HTMLButtonElement).click();
     });
 
-    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
-      "My local edit",
-    );
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("My local edit");
     const reload = Array.from(container.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Reload",
     ) as HTMLButtonElement;
@@ -298,9 +338,9 @@ describe("TaskDetailPanel", () => {
       reload.click();
     });
 
-    expect((container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value).toBe(
-      "Server wins",
-    );
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("Server wins");
     expect(container.textContent).not.toContain("This task changed elsewhere");
   });
 
@@ -337,7 +377,9 @@ describe("TaskDetailPanel", () => {
   it("clears due date in the draft and sends null on Save", async () => {
     render(createElement(Host, { task: makeTask({ due_date: "2026-07-23" }) }));
 
-    const clear = container.querySelector('button[aria-label="Clear due date"]') as HTMLButtonElement;
+    const clear = container.querySelector(
+      'button[aria-label="Clear due date"]',
+    ) as HTMLButtonElement;
     const save = Array.from(container.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Save",
     ) as HTMLButtonElement;
@@ -410,5 +452,144 @@ describe("TaskDetailPanel", () => {
 
     expect(deleteTask).toHaveBeenCalledTimes(1);
     expect(deleteTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+  });
+
+  it("sets parent via focused search without destroying a dirty draft (P2-FE-008)", async () => {
+    const parentId = "22222222-2222-4222-8222-222222222222";
+    listTasks.mockImplementation(async (params?: { search?: string; parent_id?: string }) => {
+      if (params?.search) {
+        return {
+          tasks: [makeTask({ id: parentId, title: "Chosen parent" })],
+          revision: 1,
+          as_of_date: "2026-07-23",
+          next_cursor: null,
+        };
+      }
+      return { tasks: [], revision: 1, as_of_date: "2026-07-23", next_cursor: null };
+    });
+
+    render(createElement(Host, { task: makeTask() }));
+
+    const title = container.querySelector('input[aria-label="Task title"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(title, "Local draft title");
+    });
+
+    const setParentBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Set parent"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      setParentBtn.click();
+    });
+
+    const search = container.querySelector("#parent-search") as HTMLInputElement;
+    await act(async () => {
+      setInputValue(search, "Chosen");
+      await new Promise((r) => setTimeout(r, 250));
+    });
+
+    const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes("Chosen parent"),
+    ) as HTMLButtonElement;
+    expect(option).toBeTruthy();
+
+    await act(async () => {
+      option.click();
+    });
+
+    expect(moveTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
+      parent_id: parentId,
+      order: "last",
+    });
+    expect(
+      (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
+    ).toBe("Local draft title");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it("creates a subtask with parent_id through create mutation (P2-FE-008)", async () => {
+    render(createElement(Host, { task: makeTask() }));
+
+    const input = container.querySelector("#new-subtask-title") as HTMLInputElement;
+    await act(async () => {
+      setInputValue(input, "Child work");
+    });
+
+    const addBtn = container.querySelector('button[aria-label="Add subtask"]') as HTMLButtonElement;
+    await act(async () => {
+      addBtn.click();
+    });
+
+    expect(createTask).toHaveBeenCalledWith({
+      title: "Child work",
+      parent_id: "11111111-1111-4111-8111-111111111111",
+      project_id: null,
+      section_id: null,
+    });
+  });
+
+  it("resolves relation titles and supports add/remove (P2-FE-008)", async () => {
+    const otherId = "33333333-3333-4333-8333-333333333333";
+    mockBlocks = [
+      {
+        from_task_id: "11111111-1111-4111-8111-111111111111",
+        to_task_id: otherId,
+        kind: "blocks",
+      },
+    ];
+
+    listTasks.mockImplementation(async (params?: { search?: string }) => {
+      if (params?.search) {
+        return {
+          tasks: [makeTask({ id: "44444444-4444-4444-8444-444444444444", title: "New blocker" })],
+          revision: 1,
+          as_of_date: "2026-07-23",
+          next_cursor: null,
+        };
+      }
+      return { tasks: [], revision: 1, as_of_date: "2026-07-23", next_cursor: null };
+    });
+
+    render(createElement(Host, { task: makeTask() }));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(container.textContent).toContain("Blocking task");
+    expect(container.textContent).not.toContain(otherId);
+
+    const removeBtn = container.querySelector(
+      `button[aria-label="Remove blocks relation to Blocking task"]`,
+    ) as HTMLButtonElement;
+    await act(async () => {
+      removeBtn.click();
+    });
+    expect(removeRelation).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", otherId);
+
+    const addBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Add relation"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      addBtn.click();
+    });
+
+    const search = container.querySelector("#relation-search") as HTMLInputElement;
+    await act(async () => {
+      setInputValue(search, "New");
+      await new Promise((r) => setTimeout(r, 250));
+    });
+
+    const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes("New blocker"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      option.click();
+    });
+
+    expect(addRelation).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
+      kind: "blocks",
+      to_task_id: "44444444-4444-4444-8444-444444444444",
+    });
   });
 });

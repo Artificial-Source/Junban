@@ -32,51 +32,66 @@ function makeEvent(overrides: Partial<CommittedEventDto> = {}): CommittedEventDt
 
 describe("detailRefreshFromEvent (P2-FE-001)", () => {
   it("ignores catalog-only events so detail is not refetched", () => {
-    const action = detailRefreshFromEvent("11111111-1111-4111-8111-111111111111", makeEvent({
-      event_type: "project.updated",
-      affected: { project_ids: ["p1"] },
-      resync: { tasks: false, catalog: false },
-    }));
+    const action = detailRefreshFromEvent(
+      "11111111-1111-4111-8111-111111111111",
+      makeEvent({
+        event_type: "project.updated",
+        affected: { project_ids: ["p1"] },
+        resync: { tasks: false, catalog: false },
+      }),
+    );
     expect(action).toEqual({ kind: "none" });
   });
 
   it("ignores unrelated task events", () => {
-    const action = detailRefreshFromEvent("11111111-1111-4111-8111-111111111111", makeEvent({
-      event_type: "task.updated",
-      affected: { task_ids: ["22222222-2222-4222-8222-222222222222"] },
-      snapshot: {
-        resource_type: "task",
-        task: makeTask({ id: "22222222-2222-4222-8222-222222222222" }),
-      },
-    }));
+    const action = detailRefreshFromEvent(
+      "11111111-1111-4111-8111-111111111111",
+      makeEvent({
+        event_type: "task.updated",
+        affected: { task_ids: ["22222222-2222-4222-8222-222222222222"] },
+        snapshot: {
+          resource_type: "task",
+          task: makeTask({ id: "22222222-2222-4222-8222-222222222222" }),
+        },
+      }),
+    );
     expect(action).toEqual({ kind: "none" });
   });
 
   it("applies a same-task snapshot without a network refetch", () => {
     const task = makeTask({ title: "Remote title" });
-    const action = detailRefreshFromEvent(task.id, makeEvent({
-      affected: { task_ids: [task.id] },
-      snapshot: { resource_type: "task", task },
-    }));
+    const action = detailRefreshFromEvent(
+      task.id,
+      makeEvent({
+        affected: { task_ids: [task.id] },
+        snapshot: { resource_type: "task", task },
+      }),
+    );
     expect(action).toEqual({ kind: "snapshot", task });
   });
 
   it("refetches when the selected task is affected without a snapshot", () => {
     const id = "11111111-1111-4111-8111-111111111111";
-    const action = detailRefreshFromEvent(id, makeEvent({
-      event_type: "task.bulk",
-      affected: { task_ids: [id, "22222222-2222-4222-8222-222222222222"] },
-      resync: { tasks: true, catalog: false },
-    }));
+    const action = detailRefreshFromEvent(
+      id,
+      makeEvent({
+        event_type: "task.bulk",
+        affected: { task_ids: [id, "22222222-2222-4222-8222-222222222222"] },
+        resync: { tasks: true, catalog: false },
+      }),
+    );
     expect(action).toEqual({ kind: "refetch" });
   });
 
   it("closes detail when the selected task is deleted", () => {
     const id = "11111111-1111-4111-8111-111111111111";
-    const action = detailRefreshFromEvent(id, makeEvent({
-      event_type: "task.deleted",
-      affected: { task_ids: [id] },
-    }));
+    const action = detailRefreshFromEvent(
+      id,
+      makeEvent({
+        event_type: "task.deleted",
+        affected: { task_ids: [id] },
+      }),
+    );
     expect(action).toEqual({ kind: "close" });
   });
 });

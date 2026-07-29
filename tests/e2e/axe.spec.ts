@@ -155,7 +155,7 @@ test("keyboard: task dialog traps focus, escapes, and restores its opener", asyn
   });
   await opener.click();
   const dialog = page.getByRole("dialog", { name: /Task: Review accessibility audit findings/ });
-  await expect(dialog.getByLabel("Task title")).toBeFocused();
+  await expect(dialog.getByRole("textbox", { name: "Task title", exact: true })).toBeFocused();
 
   const close = dialog.getByRole("button", { name: "Close task details" });
   await close.focus();

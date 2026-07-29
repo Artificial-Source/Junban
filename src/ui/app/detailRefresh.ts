@@ -6,10 +6,7 @@ import type { CommittedEventDto, TaskDto } from "../api/client";
 import { taskFromCommittedEvent } from "../api/client";
 
 export type DetailRefreshAction =
-  | { kind: "none" }
-  | { kind: "snapshot"; task: TaskDto }
-  | { kind: "refetch" }
-  | { kind: "close" };
+  { kind: "none" } | { kind: "snapshot"; task: TaskDto } | { kind: "refetch" } | { kind: "close" };
 
 export function detailRefreshFromEvent(
   selectedTaskId: string | null,

@@ -11,6 +11,7 @@ import { TaskList } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 interface InboxProps {
@@ -55,6 +56,7 @@ export function Inbox({
     [tasks],
   );
 
+  const { indent, outdent } = useHierarchyActions(inboxTasks);
   const pendingCount = inboxTasks.filter((t) => t.status === "pending").length;
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
@@ -116,6 +118,8 @@ export function Inbox({
         emptyMessage="Your inbox is empty. Add a task above!"
         todayKey={today}
         tagMap={tagMap}
+        onIndent={indent}
+        onOutdent={outdent}
       />
     </div>
   );

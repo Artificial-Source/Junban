@@ -3,7 +3,7 @@
  * Preserves the legacy board presentation with draggable cards and droppable columns.
  * Uses native HTML5 drag-and-drop plus keyboard-operable move controls.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Calendar, GripVertical } from "lucide-react";
 import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
@@ -26,6 +26,15 @@ const PRIORITY_BORDER_COLORS: Record<number, string> = {
   4: "",
 };
 
+export interface BoardColumnOption {
+  id: string | null;
+  label: string;
+}
+
+export function boardColumnOptions(sections: SectionDto[]): BoardColumnOption[] {
+  return [{ id: null, label: "No Section" }, ...sections.map((s) => ({ id: s.id, label: s.name }))];
+}
+
 export function Board({
   project: _project,
   tasks,
@@ -39,6 +48,7 @@ export function Board({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const dragOverColumnRef = useRef<string | null>(null);
   const today = calendarDayKey(new Date().toISOString())!;
+  const columns = boardColumnOptions(sections);
 
   const handleDragStart = useCallback((id: string) => {
     setDraggingId(id);
@@ -57,6 +67,8 @@ export function Board({
 
   // Group tasks by section
   const unsectioned = tasks.filter((t) => !t.section_id);
+  // Always show No Section column so keyboard movers can target it even when empty.
+  const showUnsectioned = unsectioned.length > 0 || sections.length > 0;
 
   return (
     <div
@@ -65,17 +77,18 @@ export function Board({
       role="region"
       aria-label={`${_project.name} board`}
     >
-      {/* Unsectioned column (only if there are unsectioned tasks) */}
-      {unsectioned.length > 0 && (
+      {showUnsectioned && (
         <BoardColumn
           columnId="none"
           title="No Section"
           tasks={unsectioned}
+          columns={columns}
           onToggle={onToggleTask}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
           onDragStart={handleDragStart}
           onDrop={() => handleDrop(null)}
+          onMoveTask={onMoveTask}
           tagMap={tagMap}
           todayKey={today}
         />
@@ -87,11 +100,13 @@ export function Board({
           columnId={section.id}
           title={section.name}
           tasks={tasks.filter((t) => t.section_id === section.id)}
+          columns={columns}
           onToggle={onToggleTask}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
           onDragStart={handleDragStart}
           onDrop={() => handleDrop(section.id)}
+          onMoveTask={onMoveTask}
           tagMap={tagMap}
           todayKey={today}
         />
@@ -104,11 +119,13 @@ interface BoardColumnProps {
   columnId: string;
   title: string;
   tasks: TaskDto[];
+  columns: BoardColumnOption[];
   onToggle: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   onDragStart: (id: string) => void;
   onDrop: () => void;
+  onMoveTask: (taskId: string, sectionId: string | null) => Promise<boolean>;
   tagMap?: Map<string, TagDto>;
   todayKey: string;
 }
@@ -117,11 +134,13 @@ function BoardColumn({
   columnId: _columnId,
   title,
   tasks,
+  columns,
   onToggle,
   onSelect,
   selectedTaskId,
   onDragStart,
   onDrop,
+  onMoveTask,
   tagMap,
   todayKey,
 }: BoardColumnProps) {
@@ -153,10 +172,12 @@ function BoardColumn({
           <BoardCard
             key={task.id}
             task={task}
+            columns={columns}
             onToggle={onToggle}
             onSelect={onSelect}
             isSelected={selectedTaskId === task.id}
             onDragStart={onDragStart}
+            onMoveTask={onMoveTask}
             tagMap={tagMap}
             todayKey={todayKey}
           />
@@ -173,26 +194,91 @@ function BoardColumn({
 
 function BoardCard({
   task,
+  columns,
   onToggle,
   onSelect,
   isSelected,
   onDragStart,
+  onMoveTask,
   tagMap,
   todayKey,
 }: {
   task: TaskDto;
+  columns: BoardColumnOption[];
   onToggle: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
   isSelected: boolean;
   onDragStart: (id: string) => void;
+  onMoveTask: (taskId: string, sectionId: string | null) => Promise<boolean>;
   tagMap?: Map<string, TagDto>;
   todayKey: string;
 }) {
   const [pending, setPending] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
   const priorityBorder = task.priority ? (PRIORITY_BORDER_COLORS[task.priority] ?? "") : "";
   const dueDay = task.due_date ? calendarDayKey(task.due_date) : null;
   const isOverdue = dueDay !== null && task.status === "pending" && dueDay < todayKey;
   const isCompleted = task.status === "completed";
+
+  const currentSectionId = task.section_id ?? null;
+  const destinations = columns.filter((column) => column.id !== currentSectionId);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const option = menuRef.current?.querySelector<HTMLElement>(
+      `[data-board-move-index="${activeIndex}"]`,
+    );
+    option?.focus();
+  }, [menuOpen, activeIndex]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [menuOpen]);
+
+  const openMenu = () => {
+    if (destinations.length === 0 || pending) return;
+    setMoveError(null);
+    setActiveIndex(0);
+    setMenuOpen(true);
+  };
+
+  const closeMenu = (restoreFocus = true) => {
+    setMenuOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => triggerRef.current?.focus());
+    }
+  };
+
+  const commitMove = async (sectionId: string | null) => {
+    if (pending) return;
+    setPending(true);
+    setMoveError(null);
+    try {
+      const ok = await onMoveTask(task.id, sectionId);
+      if (!ok) {
+        setMoveError("Could not move task.");
+        return;
+      }
+      closeMenu();
+    } catch {
+      setMoveError("Could not move task.");
+    } finally {
+      setPending(false);
+    }
+  };
 
   return (
     <article
@@ -204,13 +290,96 @@ function BoardCard({
       }`}
     >
       <div className="flex items-start gap-2">
-        <button
-          type="button"
-          aria-label={`Move task ${task.title}`}
-          className="mt-0.5 flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        >
-          <GripVertical size={14} aria-hidden="true" />
-        </button>
+        <div className="relative flex-shrink-0">
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label={`Move task ${task.title}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            draggable
+            onDragStart={(e) => {
+              // Keep native pointer drag on the grip; menu is for keyboard/click.
+              e.stopPropagation();
+              onDragStart(task.id);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (menuOpen) closeMenu(false);
+              else openMenu();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                openMenu();
+              } else if (e.key === "Escape" && menuOpen) {
+                e.preventDefault();
+                closeMenu();
+              }
+            }}
+            className="mt-0.5 flex h-6 w-6 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <GripVertical size={14} aria-hidden="true" />
+          </button>
+          {menuOpen && (
+            <div
+              ref={menuRef}
+              id={menuId}
+              role="menu"
+              aria-label={`Move ${task.title} to section`}
+              className="absolute left-0 top-full z-20 mt-1 min-w-[10rem] rounded-md border border-border bg-surface py-1 shadow-lg"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeMenu();
+                  return;
+                }
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setActiveIndex((index) => (index + 1) % destinations.length);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActiveIndex(
+                    (index) => (index - 1 + destinations.length) % destinations.length,
+                  );
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  setActiveIndex(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  setActiveIndex(destinations.length - 1);
+                }
+              }}
+            >
+              {destinations.map((column, index) => (
+                <button
+                  key={column.id ?? "none"}
+                  type="button"
+                  role="menuitem"
+                  data-board-move-index={index}
+                  tabIndex={index === activeIndex ? 0 : -1}
+                  disabled={pending}
+                  className={`flex w-full px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                    index === activeIndex ? "bg-surface-secondary" : ""
+                  }`}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => void commitMove(column.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void commitMove(column.id);
+                    }
+                  }}
+                >
+                  {column.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => {
@@ -292,6 +461,11 @@ function BoardCard({
             </span>
           )}
         </div>
+      )}
+      {moveError && (
+        <p role="alert" className="ml-8 mt-1 text-xs text-error">
+          {moveError}
+        </p>
       )}
     </article>
   );

@@ -9,8 +9,8 @@
  * Recurrence, reminders, and timeblocking are intentionally absent (later phases).
  */
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
-import { X, Trash2, Inbox, Plus, Tag as TagIcon } from "lucide-react";
-import type { TaskDto, TagDto, CommentDto, TaskActivityDto } from "../api/client";
+import { X, Trash2, Inbox, Plus, Tag as TagIcon, Link, Search } from "lucide-react";
+import type { TaskDto, TagDto, CommentDto, TaskActivityDto, RelationDto } from "../api/client";
 import {
   getTask,
   listTasks,
@@ -21,6 +21,7 @@ import {
   taskFromCommittedEvent,
 } from "../api/client";
 import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
+import { wouldCreateParentCycle } from "../lib/taskHierarchy";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDetail";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -41,10 +42,20 @@ interface TaskDetailPanelProps {
 
 export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPanelProps) {
   const { catalog, mutationPhase, mutationError, revision } = useWorkspace();
-  const { patchTask, deleteTask, completeTask, uncompleteTask, cancelTask, reopenTask } =
-    useTaskMutations();
+  const {
+    patchTask,
+    deleteTask,
+    completeTask,
+    uncompleteTask,
+    cancelTask,
+    reopenTask,
+    createTask,
+    moveTask,
+    addRelation,
+    removeRelation,
+  } = useTaskMutations();
   const { comments, loading: commentsLoading, reload: reloadComments } = useComments(task.id);
-  const { blocks, blockedBy } = useRelations(task.id);
+  const { blocks, blockedBy, reload: reloadRelations } = useRelations(task.id);
   const { activity } = useTaskActivity(task.id);
 
   // Committed source of truth for the open task. Draft is independent until Save/Reload.
@@ -59,6 +70,18 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
   const [newComment, setNewComment] = useState("");
   const [parent, setParent] = useState<TaskDto | null>(null);
   const [subtasks, setSubtasks] = useState<TaskDto[]>([]);
+  const [parentSearch, setParentSearch] = useState("");
+  const [parentResults, setParentResults] = useState<TaskDto[]>([]);
+  const [parentSearching, setParentSearching] = useState(false);
+  const [showParentSearch, setShowParentSearch] = useState(false);
+  const [subtaskTitle, setSubtaskTitle] = useState("");
+  const [relSearch, setRelSearch] = useState("");
+  const [relResults, setRelResults] = useState<TaskDto[]>([]);
+  const [relSearching, setRelSearching] = useState(false);
+  const [showRelSearch, setShowRelSearch] = useState(false);
+  const [relKind, setRelKind] = useState<"blocks" | "blocked_by">("blocks");
+  const [relationTitles, setRelationTitles] = useState<Map<string, string>>(new Map());
+  const [resourceError, setResourceError] = useState<string | null>(null);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -78,6 +101,15 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     setEditingDescription(false);
     setConfirmDelete(false);
     setNewComment("");
+    setParentSearch("");
+    setParentResults([]);
+    setShowParentSearch(false);
+    setSubtaskTitle("");
+    setRelSearch("");
+    setRelResults([]);
+    setShowRelSearch(false);
+    setRelationTitles(new Map());
+    setResourceError(null);
     acceptNextCommittedRef.current = false;
   }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps -- identity-only reset
 
@@ -153,6 +185,110 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
       cancelled = true;
     };
   }, [task.id, task.parent_id, revision]);
+
+  // Resolve relation endpoint titles with focused getTask calls (bounded set).
+  useEffect(() => {
+    let cancelled = false;
+    const ids = new Set<string>();
+    for (const rel of blocks) ids.add(rel.to_task_id);
+    for (const rel of blockedBy) ids.add(rel.from_task_id);
+    ids.delete(task.id);
+
+    async function loadTitles() {
+      const next = new Map<string, string>();
+      await Promise.all(
+        [...ids].map(async (id) => {
+          try {
+            const loaded = await getTask(id);
+            next.set(id, loaded.title);
+          } catch {
+            next.set(id, id);
+          }
+        }),
+      );
+      if (!cancelled) setRelationTitles(next);
+    }
+
+    if (ids.size === 0) {
+      setRelationTitles(new Map());
+      return;
+    }
+    void loadTitles();
+    return () => {
+      cancelled = true;
+    };
+  }, [blocks, blockedBy, task.id, revision]);
+
+  useEffect(() => {
+    if (!showParentSearch || !parentSearch.trim()) {
+      setParentResults([]);
+      return;
+    }
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      setParentSearching(true);
+      void listTasks({ search: parentSearch.trim(), limit: 8 })
+        .then((page) => {
+          if (cancelled) return;
+          const graph = [
+            { id: committed.id, parent_id: committed.parent_id },
+            ...subtasks.map((s) => ({ id: s.id, parent_id: s.parent_id })),
+            ...(parent ? [{ id: parent.id, parent_id: parent.parent_id }] : []),
+          ];
+          setParentResults(
+            page.tasks.filter(
+              (candidate) =>
+                candidate.id !== committed.id &&
+                !wouldCreateParentCycle(graph, committed.id, candidate.id),
+            ),
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setParentResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setParentSearching(false);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [showParentSearch, parentSearch, committed.id, committed.parent_id, parent, subtasks]);
+
+  useEffect(() => {
+    if (!showRelSearch || !relSearch.trim()) {
+      setRelResults([]);
+      return;
+    }
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      setRelSearching(true);
+      void listTasks({ search: relSearch.trim(), limit: 8 })
+        .then((page) => {
+          if (cancelled) return;
+          const blockedIds = new Set([
+            ...blocks.map((r) => r.to_task_id),
+            ...blockedBy.map((r) => r.from_task_id),
+          ]);
+          setRelResults(
+            page.tasks.filter(
+              (candidate) => candidate.id !== committed.id && !blockedIds.has(candidate.id),
+            ),
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setRelResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setRelSearching(false);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [showRelSearch, relSearch, committed.id, blocks, blockedBy]);
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (confirmDelete) return;
@@ -285,9 +421,102 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
     }
   };
 
+  /** Hierarchy/relation resource actions commit immediately and must not touch the draft. */
+  const handleSetParent = async (parentId: string | null) => {
+    if (pending) return;
+    setPending(true);
+    setResourceError(null);
+    try {
+      const result = await moveTask(committed.id, {
+        parent_id: parentId,
+        order: parentId ? "last" : "keep",
+      });
+      if (!result) {
+        setResourceError("Could not update parent.");
+        return;
+      }
+      setShowParentSearch(false);
+      setParentSearch("");
+      setParentResults([]);
+    } catch {
+      setResourceError("Could not update parent.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleAddSubtask = async () => {
+    const title = subtaskTitle.trim();
+    if (!title || pending) return;
+    setPending(true);
+    setResourceError(null);
+    try {
+      const result = await createTask({
+        title,
+        parent_id: committed.id,
+        project_id: committed.project_id ?? null,
+        section_id: committed.section_id ?? null,
+      });
+      if (!result) {
+        setResourceError("Could not create subtask.");
+        return;
+      }
+      setSubtaskTitle("");
+      // Refresh focused children list; draft is intentionally untouched.
+      const page = await listTasks({ parent_id: committed.id, limit: 100 });
+      setSubtasks(page.tasks);
+    } catch {
+      setResourceError("Could not create subtask.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleAddRelation = async (otherId: string) => {
+    if (pending || otherId === committed.id) return;
+    setPending(true);
+    setResourceError(null);
+    try {
+      const fromId = relKind === "blocks" ? committed.id : otherId;
+      const toId = relKind === "blocks" ? otherId : committed.id;
+      const result = await addRelation(fromId, { kind: "blocks", to_task_id: toId });
+      if (!result) {
+        setResourceError("Could not add relation.");
+        return;
+      }
+      setRelSearch("");
+      setRelResults([]);
+      setShowRelSearch(false);
+      void reloadRelations();
+    } catch {
+      setResourceError("Could not add relation.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleRemoveRelation = async (rel: RelationDto) => {
+    if (pending) return;
+    setPending(true);
+    setResourceError(null);
+    try {
+      const result = await removeRelation(rel.from_task_id, rel.to_task_id);
+      if (!result) {
+        setResourceError("Could not remove relation.");
+        return;
+      }
+      void reloadRelations();
+    } catch {
+      setResourceError("Could not remove relation.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const titleOf = (id: string) => relationTitles.get(id) ?? id;
+
   const dueDay = committed.due_date ? calendarDayKey(committed.due_date) : null;
-  const isOverdue =
-    dueDay !== null && committed.status === "pending" && dueDay < todayKey();
+  const isOverdue = dueDay !== null && committed.status === "pending" && dueDay < todayKey();
   const isCompleted = committed.status === "completed";
   const isCancelled = committed.status === "cancelled";
 
@@ -482,7 +711,10 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                 <select
                   value={draft.priority ?? ""}
                   onChange={(e) =>
-                    updateDraft("priority", e.target.value ? Number.parseInt(e.target.value, 10) : null)
+                    updateDraft(
+                      "priority",
+                      e.target.value ? Number.parseInt(e.target.value, 10) : null,
+                    )
                   }
                   disabled={pending}
                   aria-label="Priority"
@@ -548,7 +780,10 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                 <select
                   value={draft.dread ?? ""}
                   onChange={(e) =>
-                    updateDraft("dread", e.target.value ? Number.parseInt(e.target.value, 10) : null)
+                    updateDraft(
+                      "dread",
+                      e.target.value ? Number.parseInt(e.target.value, 10) : null,
+                    )
                   }
                   disabled={pending}
                   aria-label="Dread"
@@ -684,31 +919,110 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
               </div>
             </div>
 
-            {/* Hierarchy context from focused queries */}
-            {(parent || subtasks.length > 0) && (
-              <div className="mb-4">
-                <label className="block text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-1">
-                  Hierarchy
-                </label>
-                {parent && (
-                  <div className="mb-2 text-sm text-on-surface-secondary">
-                    Parent:{" "}
+            {/* Hierarchy — resource actions (separate from draft Save) */}
+            <div className="mb-4">
+              <label className="block text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-1">
+                Hierarchy
+              </label>
+              <div className="mb-2">
+                <span className="text-xs text-on-surface-muted">Parent</span>
+                {parent ? (
+                  <div className="mt-1 flex items-center gap-2 text-sm">
                     {onOpenFullPage ? (
                       <button
                         type="button"
                         onClick={() => onOpenFullPage(parent.id)}
-                        className="text-accent-foreground hover:underline"
+                        className="min-w-0 flex-1 truncate text-left text-accent-foreground hover:underline"
                       >
                         {parent.title}
                       </button>
                     ) : (
-                      <span>{parent.title}</span>
+                      <span className="min-w-0 flex-1 truncate text-on-surface">
+                        {parent.title}
+                      </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => void handleSetParent(null)}
+                      disabled={pending}
+                      className="text-xs text-on-surface-muted hover:text-error"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-sm text-on-surface-muted">No parent</p>
+                )}
+                {!showParentSearch ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowParentSearch(true)}
+                    disabled={pending}
+                    className="mt-1 flex items-center gap-1 text-xs text-on-surface-muted hover:text-accent-foreground"
+                  >
+                    <Search size={12} aria-hidden="true" />
+                    {parent ? "Change parent" : "Set parent"}
+                  </button>
+                ) : (
+                  <div className="mt-2">
+                    <label htmlFor="parent-search" className="sr-only">
+                      Search tasks for parent
+                    </label>
+                    <input
+                      id="parent-search"
+                      type="search"
+                      value={parentSearch}
+                      onChange={(e) => setParentSearch(e.target.value)}
+                      placeholder="Search tasks…"
+                      disabled={pending}
+                      autoFocus
+                      className="w-full px-3 py-1.5 border border-border rounded-lg bg-surface text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-focus"
+                    />
+                    {parentSearching && (
+                      <p className="mt-1 text-xs text-on-surface-muted" role="status">
+                        Searching…
+                      </p>
+                    )}
+                    {parentResults.length > 0 && (
+                      <ul
+                        role="listbox"
+                        aria-label="Parent candidates"
+                        className="mt-1 max-h-32 overflow-y-auto rounded-md border border-border bg-surface"
+                      >
+                        {parentResults.map((candidate) => (
+                          <li key={candidate.id}>
+                            <button
+                              type="button"
+                              role="option"
+                              disabled={pending}
+                              onClick={() => void handleSetParent(candidate.id)}
+                              className="w-full truncate px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary"
+                            >
+                              {candidate.title}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowParentSearch(false);
+                        setParentSearch("");
+                        setParentResults([]);
+                      }}
+                      className="mt-1 text-xs text-on-surface-muted hover:text-on-surface"
+                    >
+                      Cancel
+                    </button>
                   </div>
                 )}
+              </div>
+
+              <div>
+                <span className="text-xs text-on-surface-muted">Subtasks</span>
                 {subtasks.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-xs text-on-surface-muted">Subtasks:</span>
+                  <div className="mt-1 space-y-1">
                     {subtasks.map((sub) => (
                       <div key={sub.id} className="flex items-center gap-2 text-sm">
                         <span
@@ -746,26 +1060,224 @@ export function TaskDetailPanel({ task, onClose, onOpenFullPage }: TaskDetailPan
                     ))}
                   </div>
                 )}
+                <div className="mt-2 flex gap-2">
+                  <label htmlFor="new-subtask-title" className="sr-only">
+                    New subtask name
+                  </label>
+                  <input
+                    id="new-subtask-title"
+                    type="text"
+                    value={subtaskTitle}
+                    onChange={(e) => setSubtaskTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddSubtask();
+                      }
+                    }}
+                    placeholder="Add a subtask…"
+                    disabled={pending}
+                    aria-label="New subtask name"
+                    className="flex-1 px-3 py-1.5 border border-border rounded-lg bg-surface text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-focus"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddSubtask()}
+                    disabled={pending || !subtaskTitle.trim()}
+                    aria-label="Add subtask"
+                    className="rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action disabled:opacity-50"
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
               </div>
-            )}
+            </div>
 
-            {/* Relations (read-only listing) */}
-            {(blocks.length > 0 || blockedBy.length > 0) && (
-              <div className="mb-4">
-                <label className="block text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-1">
+            {/* Relations — titles + add/remove via receipts */}
+            <div className="mb-4">
+              <div className="mb-1 flex items-center gap-1.5">
+                <Link size={12} className="text-on-surface-muted" aria-hidden="true" />
+                <label className="block text-xs font-semibold text-on-surface-muted uppercase tracking-wider">
                   Relations
                 </label>
-                {blocks.length > 0 && (
-                  <div className="text-sm text-on-surface-secondary mb-1">
-                    Blocks: {blocks.map((r) => r.to_task_id).join(", ")}
-                  </div>
-                )}
-                {blockedBy.length > 0 && (
-                  <div className="text-sm text-on-surface-secondary">
-                    Blocked by: {blockedBy.map((r) => r.from_task_id).join(", ")}
-                  </div>
-                )}
               </div>
+
+              {blocks.length > 0 && (
+                <div className="mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider text-on-surface-muted">
+                    Blocks
+                  </span>
+                  <ul className="mt-1 space-y-1">
+                    {blocks.map((rel) => (
+                      <li
+                        key={`${rel.from_task_id}-${rel.to_task_id}`}
+                        className="group flex items-center justify-between rounded px-2 py-1 hover:bg-surface-secondary"
+                      >
+                        {onOpenFullPage ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenFullPage(rel.to_task_id)}
+                            className="min-w-0 flex-1 truncate text-left text-sm text-on-surface hover:text-accent-foreground"
+                          >
+                            {titleOf(rel.to_task_id)}
+                          </button>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate text-sm text-on-surface">
+                            {titleOf(rel.to_task_id)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveRelation(rel)}
+                          disabled={pending}
+                          aria-label={`Remove blocks relation to ${titleOf(rel.to_task_id)}`}
+                          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-error"
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {blockedBy.length > 0 && (
+                <div className="mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider text-on-surface-muted">
+                    Blocked by
+                  </span>
+                  <ul className="mt-1 space-y-1">
+                    {blockedBy.map((rel) => (
+                      <li
+                        key={`${rel.from_task_id}-${rel.to_task_id}`}
+                        className="group flex items-center justify-between rounded px-2 py-1 hover:bg-surface-secondary"
+                      >
+                        {onOpenFullPage ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenFullPage(rel.from_task_id)}
+                            className="min-w-0 flex-1 truncate text-left text-sm text-on-surface hover:text-accent-foreground"
+                          >
+                            {titleOf(rel.from_task_id)}
+                          </button>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate text-sm text-on-surface">
+                            {titleOf(rel.from_task_id)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveRelation(rel)}
+                          disabled={pending}
+                          aria-label={`Remove blocked-by relation from ${titleOf(rel.from_task_id)}`}
+                          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-error"
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {blocks.length === 0 && blockedBy.length === 0 && !showRelSearch && (
+                <p className="text-xs text-on-surface-muted">No relations.</p>
+              )}
+
+              {showRelSearch ? (
+                <div className="mt-2 space-y-2">
+                  <div className="flex gap-2" role="group" aria-label="Relation kind">
+                    <button
+                      type="button"
+                      onClick={() => setRelKind("blocks")}
+                      className={`rounded-md px-2 py-1 text-xs ${
+                        relKind === "blocks"
+                          ? "bg-accent-action/15 text-accent-foreground"
+                          : "text-on-surface-muted hover:bg-surface-secondary"
+                      }`}
+                    >
+                      Blocks
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRelKind("blocked_by")}
+                      className={`rounded-md px-2 py-1 text-xs ${
+                        relKind === "blocked_by"
+                          ? "bg-accent-action/15 text-accent-foreground"
+                          : "text-on-surface-muted hover:bg-surface-secondary"
+                      }`}
+                    >
+                      Blocked by
+                    </button>
+                  </div>
+                  <label htmlFor="relation-search" className="sr-only">
+                    Search tasks to link
+                  </label>
+                  <input
+                    id="relation-search"
+                    type="search"
+                    value={relSearch}
+                    onChange={(e) => setRelSearch(e.target.value)}
+                    placeholder="Search tasks to link…"
+                    disabled={pending}
+                    autoFocus
+                    className="w-full px-3 py-1.5 border border-border rounded-lg bg-surface text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-focus"
+                  />
+                  {relSearching && (
+                    <p className="text-xs text-on-surface-muted" role="status">
+                      Searching…
+                    </p>
+                  )}
+                  {relResults.length > 0 && (
+                    <ul
+                      role="listbox"
+                      aria-label="Relation candidates"
+                      className="max-h-32 overflow-y-auto rounded-md border border-border bg-surface"
+                    >
+                      {relResults.map((candidate) => (
+                        <li key={candidate.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            disabled={pending}
+                            onClick={() => void handleAddRelation(candidate.id)}
+                            className="w-full truncate px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary"
+                          >
+                            {relKind === "blocks" ? "Blocks" : "Blocked by"}: {candidate.title}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRelSearch(false);
+                      setRelSearch("");
+                      setRelResults([]);
+                    }}
+                    className="text-xs text-on-surface-muted hover:text-on-surface"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowRelSearch(true)}
+                  disabled={pending}
+                  className="mt-2 flex items-center gap-1.5 text-xs text-on-surface-muted hover:text-accent-foreground"
+                >
+                  <Link size={12} aria-hidden="true" />
+                  Add relation
+                </button>
+              )}
+            </div>
+
+            {resourceError && (
+              <p role="alert" className="mb-3 text-xs text-error">
+                {resourceError}
+              </p>
             )}
 
             {/* Comments & Activity tabs — separate resource actions */}

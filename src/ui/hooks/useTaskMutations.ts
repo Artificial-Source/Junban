@@ -7,6 +7,7 @@
  */
 import { useCallback } from "react";
 import type {
+  AddRelationRequest,
   CreateTaskRequest,
   PatchTaskRequest,
   MoveTaskRequest,
@@ -31,6 +32,8 @@ import {
   bulkTasks as bulkTasksApi,
   parseQuickEntry as parseQuickEntryApi,
   applyTemplate as applyTemplateApi,
+  addRelation as addRelationApi,
+  removeRelation as removeRelationApi,
 } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -240,6 +243,24 @@ export function useTaskMutations() {
     [runMutation],
   );
 
+  const addRelation = useCallback(
+    async (taskId: string, body: AddRelationRequest) =>
+      runMutation((opId) => addRelationApi(taskId, body, opId), {
+        undoLabel: "Add relation",
+        successToast: "Relation added",
+      }),
+    [runMutation],
+  );
+
+  const removeRelation = useCallback(
+    async (taskId: string, toTaskId: string) =>
+      runMutation((opId) => removeRelationApi(taskId, toTaskId, opId), {
+        undoLabel: "Remove relation",
+        successToast: "Relation removed",
+      }),
+    [runMutation],
+  );
+
   return {
     createTask,
     createFromQuickEntry,
@@ -254,5 +275,7 @@ export function useTaskMutations() {
     bulkTasks,
     parseQuickEntry,
     applyTemplate,
+    addRelation,
+    removeRelation,
   };
 }

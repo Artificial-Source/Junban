@@ -86,14 +86,14 @@ export function TaskItem({
       style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
       onClick={handleRowClick}
     >
-      {/* Drag handle */}
+      {/* Drag / hierarchy handle — keep w-7 to match the non-handle spacer width. */}
       {showDragHandle && (
         <button
           type="button"
           aria-label={`Drag task: ${task.title}`}
-          draggable
+          draggable={!!onDragStart}
           onDragStart={() => onDragStart?.(task.id)}
-          className="flex h-7 w-5 flex-shrink-0 cursor-grab items-center justify-center text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex h-7 w-7 flex-shrink-0 cursor-grab items-center justify-center text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onKeyDown={(e) => {
             if (e.key === "ArrowRight" && onIndent) {
               e.preventDefault();

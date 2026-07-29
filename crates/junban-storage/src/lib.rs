@@ -713,8 +713,23 @@ fn mutate(
         .map_err(storage_error)?;
     transaction
         .execute(
-            "INSERT INTO activity(revision, operation_id, kind, task_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO task_activity(
+                revision, sequence, operation_id, task_id, action, created_at
+             ) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+            params![
+                revision_to_i64(revision)?,
+                operation_id.to_string(),
+                task_id.to_string(),
+                activity_action(kind),
+                now.to_string(),
+            ],
+        )
+        .map_err(storage_error)?;
+    transaction
+        .execute(
+            "INSERT INTO activity(
+                revision, operation_id, kind, subject_type, subject_id, created_at
+             ) VALUES (?1, ?2, ?3, 'task', ?4, ?5)",
             params![
                 revision_to_i64(revision)?,
                 operation_id.to_string(),
@@ -878,6 +893,16 @@ fn invalid_sql(error: impl std::fmt::Display) -> rusqlite::Error {
 
 fn canonical_json(value: &impl Serialize) -> Result<String, RepositoryError> {
     serde_json::to_string(value).map_err(storage_error)
+}
+
+const fn activity_action(kind: TaskEventKind) -> &'static str {
+    match kind {
+        TaskEventKind::Created => "created",
+        TaskEventKind::Replaced => "updated",
+        TaskEventKind::Completed => "completed",
+        TaskEventKind::Uncompleted => "uncompleted",
+        TaskEventKind::Deleted => "deleted",
+    }
 }
 
 fn revision_to_i64(revision: u64) -> Result<i64, RepositoryError> {
@@ -1126,7 +1151,7 @@ mod tests {
         let repository = owner.repository();
         repository
             .execute_batch(
-                "CREATE TRIGGER fail_activity BEFORE INSERT ON activity
+                "CREATE TRIGGER fail_activity BEFORE INSERT ON task_activity
                  BEGIN SELECT RAISE(ABORT, 'injected rollback'); END;"
                     .to_owned(),
             )

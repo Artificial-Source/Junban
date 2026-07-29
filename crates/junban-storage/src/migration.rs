@@ -55,6 +55,9 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     )?;
 
     let current = current_version(connection)?;
+    if current > CURRENT_SCHEMA_VERSION {
+        return Err(unsupported_schema(current));
+    }
     if current < 1 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         apply_v1(&transaction)?;
@@ -87,6 +90,18 @@ pub(crate) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn unsupported_schema(version: i64) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error {
+            code: rusqlite::ErrorCode::Unknown,
+            extended_code: 1,
+        },
+        Some(format!(
+            "profile schema version {version} is newer than supported version {CURRENT_SCHEMA_VERSION}"
+        )),
+    )
+}
+
 fn current_version(connection: &Connection) -> rusqlite::Result<i64> {
     connection.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -115,7 +130,6 @@ fn apply_v2(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
     color TEXT NOT NULL,
     icon TEXT,
     parent_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,
@@ -147,11 +161,9 @@ CREATE TABLE tags (
     name TEXT NOT NULL,
     name_normalized TEXT NOT NULL UNIQUE,
     color TEXT NOT NULL,
-    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_tags_sort ON tags(sort_order, id);
 ",
     )?;
 
@@ -185,6 +197,10 @@ CREATE TABLE tasks_new (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
+    CHECK (
+        (status = 'completed' AND completed_at IS NOT NULL)
+        OR (status != 'completed' AND completed_at IS NULL)
+    ),
     CHECK (
         (due_time IS NULL AND due_timezone IS NULL)
         OR (
@@ -284,8 +300,12 @@ CREATE INDEX idx_saved_filters_sort ON saved_filters(sort_order, id);
 CREATE TABLE task_activity (
     revision INTEGER NOT NULL,
     sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    operation_id TEXT NOT NULL,
     task_id TEXT NOT NULL,
-    action TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+        'created', 'updated', 'completed', 'uncompleted', 'cancelled',
+        'reopened', 'deleted', 'restored'
+    )),
     field TEXT,
     old_value TEXT,
     new_value TEXT,
@@ -293,6 +313,48 @@ CREATE TABLE task_activity (
     PRIMARY KEY (revision, sequence)
 );
 CREATE INDEX idx_task_activity_task ON task_activity(task_id, revision, sequence);
+
+INSERT INTO task_activity(
+    revision, sequence, operation_id, task_id, action, field,
+    old_value, new_value, created_at
+)
+SELECT
+    revision,
+    0,
+    operation_id,
+    task_id,
+    CASE kind
+        WHEN 'task.created' THEN 'created'
+        WHEN 'task.replaced' THEN 'updated'
+        WHEN 'task.completed' THEN 'completed'
+        WHEN 'task.uncompleted' THEN 'uncompleted'
+        WHEN 'task.deleted' THEN 'deleted'
+    END,
+    NULL,
+    NULL,
+    NULL,
+    created_at
+FROM activity;
+
+CREATE TABLE activity_v2 (
+    revision INTEGER PRIMARY KEY CHECK (revision > 0),
+    operation_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    subject_type TEXT,
+    subject_id TEXT,
+    created_at TEXT NOT NULL,
+    CHECK (
+        (subject_type IS NULL AND subject_id IS NULL)
+        OR (subject_type IS NOT NULL AND subject_id IS NOT NULL)
+    )
+);
+INSERT INTO activity_v2(
+    revision, operation_id, kind, subject_type, subject_id, created_at
+)
+SELECT revision, operation_id, kind, 'task', task_id, created_at
+FROM activity;
+DROP TABLE activity;
+ALTER TABLE activity_v2 RENAME TO activity;
 ",
     )?;
 
@@ -327,7 +389,8 @@ CREATE TABLE operation_undo (
         REFERENCES operation_receipts(operation_id) ON DELETE CASCADE,
     source_revision INTEGER NOT NULL CHECK (source_revision > 0),
     inverse_json TEXT NOT NULL,
-    undone_by_operation_id TEXT UNIQUE,
+    undone_by_operation_id TEXT UNIQUE
+        REFERENCES operation_receipts(operation_id) ON DELETE RESTRICT,
     undone_at TEXT,
     CHECK (
         (undone_by_operation_id IS NULL AND undone_at IS NULL)
@@ -507,6 +570,32 @@ mod tests {
     }
 
     #[test]
+    fn future_schema_version_is_rejected_without_mutation() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                 );
+                 INSERT INTO schema_migrations(version, applied_at)
+                 VALUES (99, '2026-07-28T12:00:00Z');
+                 CREATE TABLE future_sentinel(value TEXT NOT NULL);
+                 INSERT INTO future_sentinel(value) VALUES ('untouched');",
+            )
+            .unwrap();
+
+        let error = migrate(&mut connection).unwrap_err().to_string();
+        assert!(error.contains("newer than supported"));
+        assert_eq!(current_version(&connection).unwrap(), 99);
+        let sentinel: String = connection
+            .query_row("SELECT value FROM future_sentinel", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sentinel, "untouched");
+    }
+
+    #[test]
     fn fresh_migrate_reaches_schema_v2_with_expected_tables() {
         let db = TestDb::new();
         let mut connection = db.open();
@@ -572,6 +661,12 @@ mod tests {
                 "missing undo column {required}"
             );
         }
+
+        let project_columns: HashSet<_> =
+            table_columns(&connection, "projects").into_iter().collect();
+        assert!(!project_columns.contains("description"));
+        let tag_columns: HashSet<_> = table_columns(&connection, "tags").into_iter().collect();
+        assert!(!tag_columns.contains("sort_order"));
 
         let columns: HashSet<_> = task_columns(&connection).into_iter().collect();
         for required in [
@@ -662,12 +757,25 @@ mod tests {
                 .unwrap();
             assert_eq!(undo_rows, 0);
 
-            let activity_kind: String = connection
-                .query_row("SELECT kind FROM activity WHERE revision = 1", [], |row| {
-                    row.get(0)
-                })
+            let (summary_kind, summary_subject): (String, String) = connection
+                .query_row(
+                    "SELECT kind, subject_id FROM activity WHERE revision = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
                 .unwrap();
-            assert_eq!(activity_kind, "task.created");
+            assert_eq!(summary_kind, "task.created");
+            assert_eq!(summary_subject, "11111111-1111-7111-8111-111111111111");
+
+            let (activity_action, activity_operation): (String, String) = connection
+                .query_row(
+                    "SELECT action, operation_id FROM task_activity WHERE revision = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(activity_action, "created");
+            assert_eq!(activity_operation, "22222222-2222-7222-8222-222222222222");
 
             let event_type: String = connection
                 .query_row(
@@ -841,6 +949,18 @@ mod tests {
         );
         assert!(bad_status.is_err());
 
+        let completed_without_timestamp = connection.execute(
+            "UPDATE tasks SET status = 'completed' WHERE id = ?1",
+            ["aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"],
+        );
+        assert!(completed_without_timestamp.is_err());
+
+        let pending_with_timestamp = connection.execute(
+            "UPDATE tasks SET completed_at = '2026-07-28T12:00:00Z' WHERE id = ?1",
+            ["aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"],
+        );
+        assert!(pending_with_timestamp.is_err());
+
         let due_time_without_date = connection.execute(
             "UPDATE tasks SET due_time = '09:00:00', due_timezone = 'UTC' WHERE id = ?1",
             ["aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"],
@@ -923,8 +1043,10 @@ INSERT INTO task_tags(task_id, tag_id) VALUES ('t1', 'g1');
 INSERT INTO comments(id, task_id, content, created_at, updated_at) VALUES
     ('c1', 't1', 'hello', '2026-07-28T12:00:00Z', '2026-07-28T12:00:00Z');
 INSERT INTO task_relations(from_task_id, to_task_id, kind) VALUES ('t1', 't2', 'blocks');
-INSERT INTO task_activity(revision, sequence, task_id, action, created_at) VALUES
-    (1, 0, 't1', 'created', '2026-07-28T12:00:00Z');
+INSERT INTO task_activity(
+    revision, sequence, operation_id, task_id, action, created_at
+) VALUES
+    (1, 0, 'op-t1', 't1', 'created', '2026-07-28T12:00:00Z');
 ",
             )
             .unwrap();

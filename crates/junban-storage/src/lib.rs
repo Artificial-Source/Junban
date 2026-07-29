@@ -1,5 +1,7 @@
 //! SQLite persistence with one profile owner and one dedicated connection thread.
 
+mod migration;
+
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -452,69 +454,8 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     connection.pragma_update(None, "foreign_keys", true)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
-    migrate(&mut connection)?;
+    migration::migrate(&mut connection)?;
     Ok(connection)
-}
-
-fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (
-            version INTEGER PRIMARY KEY,
-            applied_at TEXT NOT NULL
-        );",
-    )?;
-    let current: i64 = connection.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-        [],
-        |row| row.get(0),
-    )?;
-    if current < 1 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute_batch(
-            "CREATE TABLE app_state (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                global_revision INTEGER NOT NULL CHECK (global_revision >= 0)
-            );
-            INSERT INTO app_state(singleton, global_revision) VALUES (1, 0);
-            CREATE TABLE tasks (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                due_date TEXT,
-                status TEXT NOT NULL CHECK (status IN ('pending', 'completed')),
-                completed_at TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                revision INTEGER NOT NULL CHECK (revision > 0)
-            );
-            CREATE TABLE operation_receipts (
-                operation_id TEXT PRIMARY KEY,
-                request_json TEXT NOT NULL,
-                response_json TEXT NOT NULL
-            );
-            CREATE TABLE activity (
-                id INTEGER PRIMARY KEY,
-                revision INTEGER NOT NULL UNIQUE,
-                operation_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                task_id TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE events (
-                revision INTEGER PRIMARY KEY,
-                event_type TEXT NOT NULL,
-                operation_id TEXT NOT NULL,
-                task_id TEXT NOT NULL,
-                task_json TEXT,
-                occurred_at TEXT NOT NULL
-            );",
-        )?;
-        transaction.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
-            [Timestamp::now().to_string()],
-        )?;
-        transaction.commit()?;
-    }
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1065,7 +1006,7 @@ mod tests {
         let owner = ProfileOwner::open(&directory.0).unwrap();
         let diagnostics = owner.repository().diagnostics().await.unwrap();
 
-        assert_eq!(diagnostics.migration, 1);
+        assert_eq!(diagnostics.migration, migration::CURRENT_SCHEMA_VERSION);
         assert_eq!(diagnostics.journal_mode, "wal");
         assert_eq!(diagnostics.foreign_keys, 1);
         assert_eq!(diagnostics.busy_timeout, 2_500);

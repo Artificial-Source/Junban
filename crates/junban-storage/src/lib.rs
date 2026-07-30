@@ -7,6 +7,8 @@ mod migration;
 mod ops_types;
 mod query_ops;
 mod rows;
+#[cfg(feature = "scale-bench")]
+pub mod scale_seed;
 mod task_ops;
 mod tx;
 mod undo_ops;

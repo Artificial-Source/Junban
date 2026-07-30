@@ -102,7 +102,7 @@ describe("TaskList hierarchy (P2-FE-008)", () => {
     );
 
     const bravoHandle = container.querySelector(
-      'button[aria-label="Drag task: Bravo"]',
+      'button[aria-label="Task handle: Bravo"]',
     ) as HTMLButtonElement;
     await act(async () => {
       bravoHandle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -110,7 +110,7 @@ describe("TaskList hierarchy (P2-FE-008)", () => {
     expect(onIndent).toHaveBeenCalledWith("b");
 
     const charlieHandle = container.querySelector(
-      'button[aria-label="Drag task: Charlie"]',
+      'button[aria-label="Task handle: Charlie"]',
     ) as HTMLButtonElement;
     await act(async () => {
       charlieHandle.dispatchEvent(

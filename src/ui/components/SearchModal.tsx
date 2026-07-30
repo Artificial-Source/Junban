@@ -134,6 +134,8 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
             placeholder="Search tasks…"
             className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none rounded-sm"
             role="combobox"
+            aria-label="Search tasks"
+            aria-autocomplete="list"
             aria-expanded={results.length > 0}
             aria-controls="search-results-list"
             aria-activedescendant={

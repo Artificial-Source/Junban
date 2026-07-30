@@ -110,6 +110,8 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
             placeholder="Type a command…"
             className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none rounded-sm"
             role="combobox"
+            aria-label="Filter commands"
+            aria-autocomplete="list"
             aria-expanded={filtered.length > 0}
             aria-controls="command-palette-list"
             aria-activedescendant={
@@ -130,23 +132,19 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
               id={`cmd-${cmd.id}`}
               role="option"
               aria-selected={index === selectedIndex}
+              onClick={() => void handleSelect(cmd)}
+              className={`w-full text-left px-4 py-2 flex justify-between text-sm transition-colors cursor-pointer ${
+                index === selectedIndex
+                  ? "bg-accent-action/10 text-accent-foreground"
+                  : "text-on-surface hover:bg-surface-secondary"
+              }`}
             >
-              <button
-                onClick={() => void handleSelect(cmd)}
-                tabIndex={-1}
-                className={`w-full text-left px-4 py-2 flex justify-between text-sm transition-colors ${
-                  index === selectedIndex
-                    ? "bg-accent-action/10 text-accent-foreground"
-                    : "text-on-surface hover:bg-surface-secondary"
-                }`}
-              >
-                <span>{cmd.name}</span>
-                {cmd.hotkey && (
-                  <kbd className="text-xs text-on-surface-muted bg-surface-tertiary px-1.5 py-0.5 rounded">
-                    {cmd.hotkey}
-                  </kbd>
-                )}
-              </button>
+              <span>{cmd.name}</span>
+              {cmd.hotkey && (
+                <kbd className="text-xs text-on-surface-muted bg-surface-tertiary px-1.5 py-0.5 rounded">
+                  {cmd.hotkey}
+                </kbd>
+              )}
             </li>
           ))}
           {filtered.length === 0 && (

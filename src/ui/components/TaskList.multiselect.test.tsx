@@ -140,4 +140,44 @@ describe("TaskList multi-select wiring (P2-FE-002)", () => {
     expect(onMultiSelect.mock.calls[0]?.[0]).toBe("t2");
     expect(onMultiSelect.mock.calls[0]?.[2]).toEqual(["t1", "t2", "t3"]);
   });
+
+  it("supports keyboard Space toggle and Shift+Space range on the focus control (P2-A11Y-003)", () => {
+    render(createElement(InboxLikeView));
+
+    const alpha = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("aria-label") === "Task: Alpha",
+    ) as HTMLButtonElement;
+    const charlie = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("aria-label") === "Task: Charlie",
+    ) as HTMLButtonElement;
+
+    act(() => {
+      alpha.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[aria-label="Bulk task actions"]')).toBeTruthy();
+    expect(container.textContent).toContain("1 selected");
+    expect(alpha.getAttribute("aria-selected")).toBe("true");
+
+    act(() => {
+      charlie.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(container.textContent).toContain("3 selected");
+    expect(charlie.getAttribute("aria-selected")).toBe("true");
+
+    // Bulk actions remain reachable in the document tab order while selection is active.
+    const bulkComplete = container.querySelector(
+      '[aria-label="Complete selected tasks"]',
+    ) as HTMLButtonElement;
+    expect(bulkComplete).toBeTruthy();
+    expect(bulkComplete.disabled).toBe(false);
+  });
 });

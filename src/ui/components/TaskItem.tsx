@@ -24,6 +24,8 @@ interface TaskItemProps {
   depth?: number;
   onIndent?: (id: string) => Promise<boolean>;
   onOutdent?: (id: string) => Promise<boolean>;
+  /** Keyboard reorder: Alt+ArrowUp / Alt+ArrowDown on the handle. */
+  onMove?: (id: string, direction: "up" | "down") => void;
   showDragHandle?: boolean;
   onDragStart?: (id: string) => void;
 }
@@ -49,6 +51,7 @@ export function TaskItem({
   depth = 0,
   onIndent,
   onOutdent,
+  onMove,
   showDragHandle = false,
   onDragStart,
 }: TaskItemProps) {
@@ -85,12 +88,17 @@ export function TaskItem({
       }`}
       style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
       onClick={handleRowClick}
+      aria-selected={onMultiSelect ? isMultiSelected : undefined}
     >
-      {/* Drag / hierarchy handle — keep w-7 to match the non-handle spacer width. */}
+      {/* Drag / hierarchy / reorder handle — keep w-7 to match the non-handle spacer width. */}
       {showDragHandle && (
         <button
           type="button"
-          aria-label={`Drag task: ${task.title}`}
+          aria-label={
+            onMove
+              ? `Reorder task: ${task.title}. Alt+ArrowUp or Alt+ArrowDown to move.`
+              : `Task handle: ${task.title}`
+          }
           draggable={!!onDragStart}
           onDragStart={() => onDragStart?.(task.id)}
           className="flex h-7 w-7 flex-shrink-0 cursor-grab items-center justify-center text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -101,6 +109,12 @@ export function TaskItem({
             } else if (e.key === "ArrowLeft" && onOutdent) {
               e.preventDefault();
               void onOutdent(task.id);
+            } else if (e.altKey && e.key === "ArrowUp" && onMove) {
+              e.preventDefault();
+              onMove(task.id, "up");
+            } else if (e.altKey && e.key === "ArrowDown" && onMove) {
+              e.preventDefault();
+              onMove(task.id, "down");
             }
           }}
         >
@@ -150,13 +164,35 @@ export function TaskItem({
         </button>
       </div>
 
-      {/* Open-details target */}
+      {/* Open-details target — also the keyboard multi-select focus control. */}
       <button
         type="button"
         data-task-focus-control
         data-task-id={task.id}
         aria-label={`Task: ${task.title}`}
+        aria-selected={onMultiSelect ? isMultiSelected : undefined}
         onClick={() => onSelect(task.id)}
+        onKeyDown={(e) => {
+          if (!onMultiSelect) return;
+          // Space / Ctrl+Space toggle; Shift+Space ranges. Enter still opens details.
+          if (e.key !== " " && e.key !== "Spacebar") return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) {
+            onMultiSelect(task.id, {
+              ctrlKey: false,
+              metaKey: false,
+              shiftKey: true,
+            });
+          } else {
+            // Plain Space and Ctrl/Meta+Space both toggle without opening the detail.
+            onMultiSelect(task.id, {
+              ctrlKey: true,
+              metaKey: e.metaKey,
+              shiftKey: false,
+            });
+          }
+        }}
         className="min-w-0 flex-1 self-stretch rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
       >
         <div className="flex-1 min-w-0">

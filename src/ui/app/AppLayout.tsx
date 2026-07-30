@@ -42,6 +42,9 @@ import { FilterView } from "../views/FilterView";
 import type { TaskDto } from "../api/client";
 import { getTask } from "../api/client";
 import { detailRefreshFromEvent } from "./detailRefresh";
+import { shouldEnableAppShortcuts } from "./shortcutGate";
+
+const MOBILE_DRAWER_ID = "junban-mobile-nav-drawer";
 
 export function AppLayout() {
   const { route, view, navigate } = useRouting();
@@ -291,7 +294,14 @@ export function AppLayout() {
 
   const { chord } = useKeyboardShortcuts(
     commands,
-    !quickAddOpen && !searchOpen && !paletteOpen && !selectedTaskId,
+    shouldEnableAppShortcuts({
+      quickAddOpen,
+      searchOpen,
+      paletteOpen,
+      selectedTaskId,
+      projectModalOpen,
+      drawerOpen,
+    }),
   );
 
   // Command palette commands
@@ -484,7 +494,11 @@ export function AppLayout() {
 
       {/* Mobile drawer */}
       {isMobile && (
-        <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <MobileDrawer
+          id={MOBILE_DRAWER_ID}
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+        >
           <Sidebar
             currentView={view}
             currentRoute={route}
@@ -516,6 +530,8 @@ export function AppLayout() {
             currentView={view}
             onNavigate={handleNavigate}
             onMenuOpen={() => setDrawerOpen(true)}
+            menuOpen={drawerOpen}
+            menuId={MOBILE_DRAWER_ID}
           />
         </>
       )}

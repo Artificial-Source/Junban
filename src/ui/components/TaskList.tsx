@@ -80,6 +80,22 @@ export function TaskList({
     [draggingId, tasks, onReorder],
   );
 
+  /** Keyboard path for the same sibling permutation as pointer reorder. */
+  const handleKeyboardMove = useCallback(
+    (id: string, direction: "up" | "down") => {
+      if (!onReorder) return;
+      const ids = tasks.map((t) => t.id);
+      const fromIdx = ids.indexOf(id);
+      if (fromIdx === -1) return;
+      const toIdx = direction === "up" ? fromIdx - 1 : fromIdx + 1;
+      if (toIdx < 0 || toIdx >= ids.length) return;
+      ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, id);
+      void onReorder(ids);
+    },
+    [tasks, onReorder],
+  );
+
   const orderedIds = useMemo(() => tasks.map((t) => t.id), [tasks]);
   const depthById = useMemo(() => depthsFromParentGraph(tasks), [tasks]);
 
@@ -121,8 +137,9 @@ export function TaskList({
             depth={depthById.get(task.id) ?? 0}
             onIndent={onIndent}
             onOutdent={onOutdent}
+            onMove={onReorder ? handleKeyboardMove : undefined}
             showDragHandle={!!onReorder || !!(onIndent || onOutdent)}
-            onDragStart={handleDragStart}
+            onDragStart={onReorder ? handleDragStart : undefined}
           />
         </li>
       ))}

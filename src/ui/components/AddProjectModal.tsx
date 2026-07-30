@@ -2,7 +2,7 @@
  * Add/Edit Project modal.
  * Preserves the legacy dialog pattern for project creation.
  */
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
@@ -35,6 +35,19 @@ export function AddProjectModal({ open, onClose }: AddProjectModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   useFocusTrap(dialogRef, open);
+
+  // Escape closes while not submitting, matching other dialogs.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || submitting) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [open, submitting, onClose]);
 
   if (!open) return null;
 

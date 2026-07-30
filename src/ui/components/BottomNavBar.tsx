@@ -10,6 +10,10 @@ interface BottomNavBarProps {
   currentView: View;
   onNavigate: (view: View) => void;
   onMenuOpen: () => void;
+  /** Whether the navigation drawer is open (for aria-expanded). */
+  menuOpen?: boolean;
+  /** id of the drawer panel for aria-controls. */
+  menuId?: string;
   /** Omit when a real count is unavailable — never pass a fabricated zero. */
   inboxCount?: number;
   todayCount?: number;
@@ -26,6 +30,8 @@ export function BottomNavBar({
   currentView,
   onNavigate,
   onMenuOpen,
+  menuOpen = false,
+  menuId,
   inboxCount,
   todayCount,
 }: BottomNavBarProps) {
@@ -96,8 +102,12 @@ export function BottomNavBar({
           );
         })}
         <button
+          type="button"
           onClick={onMenuOpen}
           aria-label="Open navigation menu"
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
+          aria-haspopup="dialog"
           className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-on-surface-muted transition-colors"
         >
           <Menu size={20} strokeWidth={1.75} />

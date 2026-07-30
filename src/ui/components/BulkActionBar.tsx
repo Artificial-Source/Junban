@@ -4,8 +4,9 @@
  * Preserves the legacy sticky bar layout and responsive behavior.
  *
  * Tag actions pick an existing catalog tag ID — free text is never sent as an ID.
+ * Move/Tag popovers are keyboard menus (trigger semantics, arrow nav, Escape restore).
  */
-import { useState, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle, Trash2, FolderOpen, Tag, X } from "lucide-react";
 import type { ProjectDto, TagDto } from "../api/client";
 
@@ -22,6 +23,8 @@ interface BulkActionBarProps {
   tags: TagDto[];
 }
 
+type MenuKind = "project" | "tag" | null;
+
 export function BulkActionBar({
   selectedCount,
   onComplete,
@@ -34,15 +37,23 @@ export function BulkActionBar({
   projects,
   tags,
 }: BulkActionBarProps) {
-  const [showProjectMenu, setShowProjectMenu] = useState(false);
-  const [showTagMenu, setShowTagMenu] = useState(false);
+  const [openMenu, setOpenMenu] = useState<MenuKind>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const projectTriggerRef = useRef<HTMLButtonElement>(null);
+  const tagTriggerRef = useRef<HTMLButtonElement>(null);
   const projectMenuRef = useRef<HTMLDivElement>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
+  const reactId = useId();
+  const projectMenuId = `${reactId}-project-menu`;
+  const tagMenuId = `${reactId}-tag-menu`;
+
+  const busy = localPending || pending;
+  const sortedTags = [...tags].sort((a, b) => a.name.localeCompare(b.name));
 
   const runAction = async (action: () => Promise<boolean>) => {
-    if (localPending || pending) return;
+    if (busy) return;
     setLocalPending(true);
     setError(null);
     try {
@@ -55,10 +66,78 @@ export function BulkActionBar({
     }
   };
 
+  const closeMenu = (restoreFocus = true) => {
+    const which = openMenu;
+    setOpenMenu(null);
+    setActiveIndex(0);
+    if (!restoreFocus) return;
+    requestAnimationFrame(() => {
+      if (which === "project") projectTriggerRef.current?.focus();
+      else if (which === "tag") tagTriggerRef.current?.focus();
+    });
+  };
+
+  const openProjectMenu = () => {
+    if (busy) return;
+    setActiveIndex(0);
+    setOpenMenu("project");
+  };
+
+  const openTagMenu = () => {
+    if (busy || sortedTags.length === 0) return;
+    setActiveIndex(0);
+    setOpenMenu("tag");
+  };
+
+  // Focus the active menuitem when a menu opens or the index changes.
+  useEffect(() => {
+    if (!openMenu) return;
+    const menuRef = openMenu === "project" ? projectMenuRef : tagMenuRef;
+    const item = menuRef.current?.querySelector<HTMLElement>(
+      `[data-bulk-menu-index="${activeIndex}"]`,
+    );
+    item?.focus();
+  }, [openMenu, activeIndex]);
+
   if (selectedCount === 0) return null;
 
-  const busy = localPending || pending;
-  const sortedTags = [...tags].sort((a, b) => a.name.localeCompare(b.name));
+  // Project menu items: Inbox + each project.
+  const projectItems: Array<{ id: string | null; label: string; color?: string }> = [
+    { id: null, label: "Inbox (no project)" },
+    ...projects.map((p) => ({ id: p.id, label: p.name, color: p.color })),
+  ];
+
+  const tagItems = sortedTags.map((t) => ({ id: t.id, label: t.name, color: t.color }));
+
+  const handleMenuKeyDown = (
+    event: React.KeyboardEvent,
+    itemCount: number,
+    onChoose: (index: number) => void,
+  ) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+      return;
+    }
+    if (itemCount === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % itemCount);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => (index - 1 + itemCount) % itemCount);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(itemCount - 1);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onChoose(activeIndex);
+    }
+  };
 
   return (
     <div
@@ -72,6 +151,7 @@ export function BulkActionBar({
       </span>
       <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1 min-[320px]:ml-auto min-[320px]:w-auto">
         <button
+          type="button"
           onClick={() => void runAction(onComplete)}
           disabled={busy}
           aria-label="Complete selected tasks"
@@ -81,6 +161,7 @@ export function BulkActionBar({
           <span>Complete</span>
         </button>
         <button
+          type="button"
           onClick={() => void runAction(onDelete)}
           disabled={busy}
           aria-label="Delete selected tasks"
@@ -90,95 +171,159 @@ export function BulkActionBar({
           <span>Delete</span>
         </button>
         {/* Move to project dropdown */}
-        <div className="relative" ref={projectMenuRef}>
+        <div className="relative">
           <button
+            ref={projectTriggerRef}
+            type="button"
             onClick={() => {
-              setShowProjectMenu((v) => !v);
-              setShowTagMenu(false);
+              if (openMenu === "project") closeMenu(false);
+              else {
+                setOpenMenu(null);
+                openProjectMenu();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                if (openMenu === "project") return;
+                e.preventDefault();
+                openProjectMenu();
+              } else if (e.key === "Escape" && openMenu === "project") {
+                e.preventDefault();
+                closeMenu(true);
+              }
             }}
             disabled={busy}
             aria-label="Move selected tasks"
-            aria-expanded={showProjectMenu}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "project"}
+            aria-controls={openMenu === "project" ? projectMenuId : undefined}
             className="flex min-h-6 items-center gap-1.5 rounded-md bg-surface-tertiary px-3 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-border disabled:opacity-50"
           >
             <FolderOpen size={14} aria-hidden="true" />
             <span>Move</span>
           </button>
-          {showProjectMenu && (
+          {openMenu === "project" && (
             <div
+              ref={projectMenuRef}
+              id={projectMenuId}
               role="menu"
+              aria-label="Move selected tasks to project"
               className="absolute right-0 top-full mt-1 max-h-60 w-48 overflow-auto rounded-lg border border-border bg-surface shadow-lg z-20"
+              onKeyDown={(e) =>
+                handleMenuKeyDown(e, projectItems.length, (index) => {
+                  const item = projectItems[index];
+                  if (!item) return;
+                  void runAction(() => onMoveToProject(item.id));
+                  closeMenu(true);
+                })
+              }
             >
-              <button
-                onClick={() => {
-                  void runAction(() => onMoveToProject(null));
-                  setShowProjectMenu(false);
-                }}
-                className="flex w-full items-center px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary"
-                role="menuitem"
-              >
-                Inbox (no project)
-              </button>
-              {projects.map((p) => (
+              {projectItems.map((item, index) => (
                 <button
-                  key={p.id}
-                  onClick={() => {
-                    void runAction(() => onMoveToProject(p.id));
-                    setShowProjectMenu(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary"
+                  key={item.id ?? "inbox"}
+                  type="button"
                   role="menuitem"
+                  data-bulk-menu-index={index}
+                  tabIndex={index === activeIndex ? 0 : -1}
+                  disabled={busy}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => {
+                    void runAction(() => onMoveToProject(item.id));
+                    closeMenu(true);
+                  }}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                    index === activeIndex ? "bg-surface-secondary" : ""
+                  }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: p.color }}
-                  />
-                  {p.name}
+                  {item.color && (
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full flex-shrink-0"
+                      style={{ backgroundColor: item.color }}
+                    />
+                  )}
+                  {item.label}
                 </button>
               ))}
             </div>
           )}
         </div>
         {/* Catalog tag picker — UUIDs only */}
-        <div className="relative" ref={tagMenuRef}>
+        <div className="relative">
           <button
+            ref={tagTriggerRef}
+            type="button"
             onClick={() => {
-              setShowTagMenu((v) => !v);
-              setShowProjectMenu(false);
+              if (openMenu === "tag") closeMenu(false);
+              else {
+                setOpenMenu(null);
+                if (sortedTags.length > 0) openTagMenu();
+                else setOpenMenu("tag");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                if (openMenu === "tag") return;
+                e.preventDefault();
+                if (sortedTags.length > 0) openTagMenu();
+                else setOpenMenu("tag");
+              } else if (e.key === "Escape" && openMenu === "tag") {
+                e.preventDefault();
+                closeMenu(true);
+              }
             }}
             disabled={busy}
             aria-label="Add tag to selected tasks"
-            aria-expanded={showTagMenu}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "tag"}
+            aria-controls={openMenu === "tag" ? tagMenuId : undefined}
             className="flex min-h-6 items-center gap-1.5 rounded-md bg-surface-tertiary px-3 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-border disabled:opacity-50"
           >
             <Tag size={14} aria-hidden="true" />
             <span>Tag</span>
           </button>
-          {showTagMenu && (
+          {openMenu === "tag" && (
             <div
+              ref={tagMenuRef}
+              id={tagMenuId}
               role="menu"
+              aria-label="Add tag to selected tasks"
               className="absolute right-0 top-full mt-1 max-h-60 w-48 overflow-auto rounded-lg border border-border bg-surface shadow-lg z-20"
+              onKeyDown={(e) =>
+                handleMenuKeyDown(e, tagItems.length, (index) => {
+                  const item = tagItems[index];
+                  if (!item) return;
+                  void runAction(() => onAddTag(item.id));
+                  closeMenu(true);
+                })
+              }
             >
-              {sortedTags.length === 0 ? (
+              {tagItems.length === 0 ? (
                 <p className="px-3 py-2 text-sm text-on-surface-muted">No tags yet</p>
               ) : (
-                sortedTags.map((tag) => (
+                tagItems.map((item, index) => (
                   <button
-                    key={tag.id}
-                    onClick={() => {
-                      void runAction(() => onAddTag(tag.id));
-                      setShowTagMenu(false);
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary"
+                    key={item.id}
+                    type="button"
                     role="menuitem"
+                    data-bulk-menu-index={index}
+                    tabIndex={index === activeIndex ? 0 : -1}
+                    disabled={busy}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => {
+                      void runAction(() => onAddTag(item.id));
+                      closeMenu(true);
+                    }}
+                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                      index === activeIndex ? "bg-surface-secondary" : ""
+                    }`}
                   >
                     <span
                       aria-hidden="true"
                       className="h-2 w-2 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: tag.color }}
+                      style={{ backgroundColor: item.color }}
                     />
-                    {tag.name}
+                    {item.label}
                   </button>
                 ))
               )}
@@ -208,6 +353,7 @@ export function BulkActionBar({
           </select>
         )}
         <button
+          type="button"
           onClick={onClear}
           disabled={busy}
           aria-label="Clear selection"

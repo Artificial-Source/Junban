@@ -100,6 +100,11 @@ function sameTagIds(left: string[], right: string[]): boolean {
  */
 export function viewMembershipFieldsChanged(previous: TaskDto, next: TaskDto): boolean {
   return (
+    // Title/description participate in free-text search; sort_order owns the
+    // default list position. Refresh rather than retaining a stale query row.
+    previous.title !== next.title ||
+    previous.description !== next.description ||
+    previous.sort_order !== next.sort_order ||
     previous.status !== next.status ||
     previous.project_id !== next.project_id ||
     previous.section_id !== next.section_id ||

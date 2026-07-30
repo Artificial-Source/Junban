@@ -129,12 +129,20 @@ describe("applyTaskEventToList", () => {
     expect(result.tasks).toEqual([visible]);
   });
 
-  it("still patches display-only updates for a visible task without refreshing", () => {
+  it("refreshes title changes because they can alter free-text query membership", () => {
     const visible = makeTask({ id: "a", title: "Old", revision: 1 });
     const renamed = makeTask({ id: "a", title: "New", revision: 2 });
     const result = applyTaskEventToList([visible], 1, makeEvent(renamed, 2, "task.updated"));
+    expect(result.needsRefresh).toBe(true);
+    expect(result.tasks).toEqual([visible]);
+  });
+
+  it("still patches display-only updates for a visible task without refreshing", () => {
+    const visible = makeTask({ id: "a", title: "Tracked", actual_minutes: null, revision: 1 });
+    const tracked = makeTask({ id: "a", title: "Tracked", actual_minutes: 25, revision: 2 });
+    const result = applyTaskEventToList([visible], 1, makeEvent(tracked, 2, "task.updated"));
     expect(result.needsRefresh).toBe(false);
-    expect(result.tasks[0]?.title).toBe("New");
+    expect(result.tasks[0]?.actual_minutes).toBe(25);
     expect(result.revision).toBe(2);
   });
 });

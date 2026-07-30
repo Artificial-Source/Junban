@@ -52,6 +52,7 @@ export function AppLayout() {
     toasts,
     dismissToast,
     undo,
+    redo,
     sseError,
     registerTaskEventHandler,
   } = useWorkspace();
@@ -236,6 +237,7 @@ export function AppLayout() {
       action: () => setProjectModalOpen(true),
     },
     { id: "undo", description: "Undo", defaultKey: "cmd+z", action: () => void undo() },
+    { id: "redo", description: "Redo", defaultKey: "cmd+shift+z", action: () => void redo() },
     {
       id: "today",
       description: "Go to Today",
@@ -308,6 +310,7 @@ export function AppLayout() {
       hotkey: "⌘⇧N",
     },
     { id: "undo", name: "Undo Last Action", callback: () => void undo(), hotkey: "⌘Z" },
+    { id: "redo", name: "Redo Last Action", callback: () => void redo(), hotkey: "⌘⇧Z" },
     { id: "today", name: "Go to Today", callback: () => handleNavigate("today") },
     { id: "inbox", name: "Go to Inbox", callback: () => handleNavigate("inbox") },
     { id: "upcoming", name: "Go to Upcoming", callback: () => handleNavigate("upcoming") },
@@ -556,7 +559,11 @@ export function AppLayout() {
       <AddProjectModal open={projectModalOpen} onClose={() => setProjectModalOpen(false)} />
 
       {/* Toasts */}
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} onUndo={(_opId) => void undo()} />
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onUndo={(opId) => void undo(opId)}
+      />
 
       {/* Chord indicator */}
       <ChordIndicator chord={chord} />

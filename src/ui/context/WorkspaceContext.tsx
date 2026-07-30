@@ -21,10 +21,11 @@ import { useMutations, type MutationPhase } from "../hooks/useMutations";
 import { useToasts, type ToastEntry } from "../components/Toast";
 import { useSseSubscription } from "../hooks/useSseSubscription";
 
-// Undo stack: session-limited, 50 entries max (per context map rule).
-const MAX_UNDO_STACK = 50;
+// Session undo/redo stacks: 50 entries max (per context map rule).
+// Server undo-of-undo is redo; the browser only stores operation IDs + labels.
+const MAX_HISTORY_STACK = 50;
 
-interface UndoEntry {
+interface HistoryEntry {
   operationId: string;
   label: string;
 }
@@ -40,10 +41,14 @@ export interface WorkspaceContextValue {
   mutationPhase: MutationPhase;
   mutationError: string | null;
 
-  // Undo
-  undoStack: UndoEntry[];
+  // Undo / redo
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
   canUndo: boolean;
-  undo: () => Promise<void>;
+  canRedo: boolean;
+  /** Undo latest, or a specific source operation (toast Undo). */
+  undo: (sourceOperationId?: string) => Promise<void>;
+  redo: () => Promise<void>;
 
   // Toasts
   toasts: ToastEntry[];
@@ -92,7 +97,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const [sseError, setSseError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  // Refs keep toast/keyboard handlers on the latest stacks without stale closures.
+  const undoStackRef = useRef(undoStack);
+  const redoStackRef = useRef(redoStack);
+  undoStackRef.current = undoStack;
+  redoStackRef.current = redoStack;
 
   // Task event handler registry — views register/unregister as they mount.
   const taskEventHandlersRef = useRef(new Set<(event: CommittedEventDto) => void>());
@@ -200,14 +211,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       });
 
       if (result) {
+        // A new user mutation invalidates redo; undo of undo remains the only redo path.
+        setRedoStack([]);
+
         // Track undo if label provided.
         if (options?.undoLabel) {
           setUndoStack((prev) => {
-            const entry: UndoEntry = {
+            const entry: HistoryEntry = {
               operationId: result.event.operation_id,
               label: options.undoLabel!,
             };
-            return [entry, ...prev].slice(0, MAX_UNDO_STACK);
+            return [entry, ...prev].slice(0, MAX_HISTORY_STACK);
           });
         }
 
@@ -230,20 +244,64 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [runRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown],
   );
 
-  const undo = useCallback(async (): Promise<void> => {
-    if (undoStack.length === 0) return;
-    const entry = undoStack[0]!;
+  const undo = useCallback(
+    async (sourceOperationId?: string): Promise<void> => {
+      const stack = undoStackRef.current;
+      const entry = sourceOperationId
+        ? stack.find((item) => item.operationId === sourceOperationId)
+        : stack[0];
+      // Toast may name an id; keyboard/palette undo the latest. Prefer the stack
+      // entry label when present; still attempt a named id that left the stack.
+      const targetId = sourceOperationId ?? entry?.operationId;
+      if (!targetId) return;
+      const label = entry?.label ?? "Action";
+
+      const result = await undoRaw(targetId, {
+        onOutcomeUnknown: async () => {
+          resyncAfterOutcomeUnknown();
+        },
+      });
+      if (result) {
+        // Remove the exact source entry (not merely the top) so older toasts work.
+        setUndoStack((prev) => prev.filter((item) => item.operationId !== targetId));
+        // Compensating receipt is redo authority (server undo-of-undo).
+        setRedoStack((prev) =>
+          [
+            { operationId: result.event.operation_id, label },
+            ...prev,
+          ].slice(0, MAX_HISTORY_STACK),
+        );
+        showToast("info", `Undone: ${label}`);
+        applyOwnCommittedEvent(result.event);
+      }
+      // Outcome-unknown / error: leave both stacks untouched.
+    },
+    [undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown],
+  );
+
+  const redo = useCallback(async (): Promise<void> => {
+    const entry = redoStackRef.current[0];
+    if (!entry) return;
+
     const result = await undoRaw(entry.operationId, {
       onOutcomeUnknown: async () => {
         resyncAfterOutcomeUnknown();
       },
     });
     if (result) {
-      setUndoStack((prev) => prev.slice(1));
-      showToast("info", `Undone: ${entry.label}`);
+      setRedoStack((prev) => prev.slice(1));
+      // Redo's compensating receipt returns the action to undo authority.
+      setUndoStack((prev) =>
+        [
+          { operationId: result.event.operation_id, label: entry.label },
+          ...prev,
+        ].slice(0, MAX_HISTORY_STACK),
+      );
+      showToast("info", `Redone: ${entry.label}`);
       applyOwnCommittedEvent(result.event);
     }
-  }, [undoStack, undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown]);
+    // Outcome-unknown / error: leave both stacks untouched.
+  }, [undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -254,8 +312,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       mutationPhase,
       mutationError,
       undoStack,
+      redoStack,
       canUndo: undoStack.length > 0,
+      canRedo: redoStack.length > 0,
       undo,
+      redo,
       toasts,
       showToast,
       dismissToast,
@@ -273,7 +334,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       mutationPhase,
       mutationError,
       undoStack,
+      redoStack,
       undo,
+      redo,
       toasts,
       showToast,
       dismissToast,

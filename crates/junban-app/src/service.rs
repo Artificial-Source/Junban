@@ -13,7 +13,7 @@ use crate::{
     AppError, BulkAction, CatalogSnapshot, CommentPatch, CommittedEvent, CommittedMutation,
     EventCatchUp, MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, Repository,
     RepositoryError, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft,
-    TagPatch, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TagPatch, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
 };
 
 pub trait EventSink: Send + Sync + 'static {
@@ -205,19 +205,19 @@ where
     pub async fn list_tasks(
         &self,
         query: TaskQuery,
-        as_of_date: Date,
+        as_of: TaskListAsOf,
     ) -> Result<TaskListPage, AppError> {
         query.validate()?;
         self.repository
-            .list_tasks(query, as_of_date)
+            .list_tasks(query, as_of)
             .await
             .map_err(Into::into)
     }
 
     /// Phase 1-compatible unfiltered list.
     pub async fn list_tasks_simple(&self) -> Result<TaskListPage, AppError> {
-        let today = Zoned::now().date();
-        self.list_tasks(TaskQuery::new().with_limit(100)?, today)
+        let as_of = TaskListAsOf::from_zoned(&Zoned::now())?;
+        self.list_tasks(TaskQuery::new().with_limit(100)?, as_of)
             .await
     }
 
@@ -728,7 +728,11 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("bulk")
         }
-        fn list_tasks(&self, _: TaskQuery, _: Date) -> crate::RepositoryFuture<'_, TaskListPage> {
+        fn list_tasks(
+            &self,
+            _: TaskQuery,
+            _: TaskListAsOf,
+        ) -> crate::RepositoryFuture<'_, TaskListPage> {
             self.calls.lock().unwrap().push("list");
             Box::pin(async {
                 Ok(TaskListPage {

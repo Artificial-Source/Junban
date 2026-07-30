@@ -23,12 +23,12 @@ use std::{
 };
 
 use fs4::FileExt;
-use jiff::{Timestamp, civil::Date};
+use jiff::Timestamp;
 use junban_app::{
     BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
     ProjectDraft, ProjectPatch, ReorderScope, Repository, RepositoryError, RepositoryFuture,
     SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft, TagPatch,
-    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
 };
 use junban_domain::{
     Comment, CommentBody, CommentId, OperationId, ProjectId, RelationKind, SavedFilterId,
@@ -400,8 +400,12 @@ impl Repository for SqliteRepository {
             }
         )
     }
-    fn list_tasks(&self, query: TaskQuery, as_of_date: Date) -> RepositoryFuture<'_, TaskListPage> {
-        mut_cmd!(self, ListTasks { query, as_of_date })
+    fn list_tasks(
+        &self,
+        query: TaskQuery,
+        as_of: TaskListAsOf,
+    ) -> RepositoryFuture<'_, TaskListPage> {
+        mut_cmd!(self, ListTasks { query, as_of })
     }
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot> {
         self.request(Command::ListCatalog)
@@ -873,7 +877,7 @@ enum Command {
     },
     ListTasks {
         query: TaskQuery,
-        as_of_date: Date,
+        as_of: TaskListAsOf,
         reply: oneshot::Sender<Result<TaskListPage, RepositoryError>>,
     },
     ListCatalog(oneshot::Sender<Result<CatalogSnapshot, RepositoryError>>),
@@ -1203,10 +1207,10 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
             }
             Command::ListTasks {
                 query,
-                as_of_date,
+                as_of,
                 reply,
             } => {
-                let _ = reply.send(query_ops::list_tasks(connection, query, as_of_date));
+                let _ = reply.send(query_ops::list_tasks(connection, query, as_of));
             }
             Command::ListCatalog(reply) => {
                 let _ = reply.send(catalog_ops::list_catalog(connection));

@@ -2,10 +2,10 @@
 
 use std::{env, fs, path::PathBuf, time::SystemTime};
 
-use jiff::{Timestamp, ToSpan};
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use junban_app::{
     BulkAction, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope, Repository,
-    RepositoryError, SectionDraft, TagDraft, TaskPatch, TemplateApply, TemplateDraft,
+    RepositoryError, SectionDraft, TagDraft, TaskListAsOf, TaskPatch, TemplateApply, TemplateDraft,
 };
 use junban_domain::{
     CommentBody, CommentId, EntityName, HexColor, MAX_BULK_IDS, MarkdownText, OperationId,
@@ -47,6 +47,14 @@ fn now() -> Timestamp {
     "2026-07-28T12:00:00Z".parse().unwrap()
 }
 
+fn list_as_of(date: jiff::civil::Date) -> TaskListAsOf {
+    TaskListAsOf::for_local_date(date, &TimeZone::UTC).unwrap()
+}
+
+fn list_as_of_str(date: &str) -> TaskListAsOf {
+    list_as_of(date.parse().unwrap())
+}
+
 fn draft(title: &str) -> TaskDraft {
     TaskDraft::new(TaskTitle::new(title).unwrap())
 }
@@ -74,7 +82,7 @@ async fn view_titles(
     let mut query = TaskQuery::new().with_limit(100).unwrap();
     query.view = Some(view);
     let mut titles = repo
-        .list_tasks(query, as_of_date)
+        .list_tasks(query, list_as_of(as_of_date))
         .await
         .unwrap()
         .tasks
@@ -134,7 +142,7 @@ async fn exact_replay_returns_original_result_and_mismatch_conflicts() {
         repository
             .list_tasks(
                 TaskQuery::new().with_limit(100).unwrap(),
-                "2026-07-28".parse().unwrap()
+                list_as_of_str("2026-07-28")
             )
             .await
             .unwrap()
@@ -219,7 +227,7 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
         repository
             .list_tasks(
                 TaskQuery::new().with_limit(100).unwrap(),
-                "2026-07-28".parse().unwrap()
+                list_as_of_str("2026-07-28")
             )
             .await
             .unwrap()
@@ -714,7 +722,7 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
     combined.view = Some(TaskViewPreset::Inbox);
     combined.filter.statuses = vec![TaskStatus::Completed];
     let titles = repository
-        .list_tasks(combined, as_of_date)
+        .list_tasks(combined, list_as_of(as_of_date))
         .await
         .unwrap()
         .tasks
@@ -724,6 +732,78 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
     assert_eq!(titles.len(), 2);
     assert!(titles.contains(&"Boundary completed".to_owned()));
     assert!(titles.contains(&"Recent completed".to_owned()));
+}
+
+#[tokio::test]
+async fn inbox_recent_completed_uses_exact_local_day_utc_bounds() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of_date = "2026-07-29".parse().unwrap();
+
+    async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
+        let id = create_draft(repo, draft(title)).await;
+        repo.complete_task(operation(), id, now()).await.unwrap();
+        repo.execute_batch(format!(
+            "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
+        ))
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn inbox_completed_titles(repo: &SqliteRepository, as_of: TaskListAsOf) -> Vec<String> {
+        let mut query = TaskQuery::new().with_limit(100).unwrap();
+        query.view = Some(TaskViewPreset::Inbox);
+        query.filter.statuses = vec![TaskStatus::Completed];
+        let mut titles = repo
+            .list_tasks(query, as_of)
+            .await
+            .unwrap()
+            .tasks
+            .into_iter()
+            .map(|task| task.title.to_string())
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    }
+
+    // UTC-06 window for local 2026-07-29: [2026-07-16T06:00:00Z, 2026-07-30T06:00:00Z)
+    completed(
+        &repository,
+        "west-inside-evening",
+        "2026-07-30T00:00:00Z", // local 2026-07-29 18:00
+    )
+    .await;
+    completed(&repository, "west-before", "2026-07-16T05:59:59Z").await;
+    completed(&repository, "west-at-end", "2026-07-30T06:00:00Z").await;
+    let west =
+        TaskListAsOf::for_local_date(as_of_date, &TimeZone::fixed(jiff::tz::offset(-6))).unwrap();
+    assert_eq!(
+        inbox_completed_titles(&repository, west).await,
+        vec!["west-inside-evening".to_owned()]
+    );
+
+    // Fresh profile for the positive-offset case so titles stay unambiguous.
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+
+    // UTC+12 window for local 2026-07-29: [2026-07-15T12:00:00Z, 2026-07-29T12:00:00Z)
+    completed(
+        &repository,
+        "east-inside-morning",
+        "2026-07-28T13:00:00Z", // local 2026-07-29 01:00
+    )
+    .await;
+    completed(&repository, "east-before", "2026-07-15T11:59:59Z").await;
+    completed(&repository, "east-at-end", "2026-07-29T12:00:00Z").await;
+    let east =
+        TaskListAsOf::for_local_date(as_of_date, &TimeZone::fixed(jiff::tz::offset(12))).unwrap();
+    assert_eq!(
+        inbox_completed_titles(&repository, east).await,
+        vec!["east-inside-morning".to_owned()]
+    );
 }
 
 #[tokio::test]
@@ -763,7 +843,7 @@ async fn query_preserves_project_filter_escapes_like_and_paginates() {
         junban_domain::parse_filter("project:Workbench", "2026-07-28".parse().unwrap()).unwrap();
     q.limit = Some(2);
     let page = repository
-        .list_tasks(q, "2026-07-28".parse().unwrap())
+        .list_tasks(q, list_as_of_str("2026-07-28"))
         .await
         .unwrap();
     assert_eq!(page.tasks.len(), 2);
@@ -772,7 +852,7 @@ async fn query_preserves_project_filter_escapes_like_and_paginates() {
     q2.filter.project_id = Some(Some(project_id));
     q2.cursor = page.next_cursor;
     let page2 = repository
-        .list_tasks(q2, "2026-07-28".parse().unwrap())
+        .list_tasks(q2, list_as_of_str("2026-07-28"))
         .await
         .unwrap();
     assert_eq!(page2.tasks.len(), 1);
@@ -785,7 +865,7 @@ async fn query_preserves_project_filter_escapes_like_and_paginates() {
         .unwrap();
     search.filter.project_id = Some(Some(project_id));
     let hits = repository
-        .list_tasks(search, "2026-07-28".parse().unwrap())
+        .list_tasks(search, list_as_of_str("2026-07-28"))
         .await
         .unwrap();
     assert_eq!(hits.tasks.len(), 1);
@@ -795,7 +875,7 @@ async fn query_preserves_project_filter_escapes_like_and_paginates() {
     let empty = repository
         .list_tasks(
             junban_domain::parse_filter("project:Missing", "2026-07-28".parse().unwrap()).unwrap(),
-            "2026-07-28".parse().unwrap(),
+            list_as_of_str("2026-07-28"),
         )
         .await
         .unwrap();
@@ -875,7 +955,7 @@ async fn query_and_combines_two_tags_with_status_list_and_project() {
     query.filter.project_id = Some(Some(project_id));
 
     let mut titles = repository
-        .list_tasks(query, as_of)
+        .list_tasks(query, list_as_of(as_of))
         .await
         .unwrap()
         .tasks
@@ -2150,7 +2230,7 @@ async fn db_p2_011_cursor_validation_covers_each_sort() {
             task_id,
         });
         assert!(
-            repository.list_tasks(ok, as_of).await.is_ok(),
+            repository.list_tasks(ok, list_as_of(as_of)).await.is_ok(),
             "valid cursor rejected for {sort:?}"
         );
 
@@ -2160,7 +2240,10 @@ async fn db_p2_011_cursor_validation_covers_each_sort() {
             sort_value: invalid.into(),
             task_id,
         });
-        let err = repository.list_tasks(bad, as_of).await.unwrap_err();
+        let err = repository
+            .list_tasks(bad, list_as_of(as_of))
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, RepositoryError::Validation(_)),
             "invalid cursor not validated for {sort:?}: {err:?}"

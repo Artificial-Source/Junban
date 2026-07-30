@@ -1,6 +1,6 @@
 //! Explicit request and result shapes for Phase 2 use cases.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
 use junban_domain::{
     ActualMinutes, CommentBody, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,
     IconText, LocalDueTime, MarkdownText, Priority, Project, ProjectId, ProjectView,
@@ -123,6 +123,131 @@ pub enum BulkAction {
     Tag { change: BulkTagChange },
     Schedule { schedule: BulkSchedule },
     Priority { priority: Option<Priority> },
+}
+
+/// Server-local evaluation context for one task list request.
+///
+/// `as_of_date` is the local civil day used for due/overdue views. The recent-
+/// completion timestamps are the exact UTC half-open window covering that local
+/// day and the previous 13 local days (14 local civil days total), computed from
+/// one zoned clock sample so DST transitions stay correct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskListAsOf {
+    pub as_of_date: Date,
+    /// Inclusive lower UTC bound for Inbox recent completions.
+    pub recent_completed_from: Timestamp,
+    /// Exclusive upper UTC bound for Inbox recent completions.
+    pub recent_completed_until: Timestamp,
+}
+
+impl TaskListAsOf {
+    /// Build bounds from one local [`Zoned`] clock sample.
+    pub fn from_zoned(now: &Zoned) -> Result<Self, junban_domain::ValidationError> {
+        Self::for_local_date(now.date(), now.time_zone())
+    }
+
+    /// Build bounds for a local civil date in the given time zone.
+    pub fn for_local_date(
+        as_of_date: Date,
+        time_zone: &TimeZone,
+    ) -> Result<Self, junban_domain::ValidationError> {
+        let first_recent = as_of_date.checked_sub(13.days()).map_err(|_| {
+            junban_domain::ValidationError::Invalid {
+                field: "as_of_date",
+                reason: "date underflow computing recent-completion window",
+            }
+        })?;
+        let next_local_day = as_of_date.checked_add(1.day()).map_err(|_| {
+            junban_domain::ValidationError::Invalid {
+                field: "as_of_date",
+                reason: "date overflow computing recent-completion window",
+            }
+        })?;
+        let recent_completed_from = first_recent
+            .to_zoned(time_zone.clone())
+            .map_err(|_| junban_domain::ValidationError::Invalid {
+                field: "as_of_date",
+                reason: "could not resolve local day start to a timestamp",
+            })?
+            .timestamp();
+        let recent_completed_until = next_local_day
+            .to_zoned(time_zone.clone())
+            .map_err(|_| junban_domain::ValidationError::Invalid {
+                field: "as_of_date",
+                reason: "could not resolve next local day start to a timestamp",
+            })?
+            .timestamp();
+        Ok(Self {
+            as_of_date,
+            recent_completed_from,
+            recent_completed_until,
+        })
+    }
+}
+
+#[cfg(test)]
+mod task_list_as_of_tests {
+    use super::*;
+    use jiff::tz;
+
+    #[test]
+    fn negative_offset_keeps_local_evening_completion_inside_window() {
+        // UTC-06: local 2026-07-29 18:00 is 2026-07-30T00:00Z — UTC date already rolled.
+        let tz = TimeZone::fixed(tz::offset(-6));
+        let as_of = TaskListAsOf::for_local_date("2026-07-29".parse().unwrap(), &tz).unwrap();
+        assert_eq!(as_of.as_of_date.to_string(), "2026-07-29");
+        assert_eq!(
+            as_of.recent_completed_from.to_string(),
+            "2026-07-16T06:00:00Z"
+        );
+        assert_eq!(
+            as_of.recent_completed_until.to_string(),
+            "2026-07-30T06:00:00Z"
+        );
+        let local_evening: Timestamp = "2026-07-30T00:00:00Z".parse().unwrap();
+        assert!(local_evening >= as_of.recent_completed_from);
+        assert!(local_evening < as_of.recent_completed_until);
+        let just_before: Timestamp = "2026-07-16T05:59:59Z".parse().unwrap();
+        let at_end: Timestamp = "2026-07-30T06:00:00Z".parse().unwrap();
+        assert!(just_before < as_of.recent_completed_from);
+        assert!(at_end >= as_of.recent_completed_until);
+    }
+
+    #[test]
+    fn positive_offset_keeps_local_morning_completion_inside_window() {
+        // UTC+12: local 2026-07-29 01:00 is 2026-07-28T13:00Z — UTC date still yesterday.
+        let tz = TimeZone::fixed(tz::offset(12));
+        let as_of = TaskListAsOf::for_local_date("2026-07-29".parse().unwrap(), &tz).unwrap();
+        assert_eq!(
+            as_of.recent_completed_from.to_string(),
+            "2026-07-15T12:00:00Z"
+        );
+        assert_eq!(
+            as_of.recent_completed_until.to_string(),
+            "2026-07-29T12:00:00Z"
+        );
+        let local_morning: Timestamp = "2026-07-28T13:00:00Z".parse().unwrap();
+        assert!(local_morning >= as_of.recent_completed_from);
+        assert!(local_morning < as_of.recent_completed_until);
+        let just_before: Timestamp = "2026-07-15T11:59:59Z".parse().unwrap();
+        let at_end: Timestamp = "2026-07-29T12:00:00Z".parse().unwrap();
+        assert!(just_before < as_of.recent_completed_from);
+        assert!(at_end >= as_of.recent_completed_until);
+    }
+
+    #[test]
+    fn from_zoned_uses_the_sample_date_and_zone() {
+        let now = Date::constant(2026, 7, 29)
+            .at(18, 30, 0, 0)
+            .to_zoned(TimeZone::fixed(tz::offset(-6)))
+            .unwrap();
+        let as_of = TaskListAsOf::from_zoned(&now).unwrap();
+        assert_eq!(as_of.as_of_date, Date::constant(2026, 7, 29));
+        assert_eq!(
+            as_of.recent_completed_until.to_string(),
+            "2026-07-30T06:00:00Z"
+        );
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

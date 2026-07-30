@@ -2,7 +2,7 @@
 
 use std::{future::Future, pin::Pin};
 
-use jiff::{Timestamp, civil::Date};
+use jiff::Timestamp;
 use junban_domain::{
     Comment, CommentBody, CommentId, OperationId, ProjectId, RelationKind, SavedFilterId,
     SectionId, TagId, Task, TaskActivity, TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId,
@@ -11,8 +11,8 @@ use junban_domain::{
 use crate::{
     BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
     ProjectDraft, ProjectPatch, ReorderScope, RepositoryError, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListPage, TaskPatch, TemplateApply,
-    TemplateDraft, TemplatePatch,
+    SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch,
 };
 
 pub type RepositoryFuture<'a, T> =
@@ -97,7 +97,11 @@ pub trait Repository: Send + Sync + 'static {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
-    fn list_tasks(&self, query: TaskQuery, as_of_date: Date) -> RepositoryFuture<'_, TaskListPage>;
+    fn list_tasks(
+        &self,
+        query: TaskQuery,
+        as_of: TaskListAsOf,
+    ) -> RepositoryFuture<'_, TaskListPage>;
 
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot>;
 

@@ -1,7 +1,7 @@
 //! Task list queries with typed filters and keyset pagination.
 
-use jiff::{Timestamp, ToSpan, civil::Date};
-use junban_app::{RepositoryError, TaskListPage};
+use jiff::{Timestamp, civil::Date};
+use junban_app::{RepositoryError, TaskListAsOf, TaskListPage};
 use junban_domain::{
     MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TaskCursor, TaskId, TaskQuery,
     TaskSort, TaskViewPreset, ValidationError,
@@ -125,7 +125,7 @@ fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), Validation
 pub(crate) fn list_tasks(
     connection: &Connection,
     mut query: TaskQuery,
-    as_of_date: Date,
+    as_of: TaskListAsOf,
 ) -> Result<TaskListPage, RepositoryError> {
     query.validate().map_err(validation)?;
     if let Some(cursor) = &query.cursor {
@@ -157,25 +157,20 @@ pub(crate) fn list_tasks(
 
     match query.view {
         Some(TaskViewPreset::Inbox) => {
-            let first_recent_date = as_of_date.checked_sub(13.days()).map_err(|_| {
-                validation(ValidationError::Invalid {
-                    field: "view",
-                    reason: "as_of_date overflow",
-                })
-            })?;
-            sql.push_str(" AND t.project_id IS NULL AND t.someday = 0 AND (t.status = 'pending' OR (t.status = 'completed' AND t.completed_at IS NOT NULL AND substr(t.completed_at, 1, 10) >= ");
-            bind_text!(first_recent_date.to_string());
-            sql.push_str(" AND substr(t.completed_at, 1, 10) <= ");
-            bind_text!(as_of_date.to_string());
+            // Compare UTC instants via unixepoch so mixed fractional-second text forms stay ordered.
+            sql.push_str(" AND t.project_id IS NULL AND t.someday = 0 AND (t.status = 'pending' OR (t.status = 'completed' AND t.completed_at IS NOT NULL AND unixepoch(t.completed_at) >= ");
+            bind_i64!(as_of.recent_completed_from.as_second());
+            sql.push_str(" AND unixepoch(t.completed_at) < ");
+            bind_i64!(as_of.recent_completed_until.as_second());
             sql.push_str("))");
         }
         Some(TaskViewPreset::Today) => {
             sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date <= ");
-            bind_text!(as_of_date.to_string());
+            bind_text!(as_of.as_of_date.to_string());
         }
         Some(TaskViewPreset::Upcoming) => {
             sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date <> ");
-            bind_text!(as_of_date.to_string());
+            bind_text!(as_of.as_of_date.to_string());
         }
         Some(TaskViewPreset::Someday) => {
             sql.push_str(" AND t.status = 'pending' AND t.someday = 1");
@@ -244,7 +239,7 @@ pub(crate) fn list_tasks(
     }
     if query.filter.overdue == Some(true) {
         sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date < ");
-        bind_text!(as_of_date.to_string());
+        bind_text!(as_of.as_of_date.to_string());
     }
     for tag_id in &query.filter.tag_ids {
         sql.push_str(
@@ -407,7 +402,7 @@ pub(crate) fn list_tasks(
     Ok(TaskListPage {
         tasks,
         revision,
-        as_of_date,
+        as_of_date: as_of.as_of_date,
         next_cursor,
     })
 }

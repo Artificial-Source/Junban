@@ -20,7 +20,7 @@ pub use requests::{
     ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, BulkAction, BulkSchedule, BulkTagChange,
     CatalogSnapshot, CommentPatch, MoveTarget, OrderAnchor, ProjectDraft, ProjectPatch,
     ReorderScope, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft,
-    TagPatch, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TagPatch, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
 };
 pub use service::{EventSink, JunbanService};
 

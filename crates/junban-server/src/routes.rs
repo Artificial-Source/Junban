@@ -32,11 +32,16 @@ use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
 use crate::{RequestId, ServerState};
 
 // Re-export constants used by list activity defaults.
-use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX};
+use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, TaskListAsOf};
 
 /// Server-authoritative local civil date for due/overdue evaluation.
 pub fn server_as_of_date() -> Date {
     Zoned::now().date()
+}
+
+/// One local clock sample for task list evaluation (civil due date + recent-completion UTC bounds).
+pub fn server_list_as_of() -> Result<TaskListAsOf, junban_domain::ValidationError> {
+    TaskListAsOf::from_zoned(&Zoned::now())
 }
 
 // ── health / profile ───────────────────────────────────────────────────────
@@ -278,11 +283,11 @@ pub async fn list_tasks(
     Extension(request_id): Extension<RequestId>,
     Query(params): Query<ListTasksQuery>,
 ) -> Result<Json<TaskListResponse>, ApiError> {
-    let as_of_date = server_as_of_date();
+    let as_of = server_list_as_of().map_err(|e| validation_error(e, &request_id))?;
     let (query, sort) = build_task_query(&params, &request_id)?;
     let page = state
         .service
-        .list_tasks(query, as_of_date)
+        .list_tasks(query, as_of)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let response =

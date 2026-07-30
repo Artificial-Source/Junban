@@ -1,6 +1,6 @@
 # Performance and memory
 
-Performance is part of correctness for this rewrite. The legacy hosted baseline is the reference point until Phase 1 freezes a numeric native ceiling.
+Performance is part of correctness for this rewrite. Phase 1 froze the hosted-server ceiling at 24 MiB maximum warm cgroup memory and 32 MiB peak; every later phase must preserve it.
 
 ## Baseline
 
@@ -13,7 +13,7 @@ On 2026-07-28, same-host optimized measurements with empty fresh SQLite data rec
 
 Methodology: [`../goals/rust-rewrite/evidence/baseline-memory.md`](../goals/rust-rewrite/evidence/baseline-memory.md).
 
-Kessai is a feasibility comparator, not a Junban promise. Phase 1 must record and approve the numeric final hosted-server memory ceiling, workload protocol, variance, and regression rule before Phase 2 starts. Phase 9 must pass that same protocol.
+Kessai is a feasibility comparator, not a Junban promise. Phase 1 established Junban's own numeric ceiling, workload protocol, variance and regression rules. Phase 9 must pass the same protocol and final ceiling.
 
 ## Phase 1 hosted-server harness
 
@@ -101,21 +101,23 @@ pnpm bench:scale -- \
   --output goals/rust-rewrite/evidence/phase-2-scale-bench.json
 ```
 
-| Knob              | Authoritative | Quick | Notes                                                                 |
-| ----------------- | ------------: | ----: | --------------------------------------------------------------------- |
-| samples           |             3 |     1 | Independent fresh profiles                                            |
-| tasks             |        10_000 |   500 | Pre-seeded; never created through the measured HTTP path              |
-| page limit        |           100 |   100 | Stable cursors; harness never lists all tasks in one response         |
-| settle            |          2.0s |  2.0s | Same condition-polled readiness/shutdown as Phase 1                   |
-| list/view p95     |       ≤75 ms  |  n/a* | Unfiltered first page, Inbox/Today/Project                            |
-| search/filter p95 |      ≤100 ms  |  n/a* | Hit/miss search, tag+priority, due range, project+section             |
-| single mut p95    |       ≤75 ms  |  n/a* | 50 patches, 50 complete/uncomplete pairs                              |
-| bulk/reorder p95  |      ≤150 ms  |  n/a* | Twenty 25-task bulk mutations and twenty 25-task reorders             |
-| memory            |   24 / 32 MiB | same  | Warm cgroup current / peak, one Rust process, no Node marker          |
+| Knob              | Authoritative | Quick | Notes                                                         |
+| ----------------- | ------------: | ----: | ------------------------------------------------------------- |
+| samples           |             3 |     1 | Independent fresh profiles                                    |
+| tasks             |        10_000 |   500 | Pre-seeded; never created through the measured HTTP path      |
+| page limit        |           100 |   100 | Stable cursors; harness never lists all tasks in one response |
+| settle            |          2.0s |  2.0s | Same condition-polled readiness/shutdown as Phase 1           |
+| list/view p95     |        ≤75 ms |  n/a* | Unfiltered first page, Inbox/Today/Project                    |
+| search/filter p95 |       ≤100 ms |  n/a* | Hit/miss search, tag+priority, due range, project+section     |
+| single mut p95    |        ≤75 ms |  n/a* | 50 patches, 50 complete/uncomplete pairs                      |
+| bulk/reorder p95  |       ≤150 ms |  n/a* | Twenty 25-task bulk mutations and twenty 25-task reorders     |
+| memory            |   24 / 32 MiB |  same | Warm cgroup current / peak, one Rust process, no Node marker  |
 
 \* Quick mode still enforces the same numeric budgets when it runs; it is not authoritative evidence.
 
 Each scale sample also executes one near-cap pending-descendant completion plus undo and one near-cap subtree delete plus full-closure undo. Fail closed on non-2xx, malformed JSON, ordering/count errors, or operation receipt/replay mismatch.
+
+The authoritative Phase 2 run is checked in at [`../goals/rust-rewrite/evidence/phase-2-scale-bench.json`](../goals/rust-rewrite/evidence/phase-2-scale-bench.json). Across three fresh 10,000-task profiles it measured 14.25–15.11 MiB warm cgroup memory (15.14 MiB maximum peak); every latency class passed its frozen p95 budget. The same-commit five-sample Phase 1 workload result is [`../goals/rust-rewrite/evidence/phase-2-hosted-memory.json`](../goals/rust-rewrite/evidence/phase-2-hosted-memory.json), with 7.14 MiB median / 7.64 MiB maximum warm and 8.65 MiB maximum peak.
 
 ### Quick scale smoke (not evidence)
 

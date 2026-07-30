@@ -30,7 +30,7 @@ The frontend uses:
 - Tailwind CSS 4 via `@tailwindcss/vite` and `@import "tailwindcss";` (build-time, zero runtime)
 - Oxlint, Prettier, and Vitest
 
-`src/` is frontend-only. Product UI migration begins in Phase 1; the Phase 0 entry may render no product chrome.
+`src/` is frontend-only. It contains the preserved React interface and communicates with the Rust runtime only through the generated HTTP client.
 
 ### Common commands
 
@@ -41,7 +41,8 @@ pnpm format:check        # Prettier check
 pnpm format:write        # Prettier write
 pnpm lint                # Oxlint
 pnpm typecheck           # tsc project build
-pnpm test                # Vitest (passWithNoTests while no product UI tests exist)
+pnpm test                # Vitest unit/component tests
+pnpm test:e2e            # Playwright functional, accessibility and visual checks
 pnpm contract:generate   # regenerate checked OpenAPI and TypeScript types
 pnpm contract:check      # non-mutating contract drift check
 pnpm check:docs          # local Markdown link check
@@ -67,10 +68,10 @@ See [`performance.md`](performance.md), [`../goals/rust-rewrite/evidence/phase-1
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
+cargo test --locked --workspace --all-targets --all-features
 ```
 
-The Phase 1 backend crates are `junban-domain`, `junban-app`, `junban-storage`, and `junban-server`. Supply-chain checks are also required:
+The current backend crates are `junban-domain`, `junban-app`, `junban-storage`, and `junban-server`. Supply-chain checks are also required:
 
 ```bash
 cargo deny check

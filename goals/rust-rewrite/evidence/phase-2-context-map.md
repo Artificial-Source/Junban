@@ -1,6 +1,6 @@
 # Phase 2 Context Map
 
-Status: approved and in implementation after integrated behavior, UI, architecture, dependency, validation and database planning review. The domain model and invariant wave landed at `768abad`; parser and transactional schema waves are active. This is planning evidence; the live phase contract remains `../execplan.md`.
+Status: implemented and validated. Planning was approved before code; the delivered behavior and measured evidence are summarized in `phase-2-outcome.md`. The live phase contract remains `../execplan.md`.
 
 ## Outcome
 
@@ -189,7 +189,7 @@ Recurrence rule round-trip is contract-visible for storage/editor continuity, bu
 
 ## Preserved UI map
 
-The visual authority is `Junban-legacy@5e2b2b5`; only presentation and visible behavior are references. Phase 1's eight Today/Inbox authorities remain immutable regression anchors.
+The visual authority is `Junban-legacy@5e2b2b5`; only presentation and visible behavior are references. Phase 1's eight Today/Inbox authorities remain immutable historical evidence. Phase 2's expanded navigation and organization chrome are governed by the separate 12-scene authority rather than rewriting those earlier files.
 
 ### Legacy presentation sources
 
@@ -350,4 +350,4 @@ Phase 3 planning controls, Phase 4 settings and Phase 6 AI controls remain inert
 
 ## Planning gate outcome
 
-Focused recheck approved DBPLAN2-001 through DBPLAN2-006. Production implementation may proceed against this map; changes to the migration/event/undo limits require reopening the relevant finding before coding.
+Focused recheck approved DBPLAN2-001 through DBPLAN2-006. Implementation preserved the approved migration/event/undo limits; later changes to those limits must reopen the relevant finding.

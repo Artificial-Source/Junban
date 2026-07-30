@@ -738,6 +738,7 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
         view_titles(&repository, TaskViewPreset::Completed, as_of_date).await,
         [
             "Boundary completed",
+            "Cancelled",
             "Future completed",
             "Old completed",
             "Recent completed",

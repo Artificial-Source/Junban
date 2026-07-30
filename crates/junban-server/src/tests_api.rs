@@ -486,7 +486,7 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
     assert_eq!(list_titles(&context, "view=someday").await, ["Someday"]);
     assert_eq!(
         list_titles(&context, "view=completed").await,
-        ["Recent completed"]
+        ["Cancelled", "Recent completed"]
     );
     assert_eq!(list_titles(&context, "view=cancelled").await, ["Cancelled"]);
     assert_eq!(

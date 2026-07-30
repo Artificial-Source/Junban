@@ -58,13 +58,12 @@ test.beforeEach(async ({ page }) => {
     };
   });
 
-  // Normalize the server-authoritative civil date and completion timestamps
-  // in GET /api/v1/tasks responses so views classify deterministically against
-  // the fixed 2026-07-23 clock.  The real server clock sets completed_at/
-  // cancelled_at to the actual run time; the visual spec alone remaps them to
-  // the documented baseline instants so Cancelled/Inbox history is stable.
-  // Functional tests are unaffected — this interception is visual-spec-only.
-  await page.route("**/api/v1/tasks", async (route) => {
+  // Seed dates are relative to the server's real civil day so server-side view
+  // selection remains truthful. Normalize those dates back to the frozen visual
+  // day only after selection, keeping captures deterministic across run dates.
+  // The real server clock also stamps completion/cancellation instants; this
+  // visual-only interception remaps the named fixtures to documented instants.
+  await page.route(/\/api\/v1\/tasks(?:\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET") {
       await route.continue();
       return;
@@ -74,6 +73,8 @@ test.beforeEach(async ({ page }) => {
     if (body.as_of_date) body.as_of_date = PHASE2_TODAY;
     if (Array.isArray(body.tasks)) {
       for (const task of body.tasks) {
+        if (task.due_date) task.due_date = shiftCivilDate(task.due_date, seed.serverToday);
+        if (task.deadline) task.deadline = shiftCivilDate(task.deadline, seed.serverToday);
         if ((task.status === "completed" || task.status === "cancelled") && task.completed_at) {
           const override = VISUAL_TIMESTAMP_OVERRIDES[task.title];
           if (override) task.completed_at = override;
@@ -83,6 +84,16 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ response, json: body });
   });
 });
+
+function shiftCivilDate(value: string, sourceDate: string): string {
+  const parse = (date: string) => {
+    const [year, month, day] = date.slice(0, 10).split("-").map(Number);
+    return Date.UTC(year, month - 1, day);
+  };
+  const delta = parse(PHASE2_TODAY) - parse(sourceDate);
+  const shifted = new Date(parse(value) + delta).toISOString().slice(0, 10);
+  return `${shifted}${value.slice(10)}`;
+}
 
 type Theme = "light" | "dark" | "nord";
 

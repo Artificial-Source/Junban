@@ -127,7 +127,10 @@ async fn wal_autocheckpoint_is_bounded_below_sqlite_default() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let diagnostics = owner.repository().diagnostics().await.unwrap();
-    assert_eq!(diagnostics.wal_autocheckpoint, crate::WAL_AUTOCHECKPOINT_PAGES);
+    assert_eq!(
+        diagnostics.wal_autocheckpoint,
+        crate::WAL_AUTOCHECKPOINT_PAGES
+    );
     assert!(
         diagnostics.wal_autocheckpoint < 1000,
         "expected bound below SQLite's 1000-page default, got {}",
@@ -141,9 +144,7 @@ async fn wal_autocheckpoint_is_bounded_below_sqlite_default() {
     // Control: a fresh rusqlite WAL connection still uses the upstream default.
     let control_path = directory.0.join("control.sqlite3");
     let control = rusqlite::Connection::open(&control_path).unwrap();
-    control
-        .pragma_update(None, "journal_mode", "WAL")
-        .unwrap();
+    control.pragma_update(None, "journal_mode", "WAL").unwrap();
     let default_pages: i64 = control
         .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))
         .unwrap();

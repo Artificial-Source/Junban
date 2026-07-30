@@ -57,9 +57,9 @@ adjacent states rather than creating additional screenshot combinations.
 
 - Capture date: 2026-07-29
 - Frozen browser clock: `2026-07-23T10:30:00` (Thursday)
-- Server `as_of_date` normalized to `2026-07-23` in the visual spec's response
-  interception so view classification (Today / Upcoming / overdue) is stable
-  regardless of the real server clock
+- Fixture dates are seeded relative to the server's real `as_of_date`, so
+  server-side Today / Upcoming / overdue selection remains truthful; list DTO
+  dates are then shifted to the frozen `2026-07-23` visual day after selection
 - Browser: Playwright Chromium
 - Typography: Noto Sans (system-ui resolves to Noto Sans; CI installs
   checksum-pinned `fonts-noto-core` and `fonts-noto-mono` and asserts
@@ -73,7 +73,7 @@ adjacent states rather than creating additional screenshot combinations.
   API (`/api/v1/projects`, `/api/v1/sections`, `/api/v1/tags`, `/api/v1/tasks`,
   `/api/v1/templates`, `/api/v1/saved_filters`, comments, relations) — never
   through UI shortcuts
-- Completed/cancelled task timestamps normalized to fixed instants in the
+- Completed/cancelled task timestamps are normalized to fixed instants in the
   visual spec's response interception so Inbox recent-completion and Cancelled
   grouped-history are deterministic across runs
 

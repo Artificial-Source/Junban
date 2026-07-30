@@ -26,6 +26,7 @@ export interface SeededWorkspace {
   projects: { website: string; docs: string; community: string };
   richTaskId: string;
   blockedTaskId: string;
+  serverToday: string;
 }
 
 interface ApiHelper {
@@ -43,8 +44,8 @@ function snapshotId(body: Record<string, unknown>, key: string): string {
   return id;
 }
 
-function dayOffset(offset: number): string {
-  const [y, m, d] = PHASE2_TODAY.split("-").map(Number);
+function offsetDay(baseDate: string, offset: number): string {
+  const [y, m, d] = baseDate.split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
@@ -88,6 +89,18 @@ export async function seedPhase2Workspace(
     "Content-Type": "application/json",
     Origin: baseUrl,
   };
+
+  const clockResponse = await fetch(`${baseUrl}/api/v1/tasks?view=today&limit=1`, {
+    headers: { Authorization: `Bearer ${token}`, Origin: baseUrl },
+  });
+  if (!clockResponse.ok) {
+    throw new Error(
+      `GET task clock failed (${clockResponse.status}): ${await clockResponse.text()}`,
+    );
+  }
+  const serverToday = ((await clockResponse.json()) as { as_of_date?: string }).as_of_date;
+  if (!serverToday) throw new Error("Task clock response omitted as_of_date");
+  const dayOffset = (offset: number) => offsetDay(serverToday, offset);
 
   const post: ApiHelper["post"] = async (path, body) => {
     const response = await fetch(`${baseUrl}${path}`, {
@@ -388,5 +401,5 @@ export async function seedPhase2Workspace(
     color: "#ef4444",
   });
 
-  return { projects: { website, docs, community }, richTaskId, blockedTaskId };
+  return { projects: { website, docs, community }, richTaskId, blockedTaskId, serverToday };
 }

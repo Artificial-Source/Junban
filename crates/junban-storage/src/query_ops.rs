@@ -175,7 +175,11 @@ pub(crate) fn list_tasks(
         Some(TaskViewPreset::Someday) => {
             sql.push_str(" AND t.status = 'pending' AND t.someday = 1");
         }
-        Some(TaskViewPreset::Completed) => sql.push_str(" AND t.status = 'completed'"),
+        // Completed matches the approved history presentation: completed + cancelled.
+        // Cancelled remains the cancelled-only preset.
+        Some(TaskViewPreset::Completed) => {
+            sql.push_str(" AND (t.status = 'completed' OR t.status = 'cancelled')");
+        }
         Some(TaskViewPreset::Cancelled) => sql.push_str(" AND t.status = 'cancelled'"),
         Some(TaskViewPreset::Project) | None => {}
     }

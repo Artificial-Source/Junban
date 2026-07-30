@@ -43,6 +43,28 @@ function formatMonthHeader(): string {
   return new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
 }
 
+/** Partition Upcoming rows with the list response as-of day (browser today only as fallback). */
+export function partitionUpcomingByAsOfDate(
+  tasks: TaskDto[],
+  asOfDate: string,
+): { overdueTasks: TaskDto[]; upcomingTasks: TaskDto[] } {
+  const overdueTasks = tasks
+    .filter((t) => {
+      const dueDay = t.due_date ? calendarDayKey(t.due_date) : null;
+      return t.status === "pending" && dueDay !== null && dueDay < asOfDate;
+    })
+    .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
+
+  const upcomingTasks = tasks
+    .filter((t) => {
+      const dueDay = t.due_date ? calendarDayKey(t.due_date) : null;
+      return t.status === "pending" && dueDay !== null && dueDay > asOfDate;
+    })
+    .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
+
+  return { overdueTasks, upcomingTasks };
+}
+
 export function Upcoming({
   onSelectTask,
   selectedTaskId,
@@ -54,7 +76,9 @@ export function Upcoming({
   const today = useToday();
   const { catalog } = useWorkspace();
   const { parseQuickEntry, createFromQuickEntry, patchTask } = useTaskMutations();
-  const { tasks, loading, error, reload } = useViewTasks({ view: "upcoming", limit: 100 });
+  const { tasks, loading, error, reload, asOfDate } = useViewTasks({ view: "upcoming", limit: 100 });
+  // Prefer the server list as_of_date so overdue/future buckets match query membership.
+  const effectiveToday = asOfDate ?? today;
 
   const tagMap = useMemo(() => {
     const map = new Map<string, TagDto>();
@@ -70,26 +94,9 @@ export function Upcoming({
     return map;
   }, [catalog]);
 
-  const overdueTasks = useMemo(
-    () =>
-      tasks
-        .filter((t) => {
-          const dueDay = t.due_date ? calendarDayKey(t.due_date) : null;
-          return t.status === "pending" && dueDay !== null && dueDay < today;
-        })
-        .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? "")),
-    [tasks, today],
-  );
-
-  const upcomingTasks = useMemo(
-    () =>
-      tasks
-        .filter((t) => {
-          const dueDay = t.due_date ? calendarDayKey(t.due_date) : null;
-          return t.status === "pending" && dueDay !== null && dueDay > today;
-        })
-        .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? "")),
-    [tasks, today],
+  const { overdueTasks, upcomingTasks } = useMemo(
+    () => partitionUpcomingByAsOfDate(tasks, effectiveToday),
+    [tasks, effectiveToday],
   );
 
   const dateGroups = useMemo(() => {
@@ -123,7 +130,7 @@ export function Upcoming({
 
   const handleReschedule = async () => {
     for (const task of overdueTasks) {
-      await patchTask(task.id, { due_date: today });
+      await patchTask(task.id, { due_date: effectiveToday });
     }
   };
 
@@ -203,7 +210,7 @@ export function Upcoming({
           {dateGroups.map((group) => (
             <div key={group.date}>
               <h3 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2 px-1">
-                {formatDateGroupHeader(group.date, today)}
+                {formatDateGroupHeader(group.date, effectiveToday)}
               </h3>
               <TaskList
                 tasks={group.tasks}
@@ -213,7 +220,7 @@ export function Upcoming({
                 selectedTaskIds={selectedTaskIds}
                 onMultiSelect={onMultiSelect}
                 emptyMessage="No tasks"
-                todayKey={today}
+                todayKey={effectiveToday}
                 tagMap={tagMap}
                 projectName={projectName}
                 projectColor={projectColor}

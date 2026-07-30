@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TaskDto } from "../api/client";
+import type { CommittedEventDto, TaskDto } from "../api/client";
 import { applyTaskEventToList, nextStateFromListSnapshot, removeTasksByIds } from "./useTaskQuery";
 
 function makeTask(overrides: Partial<TaskDto> & Pick<TaskDto, "id" | "title">): TaskDto {
@@ -14,6 +14,25 @@ function makeTask(overrides: Partial<TaskDto> & Pick<TaskDto, "id" | "title">): 
     someday: false,
     tag_ids: [],
     sort_order: 0,
+    ...overrides,
+  };
+}
+
+function makeEvent(
+  task: TaskDto | null,
+  revision: number,
+  eventType: string,
+  overrides: Partial<CommittedEventDto> = {},
+): CommittedEventDto {
+  return {
+    event_type: eventType,
+    occurred_at: "2026-07-28T00:00:00Z",
+    operation_id: "op-test-1",
+    revision,
+    affected: task ? { task_ids: [task.id] } : {},
+    resync: { tasks: false, catalog: false },
+    primary: task ? { resource_type: "task", id: task.id } : null,
+    snapshot: task ? { resource_type: "task", task } : null,
     ...overrides,
   };
 }
@@ -74,5 +93,48 @@ describe("applyTaskEventToList", () => {
       primary: { resource_type: "task", id: "a" },
     });
     expect(result.needsRefresh).toBe(true);
+  });
+
+  it("does not upsert a create into a view-scoped list; asks for one coalesced refresh", () => {
+    const visible = makeTask({ id: "a", title: "A", project_id: "project-a" });
+    const created = makeTask({
+      id: "b",
+      title: "Other project",
+      project_id: "project-b",
+      revision: 2,
+    });
+    const result = applyTaskEventToList([visible], 1, makeEvent(created, 2, "task.created"));
+    expect(result.needsRefresh).toBe(true);
+    expect(result.tasks.map((task) => task.id)).toEqual(["a"]);
+  });
+
+  it("surfaces template.applied via coalesced refresh instead of a blind insert", () => {
+    const applied = makeTask({ id: "from-template", title: "Templated", revision: 4 });
+    const result = applyTaskEventToList([], 3, makeEvent(applied, 4, "template.applied"));
+    expect(result.needsRefresh).toBe(true);
+    expect(result.tasks).toEqual([]);
+  });
+
+  it("refreshes when a visible task changes project membership", () => {
+    const visible = makeTask({ id: "a", title: "A", project_id: "project-a", revision: 1 });
+    const moved = makeTask({
+      id: "a",
+      title: "A",
+      project_id: "project-b",
+      revision: 2,
+    });
+    const result = applyTaskEventToList([visible], 1, makeEvent(moved, 2, "task.moved"));
+    expect(result.needsRefresh).toBe(true);
+    // Keep the prior snapshot until the query reload decides membership.
+    expect(result.tasks).toEqual([visible]);
+  });
+
+  it("still patches display-only updates for a visible task without refreshing", () => {
+    const visible = makeTask({ id: "a", title: "Old", revision: 1 });
+    const renamed = makeTask({ id: "a", title: "New", revision: 2 });
+    const result = applyTaskEventToList([visible], 1, makeEvent(renamed, 2, "task.updated"));
+    expect(result.needsRefresh).toBe(false);
+    expect(result.tasks[0]?.title).toBe("New");
+    expect(result.revision).toBe(2);
   });
 });

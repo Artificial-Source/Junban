@@ -86,6 +86,32 @@ export function removeTasksByIds(tasks: TaskDto[], taskIds: string[] | undefined
   return next.length === tasks.length ? tasks : next;
 }
 
+function sameTagIds(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const ids = new Set(left);
+  if (ids.size !== right.length) return false;
+  return right.every((id) => ids.has(id));
+}
+
+/**
+ * Fields that can change whether a task belongs in a view/filter query.
+ * When any of these differ we refuse a blind upsert and ask for one coalesced refresh
+ * instead of re-implementing server query semantics in the client.
+ */
+export function viewMembershipFieldsChanged(previous: TaskDto, next: TaskDto): boolean {
+  return (
+    previous.status !== next.status ||
+    previous.project_id !== next.project_id ||
+    previous.section_id !== next.section_id ||
+    previous.parent_id !== next.parent_id ||
+    previous.someday !== next.someday ||
+    previous.due_date !== next.due_date ||
+    previous.completed_at !== next.completed_at ||
+    previous.priority !== next.priority ||
+    !sameTagIds(previous.tag_ids, next.tag_ids)
+  );
+}
+
 function normalizeParams(params: TaskListParams | undefined): TaskListParams {
   return {
     ...params,
@@ -110,41 +136,41 @@ export function applyTaskEventToList(
     };
   }
 
-  if (shouldPatchTaskFromEvent(event)) {
-    const task = taskFromCommittedEvent(event);
-    if (task) {
-      // Only patch when the task is already visible or this is a create-style insert.
-      const visible = tasks.some((item) => item.id === task.id);
-      if (visible || event.event_type === "task.created" || event.event_type === "task.restored") {
-        return {
-          tasks: upsertTaskById(tasks, task),
-          revision: event.revision,
-          needsRefresh: false,
-        };
-      }
-    }
-  }
-
   if (event.resync.tasks) {
     return { tasks, revision, needsRefresh: true };
   }
 
-  // Single-resource snapshot for a task not in the current page: leave list alone but advance rev.
+  if (!shouldPatchTaskFromEvent(event)) {
+    return {
+      tasks,
+      revision: Math.max(revision, event.revision),
+      needsRefresh: false,
+    };
+  }
+
   const task = taskFromCommittedEvent(event);
-  if (task) {
-    const visible = tasks.some((item) => item.id === task.id);
-    if (visible) {
-      return {
-        tasks: upsertTaskById(tasks, task),
-        revision: event.revision,
-        needsRefresh: false,
-      };
-    }
+  if (!task) {
+    return {
+      tasks,
+      revision: Math.max(revision, event.revision),
+      needsRefresh: false,
+    };
+  }
+
+  const index = tasks.findIndex((item) => item.id === task.id);
+  if (index === -1) {
+    // Create/restore/template/move-in: membership is server-owned — one coalesced refresh.
+    return { tasks, revision: event.revision, needsRefresh: true };
+  }
+
+  if (viewMembershipFieldsChanged(tasks[index]!, task)) {
+    // Status/project/due/etc. may drop or keep the row; do not guess — refresh the query.
+    return { tasks, revision: event.revision, needsRefresh: true };
   }
 
   return {
-    tasks,
-    revision: Math.max(revision, event.revision),
+    tasks: upsertTaskById(tasks, task),
+    revision: event.revision,
     needsRefresh: false,
   };
 }

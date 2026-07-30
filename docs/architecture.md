@@ -46,7 +46,7 @@ Rules:
 
 At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable.
 
-One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout and `NORMAL` synchronization. There is no pool.
+One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) WAL auto-checkpoint bound (below SQLite's 1000-page default) so commit-path checkpoints stay small. There is no pool.
 
 Schema v1 stores tasks, the global revision, operation receipts, activity and durable events. Each mutation uses one immediate transaction for the task effect, exact canonical-request receipt, activity row, revision and event. The application publishes only the committed event returned by storage. Replayed operations return the stored response exactly; reusing an operation ID for another canonical request conflicts.
 

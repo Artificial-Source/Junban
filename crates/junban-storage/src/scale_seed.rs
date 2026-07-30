@@ -255,6 +255,16 @@ fn open_seed_connection(path: &Path) -> Result<Connection, SeedError> {
     connection
         .pragma_update(None, "synchronous", "NORMAL")
         .map_err(|e| SeedError::Database(e.to_string()))?;
+    connection
+        .pragma_update(None, "wal_autocheckpoint", crate::WAL_AUTOCHECKPOINT_PAGES)
+        .map_err(|e| SeedError::Database(e.to_string()))?;
+    connection
+        .pragma_update(
+            None,
+            "journal_size_limit",
+            crate::WAL_AUTOCHECKPOINT_PAGES * 4096,
+        )
+        .map_err(|e| SeedError::Database(e.to_string()))?;
     migration::migrate(&mut connection).map_err(|e| SeedError::Database(e.to_string()))?;
     Ok(connection)
 }

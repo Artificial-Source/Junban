@@ -41,6 +41,17 @@ use tokio::sync::oneshot;
 const DATABASE_FILE: &str = "junban.sqlite3";
 const LOCK_FILE: &str = "profile.lock";
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2_500);
+/// WAL pages between automatic PASSIVE checkpoints (4 KiB pages → 1 MiB).
+///
+/// SQLite's default is 1000 pages (~4 MiB). On a representative host, PASSIVE
+/// checkpoint of a ~4 MiB WAL measured 400–600 ms and produced bulk/reorder
+/// p95 stalls well above the Phase 2 scale budget. Bounding the threshold keeps
+/// commit-path checkpoints small. Tradeoff: checkpoints run more often, so
+/// median write cost can rise slightly while multi-hundred-millisecond outliers
+/// are avoided. Durability and the single-owner writer model are unchanged.
+pub(crate) const WAL_AUTOCHECKPOINT_PAGES: i64 = 250;
+/// After a checkpoint, keep the WAL file from retaining more than ~1 MiB.
+const WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = WAL_AUTOCHECKPOINT_PAGES * 4096;
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -1582,6 +1593,8 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     connection.pragma_update(None, "foreign_keys", true)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.pragma_update(None, "wal_autocheckpoint", WAL_AUTOCHECKPOINT_PAGES)?;
+    connection.pragma_update(None, "journal_size_limit", WAL_JOURNAL_SIZE_LIMIT_BYTES)?;
     migration::migrate(&mut connection)?;
     Ok(connection)
 }
@@ -1594,6 +1607,8 @@ struct Diagnostics {
     foreign_keys: i64,
     busy_timeout: i64,
     synchronous: i64,
+    wal_autocheckpoint: i64,
+    journal_size_limit: i64,
     tasks: i64,
     receipts: i64,
     activity: i64,
@@ -1620,6 +1635,12 @@ fn read_diagnostics(connection: &Connection) -> Result<Diagnostics, RepositoryEr
             .map_err(|e| RepositoryError::Storage(e.to_string()))?,
         synchronous: connection
             .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .map_err(|e| RepositoryError::Storage(e.to_string()))?,
+        wal_autocheckpoint: connection
+            .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))
+            .map_err(|e| RepositoryError::Storage(e.to_string()))?,
+        journal_size_limit: connection
+            .query_row("PRAGMA journal_size_limit", [], |row| row.get(0))
             .map_err(|e| RepositoryError::Storage(e.to_string()))?,
         tasks: table_count(connection, "tasks")?,
         receipts: table_count(connection, "operation_receipts")?,

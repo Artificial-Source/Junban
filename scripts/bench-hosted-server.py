@@ -10,11 +10,16 @@ Phase 2 scale (--mode scale):
   Authoritative: 3 samples / 10_000 pre-seeded tasks. --quick: 1 / 500 (harness only).
   Seeder runs outside the measured cgroup via junban-scale-seed.
 
+Phase 3 temporal (--mode temporal):
+  Authoritative: 3 samples / 10_000 authenticated temporal tasks. --quick: 1 / 100.
+  Records calendar, planning, timeblocking, recurrence, and idle scheduler delta.
+
 CLI: --mode, --server, --web-dir, --seeder, --output, --quick.
 """
 
 from __future__ import annotations
 import argparse
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
 import os
@@ -54,6 +59,25 @@ SCALE_BULK_BATCHES = 20
 SCALE_BULK_BATCH_SIZE = 25
 SCALE_REORDER_BATCHES = 20
 SCALE_REORDER_BATCH_SIZE = 25
+
+# ── Phase 3 temporal protocol ───────────────────────────────────────────────
+# The fixture is created through the authenticated HTTP contract. Keeping the
+# data shape deterministic relative to the server-local civil day lets the
+# same release-server path measure calendar, planning, and scheduler work.
+TEMPORAL_PROTOCOL_NAME = "junban-phase3-temporal-v1"
+TEMPORAL_PROTOCOL_VERSION = 1
+TEMPORAL_SAMPLES, TEMPORAL_TASK_COUNT, TEMPORAL_RECURRING_SOURCES = 3, 10_000, 500
+TEMPORAL_QUICK_SAMPLES, TEMPORAL_QUICK_TASK_COUNT, TEMPORAL_QUICK_RECURRING_SOURCES = 1, 100, 20
+TEMPORAL_BLOCK_COUNT, TEMPORAL_SLOT_COUNT = 42, 7
+TEMPORAL_QUICK_BLOCK_COUNT, TEMPORAL_QUICK_SLOT_COUNT = 7, 2
+TEMPORAL_READ_REPEATS, TEMPORAL_QUICK_READ_REPEATS = 5, 2
+TEMPORAL_RECURRING_PAIRS, TEMPORAL_QUICK_RECURRING_PAIRS = 20, 5
+TEMPORAL_CALENDAR_P95_MS = 100.0
+TEMPORAL_TIMEBLOCKING_P95_MS = 100.0
+TEMPORAL_STATS_P95_MS = 150.0
+TEMPORAL_RECURRING_SINGLE_P95_MS = 100.0
+TEMPORAL_RECURRING_BULK_P95_MS = 1_000.0
+TEMPORAL_WEEKLY_REVIEW_P95_MS = 150.0
 
 # Only intentional fixed sleep; readiness/shutdown are condition-polled.
 SETTLE_SECONDS = 2.0
@@ -1243,6 +1267,420 @@ def run_scale_sample(
             shutil.rmtree(profile_dir, ignore_errors=True)
 
 
+
+def temporal_protocol_config(quick: bool) -> dict[str, Any]:
+    if quick:
+        samples, task_count, recurring_sources = (
+            TEMPORAL_QUICK_SAMPLES,
+            TEMPORAL_QUICK_TASK_COUNT,
+            TEMPORAL_QUICK_RECURRING_SOURCES,
+        )
+        blocks, slots = TEMPORAL_QUICK_BLOCK_COUNT, TEMPORAL_QUICK_SLOT_COUNT
+        reads, pairs = TEMPORAL_QUICK_READ_REPEATS, TEMPORAL_QUICK_RECURRING_PAIRS
+    else:
+        samples, task_count, recurring_sources = (
+            TEMPORAL_SAMPLES,
+            TEMPORAL_TASK_COUNT,
+            TEMPORAL_RECURRING_SOURCES,
+        )
+        blocks, slots = TEMPORAL_BLOCK_COUNT, TEMPORAL_SLOT_COUNT
+        reads, pairs = TEMPORAL_READ_REPEATS, TEMPORAL_RECURRING_PAIRS
+    return {
+        "name": TEMPORAL_PROTOCOL_NAME,
+        "version": TEMPORAL_PROTOCOL_VERSION,
+        "mode": "temporal",
+        "authoritative": not quick,
+        "quick": quick,
+        "samples": samples,
+        "task_count": task_count,
+        "recurring_sources": recurring_sources,
+        "time_blocks": blocks,
+        "time_slots": slots,
+        "read_repeats": reads,
+        "recurring_pairs": pairs,
+        "settle_seconds": SETTLE_SECONDS,
+        "bind": "127.0.0.1:0",
+        "profile_mode": "0700",
+        "token": "deterministic per sample, pre-written owner-only access-token",
+        "cgroup": "transient systemd --user service with MemoryAccounting=yes",
+        "driver_outside_cgroup": True,
+        "seed_path": "authenticated HTTP API; no direct SQLite writes or development seeder",
+        "scheduler_delta": (
+            "same release process after identical temporal fixture, before and after future "
+            "reminder intent; both snapshots use the frozen 2.0s idle settle/cgroup method"
+        ),
+        "frozen_memory_protocol": PROTOCOL_NAME,
+        "budgets_p95_ms": {
+            "calendar_day_week_month": TEMPORAL_CALENDAR_P95_MS,
+            "timeblocking_42_day": TEMPORAL_TIMEBLOCKING_P95_MS,
+            "stats_366_day": TEMPORAL_STATS_P95_MS,
+            "weekly_review": TEMPORAL_WEEKLY_REVIEW_P95_MS,
+            "recurring_complete_uncomplete": TEMPORAL_RECURRING_SINGLE_P95_MS,
+            "recurring_bulk_500": TEMPORAL_RECURRING_BULK_P95_MS,
+        },
+        "warm_memory_ceiling_mib": WARM_MEMORY_CEILING_MIB,
+        "peak_memory_ceiling_mib": PEAK_MEMORY_CEILING_MIB,
+        "variance_rule": VARIANCE_RULE,
+        "regression_rule": REGRESSION_RULE,
+        "notes": [
+            "Release server and production dist only; all fixture writes use authenticated HTTP.",
+            "Quick mode validates the harness only and cannot provide final evidence.",
+            "Run the frozen phase1 mode separately for the final comparable five-sample 24/32 MiB gate.",
+        ],
+    }
+
+
+def _require_object(payload: Any, *, op: str, required: tuple[str, ...] = ()) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise BenchError(f"{op}: expected object response, got {payload!r}")
+    missing = [key for key in required if key not in payload]
+    if missing:
+        raise BenchError(f"{op}: response missing {missing}: {payload!r}")
+    return payload
+
+
+def _temporal_task_draft(
+    index: int, as_of: date, recurring_sources: int, deadline_base: datetime,
+) -> dict[str, Any]:
+    due_date = (
+        as_of + timedelta(days=400 + index)
+        if index < recurring_sources
+        else as_of - timedelta(days=182) + timedelta(days=index % 366)
+    )
+    draft: dict[str, Any] = {
+        "title": f"temporal-task-{index:05d}",
+        "due_date": due_date.isoformat(),
+        "priority": (index % 4) + 1,
+        "estimated_minutes": 15 + (index % 4) * 15,
+    }
+    if index % 3 == 0:
+        draft["due_time"] = {"time": f"{8 + (index % 8):02d}:00", "time_zone": "UTC"}
+    if index % 4 == 0:
+        deadline = deadline_base + timedelta(days=30 + (index % 30))
+        draft["deadline"] = deadline.isoformat().replace("+00:00", "Z")
+    if index < recurring_sources:
+        rules = ("daily", "weekly", "monthly", "yearly", "weekdays", "every 2 weeks")
+        draft["recurrence_rule"] = rules[index % len(rules)]
+    return draft
+
+
+def _temporal_task_id(payload: Any, *, op: str) -> str:
+    return _phase1_task_id_from_mutation(payload, op=op)
+
+
+def seed_temporal_fixture(
+    base_url: str,
+    host: str,
+    origin: str,
+    token: str,
+    protocol: dict[str, Any],
+) -> dict[str, Any]:
+    """Create a relative-date temporal fixture exclusively through public HTTP routes."""
+    started = time.perf_counter()
+    as_of = date.today()
+    task_ids: list[str] = []
+    recurring_ids: list[str] = []
+    task_count = int(protocol["task_count"])
+    recurring_sources = int(protocol["recurring_sources"])
+    deadline_base = datetime.now(UTC)
+    for index in range(task_count):
+        payload, _ = http_request(
+            "POST", f"{base_url}/api/v1/tasks",
+            headers=auth_headers(token, host, origin, mutation=True),
+            body=_temporal_task_draft(index, as_of, recurring_sources, deadline_base),
+            expect_statuses={201}, as_json=True,
+        )
+        task_id = _temporal_task_id(payload, op="temporal_create_task")
+        task_ids.append(task_id)
+        if index < recurring_sources:
+            recurring_ids.append(task_id)
+
+    start = as_of - timedelta(days=21)
+    end = start + timedelta(days=41)
+    slot_ids: list[str] = []
+    for index in range(int(protocol["time_slots"])):
+        slot_date = start + timedelta(days=(index * 6) % 42)
+        payload, _ = http_request(
+            "POST", f"{base_url}/api/v1/time-slots",
+            headers=auth_headers(token, host, origin, mutation=True),
+            body={
+                "title": f"temporal-slot-{index:02d}", "date": slot_date.isoformat(),
+                "start": "09:00", "end": "10:00", "time_zone": "UTC",
+                "recurrence_rule": "weekly" if index == 0 else None,
+            },
+            expect_statuses={201}, as_json=True,
+        )
+        event = _mutation_event(payload, op="temporal_create_slot")
+        slot_ids.append(str(event.get("primary", {}).get("id") or ""))
+    if not all(slot_ids):
+        raise BenchError("temporal_create_slot: response missing slot id")
+
+    for index in range(int(protocol["time_blocks"])):
+        block_date = start + timedelta(days=index % 42)
+        payload, _ = http_request(
+            "POST", f"{base_url}/api/v1/time-blocks",
+            headers=auth_headers(token, host, origin, mutation=True),
+            body={
+                "title": f"temporal-block-{index:02d}", "date": block_date.isoformat(),
+                "start": f"{8 + (index % 8):02d}:00", "end": f"{9 + (index % 8):02d}:00",
+                "time_zone": "UTC", "task_id": task_ids[recurring_sources + index],
+                "slot_id": slot_ids[index % len(slot_ids)],
+                "recurrence_rule": "weekly" if index == 0 else None,
+            },
+            expect_statuses={201}, as_json=True,
+        )
+        _mutation_event(payload, op="temporal_create_block")
+
+    return {
+        "duration_ms": (time.perf_counter() - started) * 1000.0,
+        "as_of_date": as_of.isoformat(),
+        "range_from": start.isoformat(),
+        "range_to": end.isoformat(),
+        "task_ids": task_ids,
+        "recurring_ids": recurring_ids,
+    }
+
+
+def _temporal_read(
+    base_url: str, host: str, origin: str, token: str, path: str, *, op: str, required: tuple[str, ...],
+) -> float:
+    payload, ms = http_request(
+        "GET", f"{base_url}{path}", headers=auth_headers(token, host, origin, mutation=False),
+        expect_statuses={200}, as_json=True,
+    )
+    _require_object(payload, op=op, required=required)
+    return ms
+
+
+def run_temporal_workload(
+    base_url: str, host: str, origin: str, token: str, fixture: dict[str, Any], protocol: dict[str, Any],
+) -> dict[str, Any]:
+    buckets: dict[str, list[float]] = {
+        name: [] for name in (
+            "calendar_day", "calendar_week", "calendar_month", "stats_366", "weekly_review",
+            "timeblocking_42", "time_slots", "recurring_complete", "recurring_uncomplete",
+            "recurring_bulk_complete", "recurring_bulk_uncomplete",
+        )
+    }
+    as_of = date.fromisoformat(str(fixture["as_of_date"]))
+    dates = {
+        "calendar_day": (as_of, as_of),
+        "calendar_week": (as_of - timedelta(days=3), as_of + timedelta(days=3)),
+        "calendar_month": (as_of - timedelta(days=21), as_of + timedelta(days=20)),
+    }
+    for _ in range(int(protocol["read_repeats"])):
+        for op, (from_date, to_date) in dates.items():
+            buckets[op].append(_temporal_read(
+                base_url, host, origin, token,
+                f"/api/v1/calendar/tasks?from={from_date}&to={to_date}", op=op, required=("tasks", "revision"),
+            ))
+        buckets["stats_366"].append(_temporal_read(
+            base_url, host, origin, token,
+            f"/api/v1/stats?from={as_of - timedelta(days=365)}&to={as_of}",
+            op="stats_366", required=("days", "from", "to"),
+        ))
+        next_sunday = as_of + timedelta(days=(6 - as_of.weekday()) % 7 or 7)
+        buckets["weekly_review"].append(_temporal_read(
+            base_url, host, origin, token,
+            f"/api/v1/planning/weekly?date={next_sunday}&week_start=sunday",
+            op="weekly_review", required=("week_start", "week_end", "daily"),
+        ))
+        buckets["timeblocking_42"].append(_temporal_read(
+            base_url, host, origin, token,
+            f"/api/v1/time-blocks?from={fixture['range_from']}&to={fixture['range_to']}",
+            op="timeblocking_42", required=("time_blocks", "revision"),
+        ))
+        buckets["time_slots"].append(_temporal_read(
+            base_url, host, origin, token, f"/api/v1/time-slots?date={fixture['range_from']}",
+            op="time_slots", required=("time_slots", "revision"),
+        ))
+
+    recurring_ids = list(fixture["recurring_ids"])
+    pairs = int(protocol["recurring_pairs"])
+    if len(recurring_ids) < pairs:
+        raise BenchError(f"temporal fixture has {len(recurring_ids)} recurring tasks, needs {pairs}")
+    for task_id in recurring_ids[:pairs]:
+        _, ms = _mutate_with_replay(
+            base_url, host, origin, token, "POST", f"/api/v1/tasks/{task_id}/complete", None,
+            op="recurring_complete",
+        )
+        buckets["recurring_complete"].append(ms)
+        _, ms = _mutate_with_replay(
+            base_url, host, origin, token, "POST", f"/api/v1/tasks/{task_id}/uncomplete", None,
+            op="recurring_uncomplete",
+        )
+        buckets["recurring_uncomplete"].append(ms)
+
+    _, ms = _mutate_with_replay(
+        base_url, host, origin, token, "POST", "/api/v1/tasks/actions",
+        {"task_ids": recurring_ids, "action": {"type": "complete"}}, op="recurring_bulk_complete",
+    )
+    buckets["recurring_bulk_complete"].append(ms)
+    _, ms = _mutate_with_replay(
+        base_url, host, origin, token, "POST", "/api/v1/tasks/actions",
+        {"task_ids": recurring_ids, "action": {"type": "uncomplete"}}, op="recurring_bulk_uncomplete",
+    )
+    buckets["recurring_bulk_uncomplete"].append(ms)
+
+    return {
+        "task_count": len(fixture["task_ids"]),
+        "recurring_sources": len(recurring_ids),
+        "latencies": {name: latency_summary(values) for name, values in buckets.items()},
+    }
+
+
+def temporal_memory_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, float]:
+    return {
+        key: round(float(after[key]) - float(before[key]), 4)
+        for key in ("cgroup_current_mib", "rss_mib", "pss_mib")
+    }
+
+
+def run_temporal_sample(
+    sample_index: int, run_id: str, repo_root: Path, server: Path, web_dir: Path,
+    work_root: Path, protocol: dict[str, Any],
+) -> dict[str, Any]:
+    profile_dir = work_root / f"profile-{sample_index:02d}"
+    material = f"{TEMPORAL_PROTOCOL_NAME}:{run_id}:{sample_index}".encode()
+    digest = hashlib.sha256(material).hexdigest()
+    token = digest + hashlib.sha256(digest.encode()).hexdigest()[:16]
+    prepare_profile(profile_dir, token)
+    unit_name = f"junban-temporal-{run_id}-s{sample_index:02d}"[:180]
+    started = cleanup_ok = False
+    try:
+        base_url, host, startup_ms = start_server(unit_name, server, profile_dir, web_dir, repo_root)
+        started = True
+        time.sleep(SETTLE_SECONDS)
+        cold_idle = memory_snapshot(unit_name, server, "idle_frozen_protocol")
+        fixture = seed_temporal_fixture(base_url, host, base_url, token, protocol)
+        time.sleep(SETTLE_SECONDS)
+        seeded_idle = memory_snapshot(unit_name, server, "idle_without_pending_reminders")
+        reminder_started = time.perf_counter()
+        remind_at = (datetime.now(UTC) + timedelta(days=7)).isoformat().replace("+00:00", "Z")
+        reminder_count = min(20, len(fixture["task_ids"]) - len(fixture["recurring_ids"]))
+        for task_id in fixture["task_ids"][len(fixture["recurring_ids"]):len(fixture["recurring_ids"]) + reminder_count]:
+            payload, _ = http_request(
+                "POST", f"{base_url}/api/v1/tasks/{task_id}/reminders/reschedule",
+                headers=auth_headers(token, host, base_url, mutation=True), body={"remind_at": remind_at},
+                expect_statuses={200}, as_json=True,
+            )
+            _mutation_event(payload, op="temporal_reschedule_reminder")
+        reminder_seed_duration_ms = (time.perf_counter() - reminder_started) * 1000.0
+        time.sleep(SETTLE_SECONDS)
+        scheduler_idle = memory_snapshot(unit_name, server, "idle_scheduler_with_future_reminders")
+        workload = run_temporal_workload(base_url, host, base_url, token, fixture, protocol)
+        warm = memory_snapshot(unit_name, server, "warm")
+        db_sizes = sqlite_size_bytes(profile_dir)
+        stop_server(unit_name, profile_dir)
+        started = False
+        shutil.rmtree(profile_dir)
+        cleanup_ok = True
+        return {
+            "sample_index": sample_index, "startup_to_health_ms": startup_ms,
+            "settle_seconds": SETTLE_SECONDS, "idle": cold_idle, "seeded_idle": seeded_idle,
+            "idle_scheduler": scheduler_idle,
+            "idle_scheduler_delta_mib": temporal_memory_delta(seeded_idle, scheduler_idle),
+            "seed": {
+                "duration_ms": fixture["duration_ms"], "as_of_date": fixture["as_of_date"],
+                "range_from": fixture["range_from"], "range_to": fixture["range_to"],
+                "task_count": len(fixture["task_ids"]),
+                "recurring_sources": len(fixture["recurring_ids"]),
+                "reminder_count": reminder_count,
+                "reminder_seed_duration_ms": reminder_seed_duration_ms,
+            },
+            "warm": warm, "workload": workload, "sqlite": db_sizes,
+            "cleanup_success": cleanup_ok, "unit": f"{unit_name}.service",
+        }
+    except Exception:
+        if started:
+            try:
+                stop_server(unit_name, profile_dir)
+            except BenchError:
+                pass
+        raise
+    finally:
+        if not cleanup_ok and profile_dir.exists():
+            shutil.rmtree(profile_dir, ignore_errors=True)
+
+
+def build_temporal_summary(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    def collect(path: tuple[str, ...]) -> list[float]:
+        values: list[float] = []
+        for sample in samples:
+            cursor: Any = sample
+            for key in path:
+                cursor = cursor[key]
+            values.append(float(cursor))
+        return values
+
+    latency_out: dict[str, Any] = {}
+    for name in samples[0]["workload"]["latencies"]:
+        pooled: list[float] = []
+        p50s: list[float] = []
+        p95s: list[float] = []
+        for sample in samples:
+            latency = sample["workload"]["latencies"][name]
+            pooled.extend(latency["values_ms"])
+            p50s.append(latency["p50_ms"])
+            p95s.append(latency["p95_ms"])
+        latency_out[name] = {
+            "count": len(pooled), "pooled_p50_ms": percentile(sorted(pooled), 50),
+            "pooled_p95_ms": percentile(sorted(pooled), 95),
+            "per_sample_p50_ms": series_summary(p50s), "per_sample_p95_ms": series_summary(p95s),
+        }
+
+    def max_p95(names: tuple[str, ...]) -> float:
+        return max(latency_out[name]["pooled_p95_ms"] for name in names)
+
+    budget_checks = {
+        "calendar_day_week_month_p95_ms": {
+            "value": max_p95(("calendar_day", "calendar_week", "calendar_month")),
+            "limit_ms": TEMPORAL_CALENDAR_P95_MS,
+        },
+        "timeblocking_42_day_p95_ms": {
+            "value": max_p95(("timeblocking_42", "time_slots")),
+            "limit_ms": TEMPORAL_TIMEBLOCKING_P95_MS,
+        },
+        "stats_366_day_p95_ms": {
+            "value": latency_out["stats_366"]["pooled_p95_ms"], "limit_ms": TEMPORAL_STATS_P95_MS,
+        },
+        "weekly_review_p95_ms": {
+            "value": latency_out["weekly_review"]["pooled_p95_ms"], "limit_ms": TEMPORAL_WEEKLY_REVIEW_P95_MS,
+        },
+        "recurring_complete_uncomplete_p95_ms": {
+            "value": max_p95(("recurring_complete", "recurring_uncomplete")),
+            "limit_ms": TEMPORAL_RECURRING_SINGLE_P95_MS,
+        },
+        "recurring_bulk_500_p95_ms": {
+            "value": max_p95(("recurring_bulk_complete", "recurring_bulk_uncomplete")),
+            "limit_ms": TEMPORAL_RECURRING_BULK_P95_MS,
+        },
+    }
+    for check in budget_checks.values():
+        check["passed"] = check["value"] <= check["limit_ms"]
+    summary: dict[str, Any] = {k: series_summary(collect(path)) for k, path in SUMMARY_PATHS.items()}
+    summary.update({
+        "sample_count": len(samples),
+        "seed_duration_ms": series_summary([float(sample["seed"]["duration_ms"]) for sample in samples]),
+        "sqlite_total_bytes": series_summary([float(sample["sqlite"]["total_bytes"]) for sample in samples]),
+        "idle_scheduler_delta_cgroup_mib": series_summary(collect(("idle_scheduler_delta_mib", "cgroup_current_mib"))),
+        "idle_scheduler_delta_rss_mib": series_summary(collect(("idle_scheduler_delta_mib", "rss_mib"))),
+        "idle_scheduler_delta_pss_mib": series_summary(collect(("idle_scheduler_delta_mib", "pss_mib"))),
+        "latencies_ms": latency_out, "budget_checks": budget_checks,
+        "warm_memory_ceiling_mib": WARM_MEMORY_CEILING_MIB,
+        "peak_memory_ceiling_mib": PEAK_MEMORY_CEILING_MIB,
+        "variance_rule": VARIANCE_RULE, "regression_rule": REGRESSION_RULE,
+    })
+    memory_ok = (
+        summary["warm_cgroup_mib"]["max"] <= WARM_MEMORY_CEILING_MIB
+        and summary["warm_cgroup_peak_mib"]["max"] <= PEAK_MEMORY_CEILING_MIB
+    )
+    summary["latency_budget_passed"] = all(check["passed"] for check in budget_checks.values())
+    summary["memory_budget_passed"] = memory_ok
+    summary["budget_passed"] = summary["latency_budget_passed"] and memory_ok
+    return summary
+
+
 def self_check_protocol() -> None:
     """Focused argument/protocol assertions for CI-friendly validation."""
     phase1 = protocol_config(False)
@@ -1266,16 +1704,29 @@ def self_check_protocol() -> None:
     assert scale["warm_memory_ceiling_mib"] == 24.0
     assert scale["peak_memory_ceiling_mib"] == 32.0
 
+    temporal = temporal_protocol_config(False)
+    temporal_q = temporal_protocol_config(True)
+    assert temporal["name"] == TEMPORAL_PROTOCOL_NAME
+    assert temporal["samples"] == 3 and temporal["task_count"] == 10_000
+    assert temporal["recurring_sources"] == 500 and temporal["time_blocks"] == 42
+    assert temporal_q["quick"] is True and temporal_q["task_count"] == 100
+    assert temporal_q["recurring_sources"] == 20 and temporal_q["time_blocks"] == 7
+    assert temporal["seed_path"].startswith("authenticated HTTP")
+    assert temporal["frozen_memory_protocol"] == PROTOCOL_NAME
+    assert temporal["budgets_p95_ms"]["calendar_day_week_month"] == 100.0
+    assert temporal["budgets_p95_ms"]["stats_366_day"] == 150.0
+    assert temporal["budgets_p95_ms"]["recurring_bulk_500"] == 1_000.0
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Junban hosted-server benchmark harness (phase1 memory + scale)",
+        description="Junban hosted-server benchmark harness (phase1 memory, scale, temporal)",
     )
     parser.add_argument(
         "--mode",
-        choices=("phase1", "scale"),
+        choices=("phase1", "scale", "temporal"),
         default="phase1",
-        help="phase1 = frozen 100-task memory protocol; scale = Phase 2 10k-task protocol",
+        help="phase1 = frozen memory; scale = Phase 2 10k; temporal = Phase 3 temporal",
     )
     parser.add_argument("--server", type=Path, default=Path("target/release/junban-server"))
     parser.add_argument(
@@ -1287,7 +1738,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web-dir", type=Path, default=Path("dist"))
     parser.add_argument(
         "--quick", action="store_true",
-        help="Non-authoritative dry run (phase1: 10 tasks; scale: 500 tasks)",
+        help="Non-authoritative dry run (phase1: 10; scale: 500; temporal: 100 tasks)",
     )
     parser.add_argument(
         "--self-check",
@@ -1324,11 +1775,13 @@ def main(argv: list[str] | None = None) -> int:
                     "--features scale-bench --bin junban-scale-seed)"
                 )
             protocol = scale_protocol_config(bool(args.quick))
+        elif args.mode == "temporal":
+            protocol = temporal_protocol_config(bool(args.quick))
         else:
             protocol = protocol_config(bool(args.quick))
 
         run_id = uuid.uuid4().hex[:12]
-        prefix = "junban-scale-" if args.mode == "scale" else "junban-bench-"
+        prefix = {"scale": "junban-scale-", "temporal": "junban-temporal-"}.get(args.mode, "junban-bench-")
         work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir="/tmp"))
         os.chmod(work_root, 0o700)
         samples: list[dict[str, Any]] = []
@@ -1338,13 +1791,17 @@ def main(argv: list[str] | None = None) -> int:
                     sample = run_scale_sample(
                         i, run_id, repo_root, server, seeder, web_dir, work_root, protocol,
                     )
+                elif args.mode == "temporal":
+                    sample = run_temporal_sample(
+                        i, run_id, repo_root, server, web_dir, work_root, protocol,
+                    )
                 else:
                     sample = run_sample(
                         i, run_id, repo_root, server, web_dir, work_root, protocol,
                     )
                 samples.append(sample)
                 seed_bit = ""
-                if args.mode == "scale":
+                if args.mode in {"scale", "temporal"}:
                     seed_bit = f" seed={sample['seed']['duration_ms']:.1f}ms"
                 print(
                     f"sample {i}: startup={sample['startup_to_health_ms']:.1f}ms"
@@ -1359,6 +1816,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.mode == "scale":
             summary = build_scale_summary(samples)
+        elif args.mode == "temporal":
+            summary = build_temporal_summary(samples)
         else:
             summary = build_summary(samples)
 

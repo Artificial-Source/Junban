@@ -133,6 +133,40 @@ python3 scripts/bench-hosted-server.py --self-check
 pnpm bench:self-check
 ```
 
+## Phase 3 temporal harness (`junban-phase3-temporal-v1`)
+
+Protocol authority: [`../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md).
+
+The temporal mode uses the optimized release server and production `dist/` assets in the same one-process cgroup protocol. It creates its 10,000-task fixture through authenticated HTTP routes—never direct SQLite writes or a development seeder—and measures Calendar day/week/month, 366-day Stats, Weekly Review, 42-day timeblocking, and recurring completion/reversal flows.
+
+```bash
+pnpm build
+cargo build --locked --release -p junban-server
+python3 scripts/bench-hosted-server.py \
+  --mode temporal \
+  --server target/release/junban-server \
+  --web-dir dist \
+  --output goals/rust-rewrite/evidence/phase-3-temporal-benchmark.json
+# or: pnpm bench:temporal --output goals/rust-rewrite/evidence/phase-3-temporal-benchmark.json
+```
+
+Authoritative mode runs three fresh 10,000-task samples with 500 recurring sources. It records pooled p50/p95 latency and process/cgroup memory. The declared p95 limits are 100 ms for Calendar and timeblocking, 150 ms for Stats and Weekly Review, 100 ms for single recurring completion/reversal, and 1,000 ms for the 500-source bulk recurrence flow.
+
+For the idle scheduler delta, each sample snapshots the same seeded release process after the frozen two-second settle window both before and after adding 20 future reminder intents. The report records cgroup-current, RSS, and PSS deltas. This isolates pending-scheduler cost from fixture cost; it does **not** replace the frozen Phase 1 five-sample 24/32 MiB gate. Run that unchanged comparison separately:
+
+```bash
+pnpm bench:hosted-server --output goals/rust-rewrite/evidence/phase-3-hosted-memory.json
+```
+
+### Quick temporal smoke (not evidence)
+
+```bash
+python3 scripts/bench-hosted-server.py --mode temporal --quick
+pnpm bench:temporal:quick
+```
+
+Quick mode uses one 100-task sample, 20 recurring sources, seven blocks, and two slots. It is suitable for CI-like harness validation only; do not record it as Phase 3 final evidence.
+
 ## Measurement rules
 
 - Optimized release binaries are authoritative. Development servers are not.

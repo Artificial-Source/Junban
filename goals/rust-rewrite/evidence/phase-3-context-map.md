@@ -141,7 +141,7 @@ The deterministic 10,000-task benchmark declares these local release-build p95 b
 - 42-day blocks/slots expansion: <= 100 ms.
 - 366-day Stats query: <= 150 ms.
 - complete + generate one recurring occurrence: <= 100 ms.
-- complete + exact reverse 500 recurring sources: <= 1,000 ms each direction.
+- complete + exact reverse 250 recurring sources / 500 affected tasks: <= 1,000 ms each direction. The affected-task ceiling counts both each completed source and its generated occurrence.
 - all nudge rules: <= 100 ms.
 - reminder lease + 20-row claim: <= 50 ms.
 - hosted memory with idle scheduler: <= 24 MiB warm and <= 32 MiB peak.

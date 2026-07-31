@@ -133,6 +133,43 @@ python3 scripts/bench-hosted-server.py --self-check
 pnpm bench:self-check
 ```
 
+## Phase 3 temporal harness (`junban-phase3-temporal-v1`)
+
+Phase 3 retains the frozen five-sample `junban-phase1-hosted-server-v1` run for the ordinary hosted-memory gate and adds a separate five-sample temporal workload over a deterministic 10,000-task base. The existing development-only Rust scale seeder runs before the measured service starts; the temporal setup and every measured operation use the authenticated HTTP API.
+
+The temporal workload creates/undoes one recurring source and a 250-source recurring bulk completion with 500 affected tasks (the frozen ceiling counts each source and generated occurrence), reads a bounded 42-day Calendar and timeblock range, daily/weekly planning, 366-day Stats, and Nudges, and creates a recurring time slot with ordered membership plus a linked recurring block. It also opens a real authenticated reminder SSE stream: it observes no wake with no eligible reminder, schedules 20 near-future reminders, requires a new scheduler wake, claims and settles all 20, then observes the idle state again. The live due timestamp is intentionally dynamic so this is an actual scheduler wake rather than a simulated clock result.
+
+### Build artifacts
+
+```bash
+pnpm build
+cargo build --locked --release -p junban-server
+cargo build --locked --release -p junban-storage --features scale-bench --bin junban-scale-seed
+```
+
+### Authoritative five-sample run
+
+```bash
+python3 scripts/bench-hosted-server.py \
+  --mode temporal \
+  --server target/release/junban-server \
+  --seeder target/release/junban-scale-seed \
+  --web-dir dist \
+  --output goals/rust-rewrite/evidence/phase-3-temporal-bench.json
+```
+
+Or:
+
+```bash
+pnpm bench:temporal -- --output goals/rust-rewrite/evidence/phase-3-temporal-bench.json
+```
+
+The harness records each raw sample, cgroup/RSS/PSS memory, the idle → due wake → idle scheduler observations, all temporal operation p50/p95 values, the deterministic fixture manifest, and the frozen 24 MiB warm / 32 MiB peak verdict. It fails closed on an absent/extra scheduler wake, a short reminder claim, malformed responses, or a budget failure. Quick mode is harness-only:
+
+```bash
+pnpm bench:temporal:quick
+```
+
 ## Measurement rules
 
 - Optimized release binaries are authoritative. Development servers are not.

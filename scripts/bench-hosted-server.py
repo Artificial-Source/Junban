@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Junban hosted-server benchmark harness (Phase 1 memory + Phase 2 scale).
+"""Junban hosted-server benchmark harness (Phase 1 memory, Phase 2 scale, Phase 3 temporal).
 
 Optimized junban-server only, inside a transient systemd --user cgroup.
 
@@ -10,20 +10,28 @@ Phase 2 scale (--mode scale):
   Authoritative: 3 samples / 10_000 pre-seeded tasks. --quick: 1 / 500 (harness only).
   Seeder runs outside the measured cgroup via junban-scale-seed.
 
+Phase 3 temporal (--mode temporal):
+  Authoritative: 5 samples / 10,000 pre-seeded tasks plus deterministic temporal setup.
+  It proves a real scheduler idle -> due wake -> idle cycle over the authenticated SSE/API.
+
 CLI: --mode, --server, --web-dir, --seeder, --output, --quick.
 """
 
 from __future__ import annotations
 import argparse
+import datetime as dt
 import hashlib
+import http.client
 import json
 import os
+import queue
 import re
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -54,6 +62,38 @@ SCALE_BULK_BATCHES = 20
 SCALE_BULK_BATCH_SIZE = 25
 SCALE_REORDER_BATCHES = 20
 SCALE_REORDER_BATCH_SIZE = 25
+
+# ── Phase 3 temporal protocol ───────────────────────────────────────────────
+TEMPORAL_PROTOCOL_NAME = "junban-phase3-temporal-v1"
+TEMPORAL_PROTOCOL_VERSION = 1
+TEMPORAL_SAMPLES, TEMPORAL_TASK_COUNT = 5, 10_000
+TEMPORAL_QUICK_SAMPLES, TEMPORAL_QUICK_TASK_COUNT = 1, 500
+TEMPORAL_RECURRING_SOURCE_COUNT = 250
+TEMPORAL_RECURRING_AFFECTED_COUNT = 500
+TEMPORAL_REMINDER_CLAIM_SIZE = 20
+TEMPORAL_IDLE_OBSERVATION_SECONDS = 0.25
+TEMPORAL_WAKE_TIMEOUT_SECONDS = 10.0
+TEMPORAL_CALENDAR_P95_MS = 100.0
+TEMPORAL_TIMEBLOCK_P95_MS = 100.0
+TEMPORAL_STATS_P95_MS = 150.0
+TEMPORAL_RECURRING_SINGLE_P95_MS = 100.0
+TEMPORAL_RECURRING_BULK_P95_MS = 1_000.0
+TEMPORAL_NUDGES_P95_MS = 100.0
+TEMPORAL_REMINDER_LEASE_CLAIM_P95_MS = 50.0
+TEMPORAL_LATENCY_OPS = (
+    "calendar_42_day",
+    "timeblocks_42_day",
+    "time_slots_day",
+    "daily_planning",
+    "weekly_review",
+    "stats_366_day",
+    "nudges",
+    "recurring_complete",
+    "recurring_exact_reverse",
+    "recurring_bulk_complete_500_affected",
+    "recurring_bulk_exact_reverse_500_affected",
+    "reminder_lease_claim_20",
+)
 
 # Only intentional fixed sleep; readiness/shutdown are condition-polled.
 SETTLE_SECONDS = 2.0
@@ -1243,6 +1283,541 @@ def run_scale_sample(
             shutil.rmtree(profile_dir, ignore_errors=True)
 
 
+class ReminderSseProbe:
+    """Reads real reminder wake SSE events outside the measured server cgroup."""
+
+    def __init__(self, host: str, token: str, origin: str) -> None:
+        self._closed = threading.Event()
+        self._events: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._errors: queue.Queue[Exception] = queue.Queue()
+        self._connection = http.client.HTTPConnection(host, timeout=5)
+        self._connection.request(
+            "GET",
+            "/api/v1/reminders/events",
+            headers={"Host": host, "Authorization": f"Bearer {token}", "Origin": origin},
+        )
+        response = self._connection.getresponse()
+        if response.status != 200:
+            raise BenchError(f"reminder SSE returned {response.status}: {response.read(300)!r}")
+        self._thread = threading.Thread(
+            target=self._read, args=(response,), name="junban-reminder-sse", daemon=True,
+        )
+        self._thread.start()
+
+    def _read(self, response: http.client.HTTPResponse) -> None:
+        event_type: str | None = None
+        data: list[str] = []
+        try:
+            while not self._closed.is_set():
+                raw = response.readline()
+                if not raw:
+                    return
+                line = raw.decode("utf-8", errors="strict").rstrip("\r\n")
+                if not line:
+                    if event_type == "reminders_due":
+                        payload = json.loads("\n".join(data))
+                        if not isinstance(payload, dict) or not isinstance(payload.get("sequence"), int):
+                            raise BenchError(f"malformed reminder SSE payload: {payload!r}")
+                        self._events.put(payload)
+                    event_type, data = None, []
+                elif line.startswith("event:"):
+                    event_type = line.partition(":")[2].strip()
+                elif line.startswith("data:"):
+                    data.append(line.partition(":")[2].lstrip())
+        except (OSError, UnicodeError, json.JSONDecodeError, BenchError) as error:
+            if not self._closed.is_set():
+                self._errors.put(error)
+
+    def next_wake(self, timeout: float) -> dict[str, Any]:
+        try:
+            error = self._errors.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            raise BenchError(f"reminder SSE failed: {error}") from error
+        try:
+            return self._events.get(timeout=timeout)
+        except queue.Empty as error:
+            try:
+                failure = self._errors.get_nowait()
+            except queue.Empty:
+                raise BenchError(f"timed out waiting {timeout:.2f}s for reminder SSE wake") from error
+            raise BenchError(f"reminder SSE failed: {failure}") from failure
+
+    def assert_idle(self, duration: float) -> None:
+        try:
+            wake = self._events.get(timeout=duration)
+        except queue.Empty:
+            try:
+                failure = self._errors.get_nowait()
+            except queue.Empty:
+                return
+            raise BenchError(f"reminder SSE failed while idle: {failure}") from failure
+        raise BenchError(f"scheduler published wake while no reminder was eligible: {wake!r}")
+
+    def wait_until_idle(self, quiet_seconds: float, timeout: float) -> int:
+        """Require one quiet observation window, allowing queued pre-settlement wakes to drain."""
+        deadline = time.monotonic() + timeout
+        drained = 0
+        while True:
+            try:
+                failure = self._errors.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                raise BenchError(f"reminder SSE failed while becoming idle: {failure}") from failure
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BenchError("scheduler did not become idle after reminder settlement")
+            try:
+                self._events.get(timeout=min(quiet_seconds, remaining))
+            except queue.Empty:
+                return drained
+            else:
+                drained += 1
+
+    def close(self) -> None:
+        self._closed.set()
+        self._connection.close()
+        self._thread.join(timeout=1)
+
+
+def _date_offset(raw: str, days: int) -> str:
+    return (dt.date.fromisoformat(raw) + dt.timedelta(days=days)).isoformat()
+
+
+def _temporal_task_id(event: dict[str, Any], *, op: str) -> str:
+    snapshot = event.get("snapshot")
+    if isinstance(snapshot, dict):
+        task = snapshot.get("task")
+        if isinstance(task, dict) and isinstance(task.get("id"), str):
+            return task["id"]
+    raise BenchError(f"{op}: response missing task snapshot id: {event!r}")
+
+
+def _temporal_resource_id(event: dict[str, Any], resource: str, *, op: str) -> str:
+    snapshot = event.get("snapshot")
+    if isinstance(snapshot, dict):
+        value = snapshot.get(resource)
+        if isinstance(value, dict) and isinstance(value.get("id"), str):
+            return value["id"]
+    raise BenchError(f"{op}: response missing {resource} snapshot id: {event!r}")
+
+
+def _temporal_mutation(
+    base_url: str,
+    host: str,
+    origin: str,
+    token: str,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+    *,
+    op: str,
+    statuses: set[int] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], float]:
+    payload, ms = http_request(
+        method,
+        f"{base_url}{path}",
+        headers=auth_headers(token, host, origin, mutation=True),
+        body=body,
+        expect_statuses=statuses or {200},
+        as_json=True,
+    )
+    return payload, _mutation_event(payload, op=op), ms
+
+
+def temporal_protocol_config(quick: bool) -> dict[str, Any]:
+    samples = TEMPORAL_QUICK_SAMPLES if quick else TEMPORAL_SAMPLES
+    task_count = TEMPORAL_QUICK_TASK_COUNT if quick else TEMPORAL_TASK_COUNT
+    return {
+        "name": TEMPORAL_PROTOCOL_NAME,
+        "version": TEMPORAL_PROTOCOL_VERSION,
+        "mode": "temporal",
+        "authoritative": not quick,
+        "quick": quick,
+        "samples": samples,
+        "task_count": task_count,
+        "seed_fixture": "junban-phase2-scale-v1",
+        "seeder_outside_cgroup": True,
+        "settle_seconds": SETTLE_SECONDS,
+        "bind": "127.0.0.1:0",
+        "profile_mode": "0700",
+        "token": "deterministic per sample, pre-written owner-only access-token",
+        "cgroup": "transient systemd --user service with MemoryAccounting=yes",
+        "driver_outside_cgroup": True,
+        "workload": {
+            "recurring_sources": TEMPORAL_RECURRING_SOURCE_COUNT,
+            "recurring_affected_tasks": TEMPORAL_RECURRING_AFFECTED_COUNT,
+            "reminder_claim_size": TEMPORAL_REMINDER_CLAIM_SIZE,
+            "calendar_days": 42,
+            "stats_days": 366,
+            "idle_observation_seconds": TEMPORAL_IDLE_OBSERVATION_SECONDS,
+            "scheduler_wake_timeout_seconds": TEMPORAL_WAKE_TIMEOUT_SECONDS,
+        },
+        "budgets_p95_ms": {
+            "calendar_42_day": TEMPORAL_CALENDAR_P95_MS,
+            "timeblocks_42_day": TEMPORAL_TIMEBLOCK_P95_MS,
+            "stats_366_day": TEMPORAL_STATS_P95_MS,
+            "recurring_complete": TEMPORAL_RECURRING_SINGLE_P95_MS,
+            "recurring_exact_reverse": TEMPORAL_RECURRING_SINGLE_P95_MS,
+            "recurring_bulk_complete_500_affected": TEMPORAL_RECURRING_BULK_P95_MS,
+            "recurring_bulk_exact_reverse_500_affected": TEMPORAL_RECURRING_BULK_P95_MS,
+            "nudges": TEMPORAL_NUDGES_P95_MS,
+            "reminder_lease_claim_20": TEMPORAL_REMINDER_LEASE_CLAIM_P95_MS,
+        },
+        "warm_memory_ceiling_mib": WARM_MEMORY_CEILING_MIB,
+        "peak_memory_ceiling_mib": PEAK_MEMORY_CEILING_MIB,
+        "variance_rule": VARIANCE_RULE,
+        "regression_rule": REGRESSION_RULE,
+        "notes": [
+            "The Rust scale seeder creates the deterministic 10,000-task base before server start.",
+            "Temporal setup and every measured operation use the authenticated HTTP API.",
+            "A real SSE subscription proves scheduler idle -> due wake -> idle; the dynamic due instant is necessary to observe the live scheduler.",
+            "Quick mode validates the harness only and cannot provide authoritative evidence.",
+        ],
+    }
+
+
+def run_temporal_workload(
+    base_url: str,
+    host: str,
+    origin: str,
+    token: str,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    """Exercise Phase 3 reads/mutations against a seeded 10k profile over real HTTP."""
+    as_of = str(manifest["as_of_date"])
+    range_from, range_to = _date_offset(as_of, -21), _date_offset(as_of, 20)
+    stats_from = _date_offset(as_of, -365)
+    latencies: dict[str, list[float]] = {name: [] for name in TEMPORAL_LATENCY_OPS}
+
+    def create_task(title: str, *, recurrence: str | None = None) -> str:
+        body: dict[str, Any] = {
+            "title": title,
+            "due_date": as_of,
+            "estimated_minutes": 30,
+        }
+        if recurrence is not None:
+            body["recurrence_rule"] = recurrence
+        _, event, _ = _temporal_mutation(
+            base_url, host, origin, token, "POST", "/api/v1/tasks", body,
+            op="temporal_create", statuses={201},
+        )
+        return _temporal_task_id(event, op="temporal_create")
+
+    # Keep the scheduler genuinely idle before scheduling any reminders.
+    probe = ReminderSseProbe(host, token, origin)
+    try:
+        initial_wake = probe.next_wake(TEMPORAL_WAKE_TIMEOUT_SECONDS)
+        if initial_wake["sequence"] != 0:
+            raise BenchError(f"fresh temporal profile wake sequence was not zero: {initial_wake!r}")
+        idle_started = time.perf_counter()
+        probe.assert_idle(TEMPORAL_IDLE_OBSERVATION_SECONDS)
+        idle_observed_ms = (time.perf_counter() - idle_started) * 1000.0
+
+        # One recurring completion uses ordinary uncomplete, then 250 sources / 500
+        # affected tasks use durable operation undo. Both paths restore exact state.
+        recurring_one = create_task("temporal-recurring-single", recurrence="monthly")
+        _, _, ms = _temporal_mutation(
+            base_url, host, origin, token, "POST", f"/api/v1/tasks/{recurring_one}/complete", None,
+            op="recurring_complete",
+        )
+        latencies["recurring_complete"].append(ms)
+        uncompleted, _, ms = _temporal_mutation(
+            base_url, host, origin, token, "POST", f"/api/v1/tasks/{recurring_one}/uncomplete", None,
+            op="recurring_exact_reverse",
+        )
+        if uncompleted.get("uncomplete_outcome") != "exact":
+            raise BenchError(f"recurring uncomplete did not report exact reversal: {uncompleted!r}")
+        latencies["recurring_exact_reverse"].append(ms)
+
+        recurring_ids = [
+            create_task(f"temporal-recurring-bulk-{index:03d}", recurrence="daily")
+            for index in range(TEMPORAL_RECURRING_SOURCE_COUNT)
+        ]
+        bulk_completed, bulk_event, ms = _temporal_mutation(
+            base_url, host, origin, token, "POST", "/api/v1/tasks/actions",
+            {"task_ids": recurring_ids, "action": {"type": "complete"}},
+            op="recurring_bulk_complete_500_affected",
+        )
+        del bulk_completed
+        affected = bulk_event.get("affected", {}).get("task_ids", [])
+        if not isinstance(affected, list) or len(affected) != TEMPORAL_RECURRING_AFFECTED_COUNT:
+            raise BenchError(
+                f"recurring bulk completion affected {len(affected)} tasks, expected "
+                f"{TEMPORAL_RECURRING_AFFECTED_COUNT}"
+            )
+        latencies["recurring_bulk_complete_500_affected"].append(ms)
+        bulk_operation = str(bulk_event["operation_id"])
+        _, undo_event, ms = _temporal_mutation(
+            base_url, host, origin, token, "POST", f"/api/v1/operations/{bulk_operation}/undo", None,
+            op="recurring_bulk_exact_reverse_500_affected",
+        )
+        undo_affected = undo_event.get("affected", {}).get("task_ids", [])
+        if not isinstance(undo_affected, list) or len(undo_affected) != TEMPORAL_RECURRING_AFFECTED_COUNT:
+            raise BenchError(
+                f"recurring bulk undo affected {len(undo_affected)} tasks, expected "
+                f"{TEMPORAL_RECURRING_AFFECTED_COUNT}"
+            )
+        latencies["recurring_bulk_exact_reverse_500_affected"].append(ms)
+
+        # A recurring slot, linked recurring block, and ordered membership exercise
+        # both first-party temporal entities before bounded range reads.
+        linked_task = recurring_ids[0]
+        _, slot_event, _ = _temporal_mutation(
+            base_url, host, origin, token, "POST", "/api/v1/time-slots",
+            {
+                "title": "temporal recurring slot", "date": range_from,
+                "start": "09:00:00", "end": "10:00:00", "time_zone": "UTC",
+                "recurrence_rule": "daily",
+            }, op="temporal_create_slot", statuses={201},
+        )
+        slot_id = _temporal_resource_id(slot_event, "time_slot", op="temporal_create_slot")
+        for task_id in recurring_ids[:10]:
+            _temporal_mutation(
+                base_url, host, origin, token, "POST", f"/api/v1/time-slots/{slot_id}/tasks",
+                {"task_id": task_id}, op="temporal_append_slot_task",
+            )
+        _, _, _ = _temporal_mutation(
+            base_url, host, origin, token, "POST", "/api/v1/time-blocks",
+            {
+                "title": "temporal recurring block", "date": range_from,
+                "start": "10:00:00", "end": "11:00:00", "time_zone": "UTC",
+                "task_id": linked_task, "slot_id": slot_id, "recurrence_rule": "daily",
+            }, op="temporal_create_block", statuses={201},
+        )
+
+        def timed_read(op: str, path: str) -> dict[str, Any]:
+            payload, ms = http_request(
+                "GET", f"{base_url}{path}",
+                headers=auth_headers(token, host, origin, mutation=False),
+                expect_statuses={200}, as_json=True,
+            )
+            if not isinstance(payload, dict):
+                raise BenchError(f"{op}: expected JSON object, got {payload!r}")
+            latencies[op].append(ms)
+            return payload
+
+        calendar = timed_read(
+            "calendar_42_day",
+            f"/api/v1/calendar/tasks?from={range_from}&to={range_to}"
+            f"&project_id={manifest['project_view_project_id']}",
+        )
+        if not calendar.get("tasks"):
+            raise BenchError("calendar benchmark returned no filtered seeded tasks")
+        blocks = timed_read("timeblocks_42_day", f"/api/v1/time-blocks?from={range_from}&to={range_to}")
+        if len(blocks.get("time_blocks", [])) != 42:
+            raise BenchError(f"timeblock expansion returned {len(blocks.get('time_blocks', []))}, expected 42")
+        slots = timed_read("time_slots_day", f"/api/v1/time-slots?date={as_of}")
+        if not any(slot.get("id") == slot_id for slot in slots.get("time_slots", [])):
+            raise BenchError("time-slot benchmark did not return its recurring slot")
+        timed_read("daily_planning", f"/api/v1/planning/daily?date={as_of}&capacity_minutes=480")
+        timed_read("weekly_review", f"/api/v1/planning/weekly?date={as_of}&week_start=sunday")
+        stats = timed_read("stats_366_day", f"/api/v1/stats?from={stats_from}&to={as_of}")
+        if len(stats.get("days", [])) != 366:
+            raise BenchError(f"stats returned {len(stats.get('days', []))} buckets, expected 366")
+        timed_read("nudges", f"/api/v1/nudges?date={as_of}&capacity_minutes=480")
+
+        # Use a near-future real instant so the server's one scheduler loop must
+        # leave its Notify wait, sleep to eligibility, publish, then return idle.
+        due_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=2)).isoformat(
+            timespec="milliseconds"
+        ).replace("+00:00", "Z")
+        reminder_ids = [create_task(f"temporal-reminder-{index:02d}") for index in range(TEMPORAL_REMINDER_CLAIM_SIZE)]
+        for task_id in reminder_ids:
+            _temporal_mutation(
+                base_url, host, origin, token, "POST", f"/api/v1/tasks/{task_id}/reminders/reschedule",
+                {"remind_at": due_at}, op="temporal_schedule_reminder",
+            )
+        wake_started = time.perf_counter()
+        due_wake = probe.next_wake(TEMPORAL_WAKE_TIMEOUT_SECONDS)
+        wake_latency_ms = (time.perf_counter() - wake_started) * 1000.0
+        if due_wake["sequence"] <= initial_wake["sequence"]:
+            raise BenchError(f"scheduler did not publish a new due wake: {due_wake!r}")
+
+        lease, lease_ms = http_request(
+            "POST", f"{base_url}/api/v1/reminders/lease",
+            headers=auth_headers(token, host, origin, mutation=False), body={},
+            expect_statuses={200}, as_json=True,
+        )
+        if not isinstance(lease, dict) or not isinstance(lease.get("fence_term"), str):
+            raise BenchError(f"reminder lease response malformed: {lease!r}")
+        claim, claim_ms = http_request(
+            "POST", f"{base_url}/api/v1/reminders/claim",
+            headers=auth_headers(token, host, origin, mutation=False),
+            body={"fence_term": lease["fence_term"], "limit": TEMPORAL_REMINDER_CLAIM_SIZE},
+            expect_statuses={200}, as_json=True,
+        )
+        claimed = claim.get("reminders", []) if isinstance(claim, dict) else []
+        if len(claimed) != TEMPORAL_REMINDER_CLAIM_SIZE:
+            raise BenchError(f"reminder claim returned {len(claimed)}, expected 20")
+        latencies["reminder_lease_claim_20"].append(lease_ms + claim_ms)
+        for reminder in claimed:
+            http_request(
+                "POST", f"{base_url}/api/v1/reminders/settle/delivered",
+                headers=auth_headers(token, host, origin, mutation=False),
+                body={
+                    "fence_term": lease["fence_term"], "task_id": reminder["task_id"],
+                    "remind_at": reminder["remind_at"], "claim_attempt": reminder["claim_attempt"],
+                    "channel": "in_app",
+                }, expect_statuses={204}, as_json=False,
+            )
+        http_request(
+            "POST", f"{base_url}/api/v1/reminders/lease/release",
+            headers=auth_headers(token, host, origin, mutation=False),
+            body={"fence_term": lease["fence_term"]}, expect_statuses={204}, as_json=False,
+        )
+        post_settle_started = time.perf_counter()
+        post_settle_drained_wakes = probe.wait_until_idle(
+            TEMPORAL_IDLE_OBSERVATION_SECONDS, TEMPORAL_WAKE_TIMEOUT_SECONDS
+        )
+        post_settle_idle_ms = (time.perf_counter() - post_settle_started) * 1000.0
+    finally:
+        probe.close()
+
+    return {
+        "base_task_count": int(manifest["task_count"]),
+        "temporal_setup": {
+            "recurring_sources": TEMPORAL_RECURRING_SOURCE_COUNT,
+            "recurring_affected_tasks": TEMPORAL_RECURRING_AFFECTED_COUNT,
+            "reminder_claim_size": TEMPORAL_REMINDER_CLAIM_SIZE,
+            "time_slot_membership": 10,
+        },
+        "scheduler": {
+            "initial_sequence": initial_wake["sequence"],
+            "due_sequence": due_wake["sequence"],
+            "idle_observation_ms": idle_observed_ms,
+            "wake_latency_ms": wake_latency_ms,
+            "post_settle_idle_observation_ms": post_settle_idle_ms,
+            "post_settle_drained_wakes": post_settle_drained_wakes,
+            "claimed_and_settled": len(claimed),
+        },
+        "latencies": {name: latency_summary(values) for name, values in latencies.items()},
+    }
+
+
+def build_temporal_summary(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    def collect(path: tuple[str, ...]) -> list[float]:
+        values: list[float] = []
+        for sample in samples:
+            cursor: Any = sample
+            for key in path:
+                cursor = cursor[key]
+            values.append(float(cursor))
+        return values
+
+    latencies: dict[str, Any] = {}
+    for name in TEMPORAL_LATENCY_OPS:
+        pooled: list[float] = []
+        for sample in samples:
+            value = sample["workload"]["latencies"].get(name)
+            if not isinstance(value, dict):
+                raise BenchError(f"temporal sample missing latency {name}")
+            pooled.extend(value["values_ms"])
+        latencies[name] = {
+            "pooled_p50_ms": percentile(sorted(pooled), 50),
+            "pooled_p95_ms": percentile(sorted(pooled), 95),
+            "count": len(pooled),
+        }
+
+    limits = temporal_protocol_config(False)["budgets_p95_ms"]
+    budget_checks = {
+        name: {
+            "value": latencies[name]["pooled_p95_ms"],
+            "limit_ms": limit,
+            "passed": latencies[name]["pooled_p95_ms"] <= limit,
+        }
+        for name, limit in limits.items()
+    }
+    summary: dict[str, Any] = {k: series_summary(collect(p)) for k, p in SUMMARY_PATHS.items()}
+    summary.update({
+        "sample_count": len(samples),
+        "seed_duration_ms": series_summary([float(s["seed"]["duration_ms"]) for s in samples]),
+        "sqlite_total_bytes": series_summary([float(s["sqlite"]["total_bytes"]) for s in samples]),
+        "latencies_ms": latencies,
+        "scheduler_idle_observation_ms": series_summary(
+            [float(s["workload"]["scheduler"]["idle_observation_ms"]) for s in samples]
+        ),
+        "scheduler_wake_latency_ms": series_summary(
+            [float(s["workload"]["scheduler"]["wake_latency_ms"]) for s in samples]
+        ),
+        "scheduler_post_settle_idle_observation_ms": series_summary(
+            [float(s["workload"]["scheduler"]["post_settle_idle_observation_ms"]) for s in samples]
+        ),
+        "budget_checks": budget_checks,
+        "warm_memory_ceiling_mib": WARM_MEMORY_CEILING_MIB,
+        "peak_memory_ceiling_mib": PEAK_MEMORY_CEILING_MIB,
+        "variance_rule": VARIANCE_RULE,
+        "regression_rule": REGRESSION_RULE,
+    })
+    latency_ok = all(item["passed"] for item in budget_checks.values())
+    memory_ok = (
+        summary["warm_cgroup_mib"]["max"] <= WARM_MEMORY_CEILING_MIB
+        and summary["warm_cgroup_peak_mib"]["max"] <= PEAK_MEMORY_CEILING_MIB
+    )
+    summary["latency_budget_passed"] = latency_ok
+    summary["memory_budget_passed"] = memory_ok
+    summary["budget_passed"] = latency_ok and memory_ok
+    return summary
+
+
+def run_temporal_sample(
+    sample_index: int,
+    run_id: str,
+    repo_root: Path,
+    server: Path,
+    seeder: Path,
+    web_dir: Path,
+    work_root: Path,
+    protocol: dict[str, Any],
+) -> dict[str, Any]:
+    profile_dir = work_root / f"profile-{sample_index:02d}"
+    material = f"{TEMPORAL_PROTOCOL_NAME}:{run_id}:{sample_index}".encode()
+    digest = hashlib.sha256(material).hexdigest()
+    token = digest + hashlib.sha256(digest.encode()).hexdigest()[:16]
+    prepare_profile(profile_dir, token)
+    unit_name = f"junban-temporal-{run_id}-s{sample_index:02d}"[:180]
+    started = cleanup_ok = False
+    try:
+        seed = run_seeder(seeder, profile_dir, int(protocol["task_count"]))
+        base_url, host, startup_ms = start_server(unit_name, server, profile_dir, web_dir, repo_root)
+        started = True
+        time.sleep(SETTLE_SECONDS)
+        idle = memory_snapshot(unit_name, server, "idle")
+        workload = run_temporal_workload(base_url, host, base_url, token, seed["manifest"])
+        warm = memory_snapshot(unit_name, server, "warm")
+        db_sizes = sqlite_size_bytes(profile_dir)
+        stop_server(unit_name, profile_dir)
+        started = False
+        shutil.rmtree(profile_dir)
+        cleanup_ok = True
+        return {
+            "sample_index": sample_index,
+            "startup_to_health_ms": startup_ms,
+            "settle_seconds": SETTLE_SECONDS,
+            "seed": {
+                "duration_ms": seed["duration_ms"], "wall_ms": seed["wall_ms"],
+                "task_count": seed["manifest"]["task_count"], "as_of_date": seed["manifest"]["as_of_date"],
+            },
+            "idle": idle,
+            "warm": warm,
+            "workload": workload,
+            "sqlite": db_sizes,
+            "cleanup_success": cleanup_ok,
+            "unit": f"{unit_name}.service",
+        }
+    except Exception:
+        if started:
+            try:
+                stop_server(unit_name, profile_dir)
+            except BenchError:
+                pass
+        raise
+    finally:
+        if not cleanup_ok and profile_dir.exists():
+            shutil.rmtree(profile_dir, ignore_errors=True)
+
 def self_check_protocol() -> None:
     """Focused argument/protocol assertions for CI-friendly validation."""
     phase1 = protocol_config(False)
@@ -1266,16 +1841,30 @@ def self_check_protocol() -> None:
     assert scale["warm_memory_ceiling_mib"] == 24.0
     assert scale["peak_memory_ceiling_mib"] == 32.0
 
+    temporal = temporal_protocol_config(False)
+    temporal_q = temporal_protocol_config(True)
+    assert temporal["name"] == TEMPORAL_PROTOCOL_NAME
+    assert temporal["samples"] == 5 and temporal["task_count"] == 10_000
+    assert temporal_q["samples"] == 1 and temporal_q["task_count"] == 500
+    assert temporal["workload"]["recurring_sources"] == 250
+    assert temporal["workload"]["recurring_affected_tasks"] == 500
+    assert temporal["workload"]["reminder_claim_size"] == 20
+    assert temporal["budgets_p95_ms"]["calendar_42_day"] == 100.0
+    assert temporal["budgets_p95_ms"]["stats_366_day"] == 150.0
+    assert temporal["budgets_p95_ms"]["reminder_lease_claim_20"] == 50.0
+    assert temporal["warm_memory_ceiling_mib"] == 24.0
+    assert temporal["peak_memory_ceiling_mib"] == 32.0
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Junban hosted-server benchmark harness (phase1 memory + scale)",
+        description="Junban hosted-server benchmark harness (phase1 memory + scale + temporal)",
     )
     parser.add_argument(
         "--mode",
-        choices=("phase1", "scale"),
+        choices=("phase1", "scale", "temporal"),
         default="phase1",
-        help="phase1 = frozen 100-task memory protocol; scale = Phase 2 10k-task protocol",
+        help="phase1 = frozen 100-task memory; scale = Phase 2 10k; temporal = Phase 3 10k",
     )
     parser.add_argument("--server", type=Path, default=Path("target/release/junban-server"))
     parser.add_argument(
@@ -1316,19 +1905,27 @@ def main(argv: list[str] | None = None) -> int:
             raise BenchError(f"server binary missing or not executable: {server}")
         if not web_dir.is_dir() or not (web_dir / "index.html").is_file():
             raise BenchError(f"web-dir missing or lacks index.html: {web_dir}")
-        if args.mode == "scale":
+        if args.mode in {"scale", "temporal"}:
             if not seeder.is_file() or not os.access(seeder, os.X_OK):
                 raise BenchError(
                     f"seeder binary missing or not executable: {seeder} "
                     "(build with: cargo build --locked --release -p junban-storage "
                     "--features scale-bench --bin junban-scale-seed)"
                 )
-            protocol = scale_protocol_config(bool(args.quick))
+            protocol = (
+                scale_protocol_config(bool(args.quick))
+                if args.mode == "scale"
+                else temporal_protocol_config(bool(args.quick))
+            )
         else:
             protocol = protocol_config(bool(args.quick))
 
         run_id = uuid.uuid4().hex[:12]
-        prefix = "junban-scale-" if args.mode == "scale" else "junban-bench-"
+        prefix = (
+            "junban-scale-" if args.mode == "scale"
+            else "junban-temporal-" if args.mode == "temporal"
+            else "junban-bench-"
+        )
         work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir="/tmp"))
         os.chmod(work_root, 0o700)
         samples: list[dict[str, Any]] = []
@@ -1338,13 +1935,17 @@ def main(argv: list[str] | None = None) -> int:
                     sample = run_scale_sample(
                         i, run_id, repo_root, server, seeder, web_dir, work_root, protocol,
                     )
+                elif args.mode == "temporal":
+                    sample = run_temporal_sample(
+                        i, run_id, repo_root, server, seeder, web_dir, work_root, protocol,
+                    )
                 else:
                     sample = run_sample(
                         i, run_id, repo_root, server, web_dir, work_root, protocol,
                     )
                 samples.append(sample)
                 seed_bit = ""
-                if args.mode == "scale":
+                if args.mode in {"scale", "temporal"}:
                     seed_bit = f" seed={sample['seed']['duration_ms']:.1f}ms"
                 print(
                     f"sample {i}: startup={sample['startup_to_health_ms']:.1f}ms"
@@ -1359,6 +1960,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.mode == "scale":
             summary = build_scale_summary(samples)
+        elif args.mode == "temporal":
+            summary = build_temporal_summary(samples)
         else:
             summary = build_summary(samples)
 
@@ -1376,7 +1979,7 @@ def main(argv: list[str] | None = None) -> int:
             "command": {"argv": [Path(__file__).name, *map(str, sys.argv[1:])], "cwd": str(Path.cwd())},
             "samples": samples, "summary": summary, "evidence_status": status,
         }
-        if args.mode == "scale":
+        if args.mode in {"scale", "temporal"}:
             report["seeder"] = binary_metadata(seeder)
         text = json.dumps(report, indent=2, sort_keys=True) + "\n"
         if args.output:

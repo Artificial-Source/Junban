@@ -1,0 +1,1323 @@
+{
+  "binary": {
+    "path": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server",
+    "sha256": "698fc2c625af45d5ccc33351912a0741701263d99d127eedba3520e0a25e0620",
+    "size_bytes": 9004792
+  },
+  "command": {
+    "argv": [
+      "bench-hosted-server.py",
+      "--mode",
+      "temporal",
+      "--server",
+      "target/release/junban-server",
+      "--seeder",
+      "target/release/junban-scale-seed",
+      "--web-dir",
+      "dist",
+      "--output",
+      "goals/rust-rewrite/evidence/phase-3-temporal-bench.json"
+    ],
+    "cwd": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81"
+  },
+  "evidence_status": "authoritative_failed",
+  "host": {
+    "cpu_count": 20,
+    "cpu_model": "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz",
+    "git_commit": "dd1bd00ff3d7a0f4b8d9a4557dcb10917a583d12",
+    "git_dirty": true,
+    "hostname": "xn3-main-desktop",
+    "kernel": "7.0.0-28-generic",
+    "machine": "x86_64",
+    "os": "Linux 7.0.0-28-generic x86_64",
+    "rustc_version": "rustc 1.93.0 (254b59607 2026-01-19)"
+  },
+  "protocol": {
+    "authoritative": true,
+    "bind": "127.0.0.1:0",
+    "budgets_p95_ms": {
+      "calendar_42_day": 100.0,
+      "nudges": 100.0,
+      "recurring_bulk_complete_500_affected": 1000.0,
+      "recurring_bulk_exact_reverse_500_affected": 1000.0,
+      "recurring_complete": 100.0,
+      "recurring_exact_reverse": 100.0,
+      "reminder_lease_claim_20": 50.0,
+      "stats_366_day": 150.0,
+      "timeblocks_42_day": 100.0
+    },
+    "cgroup": "transient systemd --user service with MemoryAccounting=yes",
+    "driver_outside_cgroup": true,
+    "mode": "temporal",
+    "name": "junban-phase3-temporal-v1",
+    "notes": [
+      "The Rust scale seeder creates the deterministic 10,000-task base before server start.",
+      "Temporal setup and every measured operation use the authenticated HTTP API.",
+      "A real SSE subscription proves scheduler idle -> due wake -> idle; the dynamic due instant is necessary to observe the live scheduler.",
+      "Quick mode validates the harness only and cannot provide authoritative evidence."
+    ],
+    "peak_memory_ceiling_mib": 32.0,
+    "profile_mode": "0700",
+    "quick": false,
+    "regression_rule": "a per-phase warm-median increase above the larger of 20% or 2 MiB requires measured explanation and explicit acceptance; final 24/32 MiB ceilings cannot be waived",
+    "samples": 5,
+    "seed_fixture": "junban-phase2-scale-v1",
+    "seeder_outside_cgroup": true,
+    "settle_seconds": 2.0,
+    "task_count": 10000,
+    "token": "deterministic per sample, pre-written owner-only access-token",
+    "variance_rule": "same-commit warm median must remain within the larger of 15% or 1 MiB; otherwise repeat on an idle host and retain both reports",
+    "version": 1,
+    "warm_memory_ceiling_mib": 24.0,
+    "workload": {
+      "calendar_days": 42,
+      "idle_observation_seconds": 0.25,
+      "recurring_affected_tasks": 500,
+      "recurring_sources": 250,
+      "reminder_claim_size": 20,
+      "scheduler_wake_timeout_seconds": 10.0,
+      "stats_days": 366
+    }
+  },
+  "run_id": "ba5ff09cfff8",
+  "samples": [
+    {
+      "cleanup_success": true,
+      "idle": {
+        "cgroup_current_bytes": 3018752,
+        "cgroup_current_mib": 2.8789,
+        "cgroup_peak_bytes": 4050944,
+        "cgroup_peak_mib": 3.8633,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-00 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 1087388,
+        "process_count": 1,
+        "pss_bytes": 7583744,
+        "pss_mib": 7.2324,
+        "rss_bytes": 9969664,
+        "rss_mib": 9.5078
+      },
+      "sample_index": 0,
+      "seed": {
+        "as_of_date": "2026-07-31",
+        "duration_ms": 307.678898,
+        "task_count": 10000,
+        "wall_ms": 311.6698419980821
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 9609216,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 1024000,
+        "total_bytes": 10665984
+      },
+      "startup_to_health_ms": 65.23208099679323,
+      "unit": "junban-temporal-ba5ff09cfff8-s00.service",
+      "warm": {
+        "cgroup_current_bytes": 19247104,
+        "cgroup_current_mib": 18.3555,
+        "cgroup_peak_bytes": 22863872,
+        "cgroup_peak_mib": 21.8047,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-00 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "warm",
+        "pid": 1087388,
+        "process_count": 1,
+        "pss_bytes": 22599680,
+        "pss_mib": 21.5527,
+        "rss_bytes": 24985600,
+        "rss_mib": 23.8281
+      },
+      "workload": {
+        "base_task_count": 10000,
+        "latencies": {
+          "calendar_42_day": {
+            "count": 1,
+            "max_ms": 19.21495599526679,
+            "min_ms": 19.21495599526679,
+            "p50_ms": 19.21495599526679,
+            "p95_ms": 19.21495599526679,
+            "values_ms": [
+              19.21495599526679
+            ]
+          },
+          "daily_planning": {
+            "count": 1,
+            "max_ms": 286.52900399902137,
+            "min_ms": 286.52900399902137,
+            "p50_ms": 286.52900399902137,
+            "p95_ms": 286.52900399902137,
+            "values_ms": [
+              286.52900399902137
+            ]
+          },
+          "nudges": {
+            "count": 1,
+            "max_ms": 265.84387800539844,
+            "min_ms": 265.84387800539844,
+            "p50_ms": 265.84387800539844,
+            "p95_ms": 265.84387800539844,
+            "values_ms": [
+              265.84387800539844
+            ]
+          },
+          "recurring_bulk_complete_500_affected": {
+            "count": 1,
+            "max_ms": 69.76420999853872,
+            "min_ms": 69.76420999853872,
+            "p50_ms": 69.76420999853872,
+            "p95_ms": 69.76420999853872,
+            "values_ms": [
+              69.76420999853872
+            ]
+          },
+          "recurring_bulk_exact_reverse_500_affected": {
+            "count": 1,
+            "max_ms": 167.5789930013707,
+            "min_ms": 167.5789930013707,
+            "p50_ms": 167.5789930013707,
+            "p95_ms": 167.5789930013707,
+            "values_ms": [
+              167.5789930013707
+            ]
+          },
+          "recurring_complete": {
+            "count": 1,
+            "max_ms": 2.1429249973152764,
+            "min_ms": 2.1429249973152764,
+            "p50_ms": 2.1429249973152764,
+            "p95_ms": 2.1429249973152764,
+            "values_ms": [
+              2.1429249973152764
+            ]
+          },
+          "recurring_exact_reverse": {
+            "count": 1,
+            "max_ms": 2.2163999965414405,
+            "min_ms": 2.2163999965414405,
+            "p50_ms": 2.2163999965414405,
+            "p95_ms": 2.2163999965414405,
+            "values_ms": [
+              2.2163999965414405
+            ]
+          },
+          "reminder_lease_claim_20": {
+            "count": 1,
+            "max_ms": 1.6399989981437102,
+            "min_ms": 1.6399989981437102,
+            "p50_ms": 1.6399989981437102,
+            "p95_ms": 1.6399989981437102,
+            "values_ms": [
+              1.6399989981437102
+            ]
+          },
+          "stats_366_day": {
+            "count": 1,
+            "max_ms": 266.3601509993896,
+            "min_ms": 266.3601509993896,
+            "p50_ms": 266.3601509993896,
+            "p95_ms": 266.3601509993896,
+            "values_ms": [
+              266.3601509993896
+            ]
+          },
+          "time_slots_day": {
+            "count": 1,
+            "max_ms": 0.49179900088347495,
+            "min_ms": 0.49179900088347495,
+            "p50_ms": 0.49179900088347495,
+            "p95_ms": 0.49179900088347495,
+            "values_ms": [
+              0.49179900088347495
+            ]
+          },
+          "timeblocks_42_day": {
+            "count": 1,
+            "max_ms": 0.9577109958627261,
+            "min_ms": 0.9577109958627261,
+            "p50_ms": 0.9577109958627261,
+            "p95_ms": 0.9577109958627261,
+            "values_ms": [
+              0.9577109958627261
+            ]
+          },
+          "weekly_review": {
+            "count": 1,
+            "max_ms": 263.53090700285975,
+            "min_ms": 263.53090700285975,
+            "p50_ms": 263.53090700285975,
+            "p95_ms": 263.53090700285975,
+            "values_ms": [
+              263.53090700285975
+            ]
+          }
+        },
+        "scheduler": {
+          "claimed_and_settled": 20,
+          "due_sequence": 1,
+          "idle_observation_ms": 250.1061570001184,
+          "initial_sequence": 0,
+          "post_settle_drained_wakes": 1,
+          "post_settle_idle_observation_ms": 250.10823399497895,
+          "wake_latency_ms": 1940.6518489995506
+        },
+        "temporal_setup": {
+          "recurring_affected_tasks": 500,
+          "recurring_sources": 250,
+          "reminder_claim_size": 20,
+          "time_slot_membership": 10
+        }
+      }
+    },
+    {
+      "cleanup_success": true,
+      "idle": {
+        "cgroup_current_bytes": 3272704,
+        "cgroup_current_mib": 3.1211,
+        "cgroup_peak_bytes": 4173824,
+        "cgroup_peak_mib": 3.9805,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-01 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 1087518,
+        "process_count": 1,
+        "pss_bytes": 7609344,
+        "pss_mib": 7.2568,
+        "rss_bytes": 9949184,
+        "rss_mib": 9.4883
+      },
+      "sample_index": 1,
+      "seed": {
+        "as_of_date": "2026-07-31",
+        "duration_ms": 305.955406,
+        "task_count": 10000,
+        "wall_ms": 308.55357499967795
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 9609216,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 1024000,
+        "total_bytes": 10665984
+      },
+      "startup_to_health_ms": 50.00710699823685,
+      "unit": "junban-temporal-ba5ff09cfff8-s01.service",
+      "warm": {
+        "cgroup_current_bytes": 23318528,
+        "cgroup_current_mib": 22.2383,
+        "cgroup_peak_bytes": 26214400,
+        "cgroup_peak_mib": 25.0,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-01 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "warm",
+        "pid": 1087518,
+        "process_count": 1,
+        "pss_bytes": 19543040,
+        "pss_mib": 18.6377,
+        "rss_bytes": 21880832,
+        "rss_mib": 20.8672
+      },
+      "workload": {
+        "base_task_count": 10000,
+        "latencies": {
+          "calendar_42_day": {
+            "count": 1,
+            "max_ms": 73.11949599534273,
+            "min_ms": 73.11949599534273,
+            "p50_ms": 73.11949599534273,
+            "p95_ms": 73.11949599534273,
+            "values_ms": [
+              73.11949599534273
+            ]
+          },
+          "daily_planning": {
+            "count": 1,
+            "max_ms": 408.6408359944471,
+            "min_ms": 408.6408359944471,
+            "p50_ms": 408.6408359944471,
+            "p95_ms": 408.6408359944471,
+            "values_ms": [
+              408.6408359944471
+            ]
+          },
+          "nudges": {
+            "count": 1,
+            "max_ms": 341.54330599994864,
+            "min_ms": 341.54330599994864,
+            "p50_ms": 341.54330599994864,
+            "p95_ms": 341.54330599994864,
+            "values_ms": [
+              341.54330599994864
+            ]
+          },
+          "recurring_bulk_complete_500_affected": {
+            "count": 1,
+            "max_ms": 79.24010699935025,
+            "min_ms": 79.24010699935025,
+            "p50_ms": 79.24010699935025,
+            "p95_ms": 79.24010699935025,
+            "values_ms": [
+              79.24010699935025
+            ]
+          },
+          "recurring_bulk_exact_reverse_500_affected": {
+            "count": 1,
+            "max_ms": 204.1566670013708,
+            "min_ms": 204.1566670013708,
+            "p50_ms": 204.1566670013708,
+            "p95_ms": 204.1566670013708,
+            "values_ms": [
+              204.1566670013708
+            ]
+          },
+          "recurring_complete": {
+            "count": 1,
+            "max_ms": 2.2568370040971786,
+            "min_ms": 2.2568370040971786,
+            "p50_ms": 2.2568370040971786,
+            "p95_ms": 2.2568370040971786,
+            "values_ms": [
+              2.2568370040971786
+            ]
+          },
+          "recurring_exact_reverse": {
+            "count": 1,
+            "max_ms": 2.9035729967290536,
+            "min_ms": 2.9035729967290536,
+            "p50_ms": 2.9035729967290536,
+            "p95_ms": 2.9035729967290536,
+            "values_ms": [
+              2.9035729967290536
+            ]
+          },
+          "reminder_lease_claim_20": {
+            "count": 1,
+            "max_ms": 2.547195996157825,
+            "min_ms": 2.547195996157825,
+            "p50_ms": 2.547195996157825,
+            "p95_ms": 2.547195996157825,
+            "values_ms": [
+              2.547195996157825
+            ]
+          },
+          "stats_366_day": {
+            "count": 1,
+            "max_ms": 351.88111900060903,
+            "min_ms": 351.88111900060903,
+            "p50_ms": 351.88111900060903,
+            "p95_ms": 351.88111900060903,
+            "values_ms": [
+              351.88111900060903
+            ]
+          },
+          "time_slots_day": {
+            "count": 1,
+            "max_ms": 0.740186995244585,
+            "min_ms": 0.740186995244585,
+            "p50_ms": 0.740186995244585,
+            "p95_ms": 0.740186995244585,
+            "values_ms": [
+              0.740186995244585
+            ]
+          },
+          "timeblocks_42_day": {
+            "count": 1,
+            "max_ms": 1.2337500011199154,
+            "min_ms": 1.2337500011199154,
+            "p50_ms": 1.2337500011199154,
+            "p95_ms": 1.2337500011199154,
+            "values_ms": [
+              1.2337500011199154
+            ]
+          },
+          "weekly_review": {
+            "count": 1,
+            "max_ms": 391.3084939995315,
+            "min_ms": 391.3084939995315,
+            "p50_ms": 391.3084939995315,
+            "p95_ms": 391.3084939995315,
+            "values_ms": [
+              391.3084939995315
+            ]
+          }
+        },
+        "scheduler": {
+          "claimed_and_settled": 20,
+          "due_sequence": 1,
+          "idle_observation_ms": 250.07779699808452,
+          "initial_sequence": 0,
+          "post_settle_drained_wakes": 1,
+          "post_settle_idle_observation_ms": 250.15513300604653,
+          "wake_latency_ms": 1891.8117989960592
+        },
+        "temporal_setup": {
+          "recurring_affected_tasks": 500,
+          "recurring_sources": 250,
+          "reminder_claim_size": 20,
+          "time_slot_membership": 10
+        }
+      }
+    },
+    {
+      "cleanup_success": true,
+      "idle": {
+        "cgroup_current_bytes": 3309568,
+        "cgroup_current_mib": 3.1562,
+        "cgroup_peak_bytes": 3653632,
+        "cgroup_peak_mib": 3.4844,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-02 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 1092200,
+        "process_count": 1,
+        "pss_bytes": 7478272,
+        "pss_mib": 7.1318,
+        "rss_bytes": 9859072,
+        "rss_mib": 9.4023
+      },
+      "sample_index": 2,
+      "seed": {
+        "as_of_date": "2026-07-31",
+        "duration_ms": 283.881824,
+        "task_count": 10000,
+        "wall_ms": 286.70934100227896
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 9609216,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 1024000,
+        "total_bytes": 10665984
+      },
+      "startup_to_health_ms": 41.92286400211742,
+      "unit": "junban-temporal-ba5ff09cfff8-s02.service",
+      "warm": {
+        "cgroup_current_bytes": 21266432,
+        "cgroup_current_mib": 20.2812,
+        "cgroup_peak_bytes": 22929408,
+        "cgroup_peak_mib": 21.8672,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-02 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "warm",
+        "pid": 1092200,
+        "process_count": 1,
+        "pss_bytes": 23808000,
+        "pss_mib": 22.7051,
+        "rss_bytes": 26189824,
+        "rss_mib": 24.9766
+      },
+      "workload": {
+        "base_task_count": 10000,
+        "latencies": {
+          "calendar_42_day": {
+            "count": 1,
+            "max_ms": 18.234980998386163,
+            "min_ms": 18.234980998386163,
+            "p50_ms": 18.234980998386163,
+            "p95_ms": 18.234980998386163,
+            "values_ms": [
+              18.234980998386163
+            ]
+          },
+          "daily_planning": {
+            "count": 1,
+            "max_ms": 288.0185829999391,
+            "min_ms": 288.0185829999391,
+            "p50_ms": 288.0185829999391,
+            "p95_ms": 288.0185829999391,
+            "values_ms": [
+              288.0185829999391
+            ]
+          },
+          "nudges": {
+            "count": 1,
+            "max_ms": 316.19849400158273,
+            "min_ms": 316.19849400158273,
+            "p50_ms": 316.19849400158273,
+            "p95_ms": 316.19849400158273,
+            "values_ms": [
+              316.19849400158273
+            ]
+          },
+          "recurring_bulk_complete_500_affected": {
+            "count": 1,
+            "max_ms": 79.2173020017799,
+            "min_ms": 79.2173020017799,
+            "p50_ms": 79.2173020017799,
+            "p95_ms": 79.2173020017799,
+            "values_ms": [
+              79.2173020017799
+            ]
+          },
+          "recurring_bulk_exact_reverse_500_affected": {
+            "count": 1,
+            "max_ms": 155.7053580036154,
+            "min_ms": 155.7053580036154,
+            "p50_ms": 155.7053580036154,
+            "p95_ms": 155.7053580036154,
+            "values_ms": [
+              155.7053580036154
+            ]
+          },
+          "recurring_complete": {
+            "count": 1,
+            "max_ms": 1.8300299998372793,
+            "min_ms": 1.8300299998372793,
+            "p50_ms": 1.8300299998372793,
+            "p95_ms": 1.8300299998372793,
+            "values_ms": [
+              1.8300299998372793
+            ]
+          },
+          "recurring_exact_reverse": {
+            "count": 1,
+            "max_ms": 1.8237839976791292,
+            "min_ms": 1.8237839976791292,
+            "p50_ms": 1.8237839976791292,
+            "p95_ms": 1.8237839976791292,
+            "values_ms": [
+              1.8237839976791292
+            ]
+          },
+          "reminder_lease_claim_20": {
+            "count": 1,
+            "max_ms": 1.768460999301169,
+            "min_ms": 1.768460999301169,
+            "p50_ms": 1.768460999301169,
+            "p95_ms": 1.768460999301169,
+            "values_ms": [
+              1.768460999301169
+            ]
+          },
+          "stats_366_day": {
+            "count": 1,
+            "max_ms": 320.2714639992337,
+            "min_ms": 320.2714639992337,
+            "p50_ms": 320.2714639992337,
+            "p95_ms": 320.2714639992337,
+            "values_ms": [
+              320.2714639992337
+            ]
+          },
+          "time_slots_day": {
+            "count": 1,
+            "max_ms": 0.4275959945516661,
+            "min_ms": 0.4275959945516661,
+            "p50_ms": 0.4275959945516661,
+            "p95_ms": 0.4275959945516661,
+            "values_ms": [
+              0.4275959945516661
+            ]
+          },
+          "timeblocks_42_day": {
+            "count": 1,
+            "max_ms": 0.8065650035860017,
+            "min_ms": 0.8065650035860017,
+            "p50_ms": 0.8065650035860017,
+            "p95_ms": 0.8065650035860017,
+            "values_ms": [
+              0.8065650035860017
+            ]
+          },
+          "weekly_review": {
+            "count": 1,
+            "max_ms": 311.7927210041671,
+            "min_ms": 311.7927210041671,
+            "p50_ms": 311.7927210041671,
+            "p95_ms": 311.7927210041671,
+            "values_ms": [
+              311.7927210041671
+            ]
+          }
+        },
+        "scheduler": {
+          "claimed_and_settled": 20,
+          "due_sequence": 1,
+          "idle_observation_ms": 250.0952730042627,
+          "initial_sequence": 0,
+          "post_settle_drained_wakes": 1,
+          "post_settle_idle_observation_ms": 250.10301799920853,
+          "wake_latency_ms": 1929.7015399934025
+        },
+        "temporal_setup": {
+          "recurring_affected_tasks": 500,
+          "recurring_sources": 250,
+          "reminder_claim_size": 20,
+          "time_slot_membership": 10
+        }
+      }
+    },
+    {
+      "cleanup_success": true,
+      "idle": {
+        "cgroup_current_bytes": 2334720,
+        "cgroup_current_mib": 2.2266,
+        "cgroup_peak_bytes": 4452352,
+        "cgroup_peak_mib": 4.2461,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-03 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 1092427,
+        "process_count": 1,
+        "pss_bytes": 7444480,
+        "pss_mib": 7.0996,
+        "rss_bytes": 9830400,
+        "rss_mib": 9.375
+      },
+      "sample_index": 3,
+      "seed": {
+        "as_of_date": "2026-07-31",
+        "duration_ms": 324.06492399999996,
+        "task_count": 10000,
+        "wall_ms": 326.7168079983094
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 9609216,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 1024000,
+        "total_bytes": 10665984
+      },
+      "startup_to_health_ms": 41.15984200325329,
+      "unit": "junban-temporal-ba5ff09cfff8-s03.service",
+      "warm": {
+        "cgroup_current_bytes": 20160512,
+        "cgroup_current_mib": 19.2266,
+        "cgroup_peak_bytes": 22093824,
+        "cgroup_peak_mib": 21.0703,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-03 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "warm",
+        "pid": 1092427,
+        "process_count": 1,
+        "pss_bytes": 22776832,
+        "pss_mib": 21.7217,
+        "rss_bytes": 25161728,
+        "rss_mib": 23.9961
+      },
+      "workload": {
+        "base_task_count": 10000,
+        "latencies": {
+          "calendar_42_day": {
+            "count": 1,
+            "max_ms": 18.75482199830003,
+            "min_ms": 18.75482199830003,
+            "p50_ms": 18.75482199830003,
+            "p95_ms": 18.75482199830003,
+            "values_ms": [
+              18.75482199830003
+            ]
+          },
+          "daily_planning": {
+            "count": 1,
+            "max_ms": 301.7348649955238,
+            "min_ms": 301.7348649955238,
+            "p50_ms": 301.7348649955238,
+            "p95_ms": 301.7348649955238,
+            "values_ms": [
+              301.7348649955238
+            ]
+          },
+          "nudges": {
+            "count": 1,
+            "max_ms": 280.91841300192755,
+            "min_ms": 280.91841300192755,
+            "p50_ms": 280.91841300192755,
+            "p95_ms": 280.91841300192755,
+            "values_ms": [
+              280.91841300192755
+            ]
+          },
+          "recurring_bulk_complete_500_affected": {
+            "count": 1,
+            "max_ms": 62.0259469942539,
+            "min_ms": 62.0259469942539,
+            "p50_ms": 62.0259469942539,
+            "p95_ms": 62.0259469942539,
+            "values_ms": [
+              62.0259469942539
+            ]
+          },
+          "recurring_bulk_exact_reverse_500_affected": {
+            "count": 1,
+            "max_ms": 162.02288599743042,
+            "min_ms": 162.02288599743042,
+            "p50_ms": 162.02288599743042,
+            "p95_ms": 162.02288599743042,
+            "values_ms": [
+              162.02288599743042
+            ]
+          },
+          "recurring_complete": {
+            "count": 1,
+            "max_ms": 1.7978979958570562,
+            "min_ms": 1.7978979958570562,
+            "p50_ms": 1.7978979958570562,
+            "p95_ms": 1.7978979958570562,
+            "values_ms": [
+              1.7978979958570562
+            ]
+          },
+          "recurring_exact_reverse": {
+            "count": 1,
+            "max_ms": 1.4908459997968748,
+            "min_ms": 1.4908459997968748,
+            "p50_ms": 1.4908459997968748,
+            "p95_ms": 1.4908459997968748,
+            "values_ms": [
+              1.4908459997968748
+            ]
+          },
+          "reminder_lease_claim_20": {
+            "count": 1,
+            "max_ms": 1.7247740033781156,
+            "min_ms": 1.7247740033781156,
+            "p50_ms": 1.7247740033781156,
+            "p95_ms": 1.7247740033781156,
+            "values_ms": [
+              1.7247740033781156
+            ]
+          },
+          "stats_366_day": {
+            "count": 1,
+            "max_ms": 267.8609659997164,
+            "min_ms": 267.8609659997164,
+            "p50_ms": 267.8609659997164,
+            "p95_ms": 267.8609659997164,
+            "values_ms": [
+              267.8609659997164
+            ]
+          },
+          "time_slots_day": {
+            "count": 1,
+            "max_ms": 0.5363309974200092,
+            "min_ms": 0.5363309974200092,
+            "p50_ms": 0.5363309974200092,
+            "p95_ms": 0.5363309974200092,
+            "values_ms": [
+              0.5363309974200092
+            ]
+          },
+          "timeblocks_42_day": {
+            "count": 1,
+            "max_ms": 0.991797998722177,
+            "min_ms": 0.991797998722177,
+            "p50_ms": 0.991797998722177,
+            "p95_ms": 0.991797998722177,
+            "values_ms": [
+              0.991797998722177
+            ]
+          },
+          "weekly_review": {
+            "count": 1,
+            "max_ms": 285.63567100354703,
+            "min_ms": 285.63567100354703,
+            "p50_ms": 285.63567100354703,
+            "p95_ms": 285.63567100354703,
+            "values_ms": [
+              285.63567100354703
+            ]
+          }
+        },
+        "scheduler": {
+          "claimed_and_settled": 20,
+          "due_sequence": 1,
+          "idle_observation_ms": 250.09058099385584,
+          "initial_sequence": 0,
+          "post_settle_drained_wakes": 1,
+          "post_settle_idle_observation_ms": 250.0933370029088,
+          "wake_latency_ms": 1942.7906170021743
+        },
+        "temporal_setup": {
+          "recurring_affected_tasks": 500,
+          "recurring_sources": 250,
+          "reminder_claim_size": 20,
+          "time_slot_membership": 10
+        }
+      }
+    },
+    {
+      "cleanup_success": true,
+      "idle": {
+        "cgroup_current_bytes": 3252224,
+        "cgroup_current_mib": 3.1016,
+        "cgroup_peak_bytes": 3653632,
+        "cgroup_peak_mib": 3.4844,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-04 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 1093347,
+        "process_count": 1,
+        "pss_bytes": 7146496,
+        "pss_mib": 6.8154,
+        "rss_bytes": 9531392,
+        "rss_mib": 9.0898
+      },
+      "sample_index": 4,
+      "seed": {
+        "as_of_date": "2026-07-31",
+        "duration_ms": 276.428682,
+        "task_count": 10000,
+        "wall_ms": 278.9460499989218
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 9609216,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 1024000,
+        "total_bytes": 10665984
+      },
+      "startup_to_health_ms": 52.73682400002144,
+      "unit": "junban-temporal-ba5ff09cfff8-s04.service",
+      "warm": {
+        "cgroup_current_bytes": 16977920,
+        "cgroup_current_mib": 16.1914,
+        "cgroup_peak_bytes": 19292160,
+        "cgroup_peak_mib": 18.3984,
+        "cmdline": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-server --bind 127.0.0.1:0 --data-dir /tmp/junban-temporal-ba5ff09cfff8-0q9_afwt/profile-04 --web-dir /tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist",
+        "exe": "junban-server",
+        "label": "warm",
+        "pid": 1093347,
+        "process_count": 1,
+        "pss_bytes": 19328000,
+        "pss_mib": 18.4326,
+        "rss_bytes": 21712896,
+        "rss_mib": 20.707
+      },
+      "workload": {
+        "base_task_count": 10000,
+        "latencies": {
+          "calendar_42_day": {
+            "count": 1,
+            "max_ms": 17.53310699859867,
+            "min_ms": 17.53310699859867,
+            "p50_ms": 17.53310699859867,
+            "p95_ms": 17.53310699859867,
+            "values_ms": [
+              17.53310699859867
+            ]
+          },
+          "daily_planning": {
+            "count": 1,
+            "max_ms": 282.149581995327,
+            "min_ms": 282.149581995327,
+            "p50_ms": 282.149581995327,
+            "p95_ms": 282.149581995327,
+            "values_ms": [
+              282.149581995327
+            ]
+          },
+          "nudges": {
+            "count": 1,
+            "max_ms": 272.4139140045736,
+            "min_ms": 272.4139140045736,
+            "p50_ms": 272.4139140045736,
+            "p95_ms": 272.4139140045736,
+            "values_ms": [
+              272.4139140045736
+            ]
+          },
+          "recurring_bulk_complete_500_affected": {
+            "count": 1,
+            "max_ms": 63.995559998147655,
+            "min_ms": 63.995559998147655,
+            "p50_ms": 63.995559998147655,
+            "p95_ms": 63.995559998147655,
+            "values_ms": [
+              63.995559998147655
+            ]
+          },
+          "recurring_bulk_exact_reverse_500_affected": {
+            "count": 1,
+            "max_ms": 154.4799379989854,
+            "min_ms": 154.4799379989854,
+            "p50_ms": 154.4799379989854,
+            "p95_ms": 154.4799379989854,
+            "values_ms": [
+              154.4799379989854
+            ]
+          },
+          "recurring_complete": {
+            "count": 1,
+            "max_ms": 1.7935120049514808,
+            "min_ms": 1.7935120049514808,
+            "p50_ms": 1.7935120049514808,
+            "p95_ms": 1.7935120049514808,
+            "values_ms": [
+              1.7935120049514808
+            ]
+          },
+          "recurring_exact_reverse": {
+            "count": 1,
+            "max_ms": 2.0646449993364513,
+            "min_ms": 2.0646449993364513,
+            "p50_ms": 2.0646449993364513,
+            "p95_ms": 2.0646449993364513,
+            "values_ms": [
+              2.0646449993364513
+            ]
+          },
+          "reminder_lease_claim_20": {
+            "count": 1,
+            "max_ms": 1.9806369964499027,
+            "min_ms": 1.9806369964499027,
+            "p50_ms": 1.9806369964499027,
+            "p95_ms": 1.9806369964499027,
+            "values_ms": [
+              1.9806369964499027
+            ]
+          },
+          "stats_366_day": {
+            "count": 1,
+            "max_ms": 278.3529329972225,
+            "min_ms": 278.3529329972225,
+            "p50_ms": 278.3529329972225,
+            "p95_ms": 278.3529329972225,
+            "values_ms": [
+              278.3529329972225
+            ]
+          },
+          "time_slots_day": {
+            "count": 1,
+            "max_ms": 0.40556699968874454,
+            "min_ms": 0.40556699968874454,
+            "p50_ms": 0.40556699968874454,
+            "p95_ms": 0.40556699968874454,
+            "values_ms": [
+              0.40556699968874454
+            ]
+          },
+          "timeblocks_42_day": {
+            "count": 1,
+            "max_ms": 0.6684100007987581,
+            "min_ms": 0.6684100007987581,
+            "p50_ms": 0.6684100007987581,
+            "p95_ms": 0.6684100007987581,
+            "values_ms": [
+              0.6684100007987581
+            ]
+          },
+          "weekly_review": {
+            "count": 1,
+            "max_ms": 270.36617699923227,
+            "min_ms": 270.36617699923227,
+            "p50_ms": 270.36617699923227,
+            "p95_ms": 270.36617699923227,
+            "values_ms": [
+              270.36617699923227
+            ]
+          }
+        },
+        "scheduler": {
+          "claimed_and_settled": 20,
+          "due_sequence": 1,
+          "idle_observation_ms": 250.13216800289229,
+          "initial_sequence": 0,
+          "post_settle_drained_wakes": 1,
+          "post_settle_idle_observation_ms": 250.11822499800473,
+          "wake_latency_ms": 1937.292479997268
+        },
+        "temporal_setup": {
+          "recurring_affected_tasks": 500,
+          "recurring_sources": 250,
+          "reminder_claim_size": 20,
+          "time_slot_membership": 10
+        }
+      }
+    }
+  ],
+  "seeder": {
+    "path": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/target/release/junban-scale-seed",
+    "sha256": "e318833e5a30e777d779cf9b1d644d4f7462058f2001b902ee44d0a896811049",
+    "size_bytes": 2912760
+  },
+  "summary": {
+    "budget_checks": {
+      "calendar_42_day": {
+        "limit_ms": 100.0,
+        "passed": true,
+        "value": 62.33858799532753
+      },
+      "nudges": {
+        "limit_ms": 100.0,
+        "passed": false,
+        "value": 336.47434360027546
+      },
+      "recurring_bulk_complete_500_affected": {
+        "limit_ms": 1000.0,
+        "passed": true,
+        "value": 79.23554599983618
+      },
+      "recurring_bulk_exact_reverse_500_affected": {
+        "limit_ms": 1000.0,
+        "passed": true,
+        "value": 196.84113220137078
+      },
+      "recurring_complete": {
+        "limit_ms": 100.0,
+        "passed": true,
+        "value": 2.234054602740798
+      },
+      "recurring_exact_reverse": {
+        "limit_ms": 100.0,
+        "passed": true,
+        "value": 2.766138396691531
+      },
+      "reminder_lease_claim_20": {
+        "limit_ms": 50.0,
+        "passed": true,
+        "value": 2.4338841962162405
+      },
+      "stats_366_day": {
+        "limit_ms": 150.0,
+        "passed": false,
+        "value": 345.55918800033396
+      },
+      "timeblocks_42_day": {
+        "limit_ms": 100.0,
+        "passed": true,
+        "value": 1.1853596006403677
+      }
+    },
+    "budget_passed": false,
+    "idle_cgroup_mib": {
+      "max": 3.1562,
+      "median": 3.1016,
+      "min": 2.2266,
+      "values": [
+        2.8789,
+        3.1211,
+        3.1562,
+        2.2266,
+        3.1016
+      ]
+    },
+    "idle_cgroup_peak_mib": {
+      "max": 4.2461,
+      "median": 3.8633,
+      "min": 3.4844,
+      "values": [
+        3.8633,
+        3.9805,
+        3.4844,
+        4.2461,
+        3.4844
+      ]
+    },
+    "idle_pss_mib": {
+      "max": 7.2568,
+      "median": 7.1318,
+      "min": 6.8154,
+      "values": [
+        7.2324,
+        7.2568,
+        7.1318,
+        7.0996,
+        6.8154
+      ]
+    },
+    "idle_rss_mib": {
+      "max": 9.5078,
+      "median": 9.4023,
+      "min": 9.0898,
+      "values": [
+        9.5078,
+        9.4883,
+        9.4023,
+        9.375,
+        9.0898
+      ]
+    },
+    "latencies_ms": {
+      "calendar_42_day": {
+        "count": 5,
+        "pooled_p50_ms": 18.75482199830003,
+        "pooled_p95_ms": 62.33858799532753
+      },
+      "daily_planning": {
+        "count": 5,
+        "pooled_p50_ms": 288.0185829999391,
+        "pooled_p95_ms": 387.25964179466246
+      },
+      "nudges": {
+        "count": 5,
+        "pooled_p50_ms": 280.91841300192755,
+        "pooled_p95_ms": 336.47434360027546
+      },
+      "recurring_bulk_complete_500_affected": {
+        "count": 5,
+        "pooled_p50_ms": 69.76420999853872,
+        "pooled_p95_ms": 79.23554599983618
+      },
+      "recurring_bulk_exact_reverse_500_affected": {
+        "count": 5,
+        "pooled_p50_ms": 162.02288599743042,
+        "pooled_p95_ms": 196.84113220137078
+      },
+      "recurring_complete": {
+        "count": 5,
+        "pooled_p50_ms": 1.8300299998372793,
+        "pooled_p95_ms": 2.234054602740798
+      },
+      "recurring_exact_reverse": {
+        "count": 5,
+        "pooled_p50_ms": 2.0646449993364513,
+        "pooled_p95_ms": 2.766138396691531
+      },
+      "reminder_lease_claim_20": {
+        "count": 5,
+        "pooled_p50_ms": 1.768460999301169,
+        "pooled_p95_ms": 2.4338841962162405
+      },
+      "stats_366_day": {
+        "count": 5,
+        "pooled_p50_ms": 278.3529329972225,
+        "pooled_p95_ms": 345.55918800033396
+      },
+      "time_slots_day": {
+        "count": 5,
+        "pooled_p50_ms": 0.49179900088347495,
+        "pooled_p95_ms": 0.6994157956796698
+      },
+      "timeblocks_42_day": {
+        "count": 5,
+        "pooled_p50_ms": 0.9577109958627261,
+        "pooled_p95_ms": 1.1853596006403677
+      },
+      "weekly_review": {
+        "count": 5,
+        "pooled_p50_ms": 285.63567100354703,
+        "pooled_p95_ms": 375.4053394004586
+      }
+    },
+    "latency_budget_passed": false,
+    "memory_budget_passed": true,
+    "peak_memory_ceiling_mib": 32.0,
+    "regression_rule": "a per-phase warm-median increase above the larger of 20% or 2 MiB requires measured explanation and explicit acceptance; final 24/32 MiB ceilings cannot be waived",
+    "sample_count": 5,
+    "scheduler_idle_observation_ms": {
+      "max": 250.13216800289229,
+      "median": 250.0952730042627,
+      "min": 250.07779699808452,
+      "values": [
+        250.1061570001184,
+        250.07779699808452,
+        250.0952730042627,
+        250.09058099385584,
+        250.13216800289229
+      ]
+    },
+    "scheduler_post_settle_idle_observation_ms": {
+      "max": 250.15513300604653,
+      "median": 250.10823399497895,
+      "min": 250.0933370029088,
+      "values": [
+        250.10823399497895,
+        250.15513300604653,
+        250.10301799920853,
+        250.0933370029088,
+        250.11822499800473
+      ]
+    },
+    "scheduler_wake_latency_ms": {
+      "max": 1942.7906170021743,
+      "median": 1937.292479997268,
+      "min": 1891.8117989960592,
+      "values": [
+        1940.6518489995506,
+        1891.8117989960592,
+        1929.7015399934025,
+        1942.7906170021743,
+        1937.292479997268
+      ]
+    },
+    "seed_duration_ms": {
+      "max": 324.06492399999996,
+      "median": 305.955406,
+      "min": 276.428682,
+      "values": [
+        307.678898,
+        305.955406,
+        283.881824,
+        324.06492399999996,
+        276.428682
+      ]
+    },
+    "sqlite_total_bytes": {
+      "max": 10665984.0,
+      "median": 10665984.0,
+      "min": 10665984.0,
+      "values": [
+        10665984.0,
+        10665984.0,
+        10665984.0,
+        10665984.0,
+        10665984.0
+      ]
+    },
+    "startup_to_health_ms": {
+      "max": 65.23208099679323,
+      "median": 50.00710699823685,
+      "min": 41.15984200325329,
+      "values": [
+        65.23208099679323,
+        50.00710699823685,
+        41.92286400211742,
+        41.15984200325329,
+        52.73682400002144
+      ]
+    },
+    "variance_rule": "same-commit warm median must remain within the larger of 15% or 1 MiB; otherwise repeat on an idle host and retain both reports",
+    "warm_cgroup_mib": {
+      "max": 22.2383,
+      "median": 19.2266,
+      "min": 16.1914,
+      "values": [
+        18.3555,
+        22.2383,
+        20.2812,
+        19.2266,
+        16.1914
+      ]
+    },
+    "warm_cgroup_peak_mib": {
+      "max": 25.0,
+      "median": 21.8047,
+      "min": 18.3984,
+      "values": [
+        21.8047,
+        25.0,
+        21.8672,
+        21.0703,
+        18.3984
+      ]
+    },
+    "warm_memory_ceiling_mib": 24.0,
+    "warm_pss_mib": {
+      "max": 22.7051,
+      "median": 21.5527,
+      "min": 18.4326,
+      "values": [
+        21.5527,
+        18.6377,
+        22.7051,
+        21.7217,
+        18.4326
+      ]
+    },
+    "warm_rss_mib": {
+      "max": 24.9766,
+      "median": 23.8281,
+      "min": 20.707,
+      "values": [
+        23.8281,
+        20.8672,
+        24.9766,
+        23.9961,
+        20.707
+      ]
+    }
+  },
+  "web_dir": "/tmp/pi-agent-3b4de6a4-8987-45b-1b5e9a81/dist"
+}

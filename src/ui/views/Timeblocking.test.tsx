@@ -391,6 +391,25 @@ describe("Timeblocking view", () => {
     expect(container.querySelector('[data-testid="column-header-2026-07-23"]')).toBeTruthy();
   });
 
+  it("exposes a visible manual Add Block control without Auto-schedule labeling (P3-FINAL-006)", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+
+    const addBtn = container.querySelector('[data-testid="add-block-btn"]') as HTMLButtonElement;
+    expect(addBtn).toBeTruthy();
+    expect(addBtn.getAttribute("aria-label")).toBe("Add Block");
+    expect(addBtn.classList.contains("sr-only")).toBe(false);
+    expect(addBtn.textContent).toMatch(/Add Block/);
+    expect(addBtn.textContent).not.toMatch(/Auto-schedule/i);
+    expect(container.querySelector('[data-testid="auto-schedule-btn"]')).toBeNull();
+    expect(container.textContent).not.toMatch(/Auto-schedule/i);
+
+    await act(async () => {
+      addBtn.click();
+    });
+    expect(container.querySelector('[data-testid="timeblocking-editor-dialog"]')).toBeTruthy();
+  });
+
   it("creates, edits, moves, resizes, and deletes blocks with awaited mutations", async () => {
     render(createElement(Timeblocking, {}));
     await flush();

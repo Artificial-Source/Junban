@@ -26,7 +26,6 @@ import {
   AlertTriangle,
   Clock,
   ChevronDown,
-  ChevronUp,
   MoreHorizontal,
   MessageSquare,
   History,
@@ -736,20 +735,6 @@ export function TaskDetailPanel({
                   Focus
                 </button>
               )}
-              <button
-                type="button"
-                aria-label="Previous task"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
-              >
-                <ChevronUp size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next task"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
-              >
-                <ChevronDown size={16} aria-hidden="true" />
-              </button>
               {onOpenFullPage && (
                 <button
                   type="button"

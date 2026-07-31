@@ -4,15 +4,7 @@
  * no drag libraries, no AI auto-schedule.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  CalendarClock,
-  ChevronLeft,
-  ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Sparkles,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import {
   ApiError,
   appendTimeSlotTask,
@@ -707,26 +699,19 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={openAddBlock}
-          aria-label="Auto-schedule"
-          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
-          data-testid="auto-schedule-btn"
-        >
-          <CalendarClock size={14} aria-hidden="true" />
-          <Sparkles size={10} aria-hidden="true" />
-          <span className="hidden sm:inline">Auto-schedule</span>
-        </button>
+        {/*
+          Legacy chrome kept the indigo schedule control; Phase 6 owns AI
+          auto-schedule, so this button is the honest manual Add Block path.
+        */}
         <button
           type="button"
           onClick={openAddBlock}
           aria-label="Add Block"
-          className="sr-only"
+          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
           data-testid="add-block-btn"
         >
           <Plus size={14} aria-hidden="true" />
-          Add Block
+          <span className="hidden sm:inline">Add Block</span>
         </button>
         <button type="button" onClick={openAddSlot} className="sr-only" data-testid="add-slot-btn">
           Add Slot

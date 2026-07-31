@@ -495,6 +495,14 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('button[aria-label="Close task details"]')).toBeTruthy();
   });
 
+  it("omits Previous/Next task controls until adjacent navigation exists (P3-FINAL-004)", () => {
+    render(createElement(Host, { task: makeTask({ title: "Nav chrome check" }) }));
+
+    expect(container.querySelector('button[aria-label="Previous task"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Next task"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Close task details"]')).toBeTruthy();
+  });
+
   it("asks for in-product confirmation before deleting", async () => {
     render(createElement(Host, { task: makeTask() }));
 

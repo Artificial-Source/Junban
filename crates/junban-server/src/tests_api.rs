@@ -3092,6 +3092,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(daily["as_of_date"], day);
     assert_eq!(daily["capacity_minutes"], 240);
     assert_eq!(daily["estimated_total_minutes"], 45);
     assert!(
@@ -3119,6 +3120,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(eod["as_of_date"], today);
     assert_eq!(eod["capacity_minutes"], 300);
     assert!(
         eod["win_task_ids"]
@@ -3140,6 +3142,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     let (status, historical) =
         get_json(&context, &format!("/api/v1/planning/end-of-day?date={day}")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(historical["as_of_date"], day);
     assert!(
         historical["tomorrow_task_ids"]
             .as_array()
@@ -3149,6 +3152,78 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     );
     assert_eq!(historical["tomorrow_estimated_minutes"], 20);
     assert_eq!(historical["capacity_minutes"], 480);
+
+    // Default (no date query) echoes the server civil date used for classification.
+    let (status, default_daily) = get_json(&context, "/api/v1/planning/daily").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        default_daily["as_of_date"].as_str().unwrap(),
+        crate::routes::server_as_of_date().to_string()
+    );
+    let (status, default_eod) = get_json(&context, "/api/v1/planning/end-of-day").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        default_eod["as_of_date"].as_str().unwrap(),
+        crate::routes::server_as_of_date().to_string()
+    );
+}
+
+#[tokio::test]
+async fn uncomplete_response_reports_exact_recurrence_outcome_and_replays() {
+    let context = TestContext::new();
+    let created = create_task_payload(
+        &context,
+        json!({
+            "title": "Daily recurring",
+            "due_date": "2026-07-28",
+            "recurrence_rule": "daily"
+        }),
+    )
+    .await;
+    let id = task_id_from(&created).to_owned();
+
+    let completed = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/tasks/{id}/complete"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(completed.status(), StatusCode::OK);
+
+    let key = Uuid::new_v4().to_string();
+    let uncomplete = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, &format!("/api/v1/tasks/{id}/uncomplete")),
+                &key,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(uncomplete.status(), StatusCode::OK);
+    let first_bytes = response_bytes(uncomplete).await;
+    let first: Value = serde_json::from_slice(&first_bytes).unwrap();
+    assert_eq!(first["event"]["event_type"], "task.uncompleted");
+    assert_eq!(first["uncomplete_outcome"], "exact");
+
+    let replay = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, &format!("/api/v1/tasks/{id}/uncomplete")),
+                &key,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay_bytes = response_bytes(replay).await;
+    assert_eq!(replay_bytes, first_bytes);
 }
 
 #[tokio::test]

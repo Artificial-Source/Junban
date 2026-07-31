@@ -17,7 +17,8 @@ use junban_domain::{
     TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDraft, TaskId, TaskQuery,
     TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
     TextImportDraft, TimeBlock, TimeBlockDraft, TimeSlot, TimeSlotDraft, TimeSlotId, TimeZoneName,
-    ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary, WeeklySuggestion,
+    UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary,
+    WeeklySuggestion,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -1888,16 +1889,40 @@ impl From<CommittedEvent> for CommittedEventDto {
     }
 }
 
+/// Ordinary uncomplete result when durable completion authority is consulted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UncompleteOutcomeDto {
+    /// Retained receipt matched; source closure and generated children were reversed exactly.
+    Exact,
+    /// Receipt absent/expired/imported; only the requested source was reopened.
+    SourceOnly,
+}
+
+impl From<UncompleteOutcome> for UncompleteOutcomeDto {
+    fn from(value: UncompleteOutcome) -> Self {
+        match value {
+            UncompleteOutcome::Exact => Self::Exact,
+            UncompleteOutcome::SourceOnly => Self::SourceOnly,
+        }
+    }
+}
+
 /// Mutation responses carry exactly one committed event. `newly_committed` is never exposed.
+/// Ordinary uncomplete may also report `uncomplete_outcome` so clients do not claim full
+/// recurrence reversal when only the source was reopened.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MutationResponse {
     pub event: CommittedEventDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncomplete_outcome: Option<UncompleteOutcomeDto>,
 }
 
 impl From<CommittedMutation> for MutationResponse {
     fn from(mutation: CommittedMutation) -> Self {
         Self {
             event: mutation.event.into(),
+            uncomplete_outcome: mutation.uncomplete_outcome.map(Into::into),
         }
     }
 }
@@ -2328,6 +2353,9 @@ pub struct CalendarTasksResponse {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DailyPlanResponse {
+    /// Server civil date used to classify overdue/focus membership for this response.
+    #[schema(value_type = String, format = Date)]
+    pub as_of_date: Date,
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub overdue_task_ids: Vec<String>,
     pub overdue_tasks: Vec<TaskDto>,
@@ -2341,6 +2369,9 @@ pub struct DailyPlanResponse {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EndOfDayResponse {
+    /// Server civil date used to classify wins/carry-over/tomorrow for this response.
+    #[schema(value_type = String, format = Date)]
+    pub as_of_date: Date,
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub win_task_ids: Vec<String>,
     pub win_tasks: Vec<TaskDto>,
@@ -2905,4 +2936,54 @@ fn build_task_draft(
     }
     draft.recurrence_rule = recurrence_rule.map(RecurrenceRule::new).transpose()?;
     Ok(draft)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use junban_app::EventType;
+    use junban_domain::OperationId;
+    use serde_json::json;
+
+    fn sample_event() -> CommittedEvent {
+        CommittedEvent {
+            revision: 7,
+            operation_id: OperationId::parse("68be2544-16f2-4d50-905c-e50a10c60820").unwrap(),
+            event_type: EventType::new(EventType::TASK_UNCOMPLETED),
+            occurred_at: Timestamp::constant(1_700_000_000, 0),
+            primary: None,
+            snapshot: None,
+            affected: AffectedIds::default(),
+            resync: ResyncScope::NONE,
+        }
+    }
+
+    #[test]
+    fn mutation_response_omits_absent_uncomplete_outcome() {
+        let response = MutationResponse::from(CommittedMutation {
+            event: sample_event(),
+            uncomplete_outcome: None,
+            newly_committed: true,
+        });
+        let value = serde_json::to_value(&response).unwrap();
+        assert!(value.get("uncomplete_outcome").is_none());
+        assert!(value.get("event").is_some());
+        assert!(value.get("newly_committed").is_none());
+    }
+
+    #[test]
+    fn mutation_response_serializes_exact_and_source_only_outcomes() {
+        for (outcome, wire) in [
+            (UncompleteOutcome::Exact, "exact"),
+            (UncompleteOutcome::SourceOnly, "source_only"),
+        ] {
+            let response = MutationResponse::from(CommittedMutation {
+                event: sample_event(),
+                uncomplete_outcome: Some(outcome),
+                newly_committed: false,
+            });
+            let value = serde_json::to_value(&response).unwrap();
+            assert_eq!(value["uncomplete_outcome"], json!(wire));
+        }
+    }
 }

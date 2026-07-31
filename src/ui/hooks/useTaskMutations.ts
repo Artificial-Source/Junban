@@ -185,7 +185,11 @@ export function useTaskMutations() {
     async (taskId: string) =>
       runMutation((opId) => uncompleteTaskApi(taskId, opId), {
         undoLabel: "Uncomplete task",
-        successToast: "Task reopened",
+        // source_only must never claim full recurrence reversal.
+        successToast: (result) =>
+          result.uncomplete_outcome === "source_only"
+            ? "Task reopened without reversing its next occurrence"
+            : "Task reopened",
       }),
     [runMutation],
   );

@@ -294,4 +294,33 @@ describe("useTaskMutations createFromQuickEntry", () => {
     ).rejects.toThrow(/Unknown project/);
     expect(createTaskApi).not.toHaveBeenCalled();
   });
+
+  it("reports source_only uncomplete distinctly from exact reopen", async () => {
+    await act(async () => {
+      await api.uncompleteTask("task-1");
+    });
+
+    expect(runMutation).toHaveBeenCalled();
+    const options = runMutation.mock.calls[0]?.[1] as {
+      successToast?: string | ((result: MutationResponse) => string | undefined);
+    };
+    expect(typeof options.successToast).toBe("function");
+    const toastFor = options.successToast as (result: MutationResponse) => string | undefined;
+
+    const baseEvent = {
+      operation_id: "op-un",
+      revision: 4,
+      occurred_at: "2026-07-28T00:00:00Z",
+      event_type: "task.uncompleted",
+      affected: { task_ids: ["task-1"] },
+      resync: { tasks: false, catalog: false },
+      snapshot: null,
+    };
+
+    expect(toastFor({ event: baseEvent, uncomplete_outcome: "source_only" })).toBe(
+      "Task reopened without reversing its next occurrence",
+    );
+    expect(toastFor({ event: baseEvent, uncomplete_outcome: "exact" })).toBe("Task reopened");
+    expect(toastFor({ event: baseEvent })).toBe("Task reopened");
+  });
 });

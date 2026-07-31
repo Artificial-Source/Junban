@@ -70,7 +70,7 @@ export interface WorkspaceContextValue {
   runMutation: (
     execute: (operationId: string) => Promise<MutationResponse>,
     options?: {
-      successToast?: string;
+      successToast?: string | ((result: MutationResponse) => string | undefined);
       undoLabel?: string;
       onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
     },
@@ -196,7 +196,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     async (
       execute: (operationId: string) => Promise<MutationResponse>,
       options?: {
-        successToast?: string;
+        successToast?: string | ((result: MutationResponse) => string | undefined);
         undoLabel?: string;
         onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
       },
@@ -225,11 +225,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           });
         }
 
-        // Show success toast if requested.
-        if (options?.successToast) {
+        // Show success toast if requested (static or derived from the committed body).
+        const toastMessage =
+          typeof options?.successToast === "function"
+            ? options.successToast(result)
+            : options?.successToast;
+        if (toastMessage) {
           showToast(
             "success",
-            options.successToast,
+            toastMessage,
             options?.undoLabel ? result.event.operation_id : undefined,
           );
         }

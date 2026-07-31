@@ -1292,6 +1292,11 @@ export interface components {
       title: string;
     };
     DailyPlanResponse: {
+      /**
+       * Format: date
+       * @description Server civil date used to classify overdue/focus membership for this response.
+       */
+      as_of_date: string;
       /** Format: int32 */
       capacity_minutes: number;
       /** Format: int32 */
@@ -1325,6 +1330,11 @@ export interface components {
       task?: null | components["schemas"]["TaskDto"];
     };
     EndOfDayResponse: {
+      /**
+       * Format: date
+       * @description Server civil date used to classify wins/carry-over/tomorrow for this response.
+       */
+      as_of_date: string;
       /** Format: int32 */
       capacity_minutes: number;
       carry_over_task_ids: string[];
@@ -1385,9 +1395,14 @@ export interface components {
       start: string;
       time_zone?: string | null;
     };
-    /** @description Mutation responses carry exactly one committed event. `newly_committed` is never exposed. */
+    /**
+     * @description Mutation responses carry exactly one committed event. `newly_committed` is never exposed.
+     *     Ordinary uncomplete may also report `uncomplete_outcome` so clients do not claim full
+     *     recurrence reversal when only the source was reopened.
+     */
     MutationResponse: {
       event: components["schemas"]["CommittedEventDto"];
+      uncomplete_outcome?: null | components["schemas"]["UncompleteOutcomeDto"];
     };
     NeglectedProjectFactDto: {
       /** Format: int32 */
@@ -2047,6 +2062,11 @@ export interface components {
       revision: number;
       time_slots: components["schemas"]["TimeSlotDto"][];
     };
+    /**
+     * @description Ordinary uncomplete result when durable completion authority is consulted.
+     * @enum {string}
+     */
+    UncompleteOutcomeDto: "exact" | "source_only";
     /** @enum {string} */
     WeekStartDto: "sunday" | "monday";
     WeeklyDayStatsDto: {

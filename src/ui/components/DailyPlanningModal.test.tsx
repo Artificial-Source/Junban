@@ -39,10 +39,6 @@ vi.mock("../context/WorkspaceContext", () => ({
   }),
 }));
 
-vi.mock("../hooks/useToday", () => ({
-  useToday: () => "2026-07-23",
-}));
-
 import { DailyPlanningModal } from "./DailyPlanningModal";
 
 function Host({ onClose = () => undefined }: { onClose?: () => void }): ReactElement {
@@ -67,6 +63,8 @@ describe("DailyPlanningModal", () => {
     getDailyPlan.mockReset();
     patchTask.mockReset();
     getDailyPlan.mockResolvedValue({
+      // Intentionally disagree with a browser-local "today" of 2026-07-23.
+      as_of_date: "2026-07-22",
       capacity_minutes: 480,
       estimated_total_minutes: 90,
       revision: 1,
@@ -100,7 +98,7 @@ describe("DailyPlanningModal", () => {
         sort_order: i,
         created_at: "2026-07-01T00:00:00Z",
         updated_at: "2026-07-01T00:00:00Z",
-        due_date: "2026-07-23",
+        due_date: "2026-07-22",
         estimated_minutes: 30,
       })),
     });
@@ -175,5 +173,18 @@ describe("DailyPlanningModal", () => {
       document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
     );
     expect(remaining.length).toBe(3);
+  });
+
+  it("reschedules overdue tasks using server as_of_date, not the browser calendar day", async () => {
+    await renderOpen();
+    const reschedule = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Reschedule to today",
+    );
+    expect(reschedule).toBeTruthy();
+    await act(async () => {
+      reschedule!.click();
+      await Promise.resolve();
+    });
+    expect(patchTask).toHaveBeenCalledWith("o1", { due_date: "2026-07-22" }, "Reschedule to today");
   });
 });

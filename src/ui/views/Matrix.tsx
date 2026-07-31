@@ -7,7 +7,6 @@ import { GripVertical } from "lucide-react";
 import type { TaskDto } from "../api/client";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
-import { useToday } from "../hooks/useToday";
 import { ViewSkeleton } from "../components/Skeleton";
 import {
   MATRIX_QUADRANTS,
@@ -24,9 +23,20 @@ interface MatrixProps {
   selectedTaskId: string | null;
 }
 
+const EMPTY_QUADRANTS: Record<MatrixQuadrant, TaskDto[]> = {
+  q1: [],
+  q2: [],
+  q3: [],
+  q4: [],
+};
+
 export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixProps) {
-  const today = useToday();
-  const { tasks, loading, error, reload } = useViewTasks({ status: "pending", limit: 100 });
+  // Prefer the task-list as_of_date so quadrant membership and drop patches match
+  // the same server civil day used for due/overdue classification.
+  const { tasks, loading, error, reload, asOfDate } = useViewTasks({
+    status: "pending",
+    limit: 100,
+  });
   const { patchTask } = useTaskMutations();
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [movePending, setMovePending] = useState(false);
@@ -35,16 +45,19 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
   const [liveMessage, setLiveMessage] = useState("");
 
   const pendingTasks = useMemo(() => tasks.filter((t) => t.status === "pending"), [tasks]);
-  const quadrantTasks = useMemo(() => groupMatrixTasks(pendingTasks, today), [pendingTasks, today]);
+  const quadrantTasks = useMemo(
+    () => (asOfDate ? groupMatrixTasks(pendingTasks, asOfDate) : EMPTY_QUADRANTS),
+    [pendingTasks, asOfDate],
+  );
 
   const applyQuadrantMove = useCallback(
     async (taskId: string, target: MatrixQuadrant): Promise<boolean> => {
-      if (movePendingRef.current) return false;
+      if (movePendingRef.current || !asOfDate) return false;
       const task = pendingTasks.find((t) => t.id === taskId);
       if (!task) return false;
-      if (classifyMatrixTask(task, today) === target) return true;
+      if (classifyMatrixTask(task, asOfDate) === target) return true;
 
-      const patch = matrixDropPatch(target, today);
+      const patch = matrixDropPatch(target, asOfDate);
       movePendingRef.current = true;
       setMovePending(true);
       setMoveError(null);
@@ -71,7 +84,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
         setMovePending(false);
       }
     },
-    [pendingTasks, today, patchTask, reload],
+    [pendingTasks, asOfDate, patchTask, reload],
   );
 
   const handleDrop = useCallback(

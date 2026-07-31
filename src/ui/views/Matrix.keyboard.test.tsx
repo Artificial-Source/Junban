@@ -11,30 +11,17 @@ import { Matrix } from "./Matrix";
 
 const patchTask = vi.fn();
 const reload = vi.fn();
+let mockAsOfDate = "2026-07-23";
+let mockTasks: TaskDto[] = [];
 
 vi.mock("../hooks/useViewTasks", () => ({
   useViewTasks: () => ({
-    tasks: [
-      {
-        id: "task-1",
-        title: "Urgent important",
-        description: "",
-        someday: false,
-        tag_ids: [],
-        sort_order: 0,
-        status: "pending",
-        priority: 1,
-        due_date: "2026-07-23",
-        created_at: "2026-07-23T00:00:00Z",
-        updated_at: "2026-07-23T00:00:00Z",
-        revision: 1,
-      } satisfies TaskDto,
-    ],
+    tasks: mockTasks,
     loading: false,
     error: null,
     reload,
     revision: 1,
-    asOfDate: "2026-07-23",
+    asOfDate: mockAsOfDate,
     nextCursor: null,
     loadingMore: false,
     loadMore: vi.fn(),
@@ -43,10 +30,6 @@ vi.mock("../hooks/useViewTasks", () => ({
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({ patchTask }),
-}));
-
-vi.mock("../hooks/useToday", () => ({
-  useToday: () => "2026-07-23",
 }));
 
 let container: HTMLDivElement;
@@ -64,6 +47,23 @@ beforeEach(() => {
   root = createRoot(container);
   patchTask.mockReset();
   reload.mockReset();
+  mockAsOfDate = "2026-07-23";
+  mockTasks = [
+    {
+      id: "task-1",
+      title: "Urgent important",
+      description: "",
+      someday: false,
+      tag_ids: [],
+      sort_order: 0,
+      status: "pending",
+      priority: 1,
+      due_date: "2026-07-23",
+      created_at: "2026-07-23T00:00:00Z",
+      updated_at: "2026-07-23T00:00:00Z",
+      revision: 1,
+    } satisfies TaskDto,
+  ];
   patchTask.mockResolvedValue({ event: { revision: 2 } });
 });
 
@@ -139,5 +139,58 @@ describe("Matrix keyboard move", () => {
 
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("The task could not be moved.");
+  });
+
+  it("uses list as_of_date for drop patches when browser and server days disagree", async () => {
+    // Browser would say 2026-07-24; server list classification day is 2026-07-23.
+    mockAsOfDate = "2026-07-23";
+    mockTasks = [
+      {
+        id: "task-2",
+        title: "Defer me",
+        description: "",
+        someday: false,
+        tag_ids: [],
+        sort_order: 0,
+        status: "pending",
+        priority: 3,
+        due_date: null,
+        created_at: "2026-07-23T00:00:00Z",
+        updated_at: "2026-07-23T00:00:00Z",
+        revision: 1,
+      } satisfies TaskDto,
+    ];
+
+    render(
+      createElement(Matrix, {
+        onToggleTask: async () => true,
+        onSelectTask: () => {},
+        selectedTaskId: null,
+      }),
+    );
+
+    const moveBtn = container.querySelector(
+      'button[aria-label="Move task Defer me"]',
+    ) as HTMLButtonElement;
+    expect(moveBtn).toBeTruthy();
+
+    await act(async () => {
+      moveBtn.click();
+    });
+
+    const doFirst = Array.from(container.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("Do First"),
+    ) as HTMLButtonElement;
+    expect(doFirst).toBeTruthy();
+
+    await act(async () => {
+      doFirst.click();
+    });
+
+    expect(patchTask).toHaveBeenCalledWith(
+      "task-2",
+      { priority: 1, due_date: "2026-07-23" },
+      "Move matrix task",
+    );
   });
 });

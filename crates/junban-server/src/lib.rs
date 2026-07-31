@@ -711,6 +711,7 @@ impl Modify for SecurityAddon {
         dto::AffectedIdsDto,
         dto::ResyncScopeDto,
         dto::CommittedEventDto,
+        dto::UncompleteOutcomeDto,
         dto::MutationResponse,
         dto::ParseQuickEntryRequest,
         dto::QuickEntryDto,

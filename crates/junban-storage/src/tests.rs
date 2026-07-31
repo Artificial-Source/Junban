@@ -3352,6 +3352,24 @@ async fn reminder_owner_lost_returns_pending_with_backoff_then_reclaimable() {
         .unwrap();
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].task_id, id);
+    assert_eq!(reclaimed[0].claim_attempt, 2);
+
+    // Replacement owner can settle the reclaimed occurrence (claim → expiry →
+    // new owner → owner-lost sweep → reclaim → settle).
+    repo.settle_reminder_delivered(
+        new_lease.fence_term.clone(),
+        id,
+        reclaimed[0].remind_at,
+        reclaimed[0].claim_attempt,
+        ReminderChannel::InApp,
+        after_backoff,
+    )
+    .await
+    .unwrap();
+    let settled = &repo.list_task_reminders(id).await.unwrap()[0];
+    assert_eq!(settled.state, ReminderOccurrenceState::Delivered);
+    assert_eq!(settled.terminal_channel, Some(ReminderChannel::InApp));
+    assert_eq!(settled.terminal_error_code, None);
 }
 
 #[tokio::test]

@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef } from "react";
 import {
+  ApiError,
   acquireReminderLease,
   claimDueReminders,
   getTask,
@@ -24,6 +25,11 @@ import {
   type ReminderChannelDto,
   type ReminderFailureCodeDto,
 } from "../api/client";
+
+/** Stale fence / lost ownership: structured conflict only, never message text. */
+function isFenceConflict(caught: unknown): boolean {
+  return caught instanceof ApiError && (caught.status === 409 || caught.code === "conflict");
+}
 
 export const REMINDER_LEASE_SECS = 90;
 export const REMINDER_RENEW_INTERVAL_MS = 30_000;
@@ -72,7 +78,7 @@ export function requestNotificationPermissionNonBlocking(): void {
   try {
     void Notification.requestPermission();
   } catch {
-    // Ignore — toast delivery remains available.
+    // Ignore; toast delivery remains available.
   }
 }
 
@@ -189,35 +195,52 @@ export function useReminderDelivery({
       }
     };
 
+    // Assigned below so claim/renew paths can request a fresh fence without nesting.
+    let acquire: () => Promise<void> = async () => undefined;
+
     const claimAndDeliver = async () => {
       if (!mounted || !fenceTerm || claimInFlight) return;
       claimInFlight = true;
       const term = fenceTerm;
+      let reacquire = false;
       try {
-        const { reminders } = await claimDueReminders({
-          fence_term: term,
-          limit: REMINDER_CLAIM_LIMIT,
-        });
-        if (!mounted || fenceTerm !== term) return;
-        for (const reminder of reminders) {
+        // Replacement (or same) owner recovers expired prior claims under the
+        // live fence before claiming. Rows return to pending with backoff; the
+        // server wake loop surfaces them after next_attempt_at.
+        try {
+          await markOwnerLostReminders({ fence_term: term });
+        } catch (caught) {
+          if (isFenceConflict(caught) && fenceTerm === term) {
+            fenceTerm = null;
+            clearRenew();
+            reacquire = true;
+          }
+          // Non-conflict sweep failure: still try ordinary pending claims.
+        }
+
+        if (!reacquire && mounted && fenceTerm === term) {
+          const { reminders } = await claimDueReminders({
+            fence_term: term,
+            limit: REMINDER_CLAIM_LIMIT,
+          });
           if (!mounted || fenceTerm !== term) return;
-          await deliverOne(reminder, term);
+          for (const reminder of reminders) {
+            if (!mounted || fenceTerm !== term) return;
+            await deliverOne(reminder, term);
+          }
         }
       } catch (caught) {
-        // Stale fence / owner lost → recover and reacquire.
-        const message = caught instanceof Error ? caught.message : "";
-        if (/owner|fence|lease|stale/i.test(message) && fenceTerm === term) {
-          try {
-            await markOwnerLostReminders({ fence_term: term });
-          } catch {
-            // ignore
-          }
+        if (isFenceConflict(caught) && fenceTerm === term) {
           fenceTerm = null;
           clearRenew();
-          await acquire();
+          reacquire = true;
         }
       } finally {
         claimInFlight = false;
+      }
+      // Do not return from the try above before this: a try-return skips this path.
+      if (reacquire && mounted && !fenceTerm) {
+        await acquire();
       }
     };
 
@@ -245,7 +268,7 @@ export function useReminderDelivery({
       }, REMINDER_RENEW_INTERVAL_MS);
     };
 
-    const acquire = async () => {
+    acquire = async () => {
       if (!mounted || fenceTerm) return;
       try {
         const lease = await acquireReminderLease({ lease_secs: REMINDER_LEASE_SECS });

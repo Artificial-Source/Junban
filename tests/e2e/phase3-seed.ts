@@ -413,28 +413,73 @@ export async function seedPhase3Workspace(
   });
 
   // ── Completed history for Stats / Weekly Review / End of Day ──────────────
-  // Completions stamp the real server instant (no completed_at write API). Visual
-  // interception can only normalize civil labels, not invent prior-day buckets.
-  const history = [
-    { title: "Set up CI release workflow", est: 60, actual: 75, day: -6 },
-    { title: "Write plugin sandbox docs", est: 90, actual: 80, day: -6 },
-    { title: "Add Markdown storage backend", est: 180, actual: 150, day: -5 },
-    { title: "Implement task completion receipts", est: 120, actual: 140, day: -4 },
-    { title: "Design Today view header", est: 45, actual: 40, day: -4 },
-    { title: "Add voice activity detection", est: 90, actual: 110, day: -3 },
-    { title: "Migrate to Drizzle ORM", est: 240, actual: 220, day: -2 },
-    { title: "Build command palette", est: 60, actual: 55, day: -2 },
-    { title: "Write setup guide", est: 90, actual: 100, day: -2 },
-    { title: "Add MCP server bridge", est: 120, actual: 130, day: -1 },
-    { title: "Implement bulk task operations", est: 150, actual: 140, day: -1 },
-    { title: "Create plugin example gallery", est: 45, actual: 50, day: 0 },
-    { title: "Document idempotency contract", est: 90, actual: 85, day: 0 },
+  // Completions stamp the real server instant (no completed_at write API); the
+  // visual harness rewrites completed_at to serverToday+offset so Rust stats and
+  // weekly-review aggregates are truthful.
+  //
+  // Prior complete Sunday week and the stats last-7 window are computed from the
+  // real server weekday so the suite stays deterministic on any civil day.
+  const serverDow = new Date(`${serverToday}T12:00:00Z`).getUTCDay(); // 0=Sun
+  const priorWeekStart = -serverDow - 7; // Sunday that starts the prior complete week
+  const w = (dayInPriorWeek: number) => priorWeekStart + dayInPriorWeek;
+
+  const history: Array<{
+    title: string;
+    est: number;
+    actual: number;
+    day: number;
+    priority?: number;
+  }> = [
+    // Prior complete Sunday week (Sun..Sat) — weekly review authority.
+    { title: "Set up CI release workflow", est: 60, actual: 75, day: w(0) },
+    { title: "Write plugin sandbox docs", est: 90, actual: 80, day: w(1) },
+    { title: "Add Markdown storage backend", est: 180, actual: 150, day: w(1) },
+    { title: "Implement task completion receipts", est: 120, actual: 140, day: w(1) },
+    { title: "Design Today view header", est: 45, actual: 40, day: w(2) },
+    { title: "Add voice activity detection", est: 90, actual: 110, day: w(2) },
+    { title: "Migrate to Drizzle ORM", est: 240, actual: 220, day: w(3), priority: 2 },
+    { title: "Build command palette", est: 60, actual: 55, day: w(3) },
+    { title: "Write setup guide", est: 90, actual: 100, day: w(3) },
+    { title: "Document the weekly review contract", est: 90, actual: 85, day: w(4), priority: 2 },
+    { title: "Add MCP server bridge", est: 120, actual: 130, day: w(5) },
+    { title: "Implement bulk task operations", est: 150, actual: 140, day: w(5) },
+    { title: "Create plugin example gallery", est: 45, actual: 50, day: w(6) },
+    // Stats last-7-days (-6..0) + streak continuity through server today.
+    // Skip days already covered by the prior-week block so counts stay stable.
+    ...[0, 1, 2, 3, 4, 5, 6]
+      .map((n) => -6 + n)
+      .filter((day) => day > w(6))
+      .flatMap((day, index) => {
+        const streakSeed: Array<{ title: string; est: number; actual: number }> = [
+          { title: "Polish calendar day cells", est: 60, actual: 55 },
+          { title: "Fix stats empty state", est: 40, actual: 45 },
+          { title: "Ship nudge copy", est: 30, actual: 25 },
+          { title: "Review weekly summary layout", est: 50, actual: 55 },
+          { title: "Tidy focus mode chrome", est: 35, actual: 30 },
+          { title: "Align timeblock colors", est: 25, actual: 30 },
+          { title: "Document idempotency contract", est: 90, actual: 85 },
+        ];
+        // Two completions on alternate days keep the chart shaped without crowding.
+        const primary = streakSeed[index % streakSeed.length]!
+        const rows = [{ ...primary, day }];
+        if (day === -2 || day === -1 || day === 0) {
+          const extra = streakSeed[(index + 3) % streakSeed.length]!;
+          rows.push({
+            title: `${extra.title} (follow-up)`,
+            est: extra.est,
+            actual: extra.actual,
+            day,
+          });
+        }
+        return rows;
+      }),
   ];
   for (const item of history) {
     const id = await createTask({
       title: item.title,
       estimatedMinutes: item.est,
       actualMinutes: item.actual,
+      priority: item.priority,
     });
     await completeAtOffset(id, item.day);
   }

@@ -239,3 +239,171 @@ test("a11y: Add Project closes on Escape (P2-A11Y-004)", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+async function expectNoSeriousAxe(page: import("@playwright/test").Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(300);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  const serious = results.violations.filter(
+    (v) => v.impact === "critical" || v.impact === "serious",
+  );
+  expect(serious, `${JSON.stringify(serious, null, 2)}`).toHaveLength(0);
+}
+
+async function expectDialogShellIsolation(
+  page: import("@playwright/test").Page,
+  dialog: import("@playwright/test").Locator,
+) {
+  await expect(dialog).toBeVisible();
+  const name = await dialog.getAttribute("aria-label");
+  const labelledBy = await dialog.getAttribute("aria-labelledby");
+  expect(Boolean(name || labelledBy), "dialog must expose an accessible name").toBe(true);
+  expect(
+    await page
+      .locator("#main-content")
+      .evaluate((element) => Boolean(element.closest('[inert][aria-hidden="true"]'))),
+  ).toBe(true);
+  const focusedInside = await page.evaluate(() => {
+    const active = document.activeElement;
+    const dialogEl = document.querySelector('[role="dialog"][aria-modal="true"]');
+    return !!(active && dialogEl && dialogEl.contains(active));
+  });
+  expect(focusedInside).toBe(true);
+}
+
+test("axe: Calendar desktop has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/calendar");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Calendar mobile has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/calendar");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Matrix desktop has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/matrix");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Stats desktop has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/stats");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Timeblocking desktop has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/timeblocking");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Dopamine Menu desktop has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/dopamine-menu");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Matrix mobile has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/matrix");
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Timeblocking mobile has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/timeblocking");
+  await expectNoSeriousAxe(page);
+});
+
+test("a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "Plan My Day" }).click();
+  const dialog = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
+  await expectDialogShellIsolation(page, dialog);
+  await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Next" }).focus();
+  await expect(dialog.getByRole("button", { name: "Next" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("a11y: End of Day dialog name, focus containment, shell inert, keyboard controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "End of Day" }).click();
+  const dialog = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
+  await expectDialogShellIsolation(page, dialog);
+  await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "Weekly Review" }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
+  await expectDialogShellIsolation(page, dialog);
+  await expect(dialog.getByRole("button", { name: /Close/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("a11y: Focus Mode dialog name, focus containment, shell inert, keyboard controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/today?focus=1");
+  const dialog = page.getByRole("dialog", { name: "Focus mode" });
+  await expectDialogShellIsolation(page, dialog);
+  const exit = dialog.getByRole("button", { name: /Exit focus mode|Exit Focus Mode/i });
+  await expect(exit).toBeVisible();
+  await exit.focus();
+  await expect(exit).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+});
+
+test("axe: Plan My Day open dialog has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await expect(page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]')).toBeVisible();
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: End of Day open dialog has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "End of Day" }).click();
+  await expect(page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]')).toBeVisible();
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Weekly Review open dialog has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await authenticate(page, "/today");
+  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await expect(page.getByRole("dialog").filter({ hasText: "Weekly Review" })).toBeVisible();
+  await expectNoSeriousAxe(page);
+});
+
+test("axe: Focus Mode open dialog has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/today?focus=1");
+  await expect(page.getByRole("dialog", { name: "Focus mode" })).toBeVisible({ timeout: 10_000 });
+  await expectNoSeriousAxe(page);
+});

@@ -13,6 +13,8 @@ use junban_domain::{
     Template, TemplateId, TimeBlock, TimeBlockId, TimeSlot, TimeSlotId, TimeZoneName, WeekStart,
     WeeklyReviewSummary,
 };
+
+pub use junban_domain::{AppSettings, SettingsPatch};
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVITY_PAGE_DEFAULT: u32 = 50;
@@ -705,7 +707,7 @@ pub struct NudgesPage {
     pub revision: u64,
 }
 
-/// Phase 3 read-only temporal defaults until Phase 4 settings mutations exist.
+/// Compatibility projection of the settings aggregate for Phase 3 temporal callers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalSettings {
     pub time_zone: String,
@@ -714,6 +716,20 @@ pub struct TemporalSettings {
     pub nudges_enabled: bool,
     pub eat_the_frog_enabled: bool,
     pub task_jar_enabled: bool,
+}
+
+impl TemporalSettings {
+    #[must_use]
+    pub fn from_app_settings(settings: &AppSettings) -> Self {
+        Self {
+            time_zone: settings.date_time.time_zone.clone(),
+            capacity_minutes: settings.planning.capacity_minutes,
+            week_start: settings.date_time.week_start,
+            nudges_enabled: settings.features.nudges_enabled,
+            eat_the_frog_enabled: settings.features.eat_the_frog_enabled,
+            task_jar_enabled: settings.features.task_jar_enabled,
+        }
+    }
 }
 
 /// Eat-the-Frog selection (single task or none).

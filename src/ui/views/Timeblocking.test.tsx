@@ -164,7 +164,7 @@ function mutationResponse(): MutationResponse {
       revision: 2,
       occurred_at: "2026-07-23T12:00:00Z",
       affected: {},
-      resync: { catalog: false, tasks: false },
+      resync: { catalog: false, tasks: false, settings: false },
     },
   };
 }

@@ -18,7 +18,7 @@ use utoipa::IntoParams;
 
 use crate::cursor::decode_task_cursor;
 use crate::dto::{
-    AcquireReminderLeaseRequest, AddRelationRequest, AppendTimeSlotTaskRequest,
+    AcquireReminderLeaseRequest, AddRelationRequest, AppSettingsResponse, AppendTimeSlotTaskRequest,
     ApplyTemplateRequest, BulkTasksRequest, CalendarTasksResponse, CatalogResponse,
     ClaimRemindersRequest, ClaimRemindersResponse, CommentDto, CommentListResponse,
     CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest, CreateSectionRequest,
@@ -28,14 +28,15 @@ use crate::dto::{
     MarkOwnerLostRemindersResponse, MoveTaskRequest, MoveTimeBlockRequest, MutationResponse,
     NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest, ParseTextImportRequest,
     ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest, PatchSavedFilterRequest,
-    PatchSectionRequest, PatchTagRequest, PatchTaskRequest, PatchTemplateRequest,
-    PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse, QuickEntryDto, RelationDto,
-    RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
-    ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
-    ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
-    RescheduleReminderRequest, ResizeTimeBlockRequest, SettleReminderDeliveredRequest,
-    SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
-    TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
+    PatchSectionRequest, PatchSettingsRequest, PatchTagRequest, PatchTaskRequest,
+    PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse,
+    QuickEntryDto, RelationDto, RelationListResponse, ReleaseReminderLeaseRequest,
+    ReminderDeliveryLeaseDto, ReminderListResponse, ReminderOccurrenceDto,
+    RenewReminderLeaseRequest, ReorderTasksRequest, ReplaceTimeSlotTasksRequest,
+    ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest, RescheduleReminderRequest,
+    ResizeTimeBlockRequest, SettleReminderDeliveredRequest, SettleReminderFailedRequest,
+    StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto, TaskJarResponse,
+    TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
     TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
     WeeklyReviewResponse,
 };
@@ -2510,10 +2511,12 @@ fn parse_capacity_param(
 fn parse_week_start_param(
     raw: Option<&str>,
     request_id: &RequestId,
-) -> Result<WeekStart, ApiError> {
+) -> Result<Option<WeekStart>, ApiError> {
     match raw {
-        None => Ok(WeekStart::Sunday),
-        Some(value) => WeekStart::parse(value).map_err(|error| validation_error(error, request_id)),
+        None => Ok(None),
+        Some(value) => WeekStart::parse(value)
+            .map(Some)
+            .map_err(|error| validation_error(error, request_id)),
     }
 }
 
@@ -2668,6 +2671,65 @@ pub async fn planning_weekly(
 
 #[utoipa::path(
     get,
+    path = "/api/v1/settings",
+    operation_id = "get_settings",
+    responses(
+        (status = 200, body = AppSettingsResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<AppSettingsResponse>, ApiError> {
+    let settings = state
+        .service
+        .get_settings()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(settings.into()))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/settings",
+    operation_id = "patch_settings",
+    request_body = PatchSettingsRequest,
+    params(
+        ("Idempotency-Key" = String, Header, format = Uuid)
+    ),
+    responses(
+        (status = 200, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn patch_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<PatchSettingsRequest>, JsonRejection>,
+) -> Result<Json<MutationResponse>, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let patch = payload.into_patch(&request_id)?;
+    let mutation = state
+        .service
+        .patch_settings(operation_id, patch)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(mutation.into()))
+}
+
+#[utoipa::path(
+    get,
     path = "/api/v1/stats",
     operation_id = "stats",
     params(StatsQuery),
@@ -2735,9 +2797,16 @@ pub async fn nudges(
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn get_temporal_settings() -> Json<TemporalSettingsResponse> {
-    let (_, zone) = server_planning_clock();
-    Json(junban_app::default_temporal_settings(&zone).into())
+pub async fn get_temporal_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<TemporalSettingsResponse>, ApiError> {
+    let settings = state
+        .service
+        .temporal_settings_from_store()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(settings.into()))
 }
 
 #[utoipa::path(

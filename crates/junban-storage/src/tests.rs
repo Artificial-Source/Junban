@@ -5781,3 +5781,80 @@ async fn p3_tb_004_invalid_civil_ranges_are_rejected_without_durable_rows() {
     assert_eq!(page.slots[0].range.start.to_string(), "09:00:00");
     assert_eq!(page.slots[0].range.end.to_string(), "12:00:00");
 }
+
+
+#[tokio::test]
+async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+
+    let initial = repo.get_settings().await.unwrap();
+    assert_eq!(initial.date_time.week_start, WeekStart::Sunday);
+    assert_eq!(initial.planning.capacity_minutes, 480);
+    assert!(initial.features.nudges_enabled);
+    assert!(!initial.features.eat_the_frog_enabled);
+
+    let mut features = initial.features.clone();
+    features.eat_the_frog_enabled = true;
+    features.task_jar_enabled = true;
+    let mut planning = initial.planning.clone();
+    planning.capacity_minutes = 300;
+    planning.work_hours = Some(junban_domain::WorkHours::new(9 * 60, 17 * 60).unwrap());
+
+    let mutation = repo
+        .patch_settings(
+            operation(),
+            junban_app::SettingsPatch {
+                features: Some(features),
+                planning: Some(planning),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(mutation.event.event_type.as_str(), "settings.updated");
+    assert!(mutation.event.resync.settings);
+    assert!(!mutation.event.resync.tasks);
+    assert!(!mutation.event.resync.catalog);
+    assert_eq!(
+        mutation.event.primary.as_ref().map(|p| p.resource_type),
+        Some(junban_app::ResourceType::Settings)
+    );
+
+    let updated = repo.get_settings().await.unwrap();
+    assert!(updated.features.eat_the_frog_enabled);
+    assert!(updated.features.task_jar_enabled);
+    assert_eq!(updated.planning.capacity_minutes, 300);
+    assert_eq!(
+        updated.planning.work_hours.map(|h| (h.start_minute, h.end_minute)),
+        Some((540, 1020))
+    );
+    assert_eq!(updated.appearance.theme, junban_domain::Theme::Light);
+    assert_eq!(updated.date_time.week_start, WeekStart::Sunday);
+}
+
+#[tokio::test]
+async fn settings_patch_rejects_reserved_browser_chords() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+
+    let error = repo
+        .patch_settings(
+            operation(),
+            junban_app::SettingsPatch {
+                keyboard_shortcuts: Some(vec![junban_domain::KeyboardShortcut {
+                    action: "reload".into(),
+                    chord: "Ctrl+T".into(),
+                }]),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RepositoryError::Validation(_)));
+}

@@ -10,6 +10,7 @@ mod query;
 mod quick_entry;
 mod recurrence;
 mod reminder;
+mod settings;
 mod task;
 mod text_import;
 mod timeblock;
@@ -63,6 +64,12 @@ pub use reminder::{
     ReminderOccurrenceState, ReminderSettings, format_reminder_timestamp, reminder_failure_backoff,
     reminder_occurrence_key, validate_owner_lost_mark_limit, validate_reminder_claim_limit,
     validate_reminder_lease_secs,
+};
+pub use settings::{
+    AccentColor, AppSettings, AppearanceSettings, CalendarDefault, DateFormat, DateTimeSettings,
+    Density, FeatureSettings, FontSize, KeyboardShortcut, MAX_CAPACITY_MINUTES, MIN_CAPACITY_MINUTES,
+    NotificationSettings, PlanningSettings, RESERVED_BROWSER_CHORDS, SettingsPatch, TaskDefaults,
+    Theme, TimeFormat, is_reserved_browser_chord, normalize_chord,
 };
 pub use task::{
     Task, TaskDraft, TaskStatus, UncompleteOutcome, recurrence_rule_uses_anchor,

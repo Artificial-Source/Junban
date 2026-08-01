@@ -17,16 +17,16 @@ pub use event::{
 };
 pub use ports::{Repository, RepositoryFuture};
 pub use requests::{
-    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, BulkAction, BulkSchedule, BulkTagChange,
+    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AppSettings, BulkAction, BulkSchedule, BulkTagChange,
     CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest, CollectedTasks, CommentPatch,
     DailyPlanPage, DismissReminder, DopamineMenuPage, EatTheFrogPage, EndOfDayPage,
     MarkOwnerLostReminders, MoveTarget, NudgesPage, OrderAnchor, ProjectDraft, ProjectPatch,
     ReminderLeaseRequest, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
     RescheduleReminder, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
-    SettleReminderDelivered, SettleReminderFailed, StatsPage, TagDraft, TagPatch, TaskJarPage,
-    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
-    TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
+    SettingsPatch, SettleReminderDelivered, SettleReminderFailed, StatsPage, TagDraft, TagPatch,
+    TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft,
+    TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch,
+    TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
 };
 pub use service::{EventSink, JunbanService, default_temporal_settings};
 

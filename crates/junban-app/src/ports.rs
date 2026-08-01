@@ -4,10 +4,11 @@ use std::{future::Future, pin::Pin};
 
 use jiff::Timestamp;
 use junban_domain::{
-    ClaimedReminder, Comment, CommentBody, CommentId, OperationId, ProjectId, RelationKind,
-    ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
-    ReminderOccurrence, SavedFilterId, SectionId, TagId, Task, TaskActivity, TaskDraft, TaskId,
-    TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId, TimeSlotDraft, TimeSlotId,
+    AppSettings, ClaimedReminder, Comment, CommentBody, CommentId, OperationId, ProjectId,
+    RelationKind, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
+    ReminderOccurrence, SavedFilterId, SectionId, SettingsPatch, TagId, Task, TaskActivity,
+    TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
+    TimeSlotDraft, TimeSlotId,
 };
 
 use crate::{
@@ -487,5 +488,16 @@ pub trait Repository: Send + Sync + 'static {
         expected_candidate_ids: Vec<TimeBlockId>,
         now: Timestamp,
         temporal: TemporalContext,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
+
+    /// Read the persisted settings aggregate.
+    fn get_settings(&self) -> RepositoryFuture<'_, AppSettings>;
+
+    /// Patch settings in one transaction and emit `settings.updated`.
+    fn patch_settings(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 }

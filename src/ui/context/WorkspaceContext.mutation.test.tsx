@@ -53,7 +53,7 @@ function mutationWithTask(task: TaskDto, revision = 2): MutationResponse {
       event_type: "task.created",
       occurred_at: "2026-07-23T10:00:00Z",
       affected: { task_ids: [task.id] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       snapshot: { resource_type: "task", task },
       primary: { resource_type: "task", id: task.id },
     },

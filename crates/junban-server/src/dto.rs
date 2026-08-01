@@ -5,20 +5,23 @@ use junban_app::{
     AffectedIds, BulkAction, BulkSchedule, BulkTagChange, CatalogSnapshot, CommittedEvent,
     CommittedMutation, MoveTarget, OrderAnchor, ProjectDraft, ProjectPatch, ReorderScope,
     ResourceRef, ResourceSnapshot, ResourceType, ResyncScope, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListPage, TaskPatch, TemplateApply,
-    TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
+    SectionDraft, SectionPatch, SettingsPatch, TagDraft, TagPatch, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
 };
 use junban_domain::{
-    ActualMinutes, CivilTimeRange, Comment, CompletionTimeBucket, CompletionTimeBuckets,
-    DailyStatBucket, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor, IconText,
-    LocalDueTime, MarkdownText, NeglectedProjectFact, NeglectedProjectReason, NudgeFacts,
-    NudgeRuleFacts, NudgeRuleKind, Priority, Project, ProjectId, ProjectView, QuickEntry,
-    RecurrenceRule, RelationKind, SavedFilter, Section, SectionId, SortOrder, StatsSummary, Tag,
-    TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDraft, TaskId, TaskQuery,
-    TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
-    TextImportDraft, TimeBlock, TimeBlockDraft, TimeSlot, TimeSlotDraft, TimeSlotId, TimeZoneName,
-    UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary,
-    WeeklySuggestion,
+    AccentColor, ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange,
+    Comment, CompletionTimeBucket, CompletionTimeBuckets, DailyStatBucket, DateFormat,
+    DateTimeSettings, Density, DreadLevel, EntityName, EstimatedMinutes, FeatureSettings,
+    FilterQuery, FontSize, HexColor, IconText, KeyboardShortcut, LocalDueTime, MarkdownText,
+    NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts, NudgeRuleFacts,
+    NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project, ProjectId, ProjectView,
+    QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet, ReminderLeadMinutes,
+    ReminderSettings, SavedFilter, Section, SectionId, SortOrder, StatsSummary,
+    Tag, TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDefaults, TaskDraft, TaskId,
+    TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
+    TextImportDraft, Theme, TimeBlock, TimeBlockDraft, TimeFormat, TimeSlot, TimeSlotDraft,
+    TimeSlotId, TimeZoneName, UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats,
+    WeeklyReviewSummary, WeeklySuggestion, WorkHours,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -117,7 +120,7 @@ impl From<TaskSort> for TaskSortDto {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskViewPresetDto {
     Inbox,
@@ -139,6 +142,20 @@ impl From<TaskViewPresetDto> for TaskViewPreset {
             TaskViewPresetDto::Completed => Self::Completed,
             TaskViewPresetDto::Cancelled => Self::Cancelled,
             TaskViewPresetDto::Project => Self::Project,
+        }
+    }
+}
+
+impl From<TaskViewPreset> for TaskViewPresetDto {
+    fn from(value: TaskViewPreset) -> Self {
+        match value {
+            TaskViewPreset::Inbox => Self::Inbox,
+            TaskViewPreset::Today => Self::Today,
+            TaskViewPreset::Upcoming => Self::Upcoming,
+            TaskViewPreset::Someday => Self::Someday,
+            TaskViewPreset::Completed => Self::Completed,
+            TaskViewPreset::Cancelled => Self::Cancelled,
+            TaskViewPreset::Project => Self::Project,
         }
     }
 }
@@ -1320,6 +1337,7 @@ pub enum ResourceTypeDto {
     Operation,
     TimeBlock,
     TimeSlot,
+    Settings,
 }
 
 impl From<ResourceType> for ResourceTypeDto {
@@ -1336,6 +1354,7 @@ impl From<ResourceType> for ResourceTypeDto {
             ResourceType::Operation => Self::Operation,
             ResourceType::TimeBlock => Self::TimeBlock,
             ResourceType::TimeSlot => Self::TimeSlot,
+            ResourceType::Settings => Self::Settings,
         }
     }
 }
@@ -1879,6 +1898,7 @@ impl From<AffectedIds> for AffectedIdsDto {
 pub struct ResyncScopeDto {
     pub tasks: bool,
     pub catalog: bool,
+    pub settings: bool,
 }
 
 impl From<ResyncScope> for ResyncScopeDto {
@@ -1886,6 +1906,7 @@ impl From<ResyncScope> for ResyncScopeDto {
         Self {
             tasks: value.tasks,
             catalog: value.catalog,
+            settings: value.settings,
         }
     }
 }
@@ -2401,7 +2422,7 @@ pub struct EndOfDayResponse {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WeekStartDto {
     Sunday,
@@ -2413,6 +2434,15 @@ impl From<WeekStart> for WeekStartDto {
         match value {
             WeekStart::Sunday => Self::Sunday,
             WeekStart::Monday => Self::Monday,
+        }
+    }
+}
+
+impl From<WeekStartDto> for WeekStart {
+    fn from(value: WeekStartDto) -> Self {
+        match value {
+            WeekStartDto::Sunday => Self::Sunday,
+            WeekStartDto::Monday => Self::Monday,
         }
     }
 }
@@ -2695,7 +2725,7 @@ impl StatsResponse {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NudgeRuleKindDto {
     Overdue,
@@ -2713,6 +2743,18 @@ impl From<NudgeRuleKind> for NudgeRuleKindDto {
             NudgeRuleKind::StaleTask => Self::StaleTask,
             NudgeRuleKind::EmptyToday => Self::EmptyToday,
             NudgeRuleKind::OverloadedDay => Self::OverloadedDay,
+        }
+    }
+}
+
+impl From<NudgeRuleKindDto> for NudgeRuleKind {
+    fn from(value: NudgeRuleKindDto) -> Self {
+        match value {
+            NudgeRuleKindDto::Overdue => Self::Overdue,
+            NudgeRuleKindDto::ApproachingDeadline => Self::ApproachingDeadline,
+            NudgeRuleKindDto::StaleTask => Self::StaleTask,
+            NudgeRuleKindDto::EmptyToday => Self::EmptyToday,
+            NudgeRuleKindDto::OverloadedDay => Self::OverloadedDay,
         }
     }
 }
@@ -2779,6 +2821,574 @@ impl From<junban_app::TemporalSettings> for TemporalSettingsResponse {
             eat_the_frog_enabled: value.eat_the_frog_enabled,
             task_jar_enabled: value.task_jar_enabled,
         }
+    }
+}
+
+// ── settings ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeDto {
+    Light,
+    Dark,
+    Nord,
+}
+
+impl From<Theme> for ThemeDto {
+    fn from(value: Theme) -> Self {
+        match value {
+            Theme::Light => Self::Light,
+            Theme::Dark => Self::Dark,
+            Theme::Nord => Self::Nord,
+        }
+    }
+}
+
+impl From<ThemeDto> for Theme {
+    fn from(value: ThemeDto) -> Self {
+        match value {
+            ThemeDto::Light => Self::Light,
+            ThemeDto::Dark => Self::Dark,
+            ThemeDto::Nord => Self::Nord,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentColorDto {
+    Blue,
+    Green,
+    Purple,
+    Orange,
+    Red,
+    Pink,
+    Teal,
+    Yellow,
+}
+
+impl From<AccentColor> for AccentColorDto {
+    fn from(value: AccentColor) -> Self {
+        match value {
+            AccentColor::Blue => Self::Blue,
+            AccentColor::Green => Self::Green,
+            AccentColor::Purple => Self::Purple,
+            AccentColor::Orange => Self::Orange,
+            AccentColor::Red => Self::Red,
+            AccentColor::Pink => Self::Pink,
+            AccentColor::Teal => Self::Teal,
+            AccentColor::Yellow => Self::Yellow,
+        }
+    }
+}
+
+impl From<AccentColorDto> for AccentColor {
+    fn from(value: AccentColorDto) -> Self {
+        match value {
+            AccentColorDto::Blue => Self::Blue,
+            AccentColorDto::Green => Self::Green,
+            AccentColorDto::Purple => Self::Purple,
+            AccentColorDto::Orange => Self::Orange,
+            AccentColorDto::Red => Self::Red,
+            AccentColorDto::Pink => Self::Pink,
+            AccentColorDto::Teal => Self::Teal,
+            AccentColorDto::Yellow => Self::Yellow,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DensityDto {
+    Comfortable,
+    Compact,
+}
+
+impl From<Density> for DensityDto {
+    fn from(value: Density) -> Self {
+        match value {
+            Density::Comfortable => Self::Comfortable,
+            Density::Compact => Self::Compact,
+        }
+    }
+}
+
+impl From<DensityDto> for Density {
+    fn from(value: DensityDto) -> Self {
+        match value {
+            DensityDto::Comfortable => Self::Comfortable,
+            DensityDto::Compact => Self::Compact,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FontSizeDto {
+    Small,
+    Medium,
+    Large,
+}
+
+impl From<FontSize> for FontSizeDto {
+    fn from(value: FontSize) -> Self {
+        match value {
+            FontSize::Small => Self::Small,
+            FontSize::Medium => Self::Medium,
+            FontSize::Large => Self::Large,
+        }
+    }
+}
+
+impl From<FontSizeDto> for FontSize {
+    fn from(value: FontSizeDto) -> Self {
+        match value {
+            FontSizeDto::Small => Self::Small,
+            FontSizeDto::Medium => Self::Medium,
+            FontSizeDto::Large => Self::Large,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarDefaultDto {
+    Week,
+    Month,
+}
+
+impl From<CalendarDefault> for CalendarDefaultDto {
+    fn from(value: CalendarDefault) -> Self {
+        match value {
+            CalendarDefault::Week => Self::Week,
+            CalendarDefault::Month => Self::Month,
+        }
+    }
+}
+
+impl From<CalendarDefaultDto> for CalendarDefault {
+    fn from(value: CalendarDefaultDto) -> Self {
+        match value {
+            CalendarDefaultDto::Week => Self::Week,
+            CalendarDefaultDto::Month => Self::Month,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DateFormatDto {
+    Iso,
+    Locale,
+}
+
+impl From<DateFormat> for DateFormatDto {
+    fn from(value: DateFormat) -> Self {
+        match value {
+            DateFormat::Iso => Self::Iso,
+            DateFormat::Locale => Self::Locale,
+        }
+    }
+}
+
+impl From<DateFormatDto> for DateFormat {
+    fn from(value: DateFormatDto) -> Self {
+        match value {
+            DateFormatDto::Iso => Self::Iso,
+            DateFormatDto::Locale => Self::Locale,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeFormatDto {
+    H24,
+    H12,
+}
+
+impl From<TimeFormat> for TimeFormatDto {
+    fn from(value: TimeFormat) -> Self {
+        match value {
+            TimeFormat::H24 => Self::H24,
+            TimeFormat::H12 => Self::H12,
+        }
+    }
+}
+
+impl From<TimeFormatDto> for TimeFormat {
+    fn from(value: TimeFormatDto) -> Self {
+        match value {
+            TimeFormatDto::H24 => Self::H24,
+            TimeFormatDto::H12 => Self::H12,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WorkHoursDto {
+    pub start_minute: u16,
+    pub end_minute: u16,
+}
+
+impl From<WorkHours> for WorkHoursDto {
+    fn from(value: WorkHours) -> Self {
+        Self {
+            start_minute: value.start_minute,
+            end_minute: value.end_minute,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NudgeRuleSettingsDto {
+    pub kind: NudgeRuleKindDto,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u32>,
+}
+
+impl From<NudgeRuleSettings> for NudgeRuleSettingsDto {
+    fn from(value: NudgeRuleSettings) -> Self {
+        Self {
+            kind: value.kind.into(),
+            enabled: value.enabled,
+            threshold: value.threshold,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KeyboardShortcutDto {
+    pub action: String,
+    pub chord: String,
+}
+
+impl From<KeyboardShortcut> for KeyboardShortcutDto {
+    fn from(value: KeyboardShortcut) -> Self {
+        Self {
+            action: value.action,
+            chord: value.chord,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AppearanceSettingsDto {
+    pub theme: ThemeDto,
+    pub accent: AccentColorDto,
+    pub density: DensityDto,
+    pub font_size: FontSizeDto,
+    pub reduced_motion: bool,
+}
+
+impl From<AppearanceSettings> for AppearanceSettingsDto {
+    fn from(value: AppearanceSettings) -> Self {
+        Self {
+            theme: value.theme.into(),
+            accent: value.accent.into(),
+            density: value.density.into(),
+            font_size: value.font_size.into(),
+            reduced_motion: value.reduced_motion,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DateTimeSettingsDto {
+    pub week_start: WeekStartDto,
+    pub time_zone: String,
+    pub calendar_default: CalendarDefaultDto,
+    pub date_format: DateFormatDto,
+    pub time_format: TimeFormatDto,
+}
+
+impl From<DateTimeSettings> for DateTimeSettingsDto {
+    fn from(value: DateTimeSettings) -> Self {
+        Self {
+            week_start: value.week_start.into(),
+            time_zone: value.time_zone,
+            calendar_default: value.calendar_default.into(),
+            date_format: value.date_format.into(),
+            time_format: value.time_format.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskDefaultsDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_priority: Option<u8>,
+    pub default_view: TaskViewPresetDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_estimated_minutes: Option<u32>,
+}
+
+impl From<TaskDefaults> for TaskDefaultsDto {
+    fn from(value: TaskDefaults) -> Self {
+        Self {
+            default_priority: value.default_priority.map(Priority::get),
+            default_view: value.default_view.into(),
+            default_estimated_minutes: value.default_estimated_minutes.map(EstimatedMinutes::get),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReminderSettingsDto {
+    pub channels: Vec<ReminderChannelDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_lead_minutes: Option<u32>,
+}
+
+impl From<ReminderSettings> for ReminderSettingsDto {
+    fn from(value: ReminderSettings) -> Self {
+        Self {
+            channels: value
+                .channels
+                .as_slice()
+                .iter()
+                .copied()
+                .map(Into::into)
+                .collect(),
+            default_lead_minutes: value.default_lead_minutes.map(ReminderLeadMinutes::get),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NotificationSettingsDto {
+    pub channels: Vec<ReminderChannelDto>,
+    pub reminder_defaults: ReminderSettingsDto,
+    pub sound_enabled: bool,
+}
+
+impl From<NotificationSettings> for NotificationSettingsDto {
+    fn from(value: NotificationSettings) -> Self {
+        Self {
+            channels: value
+                .channels
+                .as_slice()
+                .iter()
+                .copied()
+                .map(Into::into)
+                .collect(),
+            reminder_defaults: value.reminder_defaults.into(),
+            sound_enabled: value.sound_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FeatureSettingsDto {
+    pub nudges_enabled: bool,
+    pub eat_the_frog_enabled: bool,
+    pub task_jar_enabled: bool,
+    pub focus_mode_enabled: bool,
+    pub daily_planning_enabled: bool,
+    pub weekly_review_enabled: bool,
+}
+
+impl From<FeatureSettings> for FeatureSettingsDto {
+    fn from(value: FeatureSettings) -> Self {
+        Self {
+            nudges_enabled: value.nudges_enabled,
+            eat_the_frog_enabled: value.eat_the_frog_enabled,
+            task_jar_enabled: value.task_jar_enabled,
+            focus_mode_enabled: value.focus_mode_enabled,
+            daily_planning_enabled: value.daily_planning_enabled,
+            weekly_review_enabled: value.weekly_review_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PlanningSettingsDto {
+    pub capacity_minutes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_hours: Option<WorkHoursDto>,
+    pub nudge_rules: Vec<NudgeRuleSettingsDto>,
+}
+
+impl From<PlanningSettings> for PlanningSettingsDto {
+    fn from(value: PlanningSettings) -> Self {
+        Self {
+            capacity_minutes: value.capacity_minutes,
+            work_hours: value.work_hours.map(Into::into),
+            nudge_rules: value.nudge_rules.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AppSettingsResponse {
+    pub appearance: AppearanceSettingsDto,
+    pub date_time: DateTimeSettingsDto,
+    pub task_defaults: TaskDefaultsDto,
+    pub notifications: NotificationSettingsDto,
+    pub features: FeatureSettingsDto,
+    pub planning: PlanningSettingsDto,
+    pub keyboard_shortcuts: Vec<KeyboardShortcutDto>,
+}
+
+impl From<AppSettings> for AppSettingsResponse {
+    fn from(value: AppSettings) -> Self {
+        Self {
+            appearance: value.appearance.into(),
+            date_time: value.date_time.into(),
+            task_defaults: value.task_defaults.into(),
+            notifications: value.notifications.into(),
+            features: value.features.into(),
+            planning: value.planning.into(),
+            keyboard_shortcuts: value
+                .keyboard_shortcuts
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct PatchSettingsRequest {
+    #[serde(default)]
+    pub appearance: Option<AppearanceSettingsDto>,
+    #[serde(default)]
+    pub date_time: Option<DateTimeSettingsDto>,
+    #[serde(default)]
+    pub task_defaults: Option<TaskDefaultsDto>,
+    #[serde(default)]
+    pub notifications: Option<NotificationSettingsDto>,
+    #[serde(default)]
+    pub features: Option<FeatureSettingsDto>,
+    #[serde(default)]
+    pub planning: Option<PlanningSettingsDto>,
+    #[serde(default)]
+    pub keyboard_shortcuts: Option<Vec<KeyboardShortcutDto>>,
+}
+
+impl PatchSettingsRequest {
+    pub fn into_patch(self, request_id: &RequestId) -> Result<SettingsPatch, ApiError> {
+        let appearance = self
+            .appearance
+            .map(|value| {
+                Ok(AppearanceSettings {
+                    theme: value.theme.into(),
+                    accent: value.accent.into(),
+                    density: value.density.into(),
+                    font_size: value.font_size.into(),
+                    reduced_motion: value.reduced_motion,
+                })
+            })
+            .transpose()?;
+        let date_time = self
+            .date_time
+            .map(|value| {
+                Ok(DateTimeSettings {
+                    week_start: value.week_start.into(),
+                    time_zone: value.time_zone,
+                    calendar_default: value.calendar_default.into(),
+                    date_format: value.date_format.into(),
+                    time_format: value.time_format.into(),
+                })
+            })
+            .transpose()?;
+        let task_defaults = self
+            .task_defaults
+            .map(|value| {
+                Ok(TaskDefaults {
+                    default_priority: value
+                        .default_priority
+                        .map(Priority::new)
+                        .transpose()
+                        .map_err(|error| validation_error(error, request_id))?,
+                    default_view: value.default_view.into(),
+                    default_estimated_minutes: value
+                        .default_estimated_minutes
+                        .map(EstimatedMinutes::new)
+                        .transpose()
+                        .map_err(|error| validation_error(error, request_id))?,
+                })
+            })
+            .transpose()?;
+        let notifications = self
+            .notifications
+            .map(|value| {
+                let channels = ReminderChannelSet::new(
+                    value.channels.into_iter().map(Into::into).collect(),
+                )
+                .map_err(|error| validation_error(error, request_id))?;
+                let reminder_channels = ReminderChannelSet::new(
+                    value
+                        .reminder_defaults
+                        .channels
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
+                )
+                .map_err(|error| validation_error(error, request_id))?;
+                let default_lead_minutes = value
+                    .reminder_defaults
+                    .default_lead_minutes
+                    .map(ReminderLeadMinutes::new)
+                    .transpose()
+                    .map_err(|error| validation_error(error, request_id))?;
+                Ok(NotificationSettings {
+                    channels,
+                    reminder_defaults: ReminderSettings::new(reminder_channels, default_lead_minutes),
+                    sound_enabled: value.sound_enabled,
+                })
+            })
+            .transpose()?;
+        let features = self.features.map(|value| FeatureSettings {
+            nudges_enabled: value.nudges_enabled,
+            eat_the_frog_enabled: value.eat_the_frog_enabled,
+            task_jar_enabled: value.task_jar_enabled,
+            focus_mode_enabled: value.focus_mode_enabled,
+            daily_planning_enabled: value.daily_planning_enabled,
+            weekly_review_enabled: value.weekly_review_enabled,
+        });
+        let planning = self
+            .planning
+            .map(|value| {
+                let work_hours = value
+                    .work_hours
+                    .map(|hours| WorkHours::new(hours.start_minute, hours.end_minute))
+                    .transpose()
+                    .map_err(|error| validation_error(error, request_id))?;
+                Ok(PlanningSettings {
+                    capacity_minutes: value.capacity_minutes,
+                    work_hours,
+                    nudge_rules: value
+                        .nudge_rules
+                        .into_iter()
+                        .map(|rule| NudgeRuleSettings {
+                            kind: rule.kind.into(),
+                            enabled: rule.enabled,
+                            threshold: rule.threshold,
+                        })
+                        .collect(),
+                })
+            })
+            .transpose()?;
+        let keyboard_shortcuts = self.keyboard_shortcuts.map(|values| {
+            values
+                .into_iter()
+                .map(|value| KeyboardShortcut {
+                    action: value.action,
+                    chord: value.chord,
+                })
+                .collect()
+        });
+        Ok(SettingsPatch {
+            appearance,
+            date_time,
+            task_defaults,
+            notifications,
+            features,
+            planning,
+            keyboard_shortcuts,
+        })
     }
 }
 

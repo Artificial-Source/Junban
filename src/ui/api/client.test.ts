@@ -63,7 +63,7 @@ function mutationEvent(overrides: Record<string, unknown> = {}) {
       event_type: "task.created",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       primary: {
         resource_type: "task",
         id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -638,7 +638,7 @@ describe("event stream lifecycle", () => {
       event_type: "task.updated",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       primary: { resource_type: "task", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
       snapshot: null,
     };
@@ -684,7 +684,7 @@ describe("event stream lifecycle", () => {
       event_type: "sync.resync_required",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: {},
-      resync: { tasks: true, catalog: true },
+      resync: { tasks: true, catalog: true, settings: false },
     };
     const unknownEvent = {
       revision: 5,
@@ -692,7 +692,7 @@ describe("event stream lifecycle", () => {
       event_type: "future.capability",
       occurred_at: "2026-07-28T00:00:01Z",
       affected: {},
-      resync: { tasks: true, catalog: false },
+      resync: { tasks: true, catalog: false, settings: false },
     };
     vi.stubGlobal(
       "fetch",

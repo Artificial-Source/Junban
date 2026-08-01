@@ -10,6 +10,7 @@ mod reminder_ops;
 mod rows;
 #[cfg(feature = "scale-bench")]
 pub mod scale_seed;
+mod settings_ops;
 mod task_ops;
 mod timeblock_ops;
 mod tx;
@@ -27,12 +28,13 @@ use std::{
 use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
-    BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
-    ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
-    Repository, RepositoryError, RepositoryFuture, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
-    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
+    AppSettings, BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
+    MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
+    ReplanPastBlocksPreview, Repository, RepositoryError, RepositoryFuture, SavedFilterDraft,
+    SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, TagDraft, TagPatch, TaskListAsOf,
+    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
+    TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
+    TimeblockingRangeQuery,
 };
 use junban_domain::{
     ClaimedReminder, Comment, CommentBody, CommentId, OperationId, ProjectId, RelationKind,
@@ -1173,6 +1175,24 @@ impl Repository for SqliteRepository {
             }
         )
     }
+    fn get_settings(&self) -> RepositoryFuture<'_, AppSettings> {
+        mut_cmd!(self, GetSettings {})
+    }
+    fn patch_settings(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            PatchSettings {
+                operation_id,
+                patch,
+                now
+            }
+        )
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1579,6 +1599,15 @@ enum Command {
         expected_candidate_ids: Vec<TimeBlockId>,
         now: Timestamp,
         temporal: TemporalContext,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
+    GetSettings {
+        reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
+    },
+    PatchSettings {
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
     #[cfg(test)]
@@ -2397,6 +2426,22 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
                     expected_candidate_ids,
                     now,
                     temporal,
+                ));
+            }
+            Command::GetSettings { reply } => {
+                let _ = reply.send(settings_ops::get_settings(connection));
+            }
+            Command::PatchSettings {
+                operation_id,
+                patch,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(settings_ops::patch_settings(
+                    connection,
+                    operation_id,
+                    patch,
+                    now,
                 ));
             }
             #[cfg(test)]

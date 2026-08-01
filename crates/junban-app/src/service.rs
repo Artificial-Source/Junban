@@ -4,18 +4,19 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use junban_domain::{
-    ClaimedReminder, Comment, CommentBody, CommentId, DEFAULT_REMINDER_CLAIM_LIMIT,
+    AppSettings, ClaimedReminder, Comment, CommentBody, CommentId, DEFAULT_REMINDER_CLAIM_LIMIT,
     DEFAULT_REMINDER_CLAIM_SECS, DEFAULT_REMINDER_LEASE_SECS, DailyCapacityMinutes, EntityName,
     FilterQuery, HexColor, MAX_CALENDAR_TASKS, MAX_QUERY_PAGE_LIMIT, MAX_TIMEBLOCK_RANGE_ITEMS,
-    MarkdownText, OperationId, ProjectId, RelationKind, ReminderChannel, ReminderDeliveryLease,
-    ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence, SavedFilterId, SectionId, TagId,
-    TagName, Task, TaskActivity, TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort, TaskStatus,
-    TaskTitle, TemplateId, TimeBlock, TimeBlockDraft, TimeBlockId, TimeSlot, TimeSlotDraft,
-    TimeSlotId, ValidationError, WeekStart, civil_occurrences_in_range, daily_plan_summary,
-    dopamine_menu_task_ids, end_of_day_summary, evaluate_nudges, select_eat_the_frog,
-    stats_summary, task_jar_candidates, validate_calendar_date_range,
-    validate_owner_lost_mark_limit, validate_reminder_claim_limit, validate_reminder_lease_secs,
-    validate_stats_date_range, validate_timeblock_date_range, weekly_review_summary,
+    MarkdownText, NudgeRuleKind, OperationId, ProjectId, RelationKind, ReminderChannel,
+    ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence, SavedFilterId,
+    SectionId, SettingsPatch, TagId, TagName, Task, TaskActivity, TaskDraft, TaskId, TaskQuery,
+    TaskRelation, TaskSort, TaskStatus, TaskTitle, TemplateId, TimeBlock, TimeBlockDraft,
+    TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, ValidationError, WeekStart,
+    civil_occurrences_in_range, daily_plan_summary, dopamine_menu_task_ids, end_of_day_summary,
+    evaluate_nudges, select_eat_the_frog, stats_summary, task_jar_candidates,
+    validate_calendar_date_range, validate_owner_lost_mark_limit, validate_reminder_claim_limit,
+    validate_reminder_lease_secs, validate_stats_date_range, validate_timeblock_date_range,
+    weekly_review_summary,
 };
 
 use crate::{
@@ -1202,12 +1203,43 @@ where
         })
     }
 
+    pub async fn get_settings(&self) -> Result<AppSettings, AppError> {
+        self.repository
+            .get_settings()
+            .await
+            .map_err(AppError::from)
+    }
+
+    pub async fn patch_settings(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+    ) -> Result<CommittedMutation, AppError> {
+        patch.validate()?;
+        self.commit(
+            self.repository
+                .patch_settings(operation_id, patch, Timestamp::now())
+                .await,
+        )
+    }
+
+    /// Compatibility projection of persisted settings for Phase 3 temporal callers.
+    pub async fn temporal_settings_from_store(&self) -> Result<TemporalSettings, AppError> {
+        let settings = self.get_settings().await?;
+        Ok(TemporalSettings::from_app_settings(&settings))
+    }
+
     pub async fn daily_plan(
         &self,
         date: Date,
         capacity: Option<DailyCapacityMinutes>,
         zone: &TimeZone,
     ) -> Result<DailyPlanPage, AppError> {
+        let settings = self.get_settings().await?;
+        let capacity = match capacity {
+            Some(value) => Some(value),
+            None => Some(DailyCapacityMinutes::new(settings.planning.capacity_minutes)?),
+        };
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
         let summary = daily_plan_summary(&collected.tasks, date, capacity);
@@ -1224,10 +1256,14 @@ where
         capacity: Option<DailyCapacityMinutes>,
         zone: &TimeZone,
     ) -> Result<EndOfDayPage, AppError> {
+        let settings = self.get_settings().await?;
+        let capacity_minutes = match capacity {
+            Some(value) => value.get(),
+            None => settings.planning.capacity_minutes,
+        };
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
         let summary = end_of_day_summary(&collected.tasks, date, zone);
-        let capacity_minutes = capacity.unwrap_or(DailyCapacityMinutes::DEFAULT).get();
         Ok(EndOfDayPage::from_summary(
             summary,
             &collected.tasks,
@@ -1239,9 +1275,11 @@ where
     pub async fn weekly_review(
         &self,
         date: Date,
-        week_start: WeekStart,
+        week_start: Option<WeekStart>,
         zone: &TimeZone,
     ) -> Result<WeeklyReviewPage, AppError> {
+        let settings = self.get_settings().await?;
+        let week_start = week_start.unwrap_or(settings.date_time.week_start);
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
         let catalog = self.list_catalog().await?;
@@ -1299,10 +1337,35 @@ where
         capacity: Option<DailyCapacityMinutes>,
         zone: &TimeZone,
     ) -> Result<NudgesPage, AppError> {
+        let settings = self.get_settings().await?;
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
-        let capacity = capacity.unwrap_or(DailyCapacityMinutes::DEFAULT);
-        let facts = evaluate_nudges(&collected.tasks, date, capacity, zone, &[], None);
+        // Feature visibility is UI-owned; evaluation still uses persisted capacity/rules.
+        let capacity = match capacity {
+            Some(value) => value,
+            None => DailyCapacityMinutes::new(settings.planning.capacity_minutes)?,
+        };
+        let enabled: Vec<NudgeRuleKind> = settings
+            .planning
+            .nudge_rules
+            .iter()
+            .filter(|rule| rule.enabled)
+            .map(|rule| rule.kind)
+            .collect();
+        let stale_after_days = settings
+            .planning
+            .nudge_rules
+            .iter()
+            .find(|rule| rule.kind == NudgeRuleKind::StaleTask)
+            .and_then(|rule| rule.threshold);
+        let facts = evaluate_nudges(
+            &collected.tasks,
+            date,
+            capacity,
+            zone,
+            &enabled,
+            stale_after_days,
+        );
         let mut ids = Vec::new();
         for rule in &facts.rules {
             for id in &rule.task_ids {
@@ -1319,7 +1382,7 @@ where
         })
     }
 
-    /// Read-only Phase 3 temporal defaults (no durable settings mutation yet).
+    /// Static Phase 3-compatible defaults derived from [`AppSettings`].
     #[must_use]
     pub fn temporal_settings(zone: &TimeZone) -> TemporalSettings {
         default_temporal_settings(zone)
@@ -1330,6 +1393,7 @@ where
         date: Date,
         zone: &TimeZone,
     ) -> Result<EatTheFrogPage, AppError> {
+        // Feature visibility is UI-owned; always compute the selection from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
         let task = select_eat_the_frog(&collected.tasks)
@@ -1341,6 +1405,7 @@ where
     }
 
     pub async fn task_jar(&self, date: Date, zone: &TimeZone) -> Result<TaskJarPage, AppError> {
+        // Feature visibility is UI-owned; always compute candidates from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;
         let task_ids = task_jar_candidates(&collected.tasks, date);
@@ -1387,17 +1452,14 @@ fn tasks_for_ids(tasks: &[Task], ids: &[TaskId]) -> Vec<Task> {
         .collect()
 }
 
-/// Phase 3 read-only temporal defaults until settings mutations land in Phase 4.
+/// Phase 3-compatible temporal defaults derived from [`AppSettings`].
+///
+/// Uses the sampled zone name when available; storage defaults remain UTC until
+/// a settings write replaces them.
 #[must_use]
 pub fn default_temporal_settings(zone: &TimeZone) -> TemporalSettings {
-    TemporalSettings {
-        time_zone: zone.iana_name().unwrap_or("UTC").to_owned(),
-        capacity_minutes: DailyCapacityMinutes::DEFAULT.get(),
-        week_start: WeekStart::Sunday,
-        nudges_enabled: true,
-        eat_the_frog_enabled: false,
-        task_jar_enabled: false,
-    }
+    let settings = AppSettings::default_with_time_zone(zone.iana_name().unwrap_or("UTC"));
+    TemporalSettings::from_app_settings(&settings)
 }
 
 // Re-export constructors used by tests without forcing callers to import domain pieces.
@@ -2067,6 +2129,18 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("replan_past_blocks")
         }
+        fn get_settings(&self) -> crate::RepositoryFuture<'_, AppSettings> {
+            self.calls.lock().unwrap().push("get_settings");
+            Box::pin(async { Ok(AppSettings::default_settings()) })
+        }
+        fn patch_settings(
+            &self,
+            _: OperationId,
+            _: SettingsPatch,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("patch_settings")
+        }
     }
 
     #[derive(Default)]
@@ -2342,7 +2416,10 @@ mod tests {
         );
         assert_eq!(page.tasks[0].tag_ids, vec![tag_a]);
         assert_eq!(page.tasks[1].tag_ids, vec![tag_b]);
-        assert_eq!(*repository.calls.lock().unwrap(), vec!["analysis"]);
+        assert_eq!(
+            *repository.calls.lock().unwrap(),
+            vec!["get_settings", "analysis"]
+        );
     }
 
     #[tokio::test]

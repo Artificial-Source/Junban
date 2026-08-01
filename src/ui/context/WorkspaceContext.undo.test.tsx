@@ -61,7 +61,7 @@ function mutationResponse(
       event_type: eventType,
       occurred_at: "2026-07-23T10:00:00Z",
       affected: { task_ids: [task.id] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       snapshot: { resource_type: "task", task },
       primary: { resource_type: "task", id: task.id },
     },
@@ -80,7 +80,7 @@ function undoResponse(
       event_type: "operation.undone",
       occurred_at: "2026-07-23T10:01:00Z",
       affected: { task_ids: [] },
-      resync: { tasks: true, catalog: false },
+      resync: { tasks: true, catalog: false, settings: false },
       primary: { resource_type: "operation", id: sourceOperationId },
     },
   };

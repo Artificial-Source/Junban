@@ -25,10 +25,11 @@ use crate::dto::{
     ClaimRemindersRequest, ClaimRemindersResponse, CommentDto, CommentListResponse,
     CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest, CreateSectionRequest,
     CreateTagRequest, CreateTaskRequest, CreateTemplateRequest, CreateTimeBlockRequest,
-    CreateTimeSlotRequest, DailyPlanResponse, DopamineMenuResponse, EatTheFrogResponse,
-    EndOfDayResponse, ExportTasksQuery, HealthResponse, ImportApplyRequest, ImportPreviewRequest,
-    MaintenanceStatusResponse, MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse,
-    MoveTaskRequest, MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    CreateTimeSlotRequest, DailyPlanResponse, DiagnosticsResponse, DopamineMenuResponse,
+    EatTheFrogResponse, EndOfDayResponse, ExportTasksQuery, HealthResponse, HostListRequest,
+    HostListResponse, ImportApplyRequest, ImportPreviewRequest, MaintenanceStatusResponse,
+    MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse, MoveTaskRequest,
+    MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
     ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
     PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
     PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
@@ -40,7 +41,7 @@ use crate::dto::{
     SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
     TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
     TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
-    TransferPreviewResponse, WeeklyReviewResponse,
+    TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::reminder_wake::open_reminder_sse_stream;
@@ -1522,7 +1523,7 @@ pub async fn events(
         receiver,
         catch_up,
         since,
-        state.shutdown_token(),
+        state.stream_cancel_token(),
         permit,
         std::sync::Arc::clone(&state.active_forwarders),
     ))
@@ -1920,7 +1921,7 @@ pub async fn reminder_events(
     Ok(open_reminder_sse_stream(
         std::sync::Arc::clone(&state.reminder_wakes),
         receiver,
-        state.shutdown_token(),
+        state.stream_cancel_token(),
         permit,
         std::sync::Arc::clone(&state.active_forwarders),
     ))
@@ -3100,6 +3101,250 @@ pub async fn api_not_found(Extension(request_id): Extension<RequestId>) -> ApiEr
         false,
         &request_id,
     )
+}
+
+// ── hosted operations: token, hosts, diagnostics ───────────────────────────
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/rotate",
+    operation_id = "rotate_token",
+    params(("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 200, body = TokenRotationResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn rotate_token(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let token = if let Some(existing) = state.rotation_receipt(&operation_id) {
+        existing
+    } else {
+        let token = state.rotate_token().map_err(|error| {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "token_rotation_failed",
+                Some(&request_id.0),
+                &format!("token rotation failed: {error}"),
+            );
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "token_rotation_failed",
+                "could not rotate access token",
+                true,
+                &request_id,
+            )
+        })?;
+        state.store_rotation_receipt(operation_id, token.clone());
+        token
+    };
+
+    let mut response = Response::new(Body::from(
+        serde_json::to_vec(&TokenRotationResponse { token }).map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the server could not complete the request",
+                true,
+                &request_id,
+            )
+        })?,
+    ));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/hosts",
+    operation_id = "get_allowed_hosts",
+    responses(
+        (status = 200, body = HostListResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_allowed_hosts(State(state): State<ServerState>) -> Json<HostListResponse> {
+    let mut hosts: Vec<String> = state.current_allowed_hosts().into_iter().collect();
+    hosts.sort();
+    Json(HostListResponse { hosts })
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/hosts",
+    operation_id = "put_allowed_hosts",
+    request_body = HostListRequest,
+    responses(
+        (status = 200, body = HostListResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn put_allowed_hosts(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<HostListRequest>, JsonRejection>,
+) -> Result<Json<HostListResponse>, ApiError> {
+    let body = extract_json(payload, &request_id)?;
+    let mut seen = std::collections::HashSet::with_capacity(body.hosts.len());
+    let mut persisted = Vec::with_capacity(body.hosts.len());
+    for (index, host) in body.hosts.into_iter().enumerate() {
+        validate_persisted_host(&host, index, &request_id)?;
+        if seen.insert(host.clone()) {
+            persisted.push(host);
+        }
+    }
+    let effective = state.set_persisted_hosts(persisted).map_err(|error| {
+        state.log_diagnostic(
+            crate::diagnostics::DiagnosticSeverity::Error,
+            "hosts_update_failed",
+            Some(&request_id.0),
+            &format!("could not persist hosts: {error}"),
+        );
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "hosts_update_failed",
+            "could not persist allowed hosts",
+            true,
+            &request_id,
+        )
+    })?;
+    let mut hosts: Vec<String> = effective.into_iter().collect();
+    hosts.sort();
+    Ok(Json(HostListResponse { hosts }))
+}
+
+fn validate_persisted_host(
+    host: &str,
+    index: usize,
+    request_id: &RequestId,
+) -> Result<(), ApiError> {
+    let field = format!("hosts[{index}]");
+    if host.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must not be empty"));
+    }
+    if !host.is_ascii() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must be ASCII-only"));
+    }
+    if host.contains('*') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "wildcards are not allowed"));
+    }
+    if host.contains(':') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "ports are not allowed in persisted hosts"));
+    }
+    if host.contains('/') || host.contains(' ') || host.contains('@') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must be a plain hostname"));
+    }
+    // Hostname labels: alphanumerics, hyphen, dot only.
+    if !host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "contains invalid hostname characters"));
+    }
+    Ok(())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/diagnostics",
+    operation_id = "get_diagnostics",
+    responses(
+        (status = 200, body = DiagnosticsResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_diagnostics(State(state): State<ServerState>) -> Json<DiagnosticsResponse> {
+    Json(DiagnosticsResponse {
+        entries: state.diagnostics.snapshot(),
+    })
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/diagnostics",
+    operation_id = "clear_diagnostics",
+    responses(
+        (status = 204, description = "diagnostic ring cleared"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn clear_diagnostics(State(state): State<ServerState>) -> StatusCode {
+    state.diagnostics.clear();
+    state.log_diagnostic(
+        crate::diagnostics::DiagnosticSeverity::Info,
+        "diagnostics_cleared",
+        None,
+        "diagnostic ring cleared",
+    );
+    StatusCode::NO_CONTENT
 }
 
 // Silence unused import warnings for types referenced only by utoipa macros in some builds.

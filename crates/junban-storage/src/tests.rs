@@ -5858,3 +5858,26 @@ async fn settings_patch_rejects_reserved_browser_chords() {
         .unwrap_err();
     assert!(matches!(error, RepositoryError::Validation(_)));
 }
+
+
+#[test]
+fn load_and_save_allowed_hosts_merges_cli_and_persisted() {
+    let directory = TestDir::new();
+    let profile = &directory.0;
+    let cli = vec!["127.0.0.1:4219".to_owned(), "localhost:4219".to_owned()];
+
+    let initial = crate::load_allowed_hosts(profile, cli.clone()).unwrap();
+    assert_eq!(initial.len(), 2);
+
+    let mut effective = initial;
+    effective.insert("device.tailnet.ts.net".to_owned());
+    crate::save_allowed_hosts(profile, &effective, &cli).unwrap();
+
+    let reloaded = crate::load_allowed_hosts(profile, cli.clone()).unwrap();
+    assert!(reloaded.contains("device.tailnet.ts.net"));
+    assert!(reloaded.contains("127.0.0.1:4219"));
+
+    let raw = std::fs::read_to_string(profile.join(crate::ALLOWED_HOSTS_FILE)).unwrap();
+    assert!(raw.contains("device.tailnet.ts.net"));
+    assert!(!raw.contains("127.0.0.1:4219"));
+}

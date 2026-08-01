@@ -6,7 +6,9 @@ use std::{
 };
 
 use clap::Parser;
-use junban_server::{RuntimeMetadataFile, ServerState, load_or_create_token, router};
+use junban_server::{
+    DiagnosticSeverity, RuntimeMetadataFile, ServerState, load_or_create_token, router,
+};
 use junban_storage::ProfileOwner;
 
 #[derive(Debug, Parser)]
@@ -40,24 +42,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let address = listener.local_addr()?;
 
-    let mut allowed_hosts = config.additional_hosts;
-    allowed_hosts.push(address.to_string());
+    let mut cli_hosts = config.additional_hosts;
+    cli_hosts.push(address.to_string());
     if address.ip().is_loopback() {
-        allowed_hosts.push(format!("localhost:{}", address.port()));
+        cli_hosts.push(format!("localhost:{}", address.port()));
     }
-    let state = ServerState::new(owner.repository(), token, allowed_hosts);
+    // CLI hosts merge with any persisted Tailnet hostnames under the profile dir.
+    let state = ServerState::new(owner.repository(), token, cli_hosts, &data_dir)?;
     let shutdown = state.shutdown_token();
     // Exactly one process-global reminder coordinator; not started by router tests.
     let reminder_coordinator = state.start_reminder_coordinator();
-    let app = router(state, config.web_dir);
+    state.log_diagnostic(
+        DiagnosticSeverity::Info,
+        "server_starting",
+        None,
+        &format!("listening on {address}"),
+    );
+    let app = router(state.clone(), config.web_dir);
     let runtime_metadata = RuntimeMetadataFile::create(&data_dir, address)?;
 
     tracing::info!(%address, "Junban server listening");
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown({
             let shutdown = shutdown.clone();
+            let state = state.clone();
             async move {
                 shutdown_signal().await;
+                state.log_diagnostic(
+                    DiagnosticSeverity::Info,
+                    "server_stopping",
+                    None,
+                    "graceful shutdown signal received",
+                );
                 // Cancel coordinator + SSE forwarders before Axum drains responses.
                 shutdown.cancel();
             }
@@ -65,6 +81,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await;
     // Idempotent if graceful shutdown already cancelled; covers serve errors too.
     shutdown.cancel();
+    state.log_diagnostic(
+        DiagnosticSeverity::Info,
+        "server_stopped",
+        None,
+        "server event loop exited",
+    );
     // Wake the coordinator if it is idle on Notify so join cannot hang.
     // (cancel is selected alongside notified inside the loop.)
     let _ = reminder_coordinator.await;

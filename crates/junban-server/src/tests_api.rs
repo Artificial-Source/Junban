@@ -58,8 +58,15 @@ impl TestContext {
         fs::create_dir_all(web_dir.join("assets")).unwrap();
         fs::write(web_dir.join("index.html"), "<main>Junban shell</main>").unwrap();
         fs::write(web_dir.join("assets/app.js"), "console.log('ui')").unwrap();
-        let owner = ProfileOwner::open(directory.join("profile")).unwrap();
-        let state = ServerState::new(owner.repository(), TOKEN.to_owned(), [HOST.to_owned()]);
+        let profile_dir = directory.join("profile");
+        let owner = ProfileOwner::open(&profile_dir).unwrap();
+        let state = ServerState::new(
+            owner.repository(),
+            TOKEN.to_owned(),
+            [HOST.to_owned()],
+            profile_dir,
+        )
+        .unwrap();
         let app = router(state.clone(), web_dir);
         Self {
             directory,
@@ -3726,4 +3733,171 @@ async fn motivation_ordering_and_temporal_defaults() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = get_json(&context, "/api/v1/nudges").await;
     assert_eq!(status, StatusCode::OK);
+}
+
+
+#[tokio::test]
+async fn token_rotation_invalidates_old_token_and_closes_sse() {
+    let context = TestContext::new();
+    let sse = context.open_sse().await;
+    context.wait_until_forwarders(1).await;
+
+    let rotate = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/auth/rotate"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(rotate.status(), StatusCode::OK);
+    assert_eq!(
+        rotate.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let body = json(rotate).await;
+    let new_token = body["token"].as_str().unwrap().to_owned();
+    assert_ne!(new_token, TOKEN);
+    assert!(!new_token.is_empty());
+    context.wait_until_forwarders(0).await;
+    drop(sse);
+
+    let rejected = context
+        .request(
+            authenticated(Method::GET, "/api/v1/profile")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+
+    let accepted = context
+        .request(
+            request(Method::GET, "/api/v1/profile")
+                .header(header::AUTHORIZATION, format!("Bearer {new_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+
+    // Token file on disk matches the rotated value and never appears in diagnostics.
+    let token_on_disk = fs::read_to_string(context.directory.join("profile").join("access-token"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert_eq!(token_on_disk, new_token);
+
+    let diag = context
+        .request(
+            request(Method::GET, "/api/v1/diagnostics")
+                .header(header::AUTHORIZATION, format!("Bearer {new_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(diag.status(), StatusCode::OK);
+    let diag_body = json(diag).await;
+    let rendered = diag_body.to_string();
+    assert!(!rendered.contains(&new_token));
+    assert!(!rendered.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn host_allowlist_persists_and_rejects_invalid_entries() {
+    let context = TestContext::new();
+
+    let bad = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":["bad:443"]}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let ok = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":["device.tailnet.ts.net"]}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body = json(ok).await;
+    let hosts = body["hosts"].as_array().unwrap();
+    assert!(hosts.iter().any(|h| h == "device.tailnet.ts.net"));
+    assert!(hosts.iter().any(|h| h == HOST));
+
+    let file = fs::read_to_string(context.directory.join("profile").join("allowed-hosts.json")).unwrap();
+    assert!(file.contains("device.tailnet.ts.net"));
+    assert!(!file.contains(HOST), "CLI hosts must not be re-persisted");
+
+    let listed = context
+        .request(
+            authenticated(Method::GET, "/api/v1/hosts")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
+    let context = TestContext::new();
+    let denied = context
+        .request(
+            request(Method::GET, "/api/v1/profile")
+                .header(header::AUTHORIZATION, "Bearer wrong-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+    let diag = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(diag.status(), StatusCode::OK);
+    let body = json(diag).await;
+    let entries = body["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["code"] == "authentication_required"),
+        "expected auth failure diagnostic, got {body}"
+    );
+    assert!(!body.to_string().contains(TOKEN));
+
+    let cleared = context
+        .request(
+            authenticated(Method::DELETE, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+
+    let after = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    let after_body = json(after).await;
+    let entries = after_body["entries"].as_array().unwrap();
+    // clear logs a diagnostics_cleared info entry
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["code"] == "diagnostics_cleared"),
+        "{after_body}"
+    );
 }

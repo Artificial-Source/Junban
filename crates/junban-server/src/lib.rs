@@ -1,6 +1,7 @@
 //! Axum router, HTTP contract, authentication, static serving, and SSE delivery.
 
 mod cursor;
+mod diagnostics;
 mod dto;
 mod error;
 mod maintenance;
@@ -9,11 +10,12 @@ mod routes;
 mod sse;
 
 use std::{
-    collections::HashSet,
-    fs, io,
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::AtomicUsize},
+    sync::{Arc, Mutex, RwLock, atomic::AtomicUsize},
     time::{Duration, Instant},
 };
 
@@ -27,7 +29,8 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use junban_app::{CommittedEvent, EventSink, TaskService};
-use junban_storage::{SqliteRepository, write_private_file};
+use junban_domain::OperationId;
+use junban_storage::{SqliteRepository, load_allowed_hosts, save_allowed_hosts, write_private_file};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -38,29 +41,32 @@ use utoipa::{
 };
 use uuid::Uuid;
 
+use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
 use crate::routes::{
-    acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import, apply_template,
-    bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders, complete_task, create_comment,
-    create_project, create_saved_filter, create_section, create_tag, create_task, create_template,
-    create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
-    delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
-    dismiss_reminder, events, export_tasks, get_catalog, get_maintenance_status, get_profile, get_recovery_status,
-    get_settings, get_task, get_temporal_settings, health, list_comments, list_relations,
-    list_task_activity, list_task_reminders, list_tasks, list_time_blocks, list_time_slots,
-    mark_owner_lost_reminders, motivation_dopamine_menu, motivation_eat_the_frog,
-    motivation_task_jar, move_task, move_time_block, nudges, parse_filter_route,
-    parse_quick_entry_route, parse_text_import_route, patch_comment, patch_project,
-    patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task, patch_template,
-    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly, preview_import,
-    preview_replan_time_blocks, recovery_api_unavailable, release_reminder_lease, reminder_events,
-    remove_relation, remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
-    replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
+    acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import,
+    apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders, clear_diagnostics,
+    complete_task, create_comment, create_project, create_saved_filter, create_section, create_tag,
+    create_task, create_template, create_time_block, create_time_slot, delete_comment, delete_project,
+    delete_saved_filter, delete_section, delete_tag, delete_task, delete_template, delete_time_block,
+    delete_time_slot, dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog,
+    get_diagnostics, get_maintenance_status, get_profile, get_recovery_status, get_settings, get_task,
+    get_temporal_settings, health, list_comments, list_relations, list_task_activity,
+    list_task_reminders, list_tasks, list_time_blocks, list_time_slots, mark_owner_lost_reminders,
+    motivation_dopamine_menu, motivation_eat_the_frog, motivation_task_jar, move_task,
+    move_time_block, nudges, parse_filter_route, parse_quick_entry_route, parse_text_import_route,
+    patch_comment, patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag,
+    patch_task, patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
+    planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
+    recovery_api_unavailable, release_reminder_lease, reminder_events, remove_relation,
+    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks,
+    replan_time_blocks, reschedule_reminder, resize_time_block, rotate_token,
     settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task, undo_operation,
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
+pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::maintenance::MaintenanceGate;
 pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE};
 
@@ -109,10 +115,18 @@ pub struct ServerState {
     pub(crate) events: Arc<BroadcastEventSink>,
     pub(crate) reminder_wakes: Arc<ReminderWakeHub>,
     maintenance: Arc<MaintenanceGate>,
-    bearer_token: Arc<str>,
-    allowed_hosts: Arc<HashSet<String>>,
+    bearer_token: Arc<RwLock<Arc<str>>>,
+    /// Hosts supplied at process start (CLI / bind address); never removed via API.
+    cli_hosts: Arc<Vec<String>>,
+    allowed_hosts: Arc<RwLock<HashSet<String>>>,
+    profile_dir: PathBuf,
     auth_limiter: Arc<AuthLimiter>,
     shutdown: CancellationToken,
+    /// Replaced on token rotation so active SSE forwarders observe cancellation.
+    session_cancel: Arc<Mutex<CancellationToken>>,
+    /// Idempotent token-rotation receipts: operation id → issued token.
+    rotation_receipts: Arc<Mutex<HashMap<String, String>>>,
+    pub(crate) diagnostics: Arc<DiagnosticRing>,
     sse_connections: Arc<AtomicUsize>,
     /// Live SSE forwarder tasks (revisioned events + reminder wakes); test-observable.
     pub(crate) active_forwarders: Arc<AtomicUsize>,
@@ -124,27 +138,45 @@ impl ServerState {
     /// Router/unit tests use this path so they never accidentally spawn the
     /// process-global wake loop. Production `main` must call
     /// [`ServerState::start_reminder_coordinator`] exactly once after construction.
-    #[must_use]
+    ///
+    /// `cli_hosts` are always allowed and are not removed by the hosts API.
+    /// Additional hosts are loaded from the profile's `allowed-hosts.json`.
     pub fn new(
         repository: SqliteRepository,
         bearer_token: String,
-        allowed_hosts: impl IntoIterator<Item = String>,
-    ) -> Self {
+        cli_hosts: impl IntoIterator<Item = String>,
+        profile_dir: impl Into<PathBuf>,
+    ) -> io::Result<Self> {
+        let profile_dir = profile_dir.into();
+        let cli_hosts: Vec<String> = cli_hosts.into_iter().collect();
+        let allowed_hosts = load_allowed_hosts(&profile_dir, cli_hosts.clone())?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
         let service = TaskService::new(Arc::new(repository), Arc::clone(&events));
-        Self {
+        let diagnostics = Arc::new(DiagnosticRing::new(DIAGNOSTIC_RING_CAPACITY));
+        diagnostics.log(
+            DiagnosticSeverity::Info,
+            "server_state_created",
+            None,
+            "server state initialized",
+        );
+        Ok(Self {
             service,
             events,
             reminder_wakes,
             maintenance: MaintenanceGate::new(),
-            bearer_token: Arc::from(bearer_token),
-            allowed_hosts: Arc::new(allowed_hosts.into_iter().collect()),
+            bearer_token: Arc::new(RwLock::new(Arc::from(bearer_token))),
+            cli_hosts: Arc::new(cli_hosts),
+            allowed_hosts: Arc::new(RwLock::new(allowed_hosts)),
+            profile_dir,
             auth_limiter: Arc::new(AuthLimiter::new()),
             shutdown: CancellationToken::new(),
+            session_cancel: Arc::new(Mutex::new(CancellationToken::new())),
+            rotation_receipts: Arc::new(Mutex::new(HashMap::new())),
+            diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),
-        }
+        })
     }
 
     /// Process-wide maintenance / recovery barrier.
@@ -157,6 +189,111 @@ impl ServerState {
     #[must_use]
     pub fn shutdown_token(&self) -> CancellationToken {
         self.shutdown.clone()
+    }
+
+    /// Token cancelled on process shutdown or session invalidation (token rotation).
+    #[must_use]
+    pub(crate) fn stream_cancel_token(&self) -> CancellationToken {
+        let linked = CancellationToken::new();
+        let shutdown = self.shutdown.clone();
+        let session = self
+            .session_cancel
+            .lock()
+            .expect("session cancel poisoned")
+            .clone();
+        let stop = linked.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = session.cancelled() => {}
+            }
+            stop.cancel();
+        });
+        linked
+    }
+
+    /// Snapshot of the current bearer token (never log or put in diagnostics).
+    #[must_use]
+    pub(crate) fn current_token(&self) -> Arc<str> {
+        self.bearer_token
+            .read()
+            .expect("bearer token poisoned")
+            .clone()
+    }
+
+    /// Snapshot of the effective Host allowlist.
+    #[must_use]
+    pub(crate) fn current_allowed_hosts(&self) -> HashSet<String> {
+        self.allowed_hosts
+            .read()
+            .expect("allowed hosts poisoned")
+            .clone()
+    }
+
+    /// Replace persisted hosts and refresh the effective allowlist.
+    pub(crate) fn set_persisted_hosts(&self, persisted: Vec<String>) -> io::Result<HashSet<String>> {
+        let mut effective: HashSet<String> = self.cli_hosts.iter().cloned().collect();
+        effective.extend(persisted);
+        save_allowed_hosts(&self.profile_dir, &effective, self.cli_hosts.as_slice())?;
+        *self
+            .allowed_hosts
+            .write()
+            .expect("allowed hosts poisoned") = effective.clone();
+        self.diagnostics.log(
+            DiagnosticSeverity::Info,
+            "hosts_updated",
+            None,
+            &format!("allowed host count is now {}", effective.len()),
+        );
+        Ok(effective)
+    }
+
+    /// Rotate the access token: durable write, then memory update, then drop streams.
+    pub(crate) fn rotate_token(&self) -> io::Result<String> {
+        let new_token = generate_access_token();
+        write_token_atomic(&self.profile_dir, &new_token)?;
+        {
+            let mut guard = self.bearer_token.write().expect("bearer token poisoned");
+            *guard = Arc::from(new_token.as_str());
+        }
+        self.invalidate_sessions();
+        self.diagnostics.log(
+            DiagnosticSeverity::Info,
+            "token_rotated",
+            None,
+            "access token rotated; active streams closed",
+        );
+        Ok(new_token)
+    }
+
+    pub(crate) fn rotation_receipt(&self, operation_id: &OperationId) -> Option<String> {
+        let key = operation_id.to_string();
+        self.rotation_receipts
+            .lock()
+            .expect("rotation receipts poisoned")
+            .get(&key)
+            .cloned()
+    }
+
+    pub(crate) fn store_rotation_receipt(&self, operation_id: OperationId, token: String) {
+        let mut receipts = self
+            .rotation_receipts
+            .lock()
+            .expect("rotation receipts poisoned");
+        // Bound retained receipts; drop an arbitrary entry when full.
+        const MAX_RECEIPTS: usize = 256;
+        if receipts.len() >= MAX_RECEIPTS
+            && let Some(key) = receipts.keys().next().cloned()
+        {
+            receipts.remove(&key);
+        }
+        receipts.insert(operation_id.to_string(), token);
+    }
+
+    fn invalidate_sessions(&self) {
+        let mut guard = self.session_cancel.lock().expect("session cancel poisoned");
+        guard.cancel();
+        *guard = CancellationToken::new();
     }
 
     /// Start the single process-global reminder wake coordinator.
@@ -178,6 +315,20 @@ impl ServerState {
 
     pub(crate) fn notify_reminder_wake(&self) {
         self.reminder_wakes.notify_recompute();
+    }
+
+    /// Append a redacted diagnostic entry to the process-local ring.
+    pub fn log_diagnostic(
+        &self,
+        severity: DiagnosticSeverity,
+        code: &str,
+        request_id: Option<&str>,
+        message: &str,
+    ) {
+        let token = self.current_token();
+        let redacted = crate::diagnostics::redact_secrets(message, token.as_ref());
+        self.diagnostics
+            .log(severity, code, request_id, &redacted);
     }
 }
 
@@ -383,6 +534,12 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         .route("/api/v1/events", get(events))
         .route("/api/v1/maintenance/status", get(get_maintenance_status))
         .route("/api/v1/recovery/status", get(get_recovery_status))
+        .route("/api/v1/auth/rotate", post(rotate_token))
+        .route("/api/v1/hosts", get(get_allowed_hosts).put(put_allowed_hosts))
+        .route(
+            "/api/v1/diagnostics",
+            get(get_diagnostics).delete(clear_diagnostics),
+        )
         .route("/api", get(api_not_found))
         .route("/api/{*path}", get(api_not_found).fallback(api_not_found))
         .fallback_service(static_files)
@@ -525,7 +682,20 @@ async fn security_guard(
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
-    if !host.is_some_and(|host| state.allowed_hosts.contains(host)) {
+    let host_allowed = host.is_some_and(|host| {
+        state
+            .allowed_hosts
+            .read()
+            .expect("allowed hosts poisoned")
+            .contains(host)
+    });
+    if !host_allowed {
+        state.log_diagnostic(
+            DiagnosticSeverity::Warning,
+            "host_not_allowed",
+            Some(&request_id.0),
+            "request Host is not allowed",
+        );
         return secure_response(
             ApiError::new(
                 StatusCode::MISDIRECTED_REQUEST,
@@ -551,6 +721,12 @@ async fn security_guard(
                     && origin.authority().map(|value| value.as_str()) == host
             });
         if !origin_matches {
+            state.log_diagnostic(
+                DiagnosticSeverity::Warning,
+                "origin_mismatch",
+                Some(&request_id.0),
+                "request Origin does not match Host",
+            );
             return secure_response(
                 ApiError::new(
                     StatusCode::FORBIDDEN,
@@ -567,7 +743,7 @@ async fn security_guard(
 
     let path = request.uri().path();
     if path.starts_with("/api/v1") && !is_public_api_path(path) {
-        let expected = format!("Bearer {}", state.bearer_token);
+        let expected = format!("Bearer {}", state.current_token());
         let authenticated = request
             .headers()
             .get(header::AUTHORIZATION)
@@ -587,6 +763,12 @@ async fn security_guard(
                     false,
                 )
             };
+            state.log_diagnostic(
+                DiagnosticSeverity::Warning,
+                code,
+                Some(&request_id.0),
+                message,
+            );
             return secure_response(
                 ApiError::new(status, code, message, retryable, &request_id).into_response(),
                 &request_id,
@@ -619,6 +801,14 @@ async fn security_guard(
     } else {
         response
     };
+    if response.status().is_server_error() {
+        state.log_diagnostic(
+            DiagnosticSeverity::Error,
+            "server_error",
+            Some(&request_id.0),
+            &format!("request failed with status {}", response.status().as_u16()),
+        );
+    }
     secure_response(response, &request_id)
 }
 
@@ -635,7 +825,14 @@ async fn recovery_security_guard(
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
-    if !host.is_some_and(|host| state.allowed_hosts.contains(host)) {
+    let host_allowed = host.is_some_and(|host| {
+        state
+            .allowed_hosts
+            .read()
+            .expect("allowed hosts poisoned")
+            .contains(host)
+    });
+    if !host_allowed {
         return secure_response(
             ApiError::new(
                 StatusCode::MISDIRECTED_REQUEST,
@@ -840,7 +1037,12 @@ impl Modify for SecurityAddon {
         routes::export_tasks,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
-        routes::motivation_dopamine_menu
+        routes::motivation_dopamine_menu,
+        routes::rotate_token,
+        routes::get_allowed_hosts,
+        routes::put_allowed_hosts,
+        routes::get_diagnostics,
+        routes::clear_diagnostics
     ),
     components(schemas(
         ErrorEnvelope,
@@ -849,6 +1051,12 @@ impl Modify for SecurityAddon {
         dto::MaintenanceStatusResponse,
         dto::RecoveryStatusResponse,
         dto::ProfileResponse,
+        dto::TokenRotationResponse,
+        dto::HostListResponse,
+        dto::HostListRequest,
+        dto::DiagnosticsResponse,
+        diagnostics::DiagnosticEntry,
+        diagnostics::DiagnosticSeverity,
         dto::TaskStatusDto,
         dto::UncompleteOutcomeDto,
         dto::TaskSortDto,
@@ -1001,17 +1209,42 @@ pub fn openapi_json() -> String {
     json
 }
 
+/// Generate a 32-byte random token encoded as 64 lowercase hex characters.
+#[must_use]
+pub fn generate_access_token() -> String {
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    let mut token = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(token, "{byte:02x}");
+    }
+    token
+}
+
+/// Atomically replace the private access-token file (temp + fsync + rename).
+pub fn write_token_atomic(profile_dir: &Path, token: &str) -> io::Result<()> {
+    let final_path = profile_dir.join(TOKEN_FILE);
+    let temp_path = profile_dir.join(format!(".{TOKEN_FILE}.{}.tmp", Uuid::now_v7()));
+    write_private_file(&temp_path, format!("{token}\n").as_bytes())?;
+    fs::rename(&temp_path, &final_path)?;
+    // Best-effort directory fsync so the rename itself is durable.
+    if let Ok(dir) = File::open(profile_dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
 pub fn load_or_create_token(profile_dir: &Path) -> io::Result<String> {
     let path = profile_dir.join(TOKEN_FILE);
     let token = match fs::read_to_string(&path) {
         Ok(value) if value.trim().len() >= 64 => value.trim().to_owned(),
-        Ok(_) => format!("{}{}", Uuid::new_v4(), Uuid::new_v4()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            format!("{}{}", Uuid::new_v4(), Uuid::new_v4())
-        }
+        Ok(_) => generate_access_token(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => generate_access_token(),
         Err(error) => return Err(error),
     };
-    write_private_file(&path, format!("{token}\n").as_bytes())?;
+    write_token_atomic(profile_dir, &token)?;
     Ok(token)
 }
 

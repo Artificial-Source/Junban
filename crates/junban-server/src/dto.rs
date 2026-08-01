@@ -1991,6 +1991,32 @@ pub struct ProfileResponse {
     pub revision: u64,
 }
 
+/// One-time response after a successful access-token rotation.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TokenRotationResponse {
+    /// Fresh bearer token. Never logged or cached by intermediaries.
+    pub token: String,
+}
+
+/// Effective Host allowlist (CLI hosts plus persisted extras).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HostListResponse {
+    pub hosts: Vec<String>,
+}
+
+/// Replace the persisted Host allowlist (CLI hosts are always retained).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostListRequest {
+    pub hosts: Vec<String>,
+}
+
+/// Bounded diagnostic ring snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiagnosticsResponse {
+    pub entries: Vec<crate::diagnostics::DiagnosticEntry>,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ParseQuickEntryRequest {

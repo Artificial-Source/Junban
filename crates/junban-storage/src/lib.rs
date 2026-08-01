@@ -18,6 +18,7 @@ mod tx;
 mod undo_ops;
 
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -127,6 +128,46 @@ pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     io::Write::write_all(&mut file, contents)?;
     file.sync_all()?;
     set_private_file_permissions(path)
+}
+
+/// Private profile file holding operator-added Host allowlist entries (JSON string array).
+pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
+
+/// Load the effective Host allowlist: immutable CLI hosts plus any persisted extras.
+pub fn load_allowed_hosts(
+    profile_dir: &Path,
+    cli_hosts: Vec<String>,
+) -> io::Result<HashSet<String>> {
+    let mut hosts: HashSet<String> = cli_hosts.into_iter().collect();
+    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
+    match fs::read_to_string(&path) {
+        Ok(data) => {
+            let persisted: Vec<String> = serde_json::from_str(&data).map_err(io::Error::other)?;
+            hosts.extend(persisted);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(hosts)
+}
+
+/// Persist only hosts that were not supplied on the CLI (CLI hosts stay immutable).
+pub fn save_allowed_hosts(
+    profile_dir: &Path,
+    hosts: &HashSet<String>,
+    cli_hosts: &[String],
+) -> io::Result<()> {
+    let cli_set: HashSet<&str> = cli_hosts.iter().map(String::as_str).collect();
+    let mut persisted: Vec<&String> = hosts
+        .iter()
+        .filter(|host| !cli_set.contains(host.as_str()))
+        .collect();
+    persisted.sort();
+    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
+    let mut json = serde_json::to_vec(&persisted).map_err(io::Error::other)?;
+    json.push(b'\n');
+    write_private_file(&path, &json)?;
+    Ok(())
 }
 
 fn open_private_file(path: &Path) -> io::Result<File> {

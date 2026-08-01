@@ -3797,3 +3797,42 @@ fn build_task_draft(
     draft.recurrence_rule = recurrence_rule.map(RecurrenceRule::new).transpose()?;
     Ok(draft)
 }
+
+// ── complete backup / restore ──────────────────────────────────────────────
+
+/// Inventory snapshot embedded in a backup artifact (wire projection).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupManifestDto {
+    pub artifact_version: u16,
+    pub schema_version: i64,
+    pub created_at: String,
+    pub payload_sha256: String,
+    pub task_count: u64,
+    pub project_count: u64,
+    pub tag_count: u64,
+    pub event_count: u64,
+    pub revision: u64,
+}
+
+impl From<junban_domain::BackupManifest> for BackupManifestDto {
+    fn from(value: junban_domain::BackupManifest) -> Self {
+        Self {
+            artifact_version: value.artifact_version,
+            schema_version: value.schema_version,
+            created_at: value.created_at,
+            payload_sha256: value.payload_sha256,
+            task_count: value.task_count,
+            project_count: value.project_count,
+            tag_count: value.tag_count,
+            event_count: value.event_count,
+            revision: value.revision,
+        }
+    }
+}
+
+/// Successful restore response; process must restart before normal traffic resumes.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RestoreResponse {
+    pub restart_required: bool,
+}
+

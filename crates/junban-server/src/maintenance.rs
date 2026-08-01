@@ -72,6 +72,16 @@ impl MaintenanceGate {
             .is_ok()
     }
 
+    /// Leave maintenance mode after a failed pre-cutover restore attempt.
+    ///
+    /// No-op once restart is required so a successful restore cannot reopen traffic.
+    pub fn leave_maintenance(&self) {
+        if self.restart_required.load(Ordering::Acquire) {
+            return;
+        }
+        self.maintenance_active.store(false, Ordering::Release);
+    }
+
     /// After successful restore, mark restart required.
     pub fn mark_restart_required(&self) {
         self.restart_required.store(true, Ordering::Release);

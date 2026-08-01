@@ -50,7 +50,7 @@ use crate::routes::{
     complete_task, create_comment, create_project, create_saved_filter, create_section, create_tag,
     create_task, create_template, create_time_block, create_time_slot, delete_comment, delete_project,
     delete_saved_filter, delete_section, delete_tag, delete_task, delete_template, delete_time_block,
-    delete_time_slot, dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog,
+    create_backup, delete_time_slot, dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog,
     get_diagnostics, get_maintenance_status, get_profile, get_recovery_status, get_settings, get_task,
     get_temporal_settings, health, list_comments, list_relations, list_task_activity,
     list_task_reminders, list_tasks, list_time_blocks, list_time_slots, mark_owner_lost_reminders,
@@ -60,7 +60,7 @@ use crate::routes::{
     patch_task, patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
     planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
     recovery_api_unavailable, release_reminder_lease, reminder_events, remove_relation,
-    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks,
+    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks, restore_backup, replace_time_slot_tasks,
     replan_time_blocks, reschedule_reminder, resize_time_block, rotate_token,
     settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task, undo_operation,
 };
@@ -74,6 +74,10 @@ pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVE
 pub const MAX_BODY_BYTES: usize = 512 * 1024;
 /// Transfer upload ceiling for import preview/apply bodies.
 pub const MAX_TRANSFER_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// Complete backup upload ceiling (matches domain payload bound).
+pub const MAX_BACKUP_BODY_BYTES: usize = 512 * 1024 * 1024;
+/// Bounded drain deadline for restore under the maintenance barrier.
+pub const RESTORE_DRAIN_DEADLINE: Duration = Duration::from_secs(5);
 const AUTH_ATTEMPTS: usize = 8;
 const AUTH_WINDOW: Duration = Duration::from_secs(30);
 pub const TOKEN_FILE: &str = "access-token";
@@ -119,7 +123,7 @@ pub struct ServerState {
     /// Hosts supplied at process start (CLI / bind address); never removed via API.
     cli_hosts: Arc<Vec<String>>,
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
-    profile_dir: PathBuf,
+    pub(crate) profile_dir: PathBuf,
     auth_limiter: Arc<AuthLimiter>,
     shutdown: CancellationToken,
     /// Replaced on token rotation so active SSE forwarders observe cancellation.
@@ -290,7 +294,7 @@ impl ServerState {
         receipts.insert(operation_id.to_string(), token);
     }
 
-    fn invalidate_sessions(&self) {
+    pub(crate) fn invalidate_sessions(&self) {
         let mut guard = self.session_cancel.lock().expect("session cancel poisoned");
         guard.cancel();
         *guard = CancellationToken::new();
@@ -521,6 +525,12 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         .route(
             "/api/v1/exports/tasks",
             get(export_tasks).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
+        )
+        // Backup download has no request body; restore needs a dedicated 512 MiB ceiling.
+        .route("/api/v1/backup", get(create_backup))
+        .route(
+            "/api/v1/backup/restore",
+            post(restore_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
         )
         .route(
             "/api/v1/motivation/eat-the-frog",
@@ -1035,6 +1045,8 @@ impl Modify for SecurityAddon {
         routes::preview_import,
         routes::apply_import,
         routes::export_tasks,
+        routes::create_backup,
+        routes::restore_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu,
@@ -1194,6 +1206,8 @@ impl Modify for SecurityAddon {
         dto::NameMappingDto,
         dto::ImportApplyRequest,
         dto::ExportTasksQuery,
+        dto::BackupManifestDto,
+        dto::RestoreResponse,
         ReminderWakeEventDto
     )),
     modifiers(&SecurityAddon)

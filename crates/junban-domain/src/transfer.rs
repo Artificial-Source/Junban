@@ -4,6 +4,7 @@
 //! Parsers produce a fingerprint-bound preview; apply requires the same bytes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read, Write};
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,246 @@ use crate::{
 
 /// Maximum UTF-8 bytes accepted for one transfer payload (matches the 8 MiB upload ceiling).
 pub const MAX_TRANSFER_CONTENT_BYTES: usize = 8 * 1024 * 1024;
+
+// ── Complete profile backup envelope (.junban-backup) ───────────────────────
+
+/// Magic bytes for `.junban-backup` files.
+pub const BACKUP_MAGIC: &[u8; 4] = b"JNBK";
+/// Current framing version for the backup envelope.
+pub const BACKUP_VERSION: u16 = 1;
+/// Maximum embedded manifest JSON size (1 MiB).
+pub const MAX_BACKUP_MANIFEST_BYTES: u32 = 1024 * 1024;
+/// Maximum SQLite payload size (512 MiB).
+pub const MAX_BACKUP_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
+/// Fixed binary header size preceding manifest JSON and payload bytes.
+pub const BACKUP_HEADER_LEN: usize = 4 + 2 + 4 + 32 + 8;
+
+/// Backup manifest embedded after the fixed binary header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManifest {
+    pub artifact_version: u16,
+    pub schema_version: i64,
+    /// ISO-8601 timestamp of backup creation.
+    pub created_at: String,
+    /// Hex-encoded SHA-256 of the SQLite payload bytes.
+    pub payload_sha256: String,
+    pub task_count: u64,
+    pub project_count: u64,
+    pub tag_count: u64,
+    pub event_count: u64,
+    pub revision: u64,
+}
+
+/// Backup envelope header preceding the SQLite payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupHeader {
+    pub magic: [u8; 4],
+    pub version: u16,
+    pub manifest_len: u32,
+    pub manifest_sha256: [u8; 32],
+    pub payload_len: u64,
+    // Followed by: manifest_json (manifest_len bytes), sqlite_payload (payload_len bytes)
+}
+
+/// Structured backup framing / validation failure.
+#[derive(Debug, Error)]
+pub enum BackupError {
+    #[error("invalid magic bytes")]
+    InvalidMagic,
+    #[error("unsupported version {0}")]
+    UnsupportedVersion(u16),
+    #[error("manifest too large: {0} bytes")]
+    ManifestTooLarge(u32),
+    #[error("payload too large: {0} bytes")]
+    PayloadTooLarge(u64),
+    #[error("manifest hash mismatch")]
+    ManifestHashMismatch,
+    #[error("payload hash mismatch")]
+    PayloadHashMismatch,
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+    #[error("invalid backup manifest: {0}")]
+    InvalidManifest(String),
+}
+
+/// Write the fixed-size backup envelope header (little-endian integers).
+pub fn write_backup_header(header: &BackupHeader, writer: &mut impl Write) -> io::Result<()> {
+    writer.write_all(&header.magic)?;
+    writer.write_all(&header.version.to_le_bytes())?;
+    writer.write_all(&header.manifest_len.to_le_bytes())?;
+    writer.write_all(&header.manifest_sha256)?;
+    writer.write_all(&header.payload_len.to_le_bytes())?;
+    Ok(())
+}
+
+/// Read the fixed-size backup envelope header (little-endian integers).
+pub fn read_backup_header(reader: &mut impl Read) -> io::Result<BackupHeader> {
+    let mut magic = [0u8; 4];
+    reader.read_exact(&mut magic)?;
+    let mut version_buf = [0u8; 2];
+    reader.read_exact(&mut version_buf)?;
+    let mut manifest_len_buf = [0u8; 4];
+    reader.read_exact(&mut manifest_len_buf)?;
+    let mut manifest_sha256 = [0u8; 32];
+    reader.read_exact(&mut manifest_sha256)?;
+    let mut payload_len_buf = [0u8; 8];
+    reader.read_exact(&mut payload_len_buf)?;
+    Ok(BackupHeader {
+        magic,
+        version: u16::from_le_bytes(version_buf),
+        manifest_len: u32::from_le_bytes(manifest_len_buf),
+        manifest_sha256,
+        payload_len: u64::from_le_bytes(payload_len_buf),
+    })
+}
+
+/// Validate magic, version, and declared length ceilings on a parsed header.
+pub fn validate_backup_header(header: &BackupHeader) -> Result<(), BackupError> {
+    if &header.magic != BACKUP_MAGIC {
+        return Err(BackupError::InvalidMagic);
+    }
+    if header.version != BACKUP_VERSION {
+        return Err(BackupError::UnsupportedVersion(header.version));
+    }
+    if header.manifest_len == 0 || header.manifest_len > MAX_BACKUP_MANIFEST_BYTES {
+        return Err(BackupError::ManifestTooLarge(header.manifest_len));
+    }
+    if header.payload_len == 0 || header.payload_len > MAX_BACKUP_PAYLOAD_BYTES {
+        return Err(BackupError::PayloadTooLarge(header.payload_len));
+    }
+    Ok(())
+}
+
+/// SHA-256 digest of raw bytes as a lowercase hex string.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    hex_encode(&digest)
+}
+
+/// SHA-256 raw digest bytes.
+#[must_use]
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(bytes);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+/// Decode a lowercase or uppercase hex string into fixed-size bytes.
+pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], BackupError> {
+    if hex.len() != 64 {
+        return Err(BackupError::InvalidManifest(
+            "payload_sha256 must be 64 hex characters".into(),
+        ));
+    }
+    let mut out = [0u8; 32];
+    for (index, chunk) in hex.as_bytes().chunks(2).enumerate() {
+        let hi = hex_nibble(chunk[0]).ok_or_else(|| {
+            BackupError::InvalidManifest("payload_sha256 contains non-hex".into())
+        })?;
+        let lo = hex_nibble(chunk[1]).ok_or_else(|| {
+            BackupError::InvalidManifest("payload_sha256 contains non-hex".into())
+        })?;
+        out[index] = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Parse and fully validate a `.junban-backup` envelope, returning the manifest and SQLite bytes.
+pub fn parse_backup_envelope(data: &[u8]) -> Result<(BackupManifest, Vec<u8>), BackupError> {
+    if data.len() < BACKUP_HEADER_LEN {
+        return Err(BackupError::Io(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "backup envelope shorter than header",
+        )));
+    }
+    let mut cursor = io::Cursor::new(data);
+    let header = read_backup_header(&mut cursor)?;
+    validate_backup_header(&header)?;
+
+    let manifest_len = header.manifest_len as usize;
+    let payload_len = usize::try_from(header.payload_len).map_err(|_| {
+        BackupError::PayloadTooLarge(header.payload_len)
+    })?;
+    let expected_total = BACKUP_HEADER_LEN
+        .checked_add(manifest_len)
+        .and_then(|value| value.checked_add(payload_len))
+        .ok_or(BackupError::PayloadTooLarge(header.payload_len))?;
+    if data.len() != expected_total {
+        return Err(BackupError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "backup length {} does not match header framing {expected_total}",
+                data.len()
+            ),
+        )));
+    }
+
+    let mut manifest_json = vec![0u8; manifest_len];
+    cursor.read_exact(&mut manifest_json)?;
+    if sha256_bytes(&manifest_json) != header.manifest_sha256 {
+        return Err(BackupError::ManifestHashMismatch);
+    }
+
+    let mut payload = vec![0u8; payload_len];
+    cursor.read_exact(&mut payload)?;
+
+    let manifest: BackupManifest = serde_json::from_slice(&manifest_json)
+        .map_err(|error| BackupError::InvalidManifest(error.to_string()))?;
+    if manifest.artifact_version != BACKUP_VERSION {
+        return Err(BackupError::UnsupportedVersion(manifest.artifact_version));
+    }
+    let expected_payload_hash = decode_sha256_hex(&manifest.payload_sha256)?;
+    if sha256_bytes(&payload) != expected_payload_hash {
+        return Err(BackupError::PayloadHashMismatch);
+    }
+    Ok((manifest, payload))
+}
+
+/// Frame a verified SQLite payload and manifest into a complete `.junban-backup` envelope.
+pub fn frame_backup_envelope(
+    manifest: &BackupManifest,
+    payload: &[u8],
+) -> Result<Vec<u8>, BackupError> {
+    let manifest_json = serde_json::to_vec(manifest)
+        .map_err(|error| BackupError::InvalidManifest(error.to_string()))?;
+    let manifest_len = u32::try_from(manifest_json.len())
+        .map_err(|_| BackupError::ManifestTooLarge(u32::MAX))?;
+    if manifest_len == 0 || manifest_len > MAX_BACKUP_MANIFEST_BYTES {
+        return Err(BackupError::ManifestTooLarge(manifest_len));
+    }
+    let payload_len = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+    if payload_len == 0 || payload_len > MAX_BACKUP_PAYLOAD_BYTES {
+        return Err(BackupError::PayloadTooLarge(payload_len));
+    }
+    if sha256_hex(payload) != manifest.payload_sha256 {
+        return Err(BackupError::PayloadHashMismatch);
+    }
+
+    let header = BackupHeader {
+        magic: *BACKUP_MAGIC,
+        version: BACKUP_VERSION,
+        manifest_len,
+        manifest_sha256: sha256_bytes(&manifest_json),
+        payload_len,
+    };
+    let total = BACKUP_HEADER_LEN + manifest_json.len() + payload.len();
+    let mut out = Vec::with_capacity(total);
+    write_backup_header(&header, &mut out)?;
+    out.extend_from_slice(&manifest_json);
+    out.extend_from_slice(payload);
+    Ok(out)
+}
 
 /// Transfer format identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,8 +378,7 @@ impl TransferError {
 /// SHA-256 hex fingerprint of raw transfer content.
 #[must_use]
 pub fn content_fingerprint(content: &str) -> String {
-    let digest = Sha256::digest(content.as_bytes());
-    hex_encode(&digest)
+    sha256_hex(content.as_bytes())
 }
 
 /// Dispatch preview parsing for a supported format.
@@ -1368,6 +1608,65 @@ mod tests {
         assert!(matches!(
             err,
             TransferError::ValidationError(ValidationError::TooMany { .. })
+        ));
+    }
+
+    #[test]
+    fn backup_envelope_round_trip_and_hash_guards() {
+        let payload = b"sqlite-bytes-not-real".to_vec();
+        let manifest = BackupManifest {
+            artifact_version: BACKUP_VERSION,
+            schema_version: 5,
+            created_at: "2026-03-22T12:00:00Z".into(),
+            payload_sha256: sha256_hex(&payload),
+            task_count: 1,
+            project_count: 0,
+            tag_count: 0,
+            event_count: 0,
+            revision: 3,
+        };
+        let framed = frame_backup_envelope(&manifest, &payload).unwrap();
+        let (parsed, restored_payload) = parse_backup_envelope(&framed).unwrap();
+        assert_eq!(parsed, manifest);
+        assert_eq!(restored_payload, payload);
+
+        let mut bad_magic = framed.clone();
+        bad_magic[0] = b'X';
+        assert!(matches!(
+            parse_backup_envelope(&bad_magic).unwrap_err(),
+            BackupError::InvalidMagic
+        ));
+
+        let mut bad_payload = framed.clone();
+        *bad_payload.last_mut().unwrap() ^= 0xff;
+        assert!(matches!(
+            parse_backup_envelope(&bad_payload).unwrap_err(),
+            BackupError::PayloadHashMismatch
+        ));
+    }
+
+    #[test]
+    fn backup_header_rejects_oversize_and_bad_version() {
+        let header = BackupHeader {
+            magic: *BACKUP_MAGIC,
+            version: 99,
+            manifest_len: 10,
+            manifest_sha256: [0; 32],
+            payload_len: 10,
+        };
+        assert!(matches!(
+            validate_backup_header(&header).unwrap_err(),
+            BackupError::UnsupportedVersion(99)
+        ));
+
+        let oversized = BackupHeader {
+            version: BACKUP_VERSION,
+            payload_len: MAX_BACKUP_PAYLOAD_BYTES + 1,
+            ..header
+        };
+        assert!(matches!(
+            validate_backup_header(&oversized).unwrap_err(),
+            BackupError::PayloadTooLarge(_)
         ));
     }
 }

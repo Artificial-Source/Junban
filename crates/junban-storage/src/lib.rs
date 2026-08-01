@@ -1,5 +1,6 @@
 //! SQLite persistence with one profile owner and one dedicated connection thread.
 
+mod backup_ops;
 mod catalog_ops;
 mod detail_ops;
 mod helpers;
@@ -216,6 +217,15 @@ impl Drop for Worker {
 
 impl SqliteRepository {
     fn start(database_path: PathBuf, lock: File) -> Result<Self, OpenError> {
+        let profile_dir = database_path
+            .parent()
+            .ok_or_else(|| {
+                OpenError::Database(format!(
+                    "database path '{}' has no parent profile directory",
+                    database_path.display()
+                ))
+            })?
+            .to_path_buf();
         let (sender, receiver) = mpsc::channel();
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
@@ -225,7 +235,7 @@ impl SqliteRepository {
                 match connection {
                     Ok(mut connection) => {
                         let _ = ready_sender.send(Ok(()));
-                        run_worker(&mut connection, receiver);
+                        run_worker(&mut connection, profile_dir, receiver);
                     }
                     Err(error) => {
                         let _ = ready_sender.send(Err(error.to_string()));
@@ -1264,6 +1274,12 @@ impl Repository for SqliteRepository {
     fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>> {
         mut_cmd!(self, ListExportTasks {})
     }
+    fn create_backup(&self) -> RepositoryFuture<'_, Vec<u8>> {
+        mut_cmd!(self, CreateBackup {})
+    }
+    fn restore_backup(&self, data: Vec<u8>) -> RepositoryFuture<'_, ()> {
+        mut_cmd!(self, RestoreBackup { data })
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1698,6 +1714,13 @@ enum Command {
     ListExportTasks {
         reply: oneshot::Sender<Result<Vec<Task>, RepositoryError>>,
     },
+    CreateBackup {
+        reply: oneshot::Sender<Result<Vec<u8>, RepositoryError>>,
+    },
+    RestoreBackup {
+        data: Vec<u8>,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
     #[cfg(test)]
     Diagnostics(oneshot::Sender<Result<Diagnostics, RepositoryError>>),
     #[cfg(test)]
@@ -1707,7 +1730,11 @@ enum Command {
     },
 }
 
-fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
+fn run_worker(
+    connection: &mut Connection,
+    profile_dir: PathBuf,
+    receiver: mpsc::Receiver<Command>,
+) {
     for command in receiver {
         match command {
             Command::CreateTask {
@@ -2557,6 +2584,12 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
             }
             Command::ListExportTasks { reply } => {
                 let _ = reply.send(transfer_ops::list_export_tasks(connection));
+            }
+            Command::CreateBackup { reply } => {
+                let _ = reply.send(backup_ops::create_backup(connection, &profile_dir));
+            }
+            Command::RestoreBackup { data, reply } => {
+                let _ = reply.send(backup_ops::restore_backup(connection, &profile_dir, &data));
             }
             #[cfg(test)]
             Command::Diagnostics(reply) => {

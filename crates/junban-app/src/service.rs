@@ -1262,6 +1262,27 @@ where
         )
     }
 
+    /// Create a complete framed profile backup artifact.
+    pub async fn create_backup(&self) -> Result<Vec<u8>, AppError> {
+        self.repository
+            .create_backup()
+            .await
+            .map_err(AppError::from)
+    }
+
+    /// Validate and restore a complete backup artifact.
+    pub async fn restore_backup(&self, data: Vec<u8>) -> Result<(), AppError> {
+        if data.is_empty() {
+            return Err(AppError::Validation(ValidationError::Empty {
+                field: "backup",
+            }));
+        }
+        self.repository
+            .restore_backup(data)
+            .await
+            .map_err(AppError::from)
+    }
+
     /// Serialize transferable tasks for download. Output is built from paged storage reads.
     pub async fn export_tasks(&self, format: ExportFormat) -> Result<String, AppError> {
         let tasks = self
@@ -2253,6 +2274,22 @@ mod tests {
         fn list_export_tasks(&self) -> crate::RepositoryFuture<'_, Vec<Task>> {
             self.calls.lock().unwrap().push("list_export_tasks");
             Box::pin(async { Ok(Vec::new()) })
+        }
+        fn create_backup(&self) -> crate::RepositoryFuture<'_, Vec<u8>> {
+            self.calls.lock().unwrap().push("create_backup");
+            Box::pin(async {
+                Err(RepositoryError::Storage(
+                    "create_backup unused in unit fake".into(),
+                ))
+            })
+        }
+        fn restore_backup(&self, _: Vec<u8>) -> crate::RepositoryFuture<'_, ()> {
+            self.calls.lock().unwrap().push("restore_backup");
+            Box::pin(async {
+                Err(RepositoryError::Storage(
+                    "restore_backup unused in unit fake".into(),
+                ))
+            })
         }
     }
 

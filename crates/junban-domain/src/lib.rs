@@ -83,11 +83,14 @@ pub use timeblock::{
     TimeSlotDraft, replan_window, validate_timeblock_date_range,
 };
 pub use transfer::{
-    ImportDraft, MAX_TRANSFER_CONTENT_BYTES, TransferApply, TransferError, TransferFormat,
-    TransferPreview, TransferWarning, content_fingerprint, draft_to_task_fields, export_tasks_csv,
-    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, parse_csv_transfer,
-    parse_json_transfer, parse_markdown_transfer, parse_todoist_json, preview_transfer,
-    validate_preview_matches_apply,
+    BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_VERSION, BackupError, BackupHeader, BackupManifest,
+    ImportDraft, MAX_BACKUP_MANIFEST_BYTES, MAX_BACKUP_PAYLOAD_BYTES, MAX_TRANSFER_CONTENT_BYTES,
+    TransferApply, TransferError, TransferFormat, TransferPreview, TransferWarning,
+    content_fingerprint, decode_sha256_hex, draft_to_task_fields, export_tasks_csv,
+    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, frame_backup_envelope,
+    parse_backup_envelope, parse_csv_transfer, parse_json_transfer, parse_markdown_transfer,
+    parse_todoist_json, preview_transfer, read_backup_header, sha256_bytes, sha256_hex,
+    validate_backup_header, validate_preview_matches_apply, write_backup_header,
 };
 pub use values::{
     ActualMinutes, CommentBody, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,

@@ -1,14 +1,17 @@
 //! Authenticated `/api/v1` route handlers.
 
+use std::time::Duration;
+
 use axum::{
     Json,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Extension, Path as AxumPath, Query, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use jiff::{Zoned, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use junban_app::ExportFormat;
+use junban_storage::{ensure_private_dir, write_private_file};
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
@@ -41,7 +44,7 @@ use crate::dto::{
     SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
     TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
     TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
-    TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
+    RestoreResponse, TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::reminder_wake::open_reminder_sse_stream;
@@ -3355,4 +3358,169 @@ const _: fn() = || {
     let _: Option<TextImportDraftDto> = None;
     let _: Option<ReminderOccurrenceDto> = None;
     let _: usize = MAX_SSE_CONNECTIONS;
+    let _: Option<RestoreResponse> = None;
 };
+
+// ── complete backup / restore ──────────────────────────────────────────────
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/backup",
+    operation_id = "create_backup",
+    responses(
+        (status = 200, description = "Framed .junban-backup artifact"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn create_backup(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Response, ApiError> {
+    if state.maintenance().maintenance_active() || !state.maintenance().is_normal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_mode",
+            "server is temporarily unavailable for maintenance",
+            true,
+            &request_id,
+        ));
+    }
+    let bytes = state
+        .service
+        .create_backup()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let stamp = Timestamp::now().to_string().replace(':', "-");
+    let filename = format!("junban-{stamp}.junban-backup");
+    let mut response = Response::new(Body::from(bytes));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/backup/restore",
+    operation_id = "restore_backup",
+    request_body(content_type = "application/octet-stream"),
+    responses(
+        (status = 200, body = RestoreResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn restore_backup(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    body: Bytes,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    if body.is_empty() {
+        return Err(validation_error(
+            junban_domain::ValidationError::Empty { field: "backup" },
+            &request_id,
+        ));
+    }
+    if body.len() as u64 > junban_domain::MAX_BACKUP_PAYLOAD_BYTES + (1024 * 1024) as u64 {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "backup upload exceeds the allowed size",
+            false,
+            &request_id,
+        ));
+    }
+
+    let backups_dir = state.profile_dir.join("backups");
+    ensure_private_dir(&backups_dir).map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not prepare backup staging directory",
+            true,
+            &request_id,
+        )
+    })?;
+    let stamp = Timestamp::now().to_string().replace(':', "-");
+    let staged = backups_dir.join(format!(".restore-upload-{stamp}.junban-backup"));
+    if let Err(error) = write_private_file(&staged, &body) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            format!("could not stage backup upload: {error}"),
+            true,
+            &request_id,
+        ));
+    }
+
+    let data = body.to_vec();
+
+    let gate = state.maintenance();
+    if !gate.enter_maintenance() {
+        let _ = std::fs::remove_file(&staged);
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "maintenance_conflict",
+            "another maintenance operation is already in progress",
+            false,
+            &request_id,
+        ));
+    }
+
+    gate.release();
+    state.invalidate_sessions();
+
+    let forwarder_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while state.active_forwarders.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        if tokio::time::Instant::now() >= forwarder_deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    if !gate.drain(crate::RESTORE_DRAIN_DEADLINE).await {
+        gate.leave_maintenance();
+        let _ = std::fs::remove_file(&staged);
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_drain_timeout",
+            "could not drain admitted requests before restore",
+            true,
+            &request_id,
+        ));
+    }
+
+    match state.service.restore_backup(data).await {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&staged);
+            gate.mark_restart_required();
+            Ok(Json(RestoreResponse {
+                restart_required: true,
+            }))
+        }
+        Err(error) => {
+            gate.leave_maintenance();
+            let _ = std::fs::remove_file(&staged);
+            Err(ApiError::from_app(error, &request_id))
+        }
+    }
+}

@@ -76,6 +76,134 @@
         ]
       }
     },
+    "/api/v1/backup": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "create_backup",
+        "responses": {
+          "200": {
+            "description": "Framed .junban-backup artifact"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/restore": {
+      "post": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "restore_backup",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/calendar/tasks": {
       "get": {
         "tags": [
@@ -8813,6 +8941,63 @@
         },
         "additionalProperties": false
       },
+      "BackupManifestDto": {
+        "type": "object",
+        "description": "Inventory snapshot embedded in a backup artifact (wire projection).",
+        "required": [
+          "artifact_version",
+          "schema_version",
+          "created_at",
+          "payload_sha256",
+          "task_count",
+          "project_count",
+          "tag_count",
+          "event_count",
+          "revision"
+        ],
+        "properties": {
+          "artifact_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "event_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "payload_sha256": {
+            "type": "string"
+          },
+          "project_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "task_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "BulkActionDto": {
         "oneOf": [
           {
@@ -12090,6 +12275,18 @@
           "time_slot",
           "settings"
         ]
+      },
+      "RestoreResponse": {
+        "type": "object",
+        "description": "Successful restore response; process must restart before normal traffic resumes.",
+        "required": [
+          "restart_required"
+        ],
+        "properties": {
+          "restart_required": {
+            "type": "boolean"
+          }
+        }
       },
       "ResyncScopeDto": {
         "type": "object",

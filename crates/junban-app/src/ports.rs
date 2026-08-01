@@ -523,4 +523,10 @@ pub trait Repository: Send + Sync + 'static {
 
     /// Load every task for transfer export serialization.
     fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>>;
+
+    /// Create a complete framed `.junban-backup` envelope for this profile.
+    fn create_backup(&self) -> RepositoryFuture<'_, Vec<u8>>;
+
+    /// Validate and apply a complete backup envelope into the live profile.
+    fn restore_backup(&self, data: Vec<u8>) -> RepositoryFuture<'_, ()>;
 }

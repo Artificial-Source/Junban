@@ -92,6 +92,16 @@
               }
             }
           },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "",
             "content": {
@@ -630,9 +640,9 @@
             }
           },
           {
-            "name": "epoch",
+            "name": "event_epoch",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -723,6 +733,16 @@
             "description": "Transfer document body"
           },
           "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "",
             "content": {
               "application/json": {
@@ -3926,6 +3946,49 @@
             }
           },
           "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sync-state": {
+      "get": {
+        "tags": ["routes"],
+        "operationId": "get_sync_state",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStateResponse"
+                }
+              }
+            }
+          },
+          "401": {
             "description": "",
             "content": {
               "application/json": {
@@ -8547,10 +8610,6 @@
   },
   "components": {
     "schemas": {
-      "AccentColorDto": {
-        "type": "string",
-        "enum": ["blue", "green", "purple", "orange", "red", "pink", "teal", "yellow"]
-      },
       "AcquireReminderLeaseRequest": {
         "type": "object",
         "properties": {
@@ -8677,13 +8736,17 @@
       },
       "AppearanceSettingsDto": {
         "type": "object",
-        "required": ["theme", "accent", "density", "font_size", "reduced_motion"],
+        "required": ["theme", "accent", "density", "font_size", "font_family", "reduced_motion"],
         "properties": {
           "accent": {
-            "$ref": "#/components/schemas/AccentColorDto"
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
           },
           "density": {
             "$ref": "#/components/schemas/DensityDto"
+          },
+          "font_family": {
+            "$ref": "#/components/schemas/FontFamilyDto"
           },
           "font_size": {
             "$ref": "#/components/schemas/FontSizeDto"
@@ -8694,7 +8757,8 @@
           "theme": {
             "$ref": "#/components/schemas/ThemeDto"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AppendTimeSlotTaskRequest": {
         "type": "object",
@@ -8954,7 +9018,7 @@
       },
       "CalendarDefaultDto": {
         "type": "string",
-        "enum": ["week", "month"]
+        "enum": ["day", "week", "month"]
       },
       "CalendarTasksResponse": {
         "type": "object",
@@ -9574,7 +9638,7 @@
       },
       "DateFormatDto": {
         "type": "string",
-        "enum": ["iso", "locale"]
+        "enum": ["relative", "short", "long", "iso"]
       },
       "DateTimeSettingsDto": {
         "type": "object",
@@ -9595,11 +9659,12 @@
           "week_start": {
             "$ref": "#/components/schemas/WeekStartDto"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "DensityDto": {
         "type": "string",
-        "enum": ["comfortable", "compact"]
+        "enum": ["compact", "default", "comfortable"]
       },
       "DiagnosticEntry": {
         "type": "object",
@@ -9846,7 +9911,12 @@
           "weekly_review_enabled": {
             "type": "boolean"
           }
-        }
+        },
+        "additionalProperties": false
+      },
+      "FontFamilyDto": {
+        "type": "string",
+        "enum": ["outfit", "inter", "system"]
       },
       "FontSizeDto": {
         "type": "string",
@@ -9972,7 +10042,8 @@
           "chord": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "LocalDueTimeDto": {
         "type": "object",
@@ -10158,7 +10229,8 @@
           "sound_enabled": {
             "type": "boolean"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NudgeRuleFactsDto": {
         "type": "object",
@@ -10198,7 +10270,8 @@
             "format": "int32",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NudgesResponse": {
         "type": "object",
@@ -10473,7 +10546,8 @@
               }
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PatchTagRequest": {
         "type": "object",
@@ -10699,7 +10773,8 @@
               }
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ProfileResponse": {
         "type": "object",
@@ -10986,7 +11061,8 @@
             "format": "int32",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ReminderWakeEventDto": {
         "type": "object",
@@ -11516,6 +11592,21 @@
           }
         }
       },
+      "SyncStateResponse": {
+        "type": "object",
+        "description": "Atomic event-stream identity and head revision snapshot.",
+        "required": ["event_epoch", "revision"],
+        "properties": {
+          "event_epoch": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "TagDto": {
         "type": "object",
         "required": ["id", "name", "color", "created_at", "updated_at"],
@@ -11594,8 +11685,11 @@
       },
       "TaskDefaultsDto": {
         "type": "object",
-        "required": ["default_view"],
+        "required": ["default_view", "confirm_before_delete"],
         "properties": {
+          "confirm_before_delete": {
+            "type": "boolean"
+          },
           "default_estimated_minutes": {
             "type": ["integer", "null"],
             "format": "int32",
@@ -11609,7 +11703,8 @@
           "default_view": {
             "$ref": "#/components/schemas/TaskViewPresetDto"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TaskDto": {
         "type": "object",
@@ -11978,7 +12073,7 @@
       },
       "ThemeDto": {
         "type": "string",
-        "enum": ["light", "dark", "nord"]
+        "enum": ["system", "light", "dark", "nord"]
       },
       "TimeBlockDto": {
         "type": "object",
@@ -12246,7 +12341,7 @@
       },
       "WeekStartDto": {
         "type": "string",
-        "enum": ["sunday", "monday"]
+        "enum": ["sunday", "monday", "saturday"]
       },
       "WeeklyDayStatsDto": {
         "type": "object",
@@ -12471,7 +12566,8 @@
             "format": "int32",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

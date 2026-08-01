@@ -23,7 +23,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -32,11 +36,11 @@ use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AppSettings, BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
-    MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
+    ExportFormat, MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
     ReplanPastBlocksPreview, Repository, RepositoryError, RepositoryFuture, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, TagDraft, TagPatch, TaskListAsOf,
-    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
-    TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
+    SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile, SyncState, TagDraft,
+    TagPatch, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
     TimeblockingRangeQuery,
 };
 use junban_domain::{
@@ -80,6 +84,47 @@ pub struct ProfileOwner {
     repository: SqliteRepository,
 }
 
+/// Profile-lock owner used when the normal SQLite worker cannot be constructed.
+///
+/// Recovery mode deliberately has no repository or application service. It can only
+/// preflight a complete backup and replace the unavailable database for next restart.
+pub struct RecoveryOwner {
+    profile_dir: PathBuf,
+    _lock: File,
+}
+
+impl RecoveryOwner {
+    pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
+        let profile_dir = profile_dir.as_ref().to_path_buf();
+        ensure_private_dir(&profile_dir)?;
+        let lock_path = profile_dir.join(LOCK_FILE);
+        let lock = open_private_file(&lock_path)?;
+        FileExt::try_lock(&lock).map_err(|error| match error {
+            fs4::TryLockError::WouldBlock => OpenError::AlreadyOwned,
+            fs4::TryLockError::Error(error) => OpenError::Io(error),
+        })?;
+        Ok(Self {
+            profile_dir,
+            _lock: lock,
+        })
+    }
+
+    #[must_use]
+    pub fn profile_dir(&self) -> &Path {
+        &self.profile_dir
+    }
+
+    /// Strictly validate and epoch-rotate a complete backup before cutover.
+    pub fn prepare_restore(&self, upload: StagedFile) -> Result<StagedFile, RepositoryError> {
+        backup_ops::prepare_restore(&self.profile_dir, upload)
+    }
+
+    /// Replace the unavailable database while retaining its exact files for rollback.
+    pub fn complete_restore(&self, candidate: StagedFile) -> Result<(), RepositoryError> {
+        recovery_replace_database(&self.profile_dir, &candidate)
+    }
+}
+
 impl ProfileOwner {
     pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
         let profile_dir = profile_dir.as_ref();
@@ -93,7 +138,8 @@ impl ProfileOwner {
         })?;
 
         let database_path = profile_dir.join(DATABASE_FILE);
-        open_private_file(&database_path)?;
+        open_private_file(&database_path)
+            .map_err(|error| OpenError::Database(error.to_string()))?;
         let repository = SqliteRepository::start(database_path, lock)?;
         Ok(Self { repository })
     }
@@ -131,6 +177,68 @@ pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     set_private_file_permissions(path)
 }
 
+/// Durably replace a private file without exposing a truncated intermediate value.
+pub fn atomic_replace_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    atomic_replace_private_file_with(path, contents, |_| Ok(()))
+}
+
+fn atomic_replace_private_file_with(
+    path: &Path,
+    contents: &[u8],
+    before_rename: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "private file has no parent"))?;
+    ensure_private_dir(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "private file name is not UTF-8",
+            )
+        })?;
+
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let temp_path = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp_path)?;
+        io::Write::write_all(&mut file, contents)?;
+        file.sync_all()?;
+        set_private_file_permissions(&temp_path)?;
+        before_rename(&temp_path)?;
+        fs::rename(&temp_path, path)?;
+        sync_directory(parent)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Private profile file holding operator-added Host allowlist entries (JSON string array).
 pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
 
@@ -158,6 +266,15 @@ pub fn save_allowed_hosts(
     hosts: &HashSet<String>,
     cli_hosts: &[String],
 ) -> io::Result<()> {
+    save_allowed_hosts_with(profile_dir, hosts, cli_hosts, |_| Ok(()))
+}
+
+fn save_allowed_hosts_with(
+    profile_dir: &Path,
+    hosts: &HashSet<String>,
+    cli_hosts: &[String],
+    before_rename: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let cli_set: HashSet<&str> = cli_hosts.iter().map(String::as_str).collect();
     let mut persisted: Vec<&String> = hosts
         .iter()
@@ -167,8 +284,7 @@ pub fn save_allowed_hosts(
     let path = profile_dir.join(ALLOWED_HOSTS_FILE);
     let mut json = serde_json::to_vec(&persisted).map_err(io::Error::other)?;
     json.push(b'\n');
-    write_private_file(&path, &json)?;
-    Ok(())
+    atomic_replace_private_file_with(&path, &json, before_rename)
 }
 
 fn open_private_file(path: &Path) -> io::Result<File> {
@@ -868,8 +984,8 @@ impl Repository for SqliteRepository {
     fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp> {
         mut_cmd!(self, ListEvents { since })
     }
-    fn get_event_epoch(&self) -> RepositoryFuture<'_, String> {
-        mut_cmd!(self, GetEventEpoch {})
+    fn get_sync_state(&self) -> RepositoryFuture<'_, SyncState> {
+        mut_cmd!(self, GetSyncState {})
     }
     fn undo(
         &self,
@@ -1271,14 +1387,17 @@ impl Repository for SqliteRepository {
             }
         )
     }
-    fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>> {
-        mut_cmd!(self, ListExportTasks {})
+    fn create_export(&self, format: ExportFormat) -> RepositoryFuture<'_, StagedFile> {
+        mut_cmd!(self, CreateExport { format })
     }
-    fn create_backup(&self) -> RepositoryFuture<'_, Vec<u8>> {
+    fn create_backup(&self) -> RepositoryFuture<'_, StagedFile> {
         mut_cmd!(self, CreateBackup {})
     }
-    fn restore_backup(&self, data: Vec<u8>) -> RepositoryFuture<'_, ()> {
-        mut_cmd!(self, RestoreBackup { data })
+    fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile> {
+        mut_cmd!(self, PrepareRestore { upload })
+    }
+    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()> {
+        mut_cmd!(self, RestoreBackup { candidate })
     }
 }
 
@@ -1529,8 +1648,8 @@ enum Command {
         since: u64,
         reply: oneshot::Sender<Result<EventCatchUp, RepositoryError>>,
     },
-    GetEventEpoch {
-        reply: oneshot::Sender<Result<String, RepositoryError>>,
+    GetSyncState {
+        reply: oneshot::Sender<Result<SyncState, RepositoryError>>,
     },
     Undo {
         source_operation_id: OperationId,
@@ -1711,14 +1830,19 @@ enum Command {
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
-    ListExportTasks {
-        reply: oneshot::Sender<Result<Vec<Task>, RepositoryError>>,
+    CreateExport {
+        format: ExportFormat,
+        reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
     },
     CreateBackup {
-        reply: oneshot::Sender<Result<Vec<u8>, RepositoryError>>,
+        reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
+    },
+    PrepareRestore {
+        upload: StagedFile,
+        reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
     },
     RestoreBackup {
-        data: Vec<u8>,
+        candidate: StagedFile,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
     },
     #[cfg(test)]
@@ -2232,8 +2356,8 @@ fn run_worker(
             Command::ListEvents { since, reply } => {
                 let _ = reply.send(detail_ops::list_events(connection, since));
             }
-            Command::GetEventEpoch { reply } => {
-                let _ = reply.send(read_event_epoch(connection));
+            Command::GetSyncState { reply } => {
+                let _ = reply.send(read_sync_state(connection));
             }
             Command::Undo {
                 source_operation_id,
@@ -2582,14 +2706,25 @@ fn run_worker(
                     now,
                 ));
             }
-            Command::ListExportTasks { reply } => {
-                let _ = reply.send(transfer_ops::list_export_tasks(connection));
+            Command::CreateExport { format, reply } => {
+                let _ = reply.send(transfer_ops::create_export(
+                    connection,
+                    &profile_dir,
+                    format,
+                ));
             }
             Command::CreateBackup { reply } => {
                 let _ = reply.send(backup_ops::create_backup(connection, &profile_dir));
             }
-            Command::RestoreBackup { data, reply } => {
-                let _ = reply.send(backup_ops::restore_backup(connection, &profile_dir, &data));
+            Command::PrepareRestore { upload, reply } => {
+                let _ = reply.send(backup_ops::prepare_restore(&profile_dir, upload));
+            }
+            Command::RestoreBackup { candidate, reply } => {
+                let _ = reply.send(backup_ops::restore_backup(
+                    connection,
+                    &profile_dir,
+                    candidate,
+                ));
             }
             #[cfg(test)]
             Command::Diagnostics(reply) => {
@@ -2606,12 +2741,93 @@ fn run_worker(
     }
 }
 
-fn read_event_epoch(connection: &Connection) -> Result<String, RepositoryError> {
+fn recovery_replace_database(
+    profile_dir: &Path,
+    candidate: &StagedFile,
+) -> Result<(), RepositoryError> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let backups_dir = profile_dir.join("backups").join("pre-recovery");
+    ensure_private_dir(&backups_dir)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?
+        .as_nanos();
+    let rollback_dir = backups_dir.join(format!("{stamp}-{}", std::process::id()));
+    ensure_private_dir(&rollback_dir)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+
+    let live = profile_dir.join(DATABASE_FILE);
+    let staged = profile_dir.join(format!(".{DATABASE_FILE}.recovery-new"));
+    if staged.exists() {
+        fs::remove_file(&staged).map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    }
+    fs::copy(candidate.path(), &staged)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    set_private_file_permissions(&staged)
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    File::open(&staged)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+
+    let live_files = [
+        (live.clone(), rollback_dir.join(DATABASE_FILE)),
+        (
+            profile_dir.join(format!("{DATABASE_FILE}-wal")),
+            rollback_dir.join(format!("{DATABASE_FILE}-wal")),
+        ),
+        (
+            profile_dir.join(format!("{DATABASE_FILE}-shm")),
+            rollback_dir.join(format!("{DATABASE_FILE}-shm")),
+        ),
+    ];
+    let mut moved = Vec::new();
+    for (source, backup) in &live_files {
+        if source.exists() {
+            if let Err(error) = fs::rename(source, backup) {
+                for (restore_source, restore_target) in moved.into_iter().rev() {
+                    let _ = fs::rename(restore_source, restore_target);
+                }
+                let _ = fs::remove_file(&staged);
+                return Err(RepositoryError::Storage(error.to_string()));
+            }
+            moved.push((backup.clone(), source.clone()));
+        }
+    }
+
+    if let Err(error) = fs::rename(&staged, &live) {
+        for (restore_source, restore_target) in moved.into_iter().rev() {
+            let _ = fs::rename(restore_source, restore_target);
+        }
+        let _ = fs::remove_file(&staged);
+        return Err(RepositoryError::Storage(error.to_string()));
+    }
+    File::open(profile_dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    Ok(())
+}
+
+fn read_sync_state(connection: &Connection) -> Result<SyncState, RepositoryError> {
     connection
         .query_row(
-            "SELECT event_epoch FROM app_state WHERE singleton = 1",
+            "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
             [],
-            |row| row.get(0),
+            |row| {
+                let revision = row.get::<_, i64>(1)?;
+                let revision = u64::try_from(revision).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        1,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?;
+                Ok(SyncState {
+                    event_epoch: row.get(0)?,
+                    revision,
+                })
+            },
         )
         .map_err(|error| RepositoryError::Storage(error.to_string()))
 }

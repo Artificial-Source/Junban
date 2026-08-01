@@ -5800,6 +5800,12 @@ async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
     let mut planning = initial.planning.clone();
     planning.capacity_minutes = 300;
     planning.work_hours = Some(junban_domain::WorkHours::new(9 * 60, 17 * 60).unwrap());
+    let mut shortcuts = initial.keyboard_shortcuts.clone();
+    shortcuts
+        .iter_mut()
+        .find(|shortcut| shortcut.action == "quick-add")
+        .unwrap()
+        .chord = "cmd+j".into();
 
     let mutation = repo
         .patch_settings(
@@ -5807,6 +5813,7 @@ async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
             junban_app::SettingsPatch {
                 features: Some(features),
                 planning: Some(planning),
+                keyboard_shortcuts: Some(shortcuts),
                 ..Default::default()
             },
             now(),
@@ -5834,8 +5841,33 @@ async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
             .map(|h| (h.start_minute, h.end_minute)),
         Some((540, 1020))
     );
-    assert_eq!(updated.appearance.theme, junban_domain::Theme::Light);
+    assert_eq!(updated.appearance.theme, junban_domain::Theme::System);
     assert_eq!(updated.date_time.week_start, WeekStart::Sunday);
+    assert_eq!(
+        updated
+            .keyboard_shortcuts
+            .iter()
+            .find(|shortcut| shortcut.action == "quick-add")
+            .unwrap()
+            .chord,
+        "cmd+j"
+    );
+
+    drop(updated);
+    drop(repo);
+    drop(owner);
+    let reopened = ProfileOwner::open(&directory.0).unwrap();
+    let persisted = reopened.repository().get_settings().await.unwrap();
+    assert!(persisted.features.eat_the_frog_enabled);
+    assert_eq!(
+        persisted
+            .keyboard_shortcuts
+            .iter()
+            .find(|shortcut| shortcut.action == "quick-add")
+            .unwrap()
+            .chord,
+        "cmd+j"
+    );
 }
 
 #[tokio::test]
@@ -5849,8 +5881,8 @@ async fn settings_patch_rejects_reserved_browser_chords() {
             operation(),
             junban_app::SettingsPatch {
                 keyboard_shortcuts: Some(vec![junban_domain::KeyboardShortcut {
-                    action: "reload".into(),
-                    chord: "Ctrl+T".into(),
+                    action: "new-project".into(),
+                    chord: "cmd+shift+n".into(),
                 }]),
                 ..Default::default()
             },
@@ -5859,6 +5891,31 @@ async fn settings_patch_rejects_reserved_browser_chords() {
         .await
         .unwrap_err();
     assert!(matches!(error, RepositoryError::Validation(_)));
+}
+
+#[test]
+fn allowed_hosts_atomic_failure_before_rename_preserves_prior_policy() {
+    let directory = TestDir::new();
+    let profile = &directory.0;
+    let cli = vec!["127.0.0.1:4219".to_owned()];
+    let old = std::collections::HashSet::from([cli[0].clone(), "old.tailnet.ts.net".to_owned()]);
+    crate::save_allowed_hosts(profile, &old, &cli).unwrap();
+    let new = std::collections::HashSet::from([cli[0].clone(), "new.tailnet.ts.net".to_owned()]);
+
+    let error = crate::save_allowed_hosts_with(profile, &new, &cli, |_| {
+        Err(std::io::Error::other("injected before rename"))
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Other);
+    let reloaded = crate::load_allowed_hosts(profile, cli).unwrap();
+    assert!(reloaded.contains("old.tailnet.ts.net"));
+    assert!(!reloaded.contains("new.tailnet.ts.net"));
+    let sibling_temps = std::fs::read_dir(profile)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(sibling_temps, 0);
 }
 
 #[test]
@@ -5878,7 +5935,16 @@ fn load_and_save_allowed_hosts_merges_cli_and_persisted() {
     assert!(reloaded.contains("device.tailnet.ts.net"));
     assert!(reloaded.contains("127.0.0.1:4219"));
 
-    let raw = std::fs::read_to_string(profile.join(crate::ALLOWED_HOSTS_FILE)).unwrap();
+    let path = profile.join(crate::ALLOWED_HOSTS_FILE);
+    let raw = std::fs::read_to_string(&path).unwrap();
     assert!(raw.contains("device.tailnet.ts.net"));
     assert!(!raw.contains("127.0.0.1:4219"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 }

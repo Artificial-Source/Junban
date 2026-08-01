@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    EstimatedMinutes, NudgeRuleKind, NudgeRuleSettings, Priority, ReminderChannel,
+    EstimatedMinutes, HexColor, NudgeRuleKind, NudgeRuleSettings, Priority, ReminderChannel,
     ReminderChannelSet, ReminderSettings, TaskViewPreset, ValidationError, WeekStart, WorkHours,
 };
 
@@ -17,16 +17,39 @@ pub const MAX_CAPACITY_MINUTES: u32 = 1440;
 
 /// Browser chords that must never be claimed by the application.
 pub const RESERVED_BROWSER_CHORDS: &[&str] = &[
-    "Ctrl+T",
-    "Ctrl+W",
-    "Ctrl+N",
-    "Ctrl+D",
-    "F5",
-    "F11",
-    "F12",
-    "Ctrl+Shift+T",
-    "Ctrl+Shift+N",
-    "Alt+D",
+    "cmd+t",
+    "cmd+w",
+    "cmd+n",
+    "cmd+d",
+    "cmd+l",
+    "cmd+r",
+    "cmd+shift+r",
+    "cmd+shift+t",
+    "cmd+shift+n",
+    "f5",
+    "f11",
+    "f12",
+];
+
+/// Commands currently owned by `AppLayout` and therefore safe to persist.
+pub const KEYBOARD_SHORTCUT_ACTIONS: &[&str] = &[
+    "quick-add",
+    "search",
+    "command-palette",
+    "new-project",
+    "undo",
+    "redo",
+    "today",
+    "inbox",
+    "upcoming",
+    "someday",
+    "completed",
+    "cancelled",
+    "filters",
+    "focus-mode",
+    "plan-my-day",
+    "end-of-day",
+    "weekly-review",
 ];
 
 // ── Appearance ──────────────────────────────────────────────────────────────
@@ -34,6 +57,7 @@ pub const RESERVED_BROWSER_CHORDS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
+    System,
     Light,
     Dark,
     Nord,
@@ -42,12 +66,13 @@ pub enum Theme {
 impl Theme {
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         match value {
+            "system" => Ok(Self::System),
             "light" => Ok(Self::Light),
             "dark" => Ok(Self::Dark),
             "nord" => Ok(Self::Nord),
             _ => Err(ValidationError::InvalidFormat {
                 field: "theme",
-                expected: "light|dark|nord",
+                expected: "system|light|dark|nord",
             }),
         }
     }
@@ -55,6 +80,7 @@ impl Theme {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
             Self::Nord => "nord",
@@ -64,65 +90,21 @@ impl Theme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AccentColor {
-    Blue,
-    Green,
-    Purple,
-    Orange,
-    Red,
-    Pink,
-    Teal,
-    Yellow,
-}
-
-impl AccentColor {
-    pub fn parse(value: &str) -> Result<Self, ValidationError> {
-        match value {
-            "blue" => Ok(Self::Blue),
-            "green" => Ok(Self::Green),
-            "purple" => Ok(Self::Purple),
-            "orange" => Ok(Self::Orange),
-            "red" => Ok(Self::Red),
-            "pink" => Ok(Self::Pink),
-            "teal" => Ok(Self::Teal),
-            "yellow" => Ok(Self::Yellow),
-            _ => Err(ValidationError::InvalidFormat {
-                field: "accent",
-                expected: "blue|green|purple|orange|red|pink|teal|yellow",
-            }),
-        }
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Blue => "blue",
-            Self::Green => "green",
-            Self::Purple => "purple",
-            Self::Orange => "orange",
-            Self::Red => "red",
-            Self::Pink => "pink",
-            Self::Teal => "teal",
-            Self::Yellow => "yellow",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Density {
-    Comfortable,
     Compact,
+    Default,
+    Comfortable,
 }
 
 impl Density {
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         match value {
-            "comfortable" => Ok(Self::Comfortable),
             "compact" => Ok(Self::Compact),
+            "default" => Ok(Self::Default),
+            "comfortable" => Ok(Self::Comfortable),
             _ => Err(ValidationError::InvalidFormat {
                 field: "density",
-                expected: "comfortable|compact",
+                expected: "compact|default|comfortable",
             }),
         }
     }
@@ -130,8 +112,9 @@ impl Density {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Comfortable => "comfortable",
             Self::Compact => "compact",
+            Self::Default => "default",
+            Self::Comfortable => "comfortable",
         }
     }
 }
@@ -167,12 +150,45 @@ impl FontSize {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontFamily {
+    Outfit,
+    Inter,
+    System,
+}
+
+impl FontFamily {
+    pub fn parse(value: &str) -> Result<Self, ValidationError> {
+        match value {
+            "outfit" => Ok(Self::Outfit),
+            "inter" => Ok(Self::Inter),
+            "system" => Ok(Self::System),
+            _ => Err(ValidationError::InvalidFormat {
+                field: "font_family",
+                expected: "outfit|inter|system",
+            }),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Outfit => "outfit",
+            Self::Inter => "inter",
+            Self::System => "system",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppearanceSettings {
     pub theme: Theme,
-    pub accent: AccentColor,
+    pub accent: HexColor,
     pub density: Density,
     pub font_size: FontSize,
+    pub font_family: FontFamily,
     pub reduced_motion: bool,
 }
 
@@ -180,20 +196,26 @@ impl AppearanceSettings {
     #[must_use]
     pub fn default_settings() -> Self {
         Self {
-            theme: Theme::Light,
-            accent: AccentColor::Blue,
-            density: Density::Comfortable,
+            theme: Theme::System,
+            accent: HexColor::new("#4073ff").expect("default accent is valid"),
+            density: Density::Default,
             font_size: FontSize::Medium,
+            font_family: FontFamily::System,
             reduced_motion: false,
         }
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
-        // Closed enums are already typed; keep a seam for future bounds.
+        // `HexColor` uses transparent serde for transport reuse, so validate the
+        // inner value again after deserialization instead of trusting construction.
+        HexColor::new(self.accent.as_str()).map_err(|_| ValidationError::InvalidFormat {
+            field: "accent",
+            expected: "#RRGGBB",
+        })?;
         let _ = self.theme.as_str();
-        let _ = self.accent.as_str();
         let _ = self.density.as_str();
         let _ = self.font_size.as_str();
+        let _ = self.font_family.as_str();
         Ok(())
     }
 }
@@ -203,6 +225,7 @@ impl AppearanceSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalendarDefault {
+    Day,
     Week,
     Month,
 }
@@ -210,11 +233,12 @@ pub enum CalendarDefault {
 impl CalendarDefault {
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         match value {
+            "day" => Ok(Self::Day),
             "week" => Ok(Self::Week),
             "month" => Ok(Self::Month),
             _ => Err(ValidationError::InvalidFormat {
                 field: "calendar_default",
-                expected: "week|month",
+                expected: "day|week|month",
             }),
         }
     }
@@ -222,6 +246,7 @@ impl CalendarDefault {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Day => "day",
             Self::Week => "week",
             Self::Month => "month",
         }
@@ -231,18 +256,22 @@ impl CalendarDefault {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DateFormat {
+    Relative,
+    Short,
+    Long,
     Iso,
-    Locale,
 }
 
 impl DateFormat {
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         match value {
+            "relative" => Ok(Self::Relative),
+            "short" => Ok(Self::Short),
+            "long" => Ok(Self::Long),
             "iso" => Ok(Self::Iso),
-            "locale" => Ok(Self::Locale),
             _ => Err(ValidationError::InvalidFormat {
                 field: "date_format",
-                expected: "iso|locale",
+                expected: "relative|short|long|iso",
             }),
         }
     }
@@ -250,8 +279,10 @@ impl DateFormat {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Relative => "relative",
+            Self::Short => "short",
+            Self::Long => "long",
             Self::Iso => "iso",
-            Self::Locale => "locale",
         }
     }
 }
@@ -285,6 +316,7 @@ impl TimeFormat {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DateTimeSettings {
     pub week_start: WeekStart,
     pub time_zone: String,
@@ -301,8 +333,8 @@ impl DateTimeSettings {
             week_start: WeekStart::Sunday,
             time_zone: "UTC".to_owned(),
             calendar_default: CalendarDefault::Week,
-            date_format: DateFormat::Locale,
-            time_format: TimeFormat::H24,
+            date_format: DateFormat::Relative,
+            time_format: TimeFormat::H12,
         }
     }
 
@@ -329,12 +361,14 @@ fn validate_time_zone(value: &str) -> Result<(), ValidationError> {
 // ── Task defaults ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_priority: Option<Priority>,
     pub default_view: TaskViewPreset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_estimated_minutes: Option<EstimatedMinutes>,
+    pub confirm_before_delete: bool,
 }
 
 impl TaskDefaults {
@@ -342,8 +376,9 @@ impl TaskDefaults {
     pub fn default_settings() -> Self {
         Self {
             default_priority: None,
-            default_view: TaskViewPreset::Today,
+            default_view: TaskViewPreset::Inbox,
             default_estimated_minutes: None,
+            confirm_before_delete: true,
         }
     }
 
@@ -355,26 +390,42 @@ impl TaskDefaults {
 // ── Keyboard ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeyboardShortcut {
-    /// Stable action id (`quick_add`, `command_palette`, …).
+    /// Stable hyphenated `AppLayout` command id.
     pub action: String,
-    /// Display chord such as `Ctrl+K` or `Ctrl+Shift+P`.
+    /// Platform-independent canonical chord (`cmd+k`, `g t`, …).
     pub chord: String,
 }
 
 impl KeyboardShortcut {
+    pub fn new(
+        action: impl Into<String>,
+        chord: impl Into<String>,
+    ) -> Result<Self, ValidationError> {
+        let action = canonicalize_shortcut_action(&action.into())?;
+        let chord = canonicalize_chord(&chord.into())?;
+        let shortcut = Self { action, chord };
+        shortcut.validate()?;
+        Ok(shortcut)
+    }
+
     pub fn validate(&self) -> Result<(), ValidationError> {
-        if self.action.trim().is_empty() {
-            return Err(ValidationError::Empty {
+        let action = canonicalize_shortcut_action(&self.action)?;
+        if action != self.action {
+            return Err(ValidationError::InvalidFormat {
                 field: "keyboard_shortcut.action",
+                expected: "a canonical supported action id",
             });
         }
-        if self.chord.trim().is_empty() {
-            return Err(ValidationError::Empty {
+        let chord = canonicalize_chord(&self.chord)?;
+        if chord != self.chord {
+            return Err(ValidationError::InvalidFormat {
                 field: "keyboard_shortcut.chord",
+                expected: "a canonical shortcut chord",
             });
         }
-        if is_reserved_browser_chord(&self.chord) {
+        if is_reserved_browser_chord(&chord) {
             return Err(ValidationError::Invalid {
                 field: "keyboard_shortcut.chord",
                 reason: "chord is reserved by the browser",
@@ -384,43 +435,158 @@ impl KeyboardShortcut {
     }
 }
 
-/// Normalize a chord for reserved-list comparison (`ctrl+shift+t` form).
+fn canonicalize_shortcut_action(action: &str) -> Result<String, ValidationError> {
+    let mut canonical = String::new();
+    let mut separator = false;
+    for character in action.trim().chars() {
+        if character == '_' || character == '-' || character.is_ascii_whitespace() {
+            separator = !canonical.is_empty();
+            continue;
+        }
+        if !character.is_ascii_alphanumeric() {
+            return Err(ValidationError::InvalidFormat {
+                field: "keyboard_shortcut.action",
+                expected: "a supported action id",
+            });
+        }
+        if separator {
+            canonical.push('-');
+            separator = false;
+        }
+        canonical.push(character.to_ascii_lowercase());
+    }
+    if canonical.is_empty() {
+        return Err(ValidationError::Empty {
+            field: "keyboard_shortcut.action",
+        });
+    }
+    if !KEYBOARD_SHORTCUT_ACTIONS.contains(&canonical.as_str()) {
+        return Err(ValidationError::Invalid {
+            field: "keyboard_shortcut.action",
+            reason: "action is not supported",
+        });
+    }
+    Ok(canonical)
+}
+
+fn canonicalize_chord(chord: &str) -> Result<String, ValidationError> {
+    let compact = chord
+        .trim()
+        .replace(" +", "+")
+        .replace("+ ", "+");
+    let strokes: Vec<_> = compact.split_ascii_whitespace().collect();
+    if strokes.is_empty() {
+        return Err(ValidationError::Empty {
+            field: "keyboard_shortcut.chord",
+        });
+    }
+    if strokes.len() > 2 {
+        return Err(malformed_chord());
+    }
+    strokes
+        .into_iter()
+        .map(canonicalize_stroke)
+        .collect::<Result<Vec<_>, _>>()
+        .map(|strokes| strokes.join(" "))
+}
+
+fn canonicalize_stroke(stroke: &str) -> Result<String, ValidationError> {
+    let parts: Vec<_> = stroke.split('+').collect();
+    if parts.is_empty() || parts.iter().any(|part| part.is_empty()) {
+        return Err(malformed_chord());
+    }
+
+    let mut cmd = false;
+    let mut shift = false;
+    let mut key: Option<String> = None;
+    for part in parts {
+        let part = part.to_ascii_lowercase();
+        match part.as_str() {
+            "cmd" | "command" | "control" | "ctrl" | "ctl" | "meta" | "super" | "win" => {
+                if cmd {
+                    return Err(malformed_chord());
+                }
+                cmd = true;
+            }
+            "shift" => {
+                if shift {
+                    return Err(malformed_chord());
+                }
+                shift = true;
+            }
+            "alt" | "option" => return Err(malformed_chord()),
+            value if is_valid_shortcut_key(value) && key.is_none() => key = Some(value.to_owned()),
+            _ => return Err(malformed_chord()),
+        }
+    }
+    let key = key.ok_or_else(malformed_chord)?;
+    let mut canonical = Vec::with_capacity(3);
+    if cmd {
+        canonical.push("cmd".to_owned());
+    }
+    if shift {
+        canonical.push("shift".to_owned());
+    }
+    canonical.push(key);
+    Ok(canonical.join("+"))
+}
+
+fn is_valid_shortcut_key(value: &str) -> bool {
+    (value.len() == 1 && value.as_bytes()[0].is_ascii_alphanumeric())
+        || matches!(
+            value,
+            "space"
+                | "enter"
+                | "escape"
+                | "tab"
+                | "arrowup"
+                | "arrowdown"
+                | "arrowleft"
+                | "arrowright"
+                | "home"
+                | "end"
+                | "pageup"
+                | "pagedown"
+                | "delete"
+                | "backspace"
+                | "f1"
+                | "f2"
+                | "f3"
+                | "f4"
+                | "f5"
+                | "f6"
+                | "f7"
+                | "f8"
+                | "f9"
+                | "f10"
+                | "f11"
+                | "f12"
+        )
+}
+
+fn malformed_chord() -> ValidationError {
+    ValidationError::InvalidFormat {
+        field: "keyboard_shortcut.chord",
+        expected: "cmd/shift modifiers plus a key, or a two-key chord",
+    }
+}
+
+/// Normalize supported aliases to the persisted platform-independent spelling.
 #[must_use]
 pub fn normalize_chord(chord: &str) -> String {
-    let mut parts: Vec<String> = chord
-        .split('+')
-        .map(|part| part.trim())
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let lower = part.to_ascii_lowercase();
-            match lower.as_str() {
-                "control" | "ctl" => "ctrl".to_owned(),
-                "option" => "alt".to_owned(),
-                "meta" | "cmd" | "command" | "super" | "win" => "meta".to_owned(),
-                other => other.to_owned(),
-            }
-        })
-        .collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    let key = parts.pop().unwrap_or_default();
-    parts.sort_unstable();
-    parts.push(key);
-    parts.join("+")
+    canonicalize_chord(chord).unwrap_or_default()
 }
 
 #[must_use]
 pub fn is_reserved_browser_chord(chord: &str) -> bool {
     let normalized = normalize_chord(chord);
-    RESERVED_BROWSER_CHORDS
-        .iter()
-        .any(|reserved| normalize_chord(reserved) == normalized)
+    !normalized.is_empty() && RESERVED_BROWSER_CHORDS.contains(&normalized.as_str())
 }
 
 // ── Notifications ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NotificationSettings {
     pub channels: ReminderChannelSet,
     pub reminder_defaults: ReminderSettings,
@@ -455,6 +621,7 @@ impl NotificationSettings {
 // ── Features ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FeatureSettings {
     pub nudges_enabled: bool,
     pub eat_the_frog_enabled: bool,
@@ -486,6 +653,7 @@ impl FeatureSettings {
 // ── Planning ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanningSettings {
     pub capacity_minutes: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -547,6 +715,7 @@ fn default_nudge_rules() -> Vec<NudgeRuleSettings> {
 // ── Aggregate ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppSettings {
     pub appearance: AppearanceSettings,
     pub date_time: DateTimeSettings,
@@ -627,36 +796,60 @@ impl Default for AppSettings {
 }
 
 fn default_keyboard_shortcuts() -> Vec<KeyboardShortcut> {
-    vec![
-        KeyboardShortcut {
-            action: "quick_add".to_owned(),
-            chord: "Ctrl+K".to_owned(),
-        },
-        KeyboardShortcut {
-            action: "command_palette".to_owned(),
-            chord: "Ctrl+Shift+P".to_owned(),
-        },
-        KeyboardShortcut {
-            action: "search".to_owned(),
-            chord: "Ctrl+F".to_owned(),
-        },
+    [
+        ("quick-add", "cmd+a"),
+        ("search", "cmd+k"),
+        ("command-palette", "cmd+shift+p"),
+        ("new-project", "g n"),
+        ("undo", "cmd+z"),
+        ("redo", "cmd+shift+z"),
+        ("today", "g t"),
+        ("inbox", "g i"),
+        ("upcoming", "g u"),
+        ("someday", "g s"),
+        ("completed", "g c"),
+        ("cancelled", "g x"),
+        ("filters", "g f"),
+        ("focus-mode", "cmd+shift+f"),
+        ("plan-my-day", "g p"),
+        ("end-of-day", "g e"),
+        ("weekly-review", "g w"),
     ]
+    .into_iter()
+    .map(|(action, chord)| KeyboardShortcut::new(action, chord).expect("default shortcut is valid"))
+    .collect()
 }
 
 fn validate_keyboard_shortcuts(shortcuts: &[KeyboardShortcut]) -> Result<(), ValidationError> {
     let mut seen_actions = Vec::with_capacity(shortcuts.len());
+    let mut seen_chords = Vec::with_capacity(shortcuts.len());
     for shortcut in shortcuts {
         shortcut.validate()?;
-        let action = shortcut.action.trim();
-        if seen_actions
-            .iter()
-            .any(|existing: &String| existing == action)
-        {
+        if seen_actions.contains(&shortcut.action) {
             return Err(ValidationError::Duplicate {
                 field: "keyboard_shortcuts.action",
             });
         }
-        seen_actions.push(action.to_owned());
+        if seen_chords.contains(&shortcut.chord) {
+            return Err(ValidationError::Duplicate {
+                field: "keyboard_shortcuts.chord",
+            });
+        }
+        seen_actions.push(shortcut.action.clone());
+        seen_chords.push(shortcut.chord.clone());
+    }
+
+    for chord in &seen_chords {
+        if !chord.contains(' ')
+            && seen_chords
+                .iter()
+                .any(|candidate| candidate.starts_with(&format!("{chord} ")))
+        {
+            return Err(ValidationError::Invalid {
+                field: "keyboard_shortcuts.chord",
+                reason: "single-key shortcut conflicts with a chord prefix",
+            });
+        }
     }
     Ok(())
 }
@@ -665,6 +858,7 @@ fn validate_keyboard_shortcuts(shortcuts: &[KeyboardShortcut]) -> Result<(), Val
 
 /// Section-level settings patch. `None` leaves a section unchanged; `Some` replaces it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<AppearanceSettings>,
@@ -737,7 +931,15 @@ mod tests {
         assert!(settings.features.nudges_enabled);
         assert!(!settings.features.eat_the_frog_enabled);
         assert!(!settings.features.task_jar_enabled);
-        assert_eq!(settings.appearance.theme, Theme::Light);
+        assert_eq!(settings.appearance.theme, Theme::System);
+        assert_eq!(settings.appearance.accent.as_str(), "#4073ff");
+        assert_eq!(settings.appearance.density, Density::Default);
+        assert_eq!(settings.appearance.font_family, FontFamily::System);
+        assert_eq!(settings.date_time.date_format, DateFormat::Relative);
+        assert_eq!(settings.date_time.time_format, TimeFormat::H12);
+        assert_eq!(settings.task_defaults.default_view, TaskViewPreset::Inbox);
+        assert!(settings.task_defaults.confirm_before_delete);
+        assert_eq!(settings.keyboard_shortcuts.len(), KEYBOARD_SHORTCUT_ACTIONS.len());
         settings.validate().unwrap();
     }
 
@@ -804,17 +1006,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_shortcut_actions_and_reserved_chords() {
+    fn shortcuts_reject_unknown_and_duplicate_actions() {
+        assert!(matches!(
+            KeyboardShortcut::new("open_tab", "cmd+k"),
+            Err(ValidationError::Invalid {
+                field: "keyboard_shortcut.action",
+                ..
+            })
+        ));
+
         let mut settings = AppSettings::default_settings();
         settings.keyboard_shortcuts = vec![
-            KeyboardShortcut {
-                action: "quick_add".into(),
-                chord: "Ctrl+K".into(),
-            },
-            KeyboardShortcut {
-                action: "quick_add".into(),
-                chord: "Ctrl+J".into(),
-            },
+            KeyboardShortcut::new("quick_add", "cmd+a").unwrap(),
+            KeyboardShortcut::new("quick-add", "cmd+k").unwrap(),
         ];
         assert!(matches!(
             settings.validate(),
@@ -822,32 +1026,73 @@ mod tests {
                 field: "keyboard_shortcuts.action"
             })
         ));
+    }
 
-        settings.keyboard_shortcuts = vec![KeyboardShortcut {
-            action: "open_tab".into(),
-            chord: "ctrl + t".into(),
-        }];
+    #[test]
+    fn shortcuts_reject_duplicate_reserved_malformed_and_prefix_ambiguous_bindings() {
+        let mut settings = AppSettings::default_settings();
+        settings.keyboard_shortcuts = vec![
+            KeyboardShortcut::new("quick-add", "Control + K").unwrap(),
+            KeyboardShortcut::new("search", "cmd+k").unwrap(),
+        ];
+        assert!(matches!(
+            settings.validate(),
+            Err(ValidationError::Duplicate {
+                field: "keyboard_shortcuts.chord"
+            })
+        ));
+
+        assert!(matches!(
+            KeyboardShortcut::new("new-project", "Control+Shift+N"),
+            Err(ValidationError::Invalid {
+                field: "keyboard_shortcut.chord",
+                ..
+            })
+        ));
+        assert!(matches!(
+            KeyboardShortcut::new("search", "cmd++k"),
+            Err(ValidationError::InvalidFormat {
+                field: "keyboard_shortcut.chord",
+                ..
+            })
+        ));
+
+        settings.keyboard_shortcuts = vec![
+            KeyboardShortcut::new("search", "g").unwrap(),
+            KeyboardShortcut::new("today", "g t").unwrap(),
+        ];
         assert!(matches!(
             settings.validate(),
             Err(ValidationError::Invalid {
-                field: "keyboard_shortcut.chord",
+                field: "keyboard_shortcuts.chord",
                 ..
             })
         ));
     }
 
     #[test]
+    fn shortcuts_allow_shared_multi_key_prefixes_and_canonicalize_input() {
+        let shortcuts = vec![
+            KeyboardShortcut::new("today", "G T").unwrap(),
+            KeyboardShortcut::new("cancelled", "g x").unwrap(),
+        ];
+        assert_eq!(shortcuts[0].chord, "g t");
+        assert_eq!(shortcuts[1].action, "cancelled");
+        validate_keyboard_shortcuts(&shortcuts).unwrap();
+    }
+
+    #[test]
     fn rejects_empty_notification_channels() {
         // Construct via JSON so we can bypass ReminderChannelSet::new.
-        let json = r#"{
-            "appearance":{"theme":"light","accent":"blue","density":"comfortable","font_size":"medium","reduced_motion":false},
-            "date_time":{"week_start":"sunday","time_zone":"UTC","calendar_default":"week","date_format":"locale","time_format":"h24"},
-            "task_defaults":{"default_view":"today"},
+        let json = r##"{
+            "appearance":{"theme":"system","accent":"#4073ff","density":"default","font_size":"medium","font_family":"system","reduced_motion":false},
+            "date_time":{"week_start":"sunday","time_zone":"UTC","calendar_default":"week","date_format":"relative","time_format":"h12"},
+            "task_defaults":{"default_view":"inbox","confirm_before_delete":true},
             "notifications":{"channels":{"channels":[]},"reminder_defaults":{"channels":{"channels":["in_app"]}},"sound_enabled":true},
             "features":{"nudges_enabled":true,"eat_the_frog_enabled":false,"task_jar_enabled":false,"focus_mode_enabled":false,"daily_planning_enabled":true,"weekly_review_enabled":true},
             "planning":{"capacity_minutes":480,"nudge_rules":[]},
             "keyboard_shortcuts":[]
-        }"#;
+        }"##;
         let settings: AppSettings = serde_json::from_str(json).unwrap();
         assert!(matches!(
             settings.validate(),
@@ -880,7 +1125,7 @@ mod tests {
         assert!(!next.features.nudges_enabled);
         assert!(next.features.eat_the_frog_enabled);
         assert_eq!(next.planning.capacity_minutes, 240);
-        assert_eq!(next.appearance.theme, Theme::Light);
+        assert_eq!(next.appearance.theme, Theme::System);
         assert_eq!(next.date_time.week_start, WeekStart::Sunday);
     }
 
@@ -889,8 +1134,8 @@ mod tests {
         let base = AppSettings::default_settings();
         let patch = SettingsPatch {
             keyboard_shortcuts: Some(vec![KeyboardShortcut {
-                action: "reload".into(),
-                chord: "F5".into(),
+                action: "new-project".into(),
+                chord: "f5".into(),
             }]),
             ..SettingsPatch::default()
         };
@@ -899,10 +1144,11 @@ mod tests {
     }
 
     #[test]
-    fn theme_and_accent_parse_round_trip() {
+    fn theme_and_font_family_parse_round_trip() {
+        assert_eq!(Theme::parse("system").unwrap(), Theme::System);
         assert_eq!(Theme::parse("nord").unwrap(), Theme::Nord);
         assert!(Theme::parse("solarized").is_err());
-        assert_eq!(AccentColor::parse("teal").unwrap().as_str(), "teal");
+        assert_eq!(FontFamily::parse("inter").unwrap().as_str(), "inter");
         assert_eq!(
             ReminderChannel::InApp.as_str(),
             NotificationSettings::default_settings()
@@ -914,9 +1160,23 @@ mod tests {
     }
 
     #[test]
+    fn malformed_hex_accent_is_rejected_after_deserialization() {
+        let mut json = serde_json::to_value(AppSettings::default_settings()).unwrap();
+        json["appearance"]["accent"] = serde_json::Value::String("blue".into());
+        let settings: AppSettings = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            settings.validate(),
+            Err(ValidationError::InvalidFormat {
+                field: "accent",
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn normalize_chord_collapses_modifier_aliases() {
-        assert_eq!(normalize_chord("Control + Shift + T"), "ctrl+shift+t");
-        assert_eq!(normalize_chord("CTRL+t"), "ctrl+t");
+        assert_eq!(normalize_chord("Control + Shift + T"), "cmd+shift+t");
+        assert_eq!(normalize_chord("CTRL+k"), "cmd+k");
         assert!(is_reserved_browser_chord("Control+Shift+N"));
         assert!(!is_reserved_browser_chord("Ctrl+K"));
     }

@@ -711,7 +711,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 3 context, temporal authority, migration recovery, reminder fencing, timeblock/slot, bounds and visual-evidence plan approved.
 - [x] Phase 3 temporal benchmark harness and five-sample release evidence recorded; `P3-FINAL-007` is fixed after the bounded analysis snapshot rerun passed every frozen latency and memory budget.
 - [x] Phase 3 recurrence, reminder, planning, timeblocking, visual, accessibility, performance, review and delivery implementation.
-- [x] Phase 4 backend and frontend implementation.
+- [ ] Phase 4 implementation and acceptance (audit findings `P4-DB-001`–`P4-DB-010` open).
 - [ ] Phase 5 implementation.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.

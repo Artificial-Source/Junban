@@ -22,9 +22,15 @@ import type {
   MutationResponse,
   PatchSettingsRequest,
 } from "../api/client";
-import { getSettings, hasStoredToken, patchSettings } from "../api/client";
+import {
+  generateOperationId,
+  getSettings,
+  hasStoredToken,
+  NetworkError,
+  patchSettings,
+} from "../api/client";
 import { useCatalog } from "../hooks/useCatalog";
-import { useMutations, type MutationPhase } from "../hooks/useMutations";
+import { useMutations, isOutcomeUnknown, type MutationPhase } from "../hooks/useMutations";
 import { useToasts, type ShowToastOptions, type ToastEntry } from "../components/Toast";
 import { useSseSubscription } from "../hooks/useSseSubscription";
 import { applyAppearance } from "../themes/manager";
@@ -72,7 +78,7 @@ export interface WorkspaceContextValue {
 
   // Task event fan-out registration
   registerTaskEventHandler: (handler: (event: CommittedEventDto) => void) => () => void;
-  registerTaskResyncHandler: (handler: () => void) => () => void;
+  registerTaskResyncHandler: (handler: () => void | Promise<void>) => () => void;
 
   // Run a mutation with full tracking
   runMutation: (
@@ -89,7 +95,8 @@ export interface WorkspaceContextValue {
   settingsLoading: boolean;
   settingsError: string | null;
   refreshSettings: () => Promise<void>;
-  saveSettings: (patch: PatchSettingsRequest) => Promise<MutationResponse | null>;
+  /** Persists a settings patch. Throws ApiError on validation/server failure. */
+  saveSettings: (patch: PatchSettingsRequest) => Promise<MutationResponse>;
 
   // Revision tracking
   revision: number;
@@ -125,14 +132,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Task event handler registry — views register/unregister as they mount.
   const taskEventHandlersRef = useRef(new Set<(event: CommittedEventDto) => void>());
-  const taskResyncHandlersRef = useRef(new Set<() => void>());
+  const taskResyncHandlersRef = useRef(new Set<() => void | Promise<void>>());
 
   const applySettingsPayload = useCallback((next: AppSettingsResponse) => {
     setSettings(next);
     applyAppearance(next.appearance);
   }, []);
 
-  const refreshSettings = useCallback(async () => {
+  const refreshSettingsStrict = useCallback(async () => {
     if (!hasStoredToken()) return;
     setSettingsLoading(true);
     setSettingsError(null);
@@ -141,10 +148,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       applySettingsPayload(next);
     } catch (error) {
       setSettingsError(error instanceof Error ? error.message : "Could not load settings");
+      throw error;
     } finally {
       setSettingsLoading(false);
     }
   }, [applySettingsPayload]);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      await refreshSettingsStrict();
+    } catch {
+      // Ordinary refreshes expose errors in state; event-reset handling uses strict refresh.
+    }
+  }, [refreshSettingsStrict]);
 
   useEffect(() => {
     void refreshSettings();
@@ -157,7 +173,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const registerTaskResyncHandler = useCallback((handler: () => void) => {
+  const registerTaskResyncHandler = useCallback((handler: () => void | Promise<void>) => {
     taskResyncHandlersRef.current.add(handler);
     return () => {
       taskResyncHandlersRef.current.delete(handler);
@@ -179,15 +195,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [applyCatalogEventFn],
   );
 
-  const onTaskResync = useCallback(() => {
-    for (const handler of taskResyncHandlersRef.current) {
-      handler();
-    }
+  const onTaskResync = useCallback(async () => {
+    await Promise.all([...taskResyncHandlersRef.current].map((handler) => handler()));
   }, []);
 
-  const onCatalogResync = useCallback(() => {
-    requestCatalogResync();
-  }, [requestCatalogResync]);
+  const onCatalogResync = useCallback(() => requestCatalogResync(), [requestCatalogResync]);
 
   const onSettingsEvent = useCallback(
     (event: CommittedEventDto) => {
@@ -199,9 +211,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [refreshSettings],
   );
 
-  const onSettingsResync = useCallback(() => {
-    void refreshSettings();
-  }, [refreshSettings]);
+  const onSettingsResync = useCallback(() => refreshSettingsStrict(), [refreshSettingsStrict]);
 
   const onReconnect = useCallback(() => {
     // On reconnect, SSE client sends Last-Event-ID for catch-up.
@@ -261,21 +271,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [requestCatalogResync]);
 
   const saveSettings = useCallback(
-    async (patch: PatchSettingsRequest): Promise<MutationResponse | null> => {
-      const result = await runRaw((operationId) => patchSettings(patch, operationId), {
-        onOutcomeUnknown: async () => {
-          resyncAfterOutcomeUnknown();
-          void refreshSettings();
-        },
-      });
-      if (result) {
+    async (patch: PatchSettingsRequest): Promise<MutationResponse> => {
+      const operationId = generateOperationId();
+      try {
+        const result = await patchSettings(patch, operationId);
         applyOwnCommittedEvent(result.event);
         // Authoritative refresh so appearance applies only after confirmed persistence.
         await refreshSettings();
+        return result;
+      } catch (error) {
+        if (isOutcomeUnknown(error)) {
+          resyncAfterOutcomeUnknown();
+          void refreshSettings();
+          throw new NetworkError(
+            error instanceof Error ? error.message : "Settings save outcome unknown",
+            true,
+          );
+        }
+        throw error;
       }
-      return result;
     },
-    [runRaw, applyOwnCommittedEvent, refreshSettings, resyncAfterOutcomeUnknown],
+    [applyOwnCommittedEvent, refreshSettings, resyncAfterOutcomeUnknown],
   );
 
   const runMutation = useCallback(

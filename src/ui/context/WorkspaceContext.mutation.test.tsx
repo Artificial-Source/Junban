@@ -21,9 +21,10 @@ const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
 const getSettings = vi.fn(async () => ({
   appearance: {
     theme: "dark" as const,
-    accent: "blue" as const,
+    accent: "#4073ff",
     density: "comfortable" as const,
     font_size: "medium" as const,
+    font_family: "system" as const,
     reduced_motion: false,
   },
   date_time: {
@@ -37,6 +38,7 @@ const getSettings = vi.fn(async () => ({
     default_priority: null,
     default_view: "inbox" as const,
     default_estimated_minutes: null,
+    confirm_before_delete: true,
   },
   notifications: {
     channels: ["in_app" as const],

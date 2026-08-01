@@ -23,7 +23,7 @@ import {
   Settings,
   GripVertical,
 } from "lucide-react";
-import type { View, AppRoute } from "../hooks/useRouting";
+import type { View, AppRoute, NavigateTarget } from "../hooks/useRouting";
 import type { CatalogResponse, ProjectDto, SavedFilterDto } from "../api/client";
 
 interface NavItem {
@@ -55,7 +55,7 @@ const TOOL_NAV_ITEMS: NavItem[] = [
 interface SidebarProps {
   currentView: View;
   currentRoute: AppRoute;
-  onNavigate: (target: View | AppRoute) => void;
+  onNavigate: (target: NavigateTarget) => void;
   onAddTask: () => void;
   onSearch: () => void;
   collapsed: boolean;
@@ -499,15 +499,10 @@ export function Sidebar({
                 <button
                   type="button"
                   title={collapsed ? "Settings" : undefined}
-                  aria-current={currentView === "settings" ? "page" : undefined}
-                  onClick={() => onNavigate({ name: "settings", section: "general" })}
+                  onClick={() => onNavigate({ name: "settings" })}
                   className={`group relative flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
                     collapsed ? "justify-center" : "gap-3"
-                  } ${
-                    currentView === "settings"
-                      ? "bg-accent-action/10 font-medium text-accent-foreground"
-                      : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                  }`}
+                  } text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface`}
                 >
                   <Settings size={18} strokeWidth={1.75} aria-hidden="true" />
                   {!collapsed && <span>Settings</span>}

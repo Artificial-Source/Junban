@@ -67,6 +67,10 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+function syncStateResponse(revision = 0, eventEpoch = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") {
+  return jsonResponse(200, { event_epoch: eventEpoch, revision });
+}
+
 function mutationEvent(overrides: Record<string, unknown> = {}) {
   return {
     event: {
@@ -349,7 +353,8 @@ describe("mutation transport retries", () => {
   it("leaves the authenticated event stream unbounded by the ordinary request timeout", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
-    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/sync-state") return Promise.resolve(syncStateResponse());
       signal = init?.signal ?? undefined;
       return new Promise<Response>(() => {
         /* intentionally never settles */
@@ -358,8 +363,7 @@ describe("mutation transport retries", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const cleanup = subscribeToEvents(vi.fn(), vi.fn(), vi.fn());
-    await Promise.resolve();
-    expect(fetchMock).toHaveBeenCalled();
+    await vi.waitFor(() => expect(signal).toBeDefined());
     expect(signal?.aborted).toBe(false);
 
     // Far beyond DEFAULT_REQUEST_TIMEOUT_MS — stream must stay open.
@@ -580,7 +584,10 @@ describe("event stream lifecycle", () => {
     const onTerminal = vi.fn();
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(jsonResponse(401, { error: "not used by stream parsing" })),
+      vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(jsonResponse(401, { error: "not used by stream parsing" })),
     );
 
     const cleanup = subscribeToEvents(vi.fn(), onReconnect, onTerminal);
@@ -602,7 +609,8 @@ describe("event stream lifecycle", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValue(
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(
           new Response("not an event stream", { headers: { "content-type": "application/json" } }),
         ),
     );
@@ -623,7 +631,8 @@ describe("event stream lifecycle", () => {
     let signal: AbortSignal | undefined;
     vi.stubGlobal(
       "fetch",
-      vi.fn((_url: string, init: RequestInit) => {
+      vi.fn((url: string, init: RequestInit) => {
+        if (url === "/api/v1/sync-state") return Promise.resolve(syncStateResponse());
         signal = init.signal as AbortSignal;
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener("abort", () =>
@@ -657,6 +666,7 @@ describe("event stream lifecycle", () => {
     const duplicate = { ...eventPayload };
     const fetchMock = vi
       .fn()
+      .mockResolvedValueOnce(syncStateResponse())
       .mockResolvedValueOnce(
         streamResponse([
           `id: 3\nevent: revision\ndata: ${JSON.stringify(eventPayload)}\n\n`,
@@ -674,16 +684,87 @@ describe("event stream lifecycle", () => {
 
     await vi.waitFor(() => expect(onReconnect).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
 
-    const secondCall = fetchMock.mock.calls[1];
+    const secondCall = fetchMock.mock.calls[2];
     expect(secondCall).toBeDefined();
     const secondInit = secondCall![1] as RequestInit;
     const secondHeaders = secondInit.headers as Record<string, string>;
     expect(secondHeaders["Last-Event-ID"]).toBe("3");
     expect(String(secondCall![0])).toContain("since=3");
+    expect(String(secondCall![0])).toContain("event_epoch=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("handles one 409 with authoritative resync and reconnects using the new epoch", async () => {
+    const secondStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Keep the reconnected stream open until cleanup.
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse(8, "11111111-1111-4111-8111-111111111111"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: "event_reset_required" } }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(syncStateResponse(3, "22222222-2222-4222-8222-222222222222"))
+      .mockResolvedValueOnce(
+        new Response(secondStream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onReconnect = vi.fn();
+    const onResync = vi.fn(async () => undefined);
+
+    const cleanup = subscribeToEvents(vi.fn(), onReconnect, vi.fn(), 8, onResync);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+
+    expect(onResync).toHaveBeenCalledTimes(1);
+    expect(onResync).toHaveBeenCalledWith(
+      { tasks: true, catalog: true, settings: true },
+      "event_reset_required",
+    );
+    expect(onReconnect).not.toHaveBeenCalled();
+    const reconnectCall = fetchMock.mock.calls[3];
+    expect(reconnectCall).toBeDefined();
+    expect(String(reconnectCall![0])).toContain("event_epoch=22222222-2222-4222-8222-222222222222");
+    expect(String(reconnectCall![0])).toContain("since=3");
+    const reconnectInit = reconnectCall![1] as RequestInit;
+    expect((reconnectInit.headers as Record<string, string>)["Last-Event-ID"]).toBe("3");
+    cleanup();
+  });
+
+  it("fails closed without advancing when the 409 authoritative resync fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse(8, "11111111-1111-4111-8111-111111111111"))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(syncStateResponse(3, "22222222-2222-4222-8222-222222222222"));
+    vi.stubGlobal("fetch", fetchMock);
+    const onReconnect = vi.fn();
+    const onTerminal = vi.fn();
+    const onResync = vi.fn(async () => {
+      throw new Error("snapshot failed");
+    });
+
+    const cleanup = subscribeToEvents(vi.fn(), onReconnect, onTerminal, 8, onResync);
+    await vi.waitFor(() =>
+      expect(onTerminal).toHaveBeenCalledWith({
+        kind: "protocol",
+        message: "Event stream reset could not converge.",
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onResync).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+    cleanup();
   });
 
   it("treats sync.resync_required and unknown event types as resync, not fatal", async () => {
@@ -710,7 +791,8 @@ describe("event stream lifecycle", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValue(
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(
           streamResponse([
             `id: 4\ndata: ${JSON.stringify(resyncEvent)}\n\n`,
             `id: 5\ndata: ${JSON.stringify(unknownEvent)}\n\n`,
@@ -1045,9 +1127,10 @@ describe("Phase 4 endpoint request shapes", () => {
     const settingsBody = {
       appearance: {
         theme: "dark",
-        accent: "blue",
+        accent: "#4073ff",
         density: "comfortable",
         font_size: "medium",
+        font_family: "system",
         reduced_motion: false,
       },
       date_time: {
@@ -1061,6 +1144,7 @@ describe("Phase 4 endpoint request shapes", () => {
         default_priority: null,
         default_view: "inbox",
         default_estimated_minutes: null,
+        confirm_before_delete: true,
       },
       notifications: {
         channels: ["in_app"],
@@ -1080,7 +1164,7 @@ describe("Phase 4 endpoint request shapes", () => {
         work_hours: null,
         nudge_rules: [],
       },
-      keyboard_shortcuts: [{ action: "quick_add", chord: "Ctrl+K" }],
+      keyboard_shortcuts: [{ action: "quick-add", chord: "cmd+k" }],
     };
     const fetchMock = vi
       .fn()
@@ -1093,9 +1177,10 @@ describe("Phase 4 endpoint request shapes", () => {
       {
         appearance: {
           theme: "dark",
-          accent: "blue",
+          accent: "#4073ff",
           density: "comfortable",
           font_size: "medium",
+          font_family: "system",
           reduced_motion: false,
         },
       },
@@ -1218,4 +1303,3 @@ describe("Phase 4 endpoint request shapes", () => {
     expect((fetchMock.mock.calls[5] as [string, RequestInit])[1].method).toBe("DELETE");
   });
 });
-

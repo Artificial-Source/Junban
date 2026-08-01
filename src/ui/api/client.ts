@@ -78,6 +78,7 @@ import type {
   SettleReminderFailedRequest,
   StatsParams,
   StatsResponse,
+  SyncStateResponse,
   TaskActivityResponse,
   TaskJarResponse,
   TaskListParams,
@@ -558,6 +559,11 @@ export async function getHealth(): Promise<HealthResponse> {
 
 export async function getProfile(): Promise<ProfileResponse> {
   return getJson<ProfileResponse>("/api/v1/profile");
+}
+
+/** Atomic event-stream epoch and revision snapshot. */
+export async function getSyncState(): Promise<SyncStateResponse> {
+  return getJson<SyncStateResponse>("/api/v1/sync-state");
 }
 
 // ---------------------------------------------------------------------------
@@ -1177,9 +1183,7 @@ export async function patchSettings(
 }
 
 /** Preview a transfer import without writing. */
-export async function previewImport(
-  body: ImportPreviewRequest,
-): Promise<TransferPreviewResponse> {
+export async function previewImport(body: ImportPreviewRequest): Promise<TransferPreviewResponse> {
   return sendJsonNoIdempotency("/api/v1/imports/preview", { method: "POST", body });
 }
 
@@ -1297,7 +1301,7 @@ export type SseResyncScope = { tasks: boolean; catalog: boolean; settings?: bool
 export type SseSubscribeHandlers = {
   onEvent: (event: SseEvent) => void;
   /** Called when the stream asks for a coalesced query/catalog/settings refresh. */
-  onResync: (scope: SseResyncScope, reason: string) => void;
+  onResync: (scope: SseResyncScope, reason: string) => void | Promise<void>;
   onReconnect: () => void;
   onTerminal: (error: SseTerminalError) => void;
 };
@@ -1333,12 +1337,14 @@ export function subscribeToEvents(
   onReconnect: () => void,
   onTerminal: (error: SseTerminalError) => void,
   initialSince: number = 0,
-  onResync?: (scope: SseResyncScope, reason: string) => void,
+  onResync?: (scope: SseResyncScope, reason: string) => void | Promise<void>,
 ): () => void {
   const controller = new AbortController();
+  let eventEpoch: string | null = null;
   let lastRevision = initialSince;
-  let lastEventId: string | null = initialSince > 0 ? String(initialSince) : null;
+  let lastEventId = String(initialSince);
   let stopped = false;
+  let resetAttempted = false;
   let backoffMs = DEFAULT_SSE_BACKOFF_MS;
 
   const stopWithError = (error: SseTerminalError) => {
@@ -1348,21 +1354,36 @@ export function subscribeToEvents(
     controller.abort();
   };
 
-  const emitResync = (scope: SseResyncScope, reason: string) => {
-    if (onResync) onResync(scope, reason);
+  const emitResync = async (scope: SseResyncScope, reason: string) => {
+    if (onResync) await onResync(scope, reason);
     else onReconnect();
   };
 
   const connect = async () => {
     while (!stopped) {
       try {
-        const headers: Record<string, string> = { ...authHeaders() };
-        if (lastEventId) {
-          headers["Last-Event-ID"] = lastEventId;
+        if (eventEpoch === null) {
+          const sync = await getSyncState();
+          eventEpoch = sync.event_epoch;
         }
-        const since = lastRevision > 0 ? `?since=${lastRevision}` : "";
+        const currentEpoch = eventEpoch;
+        if (!currentEpoch) {
+          stopWithError({
+            kind: "protocol",
+            message: "Event synchronization state is unavailable.",
+          });
+          return;
+        }
+        const headers: Record<string, string> = {
+          ...authHeaders(),
+          "Last-Event-ID": lastEventId,
+        };
+        const query = new URLSearchParams({
+          event_epoch: currentEpoch,
+          since: String(lastRevision),
+        });
         const response = await rawFetch(
-          `/api/v1/events${since}`,
+          `/api/v1/events?${query.toString()}`,
           {
             headers,
             signal: controller.signal,
@@ -1373,14 +1394,22 @@ export function subscribeToEvents(
           stopWithError({ kind: "authentication", message: "Event stream authentication failed." });
           return;
         }
-        // Epoch mismatch after backup restore or token rotation — full reload needed.
+        // A reset is handled once: establish the new stream identity, reload all
+        // authoritative snapshots, then reconnect from the sampled head.
         if (response.status === 409) {
-          emitResync({ tasks: true, catalog: true, settings: true }, "event_reset_required");
-          lastRevision = 0;
-          lastEventId = "";
-          onReconnect();
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
+          if (resetAttempted) {
+            stopWithError({
+              kind: "protocol",
+              message: "Event stream reset could not converge.",
+            });
+            return;
+          }
+          resetAttempted = true;
+          const sync = await getSyncState();
+          await emitResync({ tasks: true, catalog: true, settings: true }, "event_reset_required");
+          eventEpoch = sync.event_epoch;
+          lastRevision = sync.revision;
+          lastEventId = String(sync.revision);
           continue;
         }
         if (
@@ -1395,8 +1424,9 @@ export function subscribeToEvents(
           return;
         }
 
-        // Successful open resets backoff.
+        // Successful open resets transient retry and reset handling.
         backoffMs = DEFAULT_SSE_BACKOFF_MS;
+        resetAttempted = false;
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -1452,7 +1482,7 @@ export function subscribeToEvents(
                 lastRevision = data.revision;
 
                 if (isResyncRequired(data.event_type)) {
-                  emitResync(
+                  await emitResync(
                     { tasks: true, catalog: true, settings: true },
                     "sync.resync_required",
                   );
@@ -1461,7 +1491,7 @@ export function subscribeToEvents(
                   const tasks = data.resync.tasks;
                   const catalog = data.resync.catalog;
                   const settings = Boolean(data.resync.settings);
-                  emitResync(
+                  await emitResync(
                     tasks || catalog || settings
                       ? { tasks, catalog, settings }
                       : { tasks: true, catalog: true, settings: true },
@@ -1488,8 +1518,22 @@ export function subscribeToEvents(
           await reconnectDelay(backoffMs, controller.signal);
           backoffMs = nextBackoff(backoffMs);
         }
-      } catch {
+      } catch (error) {
         if (stopped || controller.signal.aborted) break;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          stopWithError({
+            kind: "authentication",
+            message: "Event stream authentication failed.",
+          });
+          return;
+        }
+        if (resetAttempted) {
+          stopWithError({
+            kind: "protocol",
+            message: "Event stream reset could not converge.",
+          });
+          return;
+        }
         onReconnect();
         await reconnectDelay(backoffMs, controller.signal);
         backoffMs = nextBackoff(backoffMs);

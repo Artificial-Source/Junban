@@ -3,19 +3,21 @@
 //! Transport and SQLite details stay outside this crate. Storage implements
 //! [`Repository`]; callers publish committed events only after a successful return.
 
+mod artifact;
 mod error;
 mod event;
 mod ports;
 mod requests;
 mod service;
 
+pub use artifact::StagedFile;
 pub use error::{AppError, RepositoryError};
 pub use event::{
     AffectedIds, CommittedEvent, CommittedMutation, EVENT_CATCHUP_MAX_BYTES,
     EVENT_CATCHUP_MAX_COUNT, EVENT_RETAIN_MAX_BYTES, EVENT_RETAIN_MAX_COUNT, EventCatchUp,
     EventType, ResourceRef, ResourceSnapshot, ResourceType, ResyncScope,
 };
-pub use ports::{Repository, RepositoryFuture};
+pub use ports::{Repository, RepositoryFuture, SyncState};
 pub use requests::{
     ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AppSettings, BulkAction, BulkSchedule, BulkTagChange,
     CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest, CollectedTasks, CommentPatch,

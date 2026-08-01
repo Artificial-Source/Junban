@@ -10,7 +10,6 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { TaskList } from "../components/TaskList";
-import { TemplatesSection } from "../components/TemplatesSection";
 import { useToday } from "../hooks/useToday";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 import type { AppRoute } from "../hooks/useRouting";
@@ -57,8 +56,6 @@ export function FiltersLabels({
     () => (catalog?.saved_filters ?? []).sort((a, b) => a.sort_order - b.sort_order),
     [catalog],
   );
-
-  const templates = catalog?.templates ?? [];
 
   const handleParse = async () => {
     if (!query.trim()) {
@@ -286,9 +283,6 @@ export function FiltersLabels({
           )}
         </div>
       </div>
-
-      {/* Templates — full Settings is Phase 4; manage here for Phase 2 */}
-      <TemplatesSection templates={templates} tags={tags} />
     </div>
   );
 }

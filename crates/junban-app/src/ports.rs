@@ -12,16 +12,23 @@ use junban_domain::{
 };
 
 use crate::{
-    BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, MoveTarget,
-    ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
-    RepositoryError, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, TagDraft,
-    TagPatch, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    BulkAction, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
+    MoveTarget, ProjectDraft, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
+    ReplanPastBlocksPreview, RepositoryError, SavedFilterDraft, SavedFilterPatch, SectionDraft,
+    SectionPatch, StagedFile, TagDraft, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
 };
 
 pub type RepositoryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, RepositoryError>> + Send + 'a>>;
+
+/// Atomic event-stream identity and head revision read from `app_state`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncState {
+    pub event_epoch: String,
+    pub revision: u64,
+}
 
 /// Single profile store. Implemented by the SQLite worker owner only.
 pub trait Repository: Send + Sync + 'static {
@@ -295,10 +302,8 @@ pub trait Repository: Send + Sync + 'static {
 
     fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp>;
 
-    /// Read the durable event-stream epoch from `app_state`.
-    ///
-    /// Clients pair this with catch-up cursors; a mismatch means full resync.
-    fn get_event_epoch(&self) -> RepositoryFuture<'_, String>;
+    /// Read the durable event epoch and global revision in one `app_state` query.
+    fn get_sync_state(&self) -> RepositoryFuture<'_, SyncState>;
 
     fn undo(
         &self,
@@ -521,12 +526,15 @@ pub trait Repository: Send + Sync + 'static {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
-    /// Load every task for transfer export serialization.
-    fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>>;
+    /// Serialize transferable tasks into a private staged file using bounded pages.
+    fn create_export(&self, format: ExportFormat) -> RepositoryFuture<'_, StagedFile>;
 
-    /// Create a complete framed `.junban-backup` envelope for this profile.
-    fn create_backup(&self) -> RepositoryFuture<'_, Vec<u8>>;
+    /// Create a complete framed `.junban-backup` in a private staged file.
+    fn create_backup(&self) -> RepositoryFuture<'_, StagedFile>;
 
-    /// Validate and apply a complete backup envelope into the live profile.
-    fn restore_backup(&self, data: Vec<u8>) -> RepositoryFuture<'_, ()>;
+    /// Fully validate an uploaded envelope and prepare its rotated SQLite candidate.
+    fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile>;
+
+    /// Apply a previously validated and epoch-rotated SQLite candidate.
+    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()>;
 }

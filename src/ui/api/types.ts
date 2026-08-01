@@ -70,6 +70,7 @@ export type ErrorEnvelope = Schemas["ErrorEnvelope"];
 export type ErrorBody = Schemas["ErrorBody"];
 export type HealthResponse = Schemas["HealthResponse"];
 export type ProfileResponse = Schemas["ProfileResponse"];
+export type SyncStateResponse = Schemas["SyncStateResponse"];
 
 export type ParseQuickEntryRequest = Schemas["ParseQuickEntryRequest"];
 export type ParseFilterRequest = Schemas["ParseFilterRequest"];
@@ -172,9 +173,9 @@ export type WorkHoursDto = Schemas["WorkHoursDto"];
 export type ReminderSettingsDto = Schemas["ReminderSettingsDto"];
 
 export type ThemeDto = Schemas["ThemeDto"];
-export type AccentColorDto = Schemas["AccentColorDto"];
 export type DensityDto = Schemas["DensityDto"];
 export type FontSizeDto = Schemas["FontSizeDto"];
+export type FontFamilyDto = Schemas["FontFamilyDto"];
 export type CalendarDefaultDto = Schemas["CalendarDefaultDto"];
 export type DateFormatDto = Schemas["DateFormatDto"];
 export type TimeFormatDto = Schemas["TimeFormatDto"];

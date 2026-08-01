@@ -10,9 +10,9 @@ export interface SseFanOut {
   onTaskEvent: (event: CommittedEventDto) => void;
   onCatalogEvent: (event: CommittedEventDto) => void;
   onSettingsEvent?: (event: CommittedEventDto) => void;
-  onTaskResync: () => void;
-  onCatalogResync: () => void;
-  onSettingsResync?: () => void;
+  onTaskResync: () => void | Promise<void>;
+  onCatalogResync: () => void | Promise<void>;
+  onSettingsResync?: () => void | Promise<void>;
   onReconnect: () => void;
   onTerminalError: (message: string) => void;
 }
@@ -42,10 +42,12 @@ export function useSseSubscription(
         fanOutRef.current.onTerminalError(error.message);
       },
       initialRevision,
-      (scope, _reason) => {
-        if (scope.tasks) fanOutRef.current.onTaskResync();
-        if (scope.catalog) fanOutRef.current.onCatalogResync();
-        if (scope.settings) fanOutRef.current.onSettingsResync?.();
+      async (scope, _reason) => {
+        await Promise.all([
+          scope.tasks ? fanOutRef.current.onTaskResync() : undefined,
+          scope.catalog ? fanOutRef.current.onCatalogResync() : undefined,
+          scope.settings ? fanOutRef.current.onSettingsResync?.() : undefined,
+        ]);
       },
     );
 

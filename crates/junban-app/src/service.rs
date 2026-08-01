@@ -14,11 +14,10 @@ use junban_domain::{
     TimeBlockDraft, TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, TransferApply, TransferError,
     TransferFormat, TransferPreview, ValidationError, WeekStart, civil_occurrences_in_range,
     daily_plan_summary, dopamine_menu_task_ids, end_of_day_summary, evaluate_nudges,
-    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, preview_transfer,
-    select_eat_the_frog, stats_summary, task_jar_candidates, validate_calendar_date_range,
-    validate_owner_lost_mark_limit, validate_preview_matches_apply, validate_reminder_claim_limit,
-    validate_reminder_lease_secs, validate_stats_date_range, validate_timeblock_date_range,
-    weekly_review_summary,
+    preview_transfer, select_eat_the_frog, stats_summary, task_jar_candidates,
+    validate_calendar_date_range, validate_owner_lost_mark_limit, validate_preview_matches_apply,
+    validate_reminder_claim_limit, validate_reminder_lease_secs, validate_stats_date_range,
+    validate_timeblock_date_range, weekly_review_summary,
 };
 
 use crate::{
@@ -26,10 +25,11 @@ use crate::{
     CommittedEvent, CommittedMutation, DailyPlanPage, DopamineMenuPage, EatTheFrogPage,
     EndOfDayPage, EventCatchUp, ExportFormat, MoveTarget, NudgesPage, ProjectDraft, ProjectPatch,
     ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository, RepositoryError,
-    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, StatsPage, TagDraft, TagPatch,
-    TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft,
-    TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch,
-    TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
+    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, StagedFile, StatsPage,
+    SyncState, TagDraft, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
+    WeeklyReviewPage,
 };
 
 /// Cursor page size used when collecting multi-page task reads.
@@ -703,8 +703,8 @@ where
         self.repository.list_events(since).await.map_err(Into::into)
     }
 
-    pub async fn get_event_epoch(&self) -> Result<String, AppError> {
-        self.repository.get_event_epoch().await.map_err(Into::into)
+    pub async fn get_sync_state(&self) -> Result<SyncState, AppError> {
+        self.repository.get_sync_state().await.map_err(Into::into)
     }
 
     pub async fn undo(
@@ -1257,57 +1257,41 @@ where
         )
     }
 
-    /// Create a complete framed profile backup artifact.
-    pub async fn create_backup(&self) -> Result<Vec<u8>, AppError> {
+    /// Create a complete framed profile backup artifact on private staged disk.
+    pub async fn create_backup(&self) -> Result<StagedFile, AppError> {
         self.repository
             .create_backup()
             .await
             .map_err(AppError::from)
     }
 
-    /// Validate and restore a complete backup artifact.
-    pub async fn restore_backup(&self, data: Vec<u8>) -> Result<(), AppError> {
-        if data.is_empty() {
+    /// Fully validate an uploaded backup and rotate its candidate epoch before maintenance.
+    pub async fn prepare_restore(&self, upload: StagedFile) -> Result<StagedFile, AppError> {
+        if upload.is_empty() {
             return Err(AppError::Validation(ValidationError::Empty {
                 field: "backup",
             }));
         }
         self.repository
-            .restore_backup(data)
+            .prepare_restore(upload)
             .await
             .map_err(AppError::from)
     }
 
-    /// Serialize transferable tasks for download. Output is built from paged storage reads.
-    pub async fn export_tasks(&self, format: ExportFormat) -> Result<String, AppError> {
-        let tasks = self
-            .repository
-            .list_export_tasks()
+    /// Cut over to a previously validated and epoch-rotated candidate.
+    pub async fn restore_backup(&self, candidate: StagedFile) -> Result<(), AppError> {
+        self.repository
+            .restore_backup(candidate)
             .await
-            .map_err(AppError::from)?;
-        let catalog = self
-            .repository
-            .list_catalog()
+            .map_err(AppError::from)
+    }
+
+    /// Serialize transferable tasks into a private staged file using bounded storage pages.
+    pub async fn export_tasks(&self, format: ExportFormat) -> Result<StagedFile, AppError> {
+        self.repository
+            .create_export(format)
             .await
-            .map_err(AppError::from)?;
-        let body = match format {
-            ExportFormat::Json => export_tasks_json(&tasks, &catalog.projects, &catalog.tags),
-            ExportFormat::Csv => {
-                let project_names = catalog
-                    .projects
-                    .iter()
-                    .map(|project| (project.id, project.name.as_str().to_owned()))
-                    .collect();
-                let tag_names = catalog
-                    .tags
-                    .iter()
-                    .map(|tag| (tag.id, tag.name.as_str().to_owned()))
-                    .collect();
-                export_tasks_csv_with_names(&tasks, &project_names, &tag_names)
-            }
-            ExportFormat::Markdown => export_tasks_markdown(&tasks),
-        };
-        Ok(body)
+            .map_err(AppError::from)
     }
 
     /// Compatibility projection of persisted settings for Phase 3 temporal callers.
@@ -2015,9 +1999,14 @@ mod tests {
                 })
             })
         }
-        fn get_event_epoch(&self) -> crate::RepositoryFuture<'_, String> {
-            self.calls.lock().unwrap().push("get_event_epoch");
-            Box::pin(async { Ok("test-event-epoch".to_owned()) })
+        fn get_sync_state(&self) -> crate::RepositoryFuture<'_, crate::SyncState> {
+            self.calls.lock().unwrap().push("get_sync_state");
+            Box::pin(async {
+                Ok(crate::SyncState {
+                    event_epoch: "test-event-epoch".to_owned(),
+                    revision: 0,
+                })
+            })
         }
         fn undo(
             &self,
@@ -2268,11 +2257,15 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("apply_import")
         }
-        fn list_export_tasks(&self) -> crate::RepositoryFuture<'_, Vec<Task>> {
-            self.calls.lock().unwrap().push("list_export_tasks");
-            Box::pin(async { Ok(Vec::new()) })
+        fn create_export(&self, _: ExportFormat) -> crate::RepositoryFuture<'_, StagedFile> {
+            self.calls.lock().unwrap().push("create_export");
+            Box::pin(async {
+                Err(RepositoryError::Storage(
+                    "create_export unused in unit fake".into(),
+                ))
+            })
         }
-        fn create_backup(&self) -> crate::RepositoryFuture<'_, Vec<u8>> {
+        fn create_backup(&self) -> crate::RepositoryFuture<'_, StagedFile> {
             self.calls.lock().unwrap().push("create_backup");
             Box::pin(async {
                 Err(RepositoryError::Storage(
@@ -2280,7 +2273,15 @@ mod tests {
                 ))
             })
         }
-        fn restore_backup(&self, _: Vec<u8>) -> crate::RepositoryFuture<'_, ()> {
+        fn prepare_restore(&self, _: StagedFile) -> crate::RepositoryFuture<'_, StagedFile> {
+            self.calls.lock().unwrap().push("prepare_restore");
+            Box::pin(async {
+                Err(RepositoryError::Storage(
+                    "prepare_restore unused in unit fake".into(),
+                ))
+            })
+        }
+        fn restore_backup(&self, _: StagedFile) -> crate::RepositoryFuture<'_, ()> {
             self.calls.lock().unwrap().push("restore_backup");
             Box::pin(async {
                 Err(RepositoryError::Storage(

@@ -1,25 +1,36 @@
 //! Authenticated `/api/v1` route handlers.
 
-use std::time::Duration;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+};
 
 use axum::{
     Json,
     body::{Body, Bytes},
     extract::{Extension, Path as AxumPath, Query, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
+use futures_core::Stream;
+use http_body_util::BodyExt;
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
-use junban_app::ExportFormat;
+use junban_app::{AppError, ExportFormat, StagedFile};
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
     TemplateId, TimeBlockId, TimeSlotId, WeekStart, parse_filter, parse_quick_entry,
     parse_text_import, validate_page_limit,
 };
-use junban_storage::{ensure_private_dir, write_private_file};
+use junban_storage::ensure_private_dir;
 use serde::Deserialize;
+use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
+use uuid::Uuid;
 
 use crate::cursor::decode_task_cursor;
 use crate::dto::{
@@ -41,8 +52,8 @@ use crate::dto::{
     ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
     ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
     RescheduleReminderRequest, ResizeTimeBlockRequest, RestoreResponse,
-    SettleReminderDeliveredRequest, SettleReminderFailedRequest, StatsResponse, TaskActivityDto,
-    TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
+    SettleReminderDeliveredRequest, SettleReminderFailedRequest, StatsResponse, SyncStateResponse,
+    TaskActivityDto, TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
     TaskViewPresetDto, TemporalSettingsResponse, TextImportDraftDto, TextImportResponse,
     TimeBlockListResponse, TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse,
     WeeklyReviewResponse,
@@ -50,7 +61,7 @@ use crate::dto::{
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::reminder_wake::open_reminder_sse_stream;
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
-use crate::{RequestId, ServerState};
+use crate::{RecoveryState, RequestId, ServerState, StagedArtifactPermit};
 
 // Re-export constants used by list activity defaults.
 use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, TaskListAsOf};
@@ -119,6 +130,63 @@ pub async fn get_recovery_status(State(state): State<ServerState>) -> Json<Recov
     })
 }
 
+pub async fn recovery_ui() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Junban recovery</title></head>
+<body>
+<main>
+  <h1>Junban recovery</h1>
+  <p>The database could not be opened. Restore a complete Junban backup, then restart the server.</p>
+  <form id="restore-form">
+    <label>Access token <input id="token" type="password" autocomplete="off" required></label>
+    <label>Complete backup <input id="backup" type="file" accept=".junban-backup,application/octet-stream" required></label>
+    <button type="submit">Restore backup</button>
+  </form>
+  <p id="result" role="status" aria-live="polite"></p>
+</main>
+<script src="/recovery.js" defer></script>
+</body>
+</html>"#,
+    )
+}
+
+pub async fn recovery_script() -> Response {
+    const SCRIPT: &str = r#"const form=document.getElementById('restore-form');
+const result=document.getElementById('result');
+form.addEventListener('submit',async(event)=>{
+  event.preventDefault();
+  result.textContent='Validating and restoring backup…';
+  const token=document.getElementById('token').value;
+  const file=document.getElementById('backup').files[0];
+  try {
+    const response=await fetch('/api/v1/backup/restore',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/octet-stream'},body:file});
+    const body=await response.json();
+    result.textContent=response.ok?'Restore complete. Restart Junban before continuing.':(body.error?.message??'Restore failed.');
+  } catch (_) { result.textContent='Restore request failed.'; }
+});"#;
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        SCRIPT,
+    )
+        .into_response()
+}
+
+pub async fn recovery_health() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "recovery" })
+}
+
+pub async fn recovery_status() -> Json<RecoveryStatusResponse> {
+    Json(RecoveryStatusResponse {
+        mode: "recovery",
+        restart_required: true,
+    })
+}
+
 /// Catch-all for API routes while the process is in recovery mode.
 pub async fn recovery_api_unavailable(Extension(request_id): Extension<RequestId>) -> ApiError {
     ApiError::new(
@@ -152,6 +220,32 @@ pub async fn get_profile(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ProfileResponse {
         revision: catalog.revision,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/sync-state",
+    operation_id = "get_sync_state",
+    responses(
+        (status = 200, body = SyncStateResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_sync_state(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<SyncStateResponse>, ApiError> {
+    let sync = state
+        .service
+        .get_sync_state()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(SyncStateResponse {
+        event_epoch: sync.event_epoch,
+        revision: sync.revision,
     }))
 }
 
@@ -1434,9 +1528,9 @@ pub async fn parse_text_import_route(
 
 #[derive(Debug, Default, Deserialize)]
 pub struct EventQuery {
-    since: Option<u64>,
+    since: Option<String>,
     /// Client-held event epoch. Mismatch returns `409 event_reset_required`.
-    epoch: Option<String>,
+    event_epoch: Option<String>,
 }
 
 #[utoipa::path(
@@ -1445,7 +1539,7 @@ pub struct EventQuery {
     operation_id = "events",
     params(
         ("since" = Option<u64>, Query),
-        ("epoch" = Option<String>, Query),
+        ("event_epoch" = String, Query),
         ("Last-Event-ID" = Option<u64>, Header)
     ),
     responses(
@@ -1462,43 +1556,37 @@ pub async fn events(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<EventQuery>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, ApiError> {
-    if let Some(client_epoch) = query.epoch.as_deref() {
-        let stored_epoch = state
-            .service
-            .get_event_epoch()
-            .await
-            .map_err(|error| ApiError::from_app(error, &request_id))?;
-        if client_epoch != stored_epoch {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "event_reset_required",
-                "event history was reset; full resync is required",
-                false,
-                &request_id,
-            ));
-        }
+) -> Result<Response, ApiError> {
+    let client_epoch = query
+        .event_epoch
+        .as_deref()
+        .ok_or_else(|| event_reset_required(&request_id))?;
+    if Uuid::parse_str(client_epoch).is_err() {
+        return Err(event_reset_required(&request_id));
     }
 
     let since = if let Some(since) = query.since {
         since
+            .parse::<u64>()
+            .map_err(|_| event_reset_required(&request_id))?
     } else if let Some(value) = headers.get("last-event-id") {
         value
             .to_str()
             .ok()
             .and_then(|value| value.parse().ok())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_event_cursor",
-                    "Last-Event-ID must be an unsigned revision",
-                    false,
-                    &request_id,
-                )
-            })?
+            .ok_or_else(|| event_reset_required(&request_id))?
     } else {
-        0
+        return Err(event_reset_required(&request_id));
     };
+
+    let sync = state
+        .service
+        .get_sync_state()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if client_epoch != sync.event_epoch || since > sync.revision {
+        return Err(event_reset_required(&request_id));
+    }
 
     let permit = state.try_acquire_sse().ok_or_else(|| {
         ApiError::new(
@@ -1517,8 +1605,11 @@ pub async fn events(
         .list_events(since)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if matches!(catch_up, junban_app::EventCatchUp::ResyncRequired { .. }) {
+        return Err(event_reset_required(&request_id));
+    }
 
-    Ok(open_sse_stream(
+    let mut response = open_sse_stream(
         state.service.clone(),
         receiver,
         catch_up,
@@ -1526,7 +1617,22 @@ pub async fn events(
         state.stream_cancel_token(),
         permit,
         std::sync::Arc::clone(&state.active_forwarders),
-    ))
+    )
+    .into_response();
+    if let Ok(epoch) = HeaderValue::from_str(&sync.event_epoch) {
+        response.headers_mut().insert("x-junban-event-epoch", epoch);
+    }
+    Ok(response)
+}
+
+fn event_reset_required(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "event_reset_required",
+        "event history was reset; full resync is required",
+        false,
+        request_id,
+    )
 }
 
 // ── reminders ──────────────────────────────────────────────────────────────
@@ -2867,6 +2973,48 @@ pub async fn apply_import(
     Ok(Json(mutation.into()))
 }
 
+struct StagedFileStream {
+    inner: ReaderStream<tokio::fs::File>,
+    _staged: StagedFile,
+    _permit: StagedArtifactPermit,
+}
+
+impl Stream for StagedFileStream {
+    type Item = Result<Bytes, io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        Pin::new(&mut this.inner).poll_next(context)
+    }
+}
+
+async fn streamed_staged_body(
+    staged: StagedFile,
+    permit: StagedArtifactPermit,
+) -> io::Result<Body> {
+    let file = tokio::fs::File::open(staged.path()).await?;
+    Ok(Body::from_stream(StagedFileStream {
+        inner: ReaderStream::new(file),
+        _staged: staged,
+        _permit: permit,
+    }))
+}
+
+fn staged_artifact_permit(
+    state: &ServerState,
+    request_id: &RequestId,
+) -> Result<StagedArtifactPermit, ApiError> {
+    state.try_acquire_staged_artifact().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "staged_artifact_conflict",
+            "another backup, restore, or export operation is already active",
+            false,
+            request_id,
+        )
+    })
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/exports/tasks",
@@ -2875,6 +3023,7 @@ pub async fn apply_import(
     responses(
         (status = 200, description = "Transfer document body"),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -2894,12 +3043,23 @@ pub async fn export_tasks(
             &request_id,
         )
     })?;
-    let body = state
+    let permit = staged_artifact_permit(&state, &request_id)?;
+    let staged = state
         .service
         .export_tasks(format)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
-    let mut response = Response::new(Body::from(body));
+    let content_length = staged.len();
+    let body = streamed_staged_body(staged, permit).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not open staged export",
+            true,
+            &request_id,
+        )
+    })?;
+    let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -2913,6 +3073,9 @@ pub async fn export_tasks(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(value) = HeaderValue::from_str(&content_length.to_string()) {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
+    }
     Ok(response)
 }
 
@@ -3123,27 +3286,21 @@ pub async fn rotate_token(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
-    let token = if let Some(existing) = state.rotation_receipt(&operation_id) {
-        existing
-    } else {
-        let token = state.rotate_token().map_err(|error| {
-            state.log_diagnostic(
-                crate::diagnostics::DiagnosticSeverity::Error,
-                "token_rotation_failed",
-                Some(&request_id.0),
-                &format!("token rotation failed: {error}"),
-            );
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "token_rotation_failed",
-                "could not rotate access token",
-                true,
-                &request_id,
-            )
-        })?;
-        state.store_rotation_receipt(operation_id, token.clone());
-        token
-    };
+    let token = state.rotate_token(operation_id).map_err(|error| {
+        state.log_diagnostic(
+            crate::diagnostics::DiagnosticSeverity::Error,
+            "token_rotation_failed",
+            Some(&request_id.0),
+            &format!("token rotation failed: {error}"),
+        );
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "token_rotation_failed",
+            "could not rotate access token",
+            true,
+            &request_id,
+        )
+    })?;
 
     let mut response = Response::new(Body::from(
         serde_json::to_vec(&TokenRotationResponse { token }).map_err(|_| {
@@ -3365,6 +3522,7 @@ const _: fn() = || {
     responses(
         (status = 200, description = "Framed .junban-backup artifact"),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))
@@ -3382,14 +3540,25 @@ pub async fn create_backup(
             &request_id,
         ));
     }
-    let bytes = state
+    let permit = staged_artifact_permit(&state, &request_id)?;
+    let staged = state
         .service
         .create_backup()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let content_length = staged.len();
+    let body = streamed_staged_body(staged, permit).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not open staged backup",
+            true,
+            &request_id,
+        )
+    })?;
     let stamp = Timestamp::now().to_string().replace(':', "-");
     let filename = format!("junban-{stamp}.junban-backup");
-    let mut response = Response::new(Body::from(bytes));
+    let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -3403,6 +3572,9 @@ pub async fn create_backup(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(value) = HeaderValue::from_str(&content_length.to_string()) {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
+    }
     Ok(response)
 }
 
@@ -3425,52 +3597,20 @@ pub async fn create_backup(
 pub async fn restore_backup(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
-    body: Bytes,
+    body: Body,
 ) -> Result<Json<RestoreResponse>, ApiError> {
-    if body.is_empty() {
-        return Err(validation_error(
-            junban_domain::ValidationError::Empty { field: "backup" },
-            &request_id,
-        ));
-    }
-    if body.len() as u64 > junban_domain::MAX_BACKUP_PAYLOAD_BYTES + (1024 * 1024) as u64 {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "payload_too_large",
-            "backup upload exceeds the allowed size",
-            false,
-            &request_id,
-        ));
-    }
-
-    let backups_dir = state.profile_dir.join("backups");
-    ensure_private_dir(&backups_dir).map_err(|_| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "storage_error",
-            "could not prepare backup staging directory",
-            true,
-            &request_id,
-        )
-    })?;
-    let stamp = Timestamp::now().to_string().replace(':', "-");
-    let staged = backups_dir.join(format!(".restore-upload-{stamp}.junban-backup"));
-    if let Err(error) = write_private_file(&staged, &body) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "storage_error",
-            format!("could not stage backup upload: {error}"),
-            true,
-            &request_id,
-        ));
-    }
-
-    let data = body.to_vec();
+    let _permit = staged_artifact_permit(&state, &request_id)?;
+    let upload = stage_restore_upload(&state.profile_dir, body, &request_id).await?;
+    // Hostile framing, hashes, schema and inventory are all checked before maintenance or
+    // session invalidation. The returned file is a validated, epoch-rotated SQLite candidate.
+    let candidate = state
+        .service
+        .prepare_restore(upload)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
 
     let gate = state.maintenance();
     if !gate.enter_maintenance() {
-        let _ = std::fs::remove_file(&staged);
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "maintenance_conflict",
@@ -3480,45 +3620,211 @@ pub async fn restore_backup(
         ));
     }
 
-    gate.release();
-    state.invalidate_sessions();
-
-    let forwarder_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while state
-        .active_forwarders
-        .load(std::sync::atomic::Ordering::SeqCst)
-        > 0
+    // Once quiescence starts this runtime is intentionally non-resumable. Even a
+    // validated rollback requires restart so stale scheduler/service state never reopens.
+    gate.mark_restart_required();
+    let deadline = tokio::time::Instant::now() + crate::RESTORE_DRAIN_DEADLINE;
+    if !state
+        .quiesce_streams(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .await
     {
-        if tokio::time::Instant::now() >= forwarder_deadline {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    if !gate.drain(crate::RESTORE_DRAIN_DEADLINE).await {
-        gate.leave_maintenance();
-        let _ = std::fs::remove_file(&staged);
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "maintenance_drain_timeout",
-            "could not drain admitted requests before restore",
-            true,
+            "maintenance_forwarder_timeout",
+            "could not close active streams before restore",
+            false,
             &request_id,
         ));
     }
 
-    match state.service.restore_backup(data).await {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&staged);
-            gate.mark_restart_required();
-            Ok(Json(RestoreResponse {
-                restart_required: true,
-            }))
-        }
-        Err(error) => {
-            gate.leave_maintenance();
-            let _ = std::fs::remove_file(&staged);
-            Err(ApiError::from_app(error, &request_id))
+    if !gate
+        .drain(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .await
+    {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_drain_timeout",
+            "could not drain admitted requests before restore",
+            false,
+            &request_id,
+        ));
+    }
+
+    state.stop_reminder_coordinator().await;
+    match state.service.restore_backup(candidate).await {
+        Ok(()) => Ok(Json(RestoreResponse {
+            restart_required: true,
+        })),
+        Err(error) => Err(restore_failure_after_quiescence(gate, error, &request_id)),
+    }
+}
+
+pub(crate) fn restore_failure_after_quiescence(
+    gate: &crate::maintenance::MaintenanceGate,
+    error: AppError,
+    request_id: &RequestId,
+) -> ApiError {
+    if matches!(error, AppError::CatastrophicRestore) {
+        gate.enter_recovery();
+    }
+    ApiError::from_app(error, request_id)
+}
+
+pub async fn recovery_restore_backup(
+    State(state): State<RecoveryState>,
+    Extension(request_id): Extension<RequestId>,
+    body: Body,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    let _permit = state.try_begin_restore().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "maintenance_conflict",
+            "a recovery restore is already active or has completed",
+            false,
+            &request_id,
+        )
+    })?;
+    let owner = state.owner();
+    let upload = stage_restore_upload(owner.profile_dir(), body, &request_id).await?;
+    let prepare_owner = Arc::clone(&owner);
+    let candidate = tokio::task::spawn_blocking(move || prepare_owner.prepare_restore(upload))
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "storage_unavailable",
+                "restore preflight worker failed",
+                false,
+                &request_id,
+            )
+        })?
+        .map_err(|error| ApiError::from_app(error.into(), &request_id))?;
+    tokio::task::spawn_blocking(move || owner.complete_restore(candidate))
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "storage_unavailable",
+                "recovery cutover worker failed",
+                false,
+                &request_id,
+            )
+        })?
+        .map_err(|error| ApiError::from_app(error.into(), &request_id))?;
+    state.mark_restore_complete();
+    Ok(Json(RestoreResponse {
+        restart_required: true,
+    }))
+}
+
+struct StagedPathGuard(Option<PathBuf>);
+
+impl StagedPathGuard {
+    fn into_staged(mut self, len: u64) -> StagedFile {
+        StagedFile::new(self.0.take().expect("staged path present"), len)
+    }
+}
+
+impl Drop for StagedPathGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
         }
     }
+}
+
+async fn stage_restore_upload(
+    profile_dir: &Path,
+    mut body: Body,
+    request_id: &RequestId,
+) -> Result<StagedFile, ApiError> {
+    let backups_dir = profile_dir.join("backups");
+    ensure_private_dir(&backups_dir).map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not prepare backup staging directory",
+            true,
+            request_id,
+        )
+    })?;
+    let path = backups_dir.join(format!(
+        ".restore-upload-{}.junban-backup",
+        TaskId::new().as_uuid()
+    ));
+    let staged_guard = StagedPathGuard(Some(path.clone()));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not create private backup staging file",
+            true,
+            request_id,
+        )
+    })?;
+
+    let mut len = 0usize;
+    while let Some(frame) = body.frame().await {
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(_) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_body",
+                    "could not read backup upload",
+                    false,
+                    request_id,
+                ));
+            }
+        };
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        len = len.saturating_add(data.len());
+        if len > crate::MAX_BACKUP_BODY_BYTES {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "backup upload exceeds the allowed size",
+                false,
+                request_id,
+            ));
+        }
+        if file.write_all(&data).await.is_err() {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "storage_error",
+                "could not stage backup upload",
+                true,
+                request_id,
+            ));
+        }
+    }
+    if len == 0 {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(validation_error(
+            junban_domain::ValidationError::Empty { field: "backup" },
+            request_id,
+        ));
+    }
+    if file.sync_all().await.is_err() {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not durably stage backup upload",
+            true,
+            request_id,
+        ));
+    }
+    Ok(staged_guard.into_staged(len as u64))
 }

@@ -708,6 +708,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sync-state": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["get_sync_state"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tags": {
     parameters: {
       query?: never;
@@ -1208,8 +1224,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
-    /** @enum {string} */
-    AccentColorDto: "blue" | "green" | "purple" | "orange" | "red" | "pink" | "teal" | "yellow";
     AcquireReminderLeaseRequest: {
       /**
        * Format: int64
@@ -1244,8 +1258,9 @@ export interface components {
       task_defaults: components["schemas"]["TaskDefaultsDto"];
     };
     AppearanceSettingsDto: {
-      accent: components["schemas"]["AccentColorDto"];
+      accent: string;
       density: components["schemas"]["DensityDto"];
+      font_family: components["schemas"]["FontFamilyDto"];
       font_size: components["schemas"]["FontSizeDto"];
       reduced_motion: boolean;
       theme: components["schemas"]["ThemeDto"];
@@ -1338,7 +1353,7 @@ export interface components {
       task_ids: string[];
     };
     /** @enum {string} */
-    CalendarDefaultDto: "week" | "month";
+    CalendarDefaultDto: "day" | "week" | "month";
     CalendarTasksResponse: {
       /** Format: int64 */
       revision: number;
@@ -1550,7 +1565,7 @@ export interface components {
       date: string;
     };
     /** @enum {string} */
-    DateFormatDto: "iso" | "locale";
+    DateFormatDto: "relative" | "short" | "long" | "iso";
     DateTimeSettingsDto: {
       calendar_default: components["schemas"]["CalendarDefaultDto"];
       date_format: components["schemas"]["DateFormatDto"];
@@ -1559,7 +1574,7 @@ export interface components {
       week_start: components["schemas"]["WeekStartDto"];
     };
     /** @enum {string} */
-    DensityDto: "comfortable" | "compact";
+    DensityDto: "compact" | "default" | "comfortable";
     /** @description One structured diagnostic record. Messages must already be redacted. */
     DiagnosticEntry: {
       /** @description Stable machine-facing event code. */
@@ -1636,6 +1651,8 @@ export interface components {
       task_jar_enabled: boolean;
       weekly_review_enabled: boolean;
     };
+    /** @enum {string} */
+    FontFamilyDto: "outfit" | "inter" | "system";
     /** @enum {string} */
     FontSizeDto: "small" | "medium" | "large";
     HealthResponse: {
@@ -2212,6 +2229,12 @@ export interface components {
       /** Format: int32 */
       total_creations: number;
     };
+    /** @description Atomic event-stream identity and head revision snapshot. */
+    SyncStateResponse: {
+      event_epoch: string;
+      /** Format: int64 */
+      revision: number;
+    };
     TagDto: {
       color: string;
       /** Format: date-time */
@@ -2242,6 +2265,7 @@ export interface components {
       activity: components["schemas"]["TaskActivityDto"][];
     };
     TaskDefaultsDto: {
+      confirm_before_delete: boolean;
       /** Format: int32 */
       default_estimated_minutes?: number | null;
       /** Format: int32 */
@@ -2375,7 +2399,7 @@ export interface components {
       drafts: components["schemas"]["TextImportDraftDto"][];
     };
     /** @enum {string} */
-    ThemeDto: "light" | "dark" | "nord";
+    ThemeDto: "system" | "light" | "dark" | "nord";
     TimeBlockDto: {
       color?: string | null;
       /** Format: date-time */
@@ -2465,7 +2489,7 @@ export interface components {
      */
     UncompleteOutcomeDto: "exact" | "source_only";
     /** @enum {string} */
-    WeekStartDto: "sunday" | "monday";
+    WeekStartDto: "sunday" | "monday" | "saturday";
     WeeklyDayStatsDto: {
       /** Format: int32 */
       completed: number;
@@ -2607,6 +2631,14 @@ export interface operations {
         content?: never;
       };
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -2997,9 +3029,9 @@ export interface operations {
   };
   events: {
     parameters: {
-      query?: {
+      query: {
         since?: number;
-        epoch?: string;
+        event_epoch: string;
       };
       header?: {
         "Last-Event-ID"?: number | null;
@@ -3072,6 +3104,14 @@ export interface operations {
         content?: never;
       };
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -5411,6 +5451,41 @@ export interface operations {
         };
       };
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_sync_state: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SyncStateResponse"];
+        };
+      };
+      401: {
         headers: {
           [name: string]: unknown;
         };

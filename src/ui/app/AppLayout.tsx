@@ -12,6 +12,8 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import {
   useKeyboardShortcuts,
   ChordIndicator,
+  formatShortcutBinding,
+  shortcutBindingFor,
   type ShortcutCommand,
 } from "../hooks/useKeyboardShortcuts";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -51,12 +53,8 @@ import { Matrix } from "../views/Matrix";
 import { Stats } from "../views/Stats";
 import { DopamineMenu } from "../views/DopamineMenu";
 import { Timeblocking } from "../views/Timeblocking";
-import { SettingsPage } from "../views/settings/SettingsPage";
-import { DataPage } from "../views/settings/DataPage";
-import { HostedPage } from "../views/settings/HostedPage";
-import { DiagnosticsPage } from "../views/settings/DiagnosticsPage";
+import { SettingsDialog } from "../views/settings/SettingsDialog";
 import type { TaskDto } from "../api/client";
-import type { SettingsSection } from "../hooks/useRouting";
 import { getTask, hasStoredToken } from "../api/client";
 import { detailRefreshFromEvent } from "./detailRefresh";
 import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "./shellIsolation";
@@ -75,7 +73,17 @@ export function AppLayout() {
     phase2VisualFixture &&
     (phase2TaskDetailVisualFixture ||
       visualFixtureParams.get("phase2-legacy-today-fixture") === "1");
-  const { route, view, navigate, focusModeOpen, setFocusModeOpen } = useRouting();
+  const {
+    route,
+    view,
+    navigate,
+    settings: settingsLocation,
+    settingsOpen,
+    closeSettings,
+    navigateSettings,
+    focusModeOpen,
+    setFocusModeOpen,
+  } = useRouting();
   const {
     catalog,
     catalogLoading,
@@ -87,7 +95,12 @@ export function AppLayout() {
     redo,
     sseError,
     registerTaskEventHandler,
+    settings,
   } = useWorkspace();
+  const features = settings?.features;
+  const focusModeEnabled = features?.focus_mode_enabled ?? false;
+  const dailyPlanningEnabled = features?.daily_planning_enabled ?? true;
+  const weeklyReviewEnabled = features?.weekly_review_enabled ?? true;
   const { completeTask, uncompleteTask, bulkTasks } = useTaskMutations();
   useSmartNudges({ enabled: !phase2VisualFixture });
 
@@ -113,6 +126,7 @@ export function AppLayout() {
   const multiSelect = useMultiSelect();
   const selectedTaskIdRef = useRef<string | null>(null);
   const taskDetailOpenerRef = useRef<HTMLElement | null>(null);
+  const settingsOpenerRef = useRef<HTMLElement | null>(null);
   selectedTaskIdRef.current = selectedTaskId;
   // Isolate only while a real detail overlay/loading cover is up — a bare
   // selectedTaskId after a rejected getTask must not leave the shell locked.
@@ -128,6 +142,7 @@ export function AppLayout() {
     endOfDayOpen,
     weeklyReviewOpen,
     focusModeOpen,
+    settingsOpen,
   });
 
   useReminderDelivery({
@@ -252,6 +267,10 @@ export function AppLayout() {
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
+      if (typeof target === "object" && target.name === "settings") {
+        settingsOpenerRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      }
       navigate(target);
       setDrawerOpen(false);
     },
@@ -274,11 +293,12 @@ export function AppLayout() {
 
   const handleEnterFocusMode = useCallback(
     (taskId?: string) => {
+      if (!focusModeEnabled) return;
       setFocusStartTaskId(taskId ?? selectedTaskIdRef.current);
       setSelectedTaskId(null);
       setFocusModeOpen(true);
     },
-    [setFocusModeOpen],
+    [focusModeEnabled, setFocusModeOpen],
   );
 
   const handleCloseFocusMode = useCallback(() => {
@@ -351,107 +371,129 @@ export function AppLayout() {
     [multiSelect, bulkTasks],
   );
 
+  // Settings are applied here only after WorkspaceContext receives an
+  // authoritative server snapshot (initial load, save refresh, or SSE resync).
+  const shortcut = (action: string, fallback: string) =>
+    shortcutBindingFor(settings?.keyboard_shortcuts, action, fallback);
+
   // Keyboard shortcuts
   const commands: ShortcutCommand[] = [
     {
       id: "quick-add",
       description: "Quick Add",
-      defaultKey: "cmd+a",
+      binding: shortcut("quick-add", "cmd+a"),
       action: () => setQuickAddOpen(true),
     },
-    { id: "search", description: "Search", defaultKey: "cmd+k", action: () => setSearchOpen(true) },
+    {
+      id: "search",
+      description: "Search",
+      binding: shortcut("search", "cmd+k"),
+      action: () => setSearchOpen(true),
+    },
     {
       id: "command-palette",
       description: "Command Palette",
-      defaultKey: "cmd+shift+p",
+      binding: shortcut("command-palette", "cmd+shift+p"),
       action: () => setPaletteOpen(true),
     },
     {
       id: "new-project",
       description: "New Project",
-      defaultKey: "cmd+shift+n",
+      binding: shortcut("new-project", "g n"),
       action: () => setProjectModalOpen(true),
     },
-    { id: "undo", description: "Undo", defaultKey: "cmd+z", action: () => void undo() },
-    { id: "redo", description: "Redo", defaultKey: "cmd+shift+z", action: () => void redo() },
+    {
+      id: "undo",
+      description: "Undo",
+      binding: shortcut("undo", "cmd+z"),
+      action: () => void undo(),
+    },
+    {
+      id: "redo",
+      description: "Redo",
+      binding: shortcut("redo", "cmd+shift+z"),
+      action: () => void redo(),
+    },
     {
       id: "today",
       description: "Go to Today",
-      chord: "g t",
-      defaultKey: "",
+      binding: shortcut("today", "g t"),
       action: () => handleNavigate("today"),
     },
     {
       id: "inbox",
       description: "Go to Inbox",
-      chord: "g i",
-      defaultKey: "",
+      binding: shortcut("inbox", "g i"),
       action: () => handleNavigate("inbox"),
     },
     {
       id: "upcoming",
       description: "Go to Upcoming",
-      chord: "g u",
-      defaultKey: "",
+      binding: shortcut("upcoming", "g u"),
       action: () => handleNavigate("upcoming"),
     },
     {
       id: "someday",
       description: "Go to Someday",
-      chord: "g s",
-      defaultKey: "",
+      binding: shortcut("someday", "g s"),
       action: () => handleNavigate("someday"),
     },
     {
       id: "completed",
       description: "Go to Completed",
-      chord: "g c",
-      defaultKey: "",
+      binding: shortcut("completed", "g c"),
       action: () => handleNavigate("completed"),
     },
     {
       id: "cancelled",
       description: "Go to Cancelled",
-      chord: "g x",
-      defaultKey: "",
+      binding: shortcut("cancelled", "g x"),
       action: () => handleNavigate("cancelled"),
     },
     {
       id: "filters",
       description: "Go to Filters & Labels",
-      chord: "g f",
-      defaultKey: "",
+      binding: shortcut("filters", "g f"),
       action: () => handleNavigate("filters-labels"),
     },
     ...(!phase2VisualFixture
       ? [
-          {
-            id: "focus-mode",
-            description: "Enter Focus Mode",
-            defaultKey: "cmd+shift+f",
-            action: () => handleEnterFocusMode(),
-          },
-          {
-            id: "plan-my-day",
-            description: "Plan My Day",
-            defaultKey: "",
-            chord: "g p",
-            action: () => setPlanMyDayOpen(true),
-          },
-          {
-            id: "end-of-day",
-            description: "End of Day",
-            defaultKey: "",
-            chord: "g e",
-            action: () => setEndOfDayOpen(true),
-          },
-          {
-            id: "weekly-review",
-            description: "Weekly Review",
-            defaultKey: "",
-            chord: "g w",
-            action: () => setWeeklyReviewOpen(true),
-          },
+          ...(focusModeEnabled
+            ? [
+                {
+                  id: "focus-mode",
+                  description: "Enter Focus Mode",
+                  binding: shortcut("focus-mode", "cmd+shift+f"),
+                  action: () => handleEnterFocusMode(),
+                },
+              ]
+            : []),
+          ...(dailyPlanningEnabled
+            ? [
+                {
+                  id: "plan-my-day",
+                  description: "Plan My Day",
+                  binding: shortcut("plan-my-day", "g p"),
+                  action: () => setPlanMyDayOpen(true),
+                },
+                {
+                  id: "end-of-day",
+                  description: "End of Day",
+                  binding: shortcut("end-of-day", "g e"),
+                  action: () => setEndOfDayOpen(true),
+                },
+              ]
+            : []),
+          ...(weeklyReviewEnabled
+            ? [
+                {
+                  id: "weekly-review",
+                  description: "Weekly Review",
+                  binding: shortcut("weekly-review", "g w"),
+                  action: () => setWeeklyReviewOpen(true),
+                },
+              ]
+            : []),
         ]
       : []),
   ];
@@ -469,6 +511,7 @@ export function AppLayout() {
       endOfDayOpen,
       weeklyReviewOpen,
       focusModeOpen,
+      settingsOpen,
     }),
   );
 
@@ -478,17 +521,32 @@ export function AppLayout() {
       id: "quick-add",
       name: "Quick Add Task",
       callback: () => setQuickAddOpen(true),
-      hotkey: "⌘A",
+      hotkey: formatShortcutBinding(shortcut("quick-add", "cmd+a")),
     },
-    { id: "search", name: "Search Tasks", callback: () => setSearchOpen(true), hotkey: "⌘K" },
+    {
+      id: "search",
+      name: "Search Tasks",
+      callback: () => setSearchOpen(true),
+      hotkey: formatShortcutBinding(shortcut("search", "cmd+k")),
+    },
     {
       id: "new-project",
       name: "New Project",
       callback: () => setProjectModalOpen(true),
-      hotkey: "⌘⇧N",
+      hotkey: formatShortcutBinding(shortcut("new-project", "g n")),
     },
-    { id: "undo", name: "Undo Last Action", callback: () => void undo(), hotkey: "⌘Z" },
-    { id: "redo", name: "Redo Last Action", callback: () => void redo(), hotkey: "⌘⇧Z" },
+    {
+      id: "undo",
+      name: "Undo Last Action",
+      callback: () => void undo(),
+      hotkey: formatShortcutBinding(shortcut("undo", "cmd+z")),
+    },
+    {
+      id: "redo",
+      name: "Redo Last Action",
+      callback: () => void redo(),
+      hotkey: formatShortcutBinding(shortcut("redo", "cmd+shift+z")),
+    },
     { id: "today", name: "Go to Today", callback: () => handleNavigate("today") },
     { id: "inbox", name: "Go to Inbox", callback: () => handleNavigate("inbox") },
     { id: "upcoming", name: "Go to Upcoming", callback: () => handleNavigate("upcoming") },
@@ -518,34 +576,51 @@ export function AppLayout() {
           {
             id: "settings",
             name: "Go to Settings",
-            callback: () => handleNavigate({ name: "settings", section: "general" }),
+            callback: () => handleNavigate({ name: "settings" }),
           },
           {
             id: "settings-data",
             name: "Go to Data",
-            callback: () => handleNavigate({ name: "settings", section: "data" }),
+            callback: () => handleNavigate({ name: "settings", tab: "data" }),
           },
           {
-            id: "focus-mode",
-            name: "Enter Focus Mode",
-            callback: () => handleEnterFocusMode(),
-            hotkey: "⌘⇧F",
+            id: "settings-templates",
+            name: "Go to Templates",
+            callback: () => handleNavigate({ name: "settings", tab: "templates" }),
           },
-          {
-            id: "plan-my-day",
-            name: "Plan My Day",
-            callback: () => setPlanMyDayOpen(true),
-          },
-          {
-            id: "end-of-day",
-            name: "End of Day",
-            callback: () => setEndOfDayOpen(true),
-          },
-          {
-            id: "weekly-review",
-            name: "Weekly Review",
-            callback: () => setWeeklyReviewOpen(true),
-          },
+          ...(focusModeEnabled
+            ? [
+                {
+                  id: "focus-mode",
+                  name: "Enter Focus Mode",
+                  callback: () => handleEnterFocusMode(),
+                  hotkey: formatShortcutBinding(shortcut("focus-mode", "cmd+shift+f")),
+                },
+              ]
+            : []),
+          ...(dailyPlanningEnabled
+            ? [
+                {
+                  id: "plan-my-day",
+                  name: "Plan My Day",
+                  callback: () => setPlanMyDayOpen(true),
+                },
+                {
+                  id: "end-of-day",
+                  name: "End of Day",
+                  callback: () => setEndOfDayOpen(true),
+                },
+              ]
+            : []),
+          ...(weeklyReviewEnabled
+            ? [
+                {
+                  id: "weekly-review",
+                  name: "Weekly Review",
+                  callback: () => setWeeklyReviewOpen(true),
+                },
+              ]
+            : []),
         ]
       : []),
   ];
@@ -746,34 +821,6 @@ export function AppLayout() {
                 {route.name === "timeblocking" && (
                   <Timeblocking onSelectTask={handleSelectTask} onToggleTask={handleToggleTask} />
                 )}
-                {route.name === "settings" && route.section === "general" && (
-                  <SettingsPage
-                    onNavigateSection={(section: SettingsSection) =>
-                      handleNavigate({ name: "settings", section })
-                    }
-                  />
-                )}
-                {route.name === "settings" && route.section === "data" && (
-                  <DataPage
-                    onNavigateSection={(section: SettingsSection) =>
-                      handleNavigate({ name: "settings", section })
-                    }
-                  />
-                )}
-                {route.name === "settings" && route.section === "hosted" && (
-                  <HostedPage
-                    onNavigateSection={(section: SettingsSection) =>
-                      handleNavigate({ name: "settings", section })
-                    }
-                  />
-                )}
-                {route.name === "settings" && route.section === "diagnostics" && (
-                  <DiagnosticsPage
-                    onNavigateSection={(section: SettingsSection) =>
-                      handleNavigate({ name: "settings", section })
-                    }
-                  />
-                )}
               </div>
             </ErrorBoundary>
           </div>
@@ -867,7 +914,7 @@ export function AppLayout() {
         <QuickAddModal
           open={quickAddOpen}
           onClose={() => setQuickAddOpen(false)}
-          onManageTemplates={() => handleNavigate("filters-labels")}
+          onManageTemplates={() => handleNavigate({ name: "settings", tab: "templates" })}
         />
         <SearchModal
           isOpen={searchOpen}
@@ -880,11 +927,20 @@ export function AppLayout() {
           onClose={() => setPaletteOpen(false)}
         />
         <AddProjectModal open={projectModalOpen} onClose={() => setProjectModalOpen(false)} />
-        <DailyPlanningModal open={planMyDayOpen} onClose={() => setPlanMyDayOpen(false)} />
-        <DailyReviewModal open={endOfDayOpen} onClose={() => setEndOfDayOpen(false)} />
-        <WeeklyReviewModal open={weeklyReviewOpen} onClose={() => setWeeklyReviewOpen(false)} />
+        <DailyPlanningModal
+          open={planMyDayOpen && dailyPlanningEnabled}
+          onClose={() => setPlanMyDayOpen(false)}
+        />
+        <DailyReviewModal
+          open={endOfDayOpen && dailyPlanningEnabled}
+          onClose={() => setEndOfDayOpen(false)}
+        />
+        <WeeklyReviewModal
+          open={weeklyReviewOpen && weeklyReviewEnabled}
+          onClose={() => setWeeklyReviewOpen(false)}
+        />
         <FocusMode
-          open={focusModeOpen}
+          open={focusModeOpen && focusModeEnabled}
           startTaskId={focusStartTaskId}
           onClose={handleCloseFocusMode}
           onPendingChange={(pending) => {
@@ -892,6 +948,14 @@ export function AppLayout() {
             setFocusMutationPending(pending);
           }}
         />
+        {settingsOpen && (
+          <SettingsDialog
+            tab={settingsLocation.open ? settingsLocation.tab : null}
+            onNavigateTab={navigateSettings}
+            onClose={closeSettings}
+            returnFocusTarget={settingsOpenerRef.current}
+          />
+        )}
       </div>
 
       {/* Toasts stay outside shell isolation so Undo remains usable over detail/modals. */}

@@ -67,10 +67,11 @@ pub use reminder::{
     validate_reminder_lease_secs,
 };
 pub use settings::{
-    AccentColor, AppSettings, AppearanceSettings, CalendarDefault, DateFormat, DateTimeSettings,
-    Density, FeatureSettings, FontSize, KeyboardShortcut, MAX_CAPACITY_MINUTES,
-    MIN_CAPACITY_MINUTES, NotificationSettings, PlanningSettings, RESERVED_BROWSER_CHORDS,
-    SettingsPatch, TaskDefaults, Theme, TimeFormat, is_reserved_browser_chord, normalize_chord,
+    AppSettings, AppearanceSettings, CalendarDefault, DateFormat, DateTimeSettings, Density,
+    FeatureSettings, FontFamily, FontSize, KEYBOARD_SHORTCUT_ACTIONS, KeyboardShortcut,
+    MAX_CAPACITY_MINUTES, MIN_CAPACITY_MINUTES, NotificationSettings, PlanningSettings,
+    RESERVED_BROWSER_CHORDS, SettingsPatch, TaskDefaults, Theme, TimeFormat,
+    is_reserved_browser_chord, normalize_chord,
 };
 pub use task::{
     Task, TaskDraft, TaskStatus, UncompleteOutcome, recurrence_rule_uses_anchor,

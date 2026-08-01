@@ -10,10 +10,10 @@ use junban_app::{
     TimeSlotPatch,
 };
 use junban_domain::{
-    AccentColor, ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange,
-    Comment, CompletionTimeBucket, CompletionTimeBuckets, DailyStatBucket, DateFormat,
-    DateTimeSettings, Density, DreadLevel, EntityName, EstimatedMinutes, FeatureSettings,
-    FilterQuery, FontSize, HexColor, IconText, ImportDraft, KeyboardShortcut, LocalDueTime,
+    ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange, Comment,
+    CompletionTimeBucket, CompletionTimeBuckets, DailyStatBucket, DateFormat, DateTimeSettings,
+    Density, DreadLevel, EntityName, EstimatedMinutes, FeatureSettings, FilterQuery, FontFamily,
+    FontSize, HexColor, IconText, ImportDraft, KeyboardShortcut, LocalDueTime,
     MarkdownText, NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts,
     NudgeRuleFacts, NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project,
     ProjectId, ProjectView, QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet,
@@ -1992,6 +1992,13 @@ pub struct ProfileResponse {
     pub revision: u64,
 }
 
+/// Atomic event-stream identity and head revision snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncStateResponse {
+    pub event_epoch: String,
+    pub revision: u64,
+}
+
 /// One-time response after a successful access-token rotation.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TokenRotationResponse {
@@ -2471,6 +2478,7 @@ pub struct EndOfDayResponse {
 pub enum WeekStartDto {
     Sunday,
     Monday,
+    Saturday,
 }
 
 impl From<WeekStart> for WeekStartDto {
@@ -2478,6 +2486,7 @@ impl From<WeekStart> for WeekStartDto {
         match value {
             WeekStart::Sunday => Self::Sunday,
             WeekStart::Monday => Self::Monday,
+            WeekStart::Saturday => Self::Saturday,
         }
     }
 }
@@ -2487,6 +2496,7 @@ impl From<WeekStartDto> for WeekStart {
         match value {
             WeekStartDto::Sunday => Self::Sunday,
             WeekStartDto::Monday => Self::Monday,
+            WeekStartDto::Saturday => Self::Saturday,
         }
     }
 }
@@ -2873,6 +2883,7 @@ impl From<junban_app::TemporalSettings> for TemporalSettingsResponse {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeDto {
+    System,
     Light,
     Dark,
     Nord,
@@ -2881,6 +2892,7 @@ pub enum ThemeDto {
 impl From<Theme> for ThemeDto {
     fn from(value: Theme) -> Self {
         match value {
+            Theme::System => Self::System,
             Theme::Light => Self::Light,
             Theme::Dark => Self::Dark,
             Theme::Nord => Self::Nord,
@@ -2891,6 +2903,7 @@ impl From<Theme> for ThemeDto {
 impl From<ThemeDto> for Theme {
     fn from(value: ThemeDto) -> Self {
         match value {
+            ThemeDto::System => Self::System,
             ThemeDto::Light => Self::Light,
             ThemeDto::Dark => Self::Dark,
             ThemeDto::Nord => Self::Nord,
@@ -2900,59 +2913,18 @@ impl From<ThemeDto> for Theme {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum AccentColorDto {
-    Blue,
-    Green,
-    Purple,
-    Orange,
-    Red,
-    Pink,
-    Teal,
-    Yellow,
-}
-
-impl From<AccentColor> for AccentColorDto {
-    fn from(value: AccentColor) -> Self {
-        match value {
-            AccentColor::Blue => Self::Blue,
-            AccentColor::Green => Self::Green,
-            AccentColor::Purple => Self::Purple,
-            AccentColor::Orange => Self::Orange,
-            AccentColor::Red => Self::Red,
-            AccentColor::Pink => Self::Pink,
-            AccentColor::Teal => Self::Teal,
-            AccentColor::Yellow => Self::Yellow,
-        }
-    }
-}
-
-impl From<AccentColorDto> for AccentColor {
-    fn from(value: AccentColorDto) -> Self {
-        match value {
-            AccentColorDto::Blue => Self::Blue,
-            AccentColorDto::Green => Self::Green,
-            AccentColorDto::Purple => Self::Purple,
-            AccentColorDto::Orange => Self::Orange,
-            AccentColorDto::Red => Self::Red,
-            AccentColorDto::Pink => Self::Pink,
-            AccentColorDto::Teal => Self::Teal,
-            AccentColorDto::Yellow => Self::Yellow,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 pub enum DensityDto {
-    Comfortable,
     Compact,
+    Default,
+    Comfortable,
 }
 
 impl From<Density> for DensityDto {
     fn from(value: Density) -> Self {
         match value {
-            Density::Comfortable => Self::Comfortable,
             Density::Compact => Self::Compact,
+            Density::Default => Self::Default,
+            Density::Comfortable => Self::Comfortable,
         }
     }
 }
@@ -2960,8 +2932,9 @@ impl From<Density> for DensityDto {
 impl From<DensityDto> for Density {
     fn from(value: DensityDto) -> Self {
         match value {
-            DensityDto::Comfortable => Self::Comfortable,
             DensityDto::Compact => Self::Compact,
+            DensityDto::Default => Self::Default,
+            DensityDto::Comfortable => Self::Comfortable,
         }
     }
 }
@@ -2996,7 +2969,36 @@ impl From<FontSizeDto> for FontSize {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum FontFamilyDto {
+    Outfit,
+    Inter,
+    System,
+}
+
+impl From<FontFamily> for FontFamilyDto {
+    fn from(value: FontFamily) -> Self {
+        match value {
+            FontFamily::Outfit => Self::Outfit,
+            FontFamily::Inter => Self::Inter,
+            FontFamily::System => Self::System,
+        }
+    }
+}
+
+impl From<FontFamilyDto> for FontFamily {
+    fn from(value: FontFamilyDto) -> Self {
+        match value {
+            FontFamilyDto::Outfit => Self::Outfit,
+            FontFamilyDto::Inter => Self::Inter,
+            FontFamilyDto::System => Self::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum CalendarDefaultDto {
+    Day,
     Week,
     Month,
 }
@@ -3004,6 +3006,7 @@ pub enum CalendarDefaultDto {
 impl From<CalendarDefault> for CalendarDefaultDto {
     fn from(value: CalendarDefault) -> Self {
         match value {
+            CalendarDefault::Day => Self::Day,
             CalendarDefault::Week => Self::Week,
             CalendarDefault::Month => Self::Month,
         }
@@ -3013,6 +3016,7 @@ impl From<CalendarDefault> for CalendarDefaultDto {
 impl From<CalendarDefaultDto> for CalendarDefault {
     fn from(value: CalendarDefaultDto) -> Self {
         match value {
+            CalendarDefaultDto::Day => Self::Day,
             CalendarDefaultDto::Week => Self::Week,
             CalendarDefaultDto::Month => Self::Month,
         }
@@ -3022,15 +3026,19 @@ impl From<CalendarDefaultDto> for CalendarDefault {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DateFormatDto {
+    Relative,
+    Short,
+    Long,
     Iso,
-    Locale,
 }
 
 impl From<DateFormat> for DateFormatDto {
     fn from(value: DateFormat) -> Self {
         match value {
+            DateFormat::Relative => Self::Relative,
+            DateFormat::Short => Self::Short,
+            DateFormat::Long => Self::Long,
             DateFormat::Iso => Self::Iso,
-            DateFormat::Locale => Self::Locale,
         }
     }
 }
@@ -3038,8 +3046,10 @@ impl From<DateFormat> for DateFormatDto {
 impl From<DateFormatDto> for DateFormat {
     fn from(value: DateFormatDto) -> Self {
         match value {
+            DateFormatDto::Relative => Self::Relative,
+            DateFormatDto::Short => Self::Short,
+            DateFormatDto::Long => Self::Long,
             DateFormatDto::Iso => Self::Iso,
-            DateFormatDto::Locale => Self::Locale,
         }
     }
 }
@@ -3070,6 +3080,7 @@ impl From<TimeFormatDto> for TimeFormat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WorkHoursDto {
     pub start_minute: u16,
     pub end_minute: u16,
@@ -3085,6 +3096,7 @@ impl From<WorkHours> for WorkHoursDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NudgeRuleSettingsDto {
     pub kind: NudgeRuleKindDto,
     pub enabled: bool,
@@ -3103,6 +3115,7 @@ impl From<NudgeRuleSettings> for NudgeRuleSettingsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct KeyboardShortcutDto {
     pub action: String,
     pub chord: String,
@@ -3118,11 +3131,14 @@ impl From<KeyboardShortcut> for KeyboardShortcutDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AppearanceSettingsDto {
     pub theme: ThemeDto,
-    pub accent: AccentColorDto,
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
+    pub accent: String,
     pub density: DensityDto,
     pub font_size: FontSizeDto,
+    pub font_family: FontFamilyDto,
     pub reduced_motion: bool,
 }
 
@@ -3130,15 +3146,17 @@ impl From<AppearanceSettings> for AppearanceSettingsDto {
     fn from(value: AppearanceSettings) -> Self {
         Self {
             theme: value.theme.into(),
-            accent: value.accent.into(),
+            accent: value.accent.to_string(),
             density: value.density.into(),
             font_size: value.font_size.into(),
+            font_family: value.font_family.into(),
             reduced_motion: value.reduced_motion,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DateTimeSettingsDto {
     pub week_start: WeekStartDto,
     pub time_zone: String,
@@ -3160,12 +3178,14 @@ impl From<DateTimeSettings> for DateTimeSettingsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskDefaultsDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_priority: Option<u8>,
     pub default_view: TaskViewPresetDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_estimated_minutes: Option<u32>,
+    pub confirm_before_delete: bool,
 }
 
 impl From<TaskDefaults> for TaskDefaultsDto {
@@ -3174,11 +3194,13 @@ impl From<TaskDefaults> for TaskDefaultsDto {
             default_priority: value.default_priority.map(Priority::get),
             default_view: value.default_view.into(),
             default_estimated_minutes: value.default_estimated_minutes.map(EstimatedMinutes::get),
+            confirm_before_delete: value.confirm_before_delete,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReminderSettingsDto {
     pub channels: Vec<ReminderChannelDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3201,6 +3223,7 @@ impl From<ReminderSettings> for ReminderSettingsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NotificationSettingsDto {
     pub channels: Vec<ReminderChannelDto>,
     pub reminder_defaults: ReminderSettingsDto,
@@ -3224,6 +3247,7 @@ impl From<NotificationSettings> for NotificationSettingsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FeatureSettingsDto {
     pub nudges_enabled: bool,
     pub eat_the_frog_enabled: bool,
@@ -3247,6 +3271,7 @@ impl From<FeatureSettings> for FeatureSettingsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PlanningSettingsDto {
     pub capacity_minutes: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3294,6 +3319,7 @@ impl From<AppSettings> for AppSettingsResponse {
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PatchSettingsRequest {
     #[serde(default)]
     pub appearance: Option<AppearanceSettingsDto>,
@@ -3318,9 +3344,18 @@ impl PatchSettingsRequest {
             .map(|value| {
                 Ok(AppearanceSettings {
                     theme: value.theme.into(),
-                    accent: value.accent.into(),
+                    accent: HexColor::new(value.accent).map_err(|_| {
+                        validation_error(
+                            ValidationError::InvalidFormat {
+                                field: "accent",
+                                expected: "#RRGGBB",
+                            },
+                            request_id,
+                        )
+                    })?,
                     density: value.density.into(),
                     font_size: value.font_size.into(),
+                    font_family: value.font_family.into(),
                     reduced_motion: value.reduced_motion,
                 })
             })
@@ -3352,6 +3387,7 @@ impl PatchSettingsRequest {
                         .map(EstimatedMinutes::new)
                         .transpose()
                         .map_err(|error| validation_error(error, request_id))?,
+                    confirm_before_delete: value.confirm_before_delete,
                 })
             })
             .transpose()?;
@@ -3417,16 +3453,19 @@ impl PatchSettingsRequest {
                 })
             })
             .transpose()?;
-        let keyboard_shortcuts = self.keyboard_shortcuts.map(|values| {
-            values
-                .into_iter()
-                .map(|value| KeyboardShortcut {
-                    action: value.action,
-                    chord: value.chord,
-                })
-                .collect()
-        });
-        Ok(SettingsPatch {
+        let keyboard_shortcuts = self
+            .keyboard_shortcuts
+            .map(|values| {
+                values
+                    .into_iter()
+                    .map(|value| {
+                        KeyboardShortcut::new(value.action, value.chord)
+                            .map_err(|error| validation_error(error, request_id))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let patch = SettingsPatch {
             appearance,
             date_time,
             task_defaults,
@@ -3434,7 +3473,11 @@ impl PatchSettingsRequest {
             features,
             planning,
             keyboard_shortcuts,
-        })
+        };
+        patch
+            .validate()
+            .map_err(|error| validation_error(error, request_id))?;
+        Ok(patch)
     }
 }
 

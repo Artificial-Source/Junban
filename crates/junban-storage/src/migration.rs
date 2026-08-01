@@ -1147,9 +1147,10 @@ fn reconcile_inverse_tasks(
 ) -> rusqlite::Result<bool> {
     let tasks = match inverse {
         Inverse::RestoreClosure { closure } => &mut closure.tasks,
-        Inverse::RestoreTasks { tasks, .. } => tasks,
+        Inverse::RestoreTasks { tasks, .. } | Inverse::RestoreImport { tasks, .. } => tasks,
         Inverse::ReverseCompletion { sources, .. } => sources,
         Inverse::DeleteTasks { .. }
+        | Inverse::DeleteImport { .. }
         | Inverse::RestoreOrders { .. }
         | Inverse::RestoreComment { .. }
         | Inverse::RestoreRelation { .. } => return Ok(false),
@@ -2843,6 +2844,14 @@ INSERT INTO app_settings(key, value_json, updated_at) VALUES
         );
         assert_eq!(settings.planning.capacity_minutes, 240);
         assert_eq!(settings.date_time.time_zone, "UTC");
+        assert_eq!(settings.appearance.theme, junban_domain::Theme::System);
+        assert_eq!(settings.appearance.accent.as_str(), "#4073ff");
+        assert_eq!(settings.appearance.density, junban_domain::Density::Default);
+        assert!(settings.task_defaults.confirm_before_delete);
+        assert_eq!(
+            settings.keyboard_shortcuts.len(),
+            junban_domain::KEYBOARD_SHORTCUT_ACTIONS.len()
+        );
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM app_settings", [], |row| row.get(0))
             .unwrap();

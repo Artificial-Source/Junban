@@ -10,18 +10,19 @@ mod routes;
 mod sse;
 
 use std::{
-    collections::{HashMap, HashSet},
-    fs::{self, File},
-    io,
+    collections::HashSet,
+    fs, io,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock, atomic::AtomicUsize},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use axum::{
     Router,
-    body::{Body, to_bytes},
     extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
@@ -29,9 +30,10 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use junban_app::{CommittedEvent, EventSink, TaskService};
-use junban_domain::OperationId;
+use junban_domain::{OperationId, sha256_hex};
 use junban_storage::{
-    SqliteRepository, load_allowed_hosts, save_allowed_hosts, write_private_file,
+    RecoveryOwner, SqliteRepository, atomic_replace_private_file, load_allowed_hosts,
+    save_allowed_hosts, write_private_file,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -54,8 +56,8 @@ use crate::routes::{
     create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
     delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
     dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog, get_diagnostics,
-    get_maintenance_status, get_profile, get_recovery_status, get_settings, get_task,
-    get_temporal_settings, health, list_comments, list_relations, list_task_activity,
+    get_maintenance_status, get_profile, get_recovery_status, get_settings, get_sync_state,
+    get_task, get_temporal_settings, health, list_comments, list_relations, list_task_activity,
     list_task_reminders, list_tasks, list_time_blocks, list_time_slots, mark_owner_lost_reminders,
     motivation_dopamine_menu, motivation_eat_the_frog, motivation_task_jar, move_task,
     move_time_block, nudges, parse_filter_route, parse_quick_entry_route, parse_text_import_route,
@@ -78,14 +80,75 @@ pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVE
 pub const MAX_BODY_BYTES: usize = 512 * 1024;
 /// Transfer upload ceiling for import preview/apply bodies.
 pub const MAX_TRANSFER_BODY_BYTES: usize = 8 * 1024 * 1024;
-/// Complete backup upload ceiling (matches domain payload bound).
-pub const MAX_BACKUP_BODY_BYTES: usize = 512 * 1024 * 1024;
+/// Complete envelope ceiling: 512 MiB SQLite payload plus bounded manifest and framing.
+pub const MAX_BACKUP_BODY_BYTES: usize = junban_domain::MAX_BACKUP_PAYLOAD_BYTES as usize
+    + junban_domain::MAX_BACKUP_MANIFEST_BYTES as usize
+    + junban_domain::BACKUP_HEADER_LEN;
 /// Bounded drain deadline for restore under the maintenance barrier.
 pub const RESTORE_DRAIN_DEADLINE: Duration = Duration::from_secs(5);
 const AUTH_ATTEMPTS: usize = 8;
 const AUTH_WINDOW: Duration = Duration::from_secs(30);
 pub const TOKEN_FILE: &str = "access-token";
+pub const TOKEN_ROTATION_RECEIPT_FILE: &str = "access-token-rotation-receipt.json";
 pub const RUNTIME_FILE: &str = "runtime.json";
+const TOKEN_ROTATION_RECEIPT_VERSION: u8 = 1;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenRotationReceipt {
+    version: u8,
+    operation_id: String,
+    previous_token_sha256: String,
+    issued_token: String,
+    new_token_sha256: String,
+}
+
+impl TokenRotationReceipt {
+    fn new(operation_id: OperationId, previous_token: &str, issued_token: String) -> Self {
+        Self {
+            version: TOKEN_ROTATION_RECEIPT_VERSION,
+            operation_id: operation_id.to_string(),
+            previous_token_sha256: sha256_hex(previous_token.as_bytes()),
+            new_token_sha256: sha256_hex(issued_token.as_bytes()),
+            issued_token,
+        }
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        let valid = self.version == TOKEN_ROTATION_RECEIPT_VERSION
+            && OperationId::parse(&self.operation_id).is_ok()
+            && is_lower_hex_256(&self.issued_token)
+            && self.new_token_sha256 == sha256_hex(self.issued_token.as_bytes())
+            && is_lower_hex_256(&self.previous_token_sha256);
+        if valid {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid token rotation receipt",
+            ))
+        }
+    }
+
+    fn matches_operation(&self, operation_id: &OperationId) -> bool {
+        self.operation_id == operation_id.to_string()
+    }
+
+    fn token_is_previous(&self, token: &str) -> bool {
+        self.previous_token_sha256 == sha256_hex(token.as_bytes())
+    }
+
+    fn token_is_issued(&self, token: &str) -> bool {
+        self.new_token_sha256 == sha256_hex(token.as_bytes())
+    }
+}
+
+fn is_lower_hex_256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
 
 #[derive(Clone)]
 pub struct BroadcastEventSink {
@@ -118,6 +181,87 @@ impl EventSink for BroadcastEventSink {
 }
 
 #[derive(Clone)]
+pub struct RecoveryState {
+    owner: Arc<RecoveryOwner>,
+    access_token: Arc<RwLock<String>>,
+    allowed_hosts: Arc<RwLock<HashSet<String>>>,
+    auth_limiter: Arc<AuthLimiter>,
+    restore_active: Arc<AtomicBool>,
+    restore_complete: Arc<AtomicBool>,
+}
+
+impl RecoveryState {
+    pub fn new(
+        owner: RecoveryOwner,
+        access_token: String,
+        allowed_hosts: impl IntoIterator<Item = String>,
+    ) -> io::Result<Self> {
+        let cli_hosts: Vec<String> = allowed_hosts.into_iter().collect();
+        let hosts = load_allowed_hosts(owner.profile_dir(), cli_hosts)?;
+        Ok(Self {
+            owner: Arc::new(owner),
+            access_token: Arc::new(RwLock::new(access_token)),
+            allowed_hosts: Arc::new(RwLock::new(hosts)),
+            auth_limiter: Arc::new(AuthLimiter::new()),
+            restore_active: Arc::new(AtomicBool::new(false)),
+            restore_complete: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    fn authenticate(&self, headers: &HeaderMap) -> bool {
+        let Some(raw) = headers.get(header::AUTHORIZATION) else {
+            return false;
+        };
+        let Ok(raw) = raw.to_str() else {
+            return false;
+        };
+        let Some(presented) = raw.strip_prefix("Bearer ") else {
+            return false;
+        };
+        let expected = self.access_token.read().expect("token lock poisoned");
+        presented.as_bytes() == expected.as_bytes()
+    }
+
+    fn host_allowed(&self, host: &str) -> bool {
+        let hosts = self.allowed_hosts.read().expect("host lock poisoned");
+        hosts.contains(host)
+    }
+
+    #[must_use]
+    pub fn owner(&self) -> Arc<RecoveryOwner> {
+        Arc::clone(&self.owner)
+    }
+
+    pub(crate) fn try_begin_restore(&self) -> Option<RecoveryRestorePermit> {
+        if self.restore_complete.load(Ordering::Acquire)
+            || self
+                .restore_active
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return None;
+        }
+        Some(RecoveryRestorePermit {
+            active: Arc::clone(&self.restore_active),
+        })
+    }
+
+    pub(crate) fn mark_restore_complete(&self) {
+        self.restore_complete.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) struct RecoveryRestorePermit {
+    active: Arc<AtomicBool>,
+}
+
+impl Drop for RecoveryRestorePermit {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
 pub struct ServerState {
     pub(crate) service: AppService,
     pub(crate) events: Arc<BroadcastEventSink>,
@@ -132,12 +276,31 @@ pub struct ServerState {
     shutdown: CancellationToken,
     /// Replaced on token rotation so active SSE forwarders observe cancellation.
     session_cancel: Arc<Mutex<CancellationToken>>,
-    /// Idempotent token-rotation receipts: operation id → issued token.
-    rotation_receipts: Arc<Mutex<HashMap<String, String>>>,
+    /// The sole durable token-rotation receipt, mirrored for request authentication.
+    rotation_receipt: Arc<Mutex<Option<TokenRotationReceipt>>>,
+    /// Only one normal backup, restore, or export may own staged files at a time.
+    staged_artifact_active: Arc<AtomicBool>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
     sse_connections: Arc<AtomicUsize>,
     /// Live SSE forwarder tasks (revisioned events + reminder wakes); test-observable.
     pub(crate) active_forwarders: Arc<AtomicUsize>,
+    reminder_coordinator: Arc<Mutex<Option<RunningReminderCoordinator>>>,
+    reminder_coordinator_stopped: Arc<AtomicBool>,
+}
+
+struct RunningReminderCoordinator {
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+pub(crate) struct StagedArtifactPermit {
+    active: Arc<AtomicBool>,
+}
+
+impl Drop for StagedArtifactPermit {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
 }
 
 impl ServerState {
@@ -158,6 +321,16 @@ impl ServerState {
         let profile_dir = profile_dir.into();
         let cli_hosts: Vec<String> = cli_hosts.into_iter().collect();
         let allowed_hosts = load_allowed_hosts(&profile_dir, cli_hosts.clone())?;
+        let rotation_receipt = load_token_rotation_receipt(&profile_dir)?;
+        if rotation_receipt
+            .as_ref()
+            .is_some_and(|receipt| !receipt.token_is_issued(&bearer_token))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "access token was not reconciled with rotation receipt",
+            ));
+        }
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
         let service = TaskService::new(Arc::new(repository), Arc::clone(&events));
@@ -180,10 +353,13 @@ impl ServerState {
             auth_limiter: Arc::new(AuthLimiter::new()),
             shutdown: CancellationToken::new(),
             session_cancel: Arc::new(Mutex::new(CancellationToken::new())),
-            rotation_receipts: Arc::new(Mutex::new(HashMap::new())),
+            rotation_receipt: Arc::new(Mutex::new(rotation_receipt)),
+            staged_artifact_active: Arc::new(AtomicBool::new(false)),
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),
+            reminder_coordinator: Arc::new(Mutex::new(None)),
+            reminder_coordinator_stopped: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -256,46 +432,105 @@ impl ServerState {
         Ok(effective)
     }
 
-    /// Rotate the access token: durable write, then memory update, then drop streams.
-    pub(crate) fn rotate_token(&self) -> io::Result<String> {
-        let new_token = generate_access_token();
-        write_token_atomic(&self.profile_dir, &new_token)?;
+    /// Rotate the access token using a receipt-first crash-recovery protocol.
+    pub(crate) fn rotate_token(&self, operation_id: OperationId) -> io::Result<String> {
+        let mut receipt_guard = self
+            .rotation_receipt
+            .lock()
+            .expect("rotation receipt poisoned");
+        if let Some(receipt) = receipt_guard
+            .as_ref()
+            .filter(|receipt| receipt.matches_operation(&operation_id))
         {
-            let mut guard = self.bearer_token.write().expect("bearer token poisoned");
-            *guard = Arc::from(new_token.as_str());
+            let issued_token = receipt.issued_token.clone();
+            self.finish_token_rotation(receipt)?;
+            return Ok(issued_token);
         }
-        self.invalidate_sessions();
-        self.diagnostics.log(
-            DiagnosticSeverity::Info,
-            "token_rotated",
-            None,
-            "access token rotated; active streams closed",
+
+        let previous_token = self.current_token();
+        let receipt = TokenRotationReceipt::new(
+            operation_id,
+            previous_token.as_ref(),
+            generate_access_token(),
         );
-        Ok(new_token)
-    }
-
-    pub(crate) fn rotation_receipt(&self, operation_id: &OperationId) -> Option<String> {
-        let key = operation_id.to_string();
-        self.rotation_receipts
-            .lock()
-            .expect("rotation receipts poisoned")
-            .get(&key)
-            .cloned()
-    }
-
-    pub(crate) fn store_rotation_receipt(&self, operation_id: OperationId, token: String) {
-        let mut receipts = self
-            .rotation_receipts
-            .lock()
-            .expect("rotation receipts poisoned");
-        // Bound retained receipts; drop an arbitrary entry when full.
-        const MAX_RECEIPTS: usize = 256;
-        if receipts.len() >= MAX_RECEIPTS
-            && let Some(key) = receipts.keys().next().cloned()
-        {
-            receipts.remove(&key);
+        if let Err(error) = persist_token_rotation_receipt(&self.profile_dir, &receipt) {
+            // A rename may have completed even when the following directory sync failed.
+            // Mirror the exact on-disk receipt so the same old-token retry remains recoverable.
+            if let Ok(Some(persisted)) = load_token_rotation_receipt(&self.profile_dir)
+                && persisted.operation_id == receipt.operation_id
+                && persisted.previous_token_sha256 == receipt.previous_token_sha256
+                && persisted.new_token_sha256 == receipt.new_token_sha256
+            {
+                *receipt_guard = Some(persisted);
+            }
+            return Err(error);
         }
-        receipts.insert(operation_id.to_string(), token);
+        *receipt_guard = Some(receipt.clone());
+        self.finish_token_rotation(&receipt)?;
+        Ok(receipt.issued_token)
+    }
+
+    fn finish_token_rotation(&self, receipt: &TokenRotationReceipt) -> io::Result<()> {
+        let current = self.current_token();
+        if receipt.token_is_previous(current.as_ref()) {
+            write_token_atomic(&self.profile_dir, &receipt.issued_token)?;
+            {
+                let mut guard = self.bearer_token.write().expect("bearer token poisoned");
+                *guard = Arc::from(receipt.issued_token.as_str());
+            }
+            self.invalidate_sessions();
+            self.diagnostics.log(
+                DiagnosticSeverity::Info,
+                "token_rotated",
+                None,
+                "access token rotated; active streams closed",
+            );
+            return Ok(());
+        }
+        if receipt.token_is_issued(current.as_ref()) {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "token rotation receipt does not match current token",
+        ))
+    }
+
+    fn previous_token_retry_allowed(&self, request: &Request, presented_token: &str) -> bool {
+        if request.method() != Method::POST || request.uri().path() != "/api/v1/auth/rotate" {
+            return false;
+        }
+        let Some(raw_operation_id) = request
+            .headers()
+            .get("idempotency-key")
+            .and_then(|value| value.to_str().ok())
+        else {
+            return false;
+        };
+        let Ok(operation_id) = OperationId::parse(raw_operation_id) else {
+            return false;
+        };
+        self.rotation_receipt
+            .lock()
+            .expect("rotation receipt poisoned")
+            .as_ref()
+            .is_some_and(|receipt| {
+                receipt.matches_operation(&operation_id)
+                    && receipt.token_is_previous(presented_token)
+            })
+    }
+
+    pub(crate) fn try_acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
+        if self
+            .staged_artifact_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        Some(StagedArtifactPermit {
+            active: Arc::clone(&self.staged_artifact_active),
+        })
     }
 
     pub(crate) fn invalidate_sessions(&self) {
@@ -306,15 +541,77 @@ impl ServerState {
 
     /// Start the single process-global reminder wake coordinator.
     ///
-    /// Cancelled by [`Self::shutdown_token`]. Await the join handle after Axum
-    /// returns so the task cannot outlive storage/profile teardown.
-    #[must_use]
-    pub fn start_reminder_coordinator(&self) -> tokio::task::JoinHandle<()> {
-        start_reminder_coordinator(
+    /// Returns false if this state already owns one. Production calls this once;
+    /// restore and process shutdown stop it through [`Self::stop_reminder_coordinator`].
+    pub fn start_reminder_coordinator(&self) -> bool {
+        let mut running = self
+            .reminder_coordinator
+            .lock()
+            .expect("reminder coordinator poisoned");
+        if self.reminder_coordinator_stopped.load(Ordering::Acquire) || running.is_some() {
+            return false;
+        }
+        let cancel = self.shutdown.child_token();
+        let handle = start_reminder_coordinator(
             self.service.clone(),
             Arc::clone(&self.reminder_wakes),
-            self.shutdown_token(),
-        )
+            cancel.clone(),
+        );
+        *running = Some(RunningReminderCoordinator { cancel, handle });
+        true
+    }
+
+    /// Idempotently stop and join the owned reminder coordinator.
+    pub async fn stop_reminder_coordinator(&self) {
+        self.reminder_coordinator_stopped
+            .store(true, Ordering::Release);
+        let running = self
+            .reminder_coordinator
+            .lock()
+            .expect("reminder coordinator poisoned")
+            .take();
+        let Some(mut running) = running else {
+            return;
+        };
+        running.cancel.cancel();
+        self.reminder_wakes.notify_recompute();
+        if tokio::time::timeout(Duration::from_secs(2), &mut running.handle)
+            .await
+            .is_err()
+        {
+            running.handle.abort();
+            let _ = running.handle.await;
+        }
+    }
+
+    #[must_use]
+    pub fn reminder_coordinator_running(&self) -> bool {
+        self.reminder_coordinator
+            .lock()
+            .expect("reminder coordinator poisoned")
+            .is_some()
+    }
+
+    /// Cancel all event/reminder streams and wait for every forwarder to exit.
+    pub(crate) async fn quiesce_streams(&self, deadline: Duration) -> bool {
+        self.invalidate_sessions();
+        let start = tokio::time::Instant::now();
+        loop {
+            if self
+                .active_forwarders
+                .load(std::sync::atomic::Ordering::Acquire)
+                == 0
+            {
+                return true;
+            }
+            if start.elapsed() >= deadline {
+                return self
+                    .active_forwarders
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == 0;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     pub(crate) fn try_acquire_sse(&self) -> Option<SseConnectionPermit> {
@@ -377,6 +674,7 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/profile", get(get_profile))
+        .route("/api/v1/sync-state", get(get_sync_state))
         .route("/api/v1/tasks", get(list_tasks).post(create_task))
         .route("/api/v1/tasks/actions", post(bulk_tasks))
         .route("/api/v1/tasks/reorder", post(reorder_tasks))
@@ -569,18 +867,24 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         .with_state(state)
 }
 
-/// Minimal router used when storage cannot open a normal application service.
+/// Minimal lock-retaining router used when storage cannot open a normal service.
 ///
-/// Serves health, recovery status, static recovery UI, and 503s every other API
-/// path. Authentication is not required on the recovery surface.
-pub fn recovery_router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
+/// Serves health, recovery status, static recovery UI, and authenticated complete-
+/// backup restore. Every other API path fails closed with 503.
+pub fn recovery_router(state: RecoveryState, web_dir: impl Into<PathBuf>) -> Router {
     let web_dir = web_dir.into();
     let index = web_dir.join("index.html");
     let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
 
     Router::new()
-        .route("/api/v1/health", get(health))
-        .route("/api/v1/recovery/status", get(get_recovery_status))
+        .route("/", get(routes::recovery_ui))
+        .route("/recovery.js", get(routes::recovery_script))
+        .route("/api/v1/health", get(routes::recovery_health))
+        .route("/api/v1/recovery/status", get(routes::recovery_status))
+        .route(
+            "/api/v1/backup/restore",
+            post(routes::recovery_restore_backup),
+        )
         .route(
             "/api",
             get(recovery_api_unavailable).fallback(recovery_api_unavailable),
@@ -657,6 +961,12 @@ async fn maintenance_guard(
             .into_response(),
             &request_id,
         );
+    }
+
+    // The restore handler owns the single-winner maintenance transition and must
+    // not count itself among the normal requests it drains.
+    if path == "/api/v1/backup/restore" {
+        return next.run(request).await;
     }
 
     if !gate.try_admit() {
@@ -759,11 +1069,20 @@ async fn security_guard(
 
     let path = request.uri().path();
     if path.starts_with("/api/v1") && !is_public_api_path(path) {
-        let expected = format!("Bearer {}", state.current_token());
-        let authenticated = request
+        let presented = request
             .headers()
             .get(header::AUTHORIZATION)
-            .is_some_and(|actual| actual.as_bytes() == expected.as_bytes());
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        let authenticated = presented.is_some_and(|presented| {
+            if state.previous_token_retry_allowed(&request, presented) {
+                return true;
+            }
+            let current = state.current_token();
+            // A receipt-first rotation whose token-file write failed has not completed;
+            // the still-current credential remains valid while an exact retry can finish it.
+            presented.as_bytes() == current.as_bytes()
+        });
         if !authenticated {
             let status = state.auth_limiter.rejected_status();
             let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
@@ -793,24 +1112,6 @@ async fn security_guard(
     }
 
     let api_request = request.uri().path().starts_with("/api");
-    let (parts, body) = request.into_parts();
-    let body = match to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(body) => body,
-        Err(_) => {
-            return secure_response(
-                ApiError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "body_too_large",
-                    format!("request body must not exceed {MAX_BODY_BYTES} bytes"),
-                    false,
-                    &request_id,
-                )
-                .into_response(),
-                &request_id,
-            );
-        }
-    };
-    let request = Request::from_parts(parts, Body::from(body));
     let response = next.run(request).await;
     let response = if api_request {
         normalize_api_error(response, &request_id)
@@ -828,9 +1129,9 @@ async fn security_guard(
     secure_response(response, &request_id)
 }
 
-/// Host validation and security headers for the recovery surface (no auth).
+/// Host/origin validation and bearer auth for recovery restore.
 async fn recovery_security_guard(
-    State(state): State<ServerState>,
+    State(state): State<RecoveryState>,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -841,13 +1142,7 @@ async fn recovery_security_guard(
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
-    let host_allowed = host.is_some_and(|host| {
-        state
-            .allowed_hosts
-            .read()
-            .expect("allowed hosts poisoned")
-            .contains(host)
-    });
+    let host_allowed = host.is_some_and(|host| state.host_allowed(host));
     if !host_allowed {
         return secure_response(
             ApiError::new(
@@ -858,6 +1153,54 @@ async fn recovery_security_guard(
                 &request_id,
             )
             .into_response(),
+            &request_id,
+        );
+    }
+
+    if is_unsafe(request.method())
+        && let Some(origin) = request.headers().get(header::ORIGIN)
+    {
+        let origin_matches = origin
+            .to_str()
+            .ok()
+            .and_then(|value| value.parse::<Uri>().ok())
+            .is_some_and(|origin| {
+                matches!(origin.scheme_str(), Some("http" | "https"))
+                    && origin.authority().map(|value| value.as_str()) == host
+            });
+        if !origin_matches {
+            return secure_response(
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "origin_mismatch",
+                    "request Origin does not match Host",
+                    false,
+                    &request_id,
+                )
+                .into_response(),
+                &request_id,
+            );
+        }
+    }
+
+    let path = request.uri().path();
+    if path == "/api/v1/backup/restore" && !state.authenticate(request.headers()) {
+        let status = state.auth_limiter.rejected_status();
+        let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
+            (
+                "auth_rate_limited",
+                "too many invalid authentication attempts",
+                true,
+            )
+        } else {
+            (
+                "authentication_required",
+                "a valid bearer token is required",
+                false,
+            )
+        };
+        return secure_response(
+            ApiError::new(status, code, message, retryable, &request_id).into_response(),
             &request_id,
         );
     }
@@ -971,6 +1314,7 @@ impl Modify for SecurityAddon {
         routes::get_maintenance_status,
         routes::get_recovery_status,
         routes::get_profile,
+        routes::get_sync_state,
         routes::list_tasks,
         routes::create_task,
         routes::get_task,
@@ -1069,6 +1413,7 @@ impl Modify for SecurityAddon {
         dto::MaintenanceStatusResponse,
         dto::RecoveryStatusResponse,
         dto::ProfileResponse,
+        dto::SyncStateResponse,
         dto::TokenRotationResponse,
         dto::HostListResponse,
         dto::HostListRequest,
@@ -1182,9 +1527,9 @@ impl Modify for SecurityAddon {
         dto::NudgeRuleFactsDto,
         dto::NudgesResponse,
         dto::ThemeDto,
-        dto::AccentColorDto,
         dto::DensityDto,
         dto::FontSizeDto,
+        dto::FontFamilyDto,
         dto::CalendarDefaultDto,
         dto::DateFormatDto,
         dto::TimeFormatDto,
@@ -1243,27 +1588,73 @@ pub fn generate_access_token() -> String {
     token
 }
 
-/// Atomically replace the private access-token file (temp + fsync + rename).
+/// Atomically replace the operator-facing private access-token file.
 pub fn write_token_atomic(profile_dir: &Path, token: &str) -> io::Result<()> {
-    let final_path = profile_dir.join(TOKEN_FILE);
-    let temp_path = profile_dir.join(format!(".{TOKEN_FILE}.{}.tmp", Uuid::now_v7()));
-    write_private_file(&temp_path, format!("{token}\n").as_bytes())?;
-    fs::rename(&temp_path, &final_path)?;
-    // Best-effort directory fsync so the rename itself is durable.
-    if let Ok(dir) = File::open(profile_dir) {
-        let _ = dir.sync_all();
+    atomic_replace_private_file(
+        &profile_dir.join(TOKEN_FILE),
+        format!("{token}\n").as_bytes(),
+    )
+}
+
+fn persist_token_rotation_receipt(
+    profile_dir: &Path,
+    receipt: &TokenRotationReceipt,
+) -> io::Result<()> {
+    receipt.validate()?;
+    let mut json = serde_json::to_vec(receipt).map_err(io::Error::other)?;
+    json.push(b'\n');
+    atomic_replace_private_file(&profile_dir.join(TOKEN_ROTATION_RECEIPT_FILE), &json)
+}
+
+fn load_token_rotation_receipt(profile_dir: &Path) -> io::Result<Option<TokenRotationReceipt>> {
+    let path = profile_dir.join(TOKEN_ROTATION_RECEIPT_FILE);
+    let data = match fs::read(&path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let receipt: TokenRotationReceipt = serde_json::from_slice(&data).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid token rotation receipt: {error}"),
+        )
+    })?;
+    receipt.validate()?;
+    Ok(Some(receipt))
+}
+
+fn reconcile_token_rotation(
+    profile_dir: &Path,
+    receipt: &TokenRotationReceipt,
+    token: Option<&str>,
+) -> io::Result<String> {
+    if token.is_some_and(|token| receipt.token_is_issued(token)) {
+        return Ok(receipt.issued_token.clone());
     }
-    Ok(())
+    if token.is_none_or(|token| receipt.token_is_previous(token)) {
+        write_token_atomic(profile_dir, &receipt.issued_token)?;
+        return Ok(receipt.issued_token.clone());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "access token does not match durable rotation receipt",
+    ))
 }
 
 pub fn load_or_create_token(profile_dir: &Path) -> io::Result<String> {
     let path = profile_dir.join(TOKEN_FILE);
-    let token = match fs::read_to_string(&path) {
-        Ok(value) if value.trim().len() >= 64 => value.trim().to_owned(),
-        Ok(_) => generate_access_token(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => generate_access_token(),
+    let existing = match fs::read_to_string(&path) {
+        Ok(value) => Some(value.trim().to_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
+    if let Some(receipt) = load_token_rotation_receipt(profile_dir)? {
+        return reconcile_token_rotation(profile_dir, &receipt, existing.as_deref());
+    }
+
+    let token = existing
+        .filter(|value| value.len() >= 64)
+        .unwrap_or_else(generate_access_token);
     write_token_atomic(profile_dir, &token)?;
     Ok(token)
 }

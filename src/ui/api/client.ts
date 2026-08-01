@@ -1204,6 +1204,16 @@ export function subscribeToEvents(
           stopWithError({ kind: "authentication", message: "Event stream authentication failed." });
           return;
         }
+        // Epoch mismatch after backup restore or token rotation — full reload needed.
+        if (response.status === 409) {
+          emitResync({ tasks: true, catalog: true, settings: true }, "event_reset_required");
+          lastRevision = 0;
+          lastEventId = "";
+          onReconnect();
+          await reconnectDelay(backoffMs, controller.signal);
+          backoffMs = nextBackoff(backoffMs);
+          continue;
+        }
         if (
           !response.ok ||
           !response.body ||

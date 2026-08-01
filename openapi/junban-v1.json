@@ -12,9 +12,7 @@
   "paths": {
     "/api/v1/auth/rotate": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "rotate_token",
         "parameters": [
           {
@@ -78,9 +76,7 @@
     },
     "/api/v1/backup": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_backup",
         "responses": {
           "200": {
@@ -116,9 +112,7 @@
     },
     "/api/v1/backup/restore": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "restore_backup",
         "requestBody": {
           "content": {
@@ -206,9 +200,7 @@
     },
     "/api/v1/calendar/tasks": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "calendar_tasks",
         "parameters": [
           {
@@ -290,9 +282,7 @@
     },
     "/api/v1/catalog": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_catalog",
         "responses": {
           "200": {
@@ -335,9 +325,7 @@
     },
     "/api/v1/comments/{comment_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_comment",
         "parameters": [
           {
@@ -428,9 +416,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_comment",
         "parameters": [
           {
@@ -553,9 +539,7 @@
     },
     "/api/v1/diagnostics": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_diagnostics",
         "responses": {
           "200": {
@@ -596,9 +580,7 @@
         ]
       },
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "clear_diagnostics",
         "responses": {
           "204": {
@@ -634,9 +616,7 @@
     },
     "/api/v1/events": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "events",
         "parameters": [
           {
@@ -662,10 +642,7 @@
             "in": "header",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": ["integer", "null"],
               "format": "int64",
               "minimum": 0
             }
@@ -728,9 +705,7 @@
     },
     "/api/v1/exports/tasks": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "export_tasks",
         "parameters": [
           {
@@ -787,9 +762,7 @@
     },
     "/api/v1/health": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "health",
         "responses": {
           "200": {
@@ -807,9 +780,7 @@
     },
     "/api/v1/hosts": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_allowed_hosts",
         "responses": {
           "200": {
@@ -850,9 +821,7 @@
         ]
       },
       "put": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "put_allowed_hosts",
         "requestBody": {
           "content": {
@@ -935,9 +904,7 @@
     },
     "/api/v1/imports/apply": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "apply_import",
         "parameters": [
           {
@@ -1041,9 +1008,7 @@
     },
     "/api/v1/imports/preview": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "preview_import",
         "requestBody": {
           "content": {
@@ -1126,9 +1091,7 @@
     },
     "/api/v1/maintenance/status": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_maintenance_status",
         "responses": {
           "200": {
@@ -1171,9 +1134,7 @@
     },
     "/api/v1/motivation/dopamine-menu": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "motivation_dopamine_menu",
         "parameters": [
           {
@@ -1237,9 +1198,7 @@
     },
     "/api/v1/motivation/eat-the-frog": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "motivation_eat_the_frog",
         "parameters": [
           {
@@ -1303,9 +1262,7 @@
     },
     "/api/v1/motivation/task-jar": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "motivation_task_jar",
         "parameters": [
           {
@@ -1369,9 +1326,7 @@
     },
     "/api/v1/nudges": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "nudges",
         "parameters": [
           {
@@ -1446,9 +1401,7 @@
     },
     "/api/v1/operations/{source_operation_id}/undo": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "undo_operation",
         "parameters": [
           {
@@ -1551,9 +1504,7 @@
     },
     "/api/v1/parse/filter": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "parse_filter",
         "requestBody": {
           "content": {
@@ -1626,9 +1577,7 @@
     },
     "/api/v1/parse/quick-entry": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "parse_quick_entry",
         "requestBody": {
           "content": {
@@ -1701,9 +1650,7 @@
     },
     "/api/v1/parse/text-import": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "parse_text_import",
         "requestBody": {
           "content": {
@@ -1776,9 +1723,7 @@
     },
     "/api/v1/planning/daily": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "planning_daily",
         "parameters": [
           {
@@ -1853,9 +1798,7 @@
     },
     "/api/v1/planning/end-of-day": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "planning_end_of_day",
         "parameters": [
           {
@@ -1930,9 +1873,7 @@
     },
     "/api/v1/planning/weekly": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "planning_weekly",
         "parameters": [
           {
@@ -2015,9 +1956,7 @@
     },
     "/api/v1/profile": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_profile",
         "responses": {
           "200": {
@@ -2060,9 +1999,7 @@
     },
     "/api/v1/projects": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_project",
         "parameters": [
           {
@@ -2166,9 +2103,7 @@
     },
     "/api/v1/projects/{project_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_project",
         "parameters": [
           {
@@ -2269,9 +2204,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_project",
         "parameters": [
           {
@@ -2394,9 +2327,7 @@
     },
     "/api/v1/recovery/status": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_recovery_status",
         "responses": {
           "200": {
@@ -2414,9 +2345,7 @@
     },
     "/api/v1/reminders/claim": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "claim_due_reminders",
         "requestBody": {
           "content": {
@@ -2509,9 +2438,7 @@
     },
     "/api/v1/reminders/events": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "reminder_events",
         "responses": {
           "200": {
@@ -2554,9 +2481,7 @@
     },
     "/api/v1/reminders/lease": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "acquire_reminder_lease",
         "requestBody": {
           "content": {
@@ -2649,9 +2574,7 @@
     },
     "/api/v1/reminders/lease/release": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "release_reminder_lease",
         "requestBody": {
           "content": {
@@ -2737,9 +2660,7 @@
     },
     "/api/v1/reminders/lease/renew": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "renew_reminder_lease",
         "requestBody": {
           "content": {
@@ -2832,9 +2753,7 @@
     },
     "/api/v1/reminders/owner-lost": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "mark_owner_lost_reminders",
         "requestBody": {
           "content": {
@@ -2927,9 +2846,7 @@
     },
     "/api/v1/reminders/settle/delivered": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "settle_reminder_delivered",
         "requestBody": {
           "content": {
@@ -3025,9 +2942,7 @@
     },
     "/api/v1/reminders/settle/failed": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "settle_reminder_failed",
         "requestBody": {
           "content": {
@@ -3123,9 +3038,7 @@
     },
     "/api/v1/saved_filters": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_saved_filter",
         "parameters": [
           {
@@ -3229,9 +3142,7 @@
     },
     "/api/v1/saved_filters/{filter_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_saved_filter",
         "parameters": [
           {
@@ -3332,9 +3243,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_saved_filter",
         "parameters": [
           {
@@ -3457,9 +3366,7 @@
     },
     "/api/v1/sections": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_section",
         "parameters": [
           {
@@ -3563,9 +3470,7 @@
     },
     "/api/v1/sections/{section_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_section",
         "parameters": [
           {
@@ -3666,9 +3571,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_section",
         "parameters": [
           {
@@ -3791,9 +3694,7 @@
     },
     "/api/v1/settings": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_settings",
         "responses": {
           "200": {
@@ -3834,9 +3735,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_settings",
         "parameters": [
           {
@@ -3940,9 +3839,7 @@
     },
     "/api/v1/settings/temporal": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_temporal_settings",
         "responses": {
           "200": {
@@ -3985,9 +3882,7 @@
     },
     "/api/v1/stats": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "stats",
         "parameters": [
           {
@@ -4060,9 +3955,7 @@
     },
     "/api/v1/tags": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_tag",
         "parameters": [
           {
@@ -4166,9 +4059,7 @@
     },
     "/api/v1/tags/{tag_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_tag",
         "parameters": [
           {
@@ -4269,9 +4160,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_tag",
         "parameters": [
           {
@@ -4394,9 +4283,7 @@
     },
     "/api/v1/tasks": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_tasks",
         "parameters": [
           {
@@ -4593,9 +4480,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_task",
         "parameters": [
           {
@@ -4699,9 +4584,7 @@
     },
     "/api/v1/tasks/actions": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "bulk_tasks",
         "parameters": [
           {
@@ -4805,9 +4688,7 @@
     },
     "/api/v1/tasks/reorder": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "reorder_tasks",
         "parameters": [
           {
@@ -4911,9 +4792,7 @@
     },
     "/api/v1/tasks/{task_id}": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "get_task",
         "parameters": [
           {
@@ -4985,9 +4864,7 @@
         ]
       },
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_task",
         "parameters": [
           {
@@ -5088,9 +4965,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_task",
         "parameters": [
           {
@@ -5213,9 +5088,7 @@
     },
     "/api/v1/tasks/{task_id}/activity": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_task_activity",
         "parameters": [
           {
@@ -5319,9 +5192,7 @@
     },
     "/api/v1/tasks/{task_id}/cancel": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "cancel_task",
         "parameters": [
           {
@@ -5424,9 +5295,7 @@
     },
     "/api/v1/tasks/{task_id}/comments": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_comments",
         "parameters": [
           {
@@ -5498,9 +5367,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_comment",
         "parameters": [
           {
@@ -5623,9 +5490,7 @@
     },
     "/api/v1/tasks/{task_id}/complete": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "complete_task",
         "parameters": [
           {
@@ -5728,9 +5593,7 @@
     },
     "/api/v1/tasks/{task_id}/move": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "move_task",
         "parameters": [
           {
@@ -5853,9 +5716,7 @@
     },
     "/api/v1/tasks/{task_id}/relations": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_relations",
         "parameters": [
           {
@@ -5927,9 +5788,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "add_relation",
         "parameters": [
           {
@@ -6052,9 +5911,7 @@
     },
     "/api/v1/tasks/{task_id}/relations/{to_task_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "remove_relation",
         "parameters": [
           {
@@ -6164,9 +6021,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_task_reminders",
         "parameters": [
           {
@@ -6240,9 +6095,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders/dismiss": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "dismiss_reminder",
         "parameters": [
           {
@@ -6345,9 +6198,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders/reschedule": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "reschedule_reminder",
         "parameters": [
           {
@@ -6470,9 +6321,7 @@
     },
     "/api/v1/tasks/{task_id}/reopen": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "reopen_task",
         "parameters": [
           {
@@ -6575,9 +6424,7 @@
     },
     "/api/v1/tasks/{task_id}/uncomplete": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "uncomplete_task",
         "parameters": [
           {
@@ -6680,9 +6527,7 @@
     },
     "/api/v1/templates": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_template",
         "parameters": [
           {
@@ -6786,9 +6631,7 @@
     },
     "/api/v1/templates/apply": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "apply_template",
         "parameters": [
           {
@@ -6902,9 +6745,7 @@
     },
     "/api/v1/templates/{template_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_template",
         "parameters": [
           {
@@ -7005,9 +6846,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_template",
         "parameters": [
           {
@@ -7130,9 +6969,7 @@
     },
     "/api/v1/time-blocks": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_time_blocks",
         "parameters": [
           {
@@ -7203,9 +7040,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_time_block",
         "parameters": [
           {
@@ -7319,9 +7154,7 @@
     },
     "/api/v1/time-blocks/replan": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "replan_time_blocks",
         "parameters": [
           {
@@ -7425,9 +7258,7 @@
     },
     "/api/v1/time-blocks/replan/preview": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "preview_replan_time_blocks",
         "responses": {
           "200": {
@@ -7480,9 +7311,7 @@
     },
     "/api/v1/time-blocks/{time_block_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_time_block",
         "parameters": [
           {
@@ -7583,9 +7412,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_time_block",
         "parameters": [
           {
@@ -7708,9 +7535,7 @@
     },
     "/api/v1/time-blocks/{time_block_id}/move": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "move_time_block",
         "parameters": [
           {
@@ -7833,9 +7658,7 @@
     },
     "/api/v1/time-blocks/{time_block_id}/resize": {
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "resize_time_block",
         "parameters": [
           {
@@ -7958,9 +7781,7 @@
     },
     "/api/v1/time-slots": {
       "get": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "list_time_slots",
         "parameters": [
           {
@@ -8031,9 +7852,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "create_time_slot",
         "parameters": [
           {
@@ -8147,9 +7966,7 @@
     },
     "/api/v1/time-slots/{time_slot_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "delete_time_slot",
         "parameters": [
           {
@@ -8250,9 +8067,7 @@
         ]
       },
       "patch": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "patch_time_slot",
         "parameters": [
           {
@@ -8375,9 +8190,7 @@
     },
     "/api/v1/time-slots/{time_slot_id}/tasks": {
       "put": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "replace_time_slot_tasks",
         "parameters": [
           {
@@ -8498,9 +8311,7 @@
         ]
       },
       "post": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "append_time_slot_task",
         "parameters": [
           {
@@ -8623,9 +8434,7 @@
     },
     "/api/v1/time-slots/{time_slot_id}/tasks/{task_id}": {
       "delete": {
-        "tags": [
-          "routes"
-        ],
+        "tags": ["routes"],
         "operationId": "remove_time_slot_task",
         "parameters": [
           {
@@ -8740,25 +8549,13 @@
     "schemas": {
       "AccentColorDto": {
         "type": "string",
-        "enum": [
-          "blue",
-          "green",
-          "purple",
-          "orange",
-          "red",
-          "pink",
-          "teal",
-          "yellow"
-        ]
+        "enum": ["blue", "green", "purple", "orange", "red", "pink", "teal", "yellow"]
       },
       "AcquireReminderLeaseRequest": {
         "type": "object",
         "properties": {
           "lease_secs": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64",
             "description": "Positive bounded TTL in seconds. Omitted uses the service default (90).",
             "minimum": 0
@@ -8768,10 +8565,7 @@
       },
       "AddRelationRequest": {
         "type": "object",
-        "required": [
-          "to_task_id",
-          "kind"
-        ],
+        "required": ["to_task_id", "kind"],
         "properties": {
           "kind": {
             "type": "string",
@@ -8883,13 +8677,7 @@
       },
       "AppearanceSettingsDto": {
         "type": "object",
-        "required": [
-          "theme",
-          "accent",
-          "density",
-          "font_size",
-          "reduced_motion"
-        ],
+        "required": ["theme", "accent", "density", "font_size", "reduced_motion"],
         "properties": {
           "accent": {
             "$ref": "#/components/schemas/AccentColorDto"
@@ -8910,9 +8698,7 @@
       },
       "AppendTimeSlotTaskRequest": {
         "type": "object",
-        "required": [
-          "task_id"
-        ],
+        "required": ["task_id"],
         "properties": {
           "task_id": {
             "type": "string",
@@ -8923,9 +8709,7 @@
       },
       "ApplyTemplateRequest": {
         "type": "object",
-        "required": [
-          "template_id"
-        ],
+        "required": ["template_id"],
         "properties": {
           "template_id": {
             "type": "string",
@@ -9002,147 +8786,105 @@
         "oneOf": [
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "complete"
-                ]
+                "enum": ["complete"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "uncomplete"
-                ]
+                "enum": ["uncomplete"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "cancel"
-                ]
+                "enum": ["cancel"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "reopen"
-                ]
+                "enum": ["reopen"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "delete"
-                ]
+                "enum": ["delete"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "target",
-              "type"
-            ],
+            "required": ["target", "type"],
             "properties": {
               "target": {
                 "$ref": "#/components/schemas/MoveTaskRequest"
               },
               "type": {
                 "type": "string",
-                "enum": [
-                  "move"
-                ]
+                "enum": ["move"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "change",
-              "type"
-            ],
+            "required": ["change", "type"],
             "properties": {
               "change": {
                 "$ref": "#/components/schemas/BulkTagChangeDto"
               },
               "type": {
                 "type": "string",
-                "enum": [
-                  "tag"
-                ]
+                "enum": ["tag"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "schedule",
-              "type"
-            ],
+            "required": ["schedule", "type"],
             "properties": {
               "schedule": {
                 "$ref": "#/components/schemas/BulkScheduleDto"
               },
               "type": {
                 "type": "string",
-                "enum": [
-                  "schedule"
-                ]
+                "enum": ["schedule"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "type"
-            ],
+            "required": ["type"],
             "properties": {
               "priority": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
+                "type": ["integer", "null"],
                 "format": "int32",
                 "minimum": 0
               },
               "type": {
                 "type": "string",
-                "enum": [
-                  "priority"
-                ]
+                "enum": ["priority"]
               }
             }
           }
@@ -9152,17 +8894,11 @@
         "type": "object",
         "properties": {
           "deadline": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_time": {
@@ -9176,10 +8912,7 @@
             ]
           },
           "someday": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           }
         },
         "additionalProperties": false
@@ -9204,10 +8937,7 @@
       },
       "BulkTasksRequest": {
         "type": "object",
-        "required": [
-          "task_ids",
-          "action"
-        ],
+        "required": ["task_ids", "action"],
         "properties": {
           "action": {
             "$ref": "#/components/schemas/BulkActionDto"
@@ -9224,17 +8954,11 @@
       },
       "CalendarDefaultDto": {
         "type": "string",
-        "enum": [
-          "week",
-          "month"
-        ]
+        "enum": ["week", "month"]
       },
       "CalendarTasksResponse": {
         "type": "object",
-        "required": [
-          "tasks",
-          "revision"
-        ],
+        "required": ["tasks", "revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -9251,14 +8975,7 @@
       },
       "CatalogResponse": {
         "type": "object",
-        "required": [
-          "projects",
-          "sections",
-          "tags",
-          "templates",
-          "saved_filters",
-          "revision"
-        ],
+        "required": ["projects", "sections", "tags", "templates", "saved_filters", "revision"],
         "properties": {
           "projects": {
             "type": "array",
@@ -9299,15 +9016,10 @@
       },
       "ClaimRemindersRequest": {
         "type": "object",
-        "required": [
-          "fence_term"
-        ],
+        "required": ["fence_term"],
         "properties": {
           "claim_secs": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64",
             "minimum": 0
           },
@@ -9315,10 +9027,7 @@
             "type": "string"
           },
           "limit": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           }
@@ -9327,9 +9036,7 @@
       },
       "ClaimRemindersResponse": {
         "type": "object",
-        "required": [
-          "reminders"
-        ],
+        "required": ["reminders"],
         "properties": {
           "reminders": {
             "type": "array",
@@ -9341,13 +9048,7 @@
       },
       "ClaimedReminderDto": {
         "type": "object",
-        "required": [
-          "task_id",
-          "remind_at",
-          "claim_term",
-          "claim_expires_at",
-          "claim_attempt"
-        ],
+        "required": ["task_id", "remind_at", "claim_term", "claim_expires_at", "claim_attempt"],
         "properties": {
           "claim_attempt": {
             "type": "integer",
@@ -9374,13 +9075,7 @@
       },
       "CommentDto": {
         "type": "object",
-        "required": [
-          "id",
-          "task_id",
-          "content",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "task_id", "content", "created_at", "updated_at"],
         "properties": {
           "content": {
             "type": "string"
@@ -9405,9 +9100,7 @@
       },
       "CommentListResponse": {
         "type": "object",
-        "required": [
-          "comments"
-        ],
+        "required": ["comments"],
         "properties": {
           "comments": {
             "type": "array",
@@ -9420,14 +9113,7 @@
       "CommittedEventDto": {
         "type": "object",
         "description": "Full committed event envelope used by mutations and SSE.",
-        "required": [
-          "revision",
-          "operation_id",
-          "event_type",
-          "occurred_at",
-          "affected",
-          "resync"
-        ],
+        "required": ["revision", "operation_id", "event_type", "occurred_at", "affected", "resync"],
         "properties": {
           "affected": {
             "$ref": "#/components/schemas/AffectedIdsDto"
@@ -9476,21 +9162,11 @@
       },
       "CompletionTimeBucketDto": {
         "type": "string",
-        "enum": [
-          "morning",
-          "afternoon",
-          "evening",
-          "night"
-        ]
+        "enum": ["morning", "afternoon", "evening", "night"]
       },
       "CompletionTimeBucketsDto": {
         "type": "object",
-        "required": [
-          "morning",
-          "afternoon",
-          "evening",
-          "night"
-        ],
+        "required": ["morning", "afternoon", "evening", "night"],
         "properties": {
           "afternoon": {
             "type": "integer",
@@ -9516,9 +9192,7 @@
       },
       "CreateCommentRequest": {
         "type": "object",
-        "required": [
-          "content"
-        ],
+        "required": ["content"],
         "properties": {
           "content": {
             "type": "string"
@@ -9528,10 +9202,7 @@
       },
       "CreateProjectRequest": {
         "type": "object",
-        "required": [
-          "name",
-          "color"
-        ],
+        "required": ["name", "color"],
         "properties": {
           "archived": {
             "type": "boolean"
@@ -9543,26 +9214,17 @@
             "type": "boolean"
           },
           "icon": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "type": "string"
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "view": {
@@ -9580,16 +9242,10 @@
       },
       "CreateSavedFilterRequest": {
         "type": "object",
-        "required": [
-          "name",
-          "query"
-        ],
+        "required": ["name", "query"],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "type": "string"
@@ -9598,10 +9254,7 @@
             "type": "string"
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           }
         },
@@ -9609,10 +9262,7 @@
       },
       "CreateSectionRequest": {
         "type": "object",
-        "required": [
-          "project_id",
-          "name"
-        ],
+        "required": ["project_id", "name"],
         "properties": {
           "collapsed": {
             "type": "boolean"
@@ -9625,10 +9275,7 @@
             "format": "uuid"
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           }
         },
@@ -9636,10 +9283,7 @@
       },
       "CreateTagRequest": {
         "type": "object",
-        "required": [
-          "name",
-          "color"
-        ],
+        "required": ["name", "color"],
         "properties": {
           "color": {
             "type": "string"
@@ -9652,44 +9296,27 @@
       },
       "CreateTaskRequest": {
         "type": "object",
-        "required": [
-          "title"
-        ],
+        "required": ["title"],
         "properties": {
           "actual_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "deadline": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "description": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "dread": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_time": {
@@ -9703,56 +9330,35 @@
             ]
           },
           "estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "section_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "someday": {
             "type": "boolean"
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "tag_ids": {
@@ -9769,46 +9375,28 @@
       },
       "CreateTemplateRequest": {
         "type": "object",
-        "required": [
-          "name",
-          "title"
-        ],
+        "required": ["name", "title"],
         "properties": {
           "description": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "type": "string"
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "tag_names": {
@@ -9825,18 +9413,10 @@
       },
       "CreateTimeBlockRequest": {
         "type": "object",
-        "required": [
-          "title",
-          "date",
-          "start",
-          "end"
-        ],
+        "required": ["title", "date", "start", "end"],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "date": {
             "type": "string",
@@ -9850,16 +9430,10 @@
             "type": "boolean"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "slot_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "start": {
@@ -9867,17 +9441,11 @@
             "description": "Civil wall-clock time `HH:MM[:SS]`."
           },
           "task_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
             "type": "string"
@@ -9887,18 +9455,10 @@
       },
       "CreateTimeSlotRequest": {
         "type": "object",
-        "required": [
-          "title",
-          "date",
-          "start",
-          "end"
-        ],
+        "required": ["title", "date", "start", "end"],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "date": {
             "type": "string",
@@ -9908,26 +9468,17 @@
             "type": "string"
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "start": {
             "type": "string"
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
             "type": "string"
@@ -9998,12 +9549,7 @@
       },
       "DailyStatBucketDto": {
         "type": "object",
-        "required": [
-          "date",
-          "completions",
-          "creations",
-          "completion_minutes"
-        ],
+        "required": ["date", "completions", "creations", "completion_minutes"],
         "properties": {
           "completion_minutes": {
             "type": "integer",
@@ -10028,20 +9574,11 @@
       },
       "DateFormatDto": {
         "type": "string",
-        "enum": [
-          "iso",
-          "locale"
-        ]
+        "enum": ["iso", "locale"]
       },
       "DateTimeSettingsDto": {
         "type": "object",
-        "required": [
-          "week_start",
-          "time_zone",
-          "calendar_default",
-          "date_format",
-          "time_format"
-        ],
+        "required": ["week_start", "time_zone", "calendar_default", "date_format", "time_format"],
         "properties": {
           "calendar_default": {
             "$ref": "#/components/schemas/CalendarDefaultDto"
@@ -10062,20 +9599,12 @@
       },
       "DensityDto": {
         "type": "string",
-        "enum": [
-          "comfortable",
-          "compact"
-        ]
+        "enum": ["comfortable", "compact"]
       },
       "DiagnosticEntry": {
         "type": "object",
         "description": "One structured diagnostic record. Messages must already be redacted.",
-        "required": [
-          "timestamp",
-          "severity",
-          "code",
-          "message"
-        ],
+        "required": ["timestamp", "severity", "code", "message"],
         "properties": {
           "code": {
             "type": "string",
@@ -10086,10 +9615,7 @@
             "description": "Human-readable detail; never includes raw secrets."
           },
           "request_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "severity": {
             "$ref": "#/components/schemas/DiagnosticSeverity"
@@ -10103,18 +9629,12 @@
       "DiagnosticSeverity": {
         "type": "string",
         "description": "Severity of a diagnostic entry.",
-        "enum": [
-          "info",
-          "warning",
-          "error"
-        ]
+        "enum": ["info", "warning", "error"]
       },
       "DiagnosticsResponse": {
         "type": "object",
         "description": "Bounded diagnostic ring snapshot.",
-        "required": [
-          "entries"
-        ],
+        "required": ["entries"],
         "properties": {
           "entries": {
             "type": "array",
@@ -10126,11 +9646,7 @@
       },
       "DopamineMenuResponse": {
         "type": "object",
-        "required": [
-          "task_ids",
-          "tasks",
-          "revision"
-        ],
+        "required": ["task_ids", "tasks", "revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -10154,9 +9670,7 @@
       },
       "EatTheFrogResponse": {
         "type": "object",
-        "required": [
-          "revision"
-        ],
+        "required": ["revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -10259,20 +9773,13 @@
       },
       "ErrorBody": {
         "type": "object",
-        "required": [
-          "code",
-          "message",
-          "retryable"
-        ],
+        "required": ["code", "message", "retryable"],
         "properties": {
           "code": {
             "type": "string"
           },
           "fields": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "additionalProperties": {
               "type": "string"
             },
@@ -10290,10 +9797,7 @@
       },
       "ErrorEnvelope": {
         "type": "object",
-        "required": [
-          "error",
-          "request_id"
-        ],
+        "required": ["error", "request_id"],
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorBody"
@@ -10305,9 +9809,7 @@
       },
       "ExportTasksQuery": {
         "type": "object",
-        "required": [
-          "format"
-        ],
+        "required": ["format"],
         "properties": {
           "format": {
             "type": "string",
@@ -10348,17 +9850,11 @@
       },
       "FontSizeDto": {
         "type": "string",
-        "enum": [
-          "small",
-          "medium",
-          "large"
-        ]
+        "enum": ["small", "medium", "large"]
       },
       "HealthResponse": {
         "type": "object",
-        "required": [
-          "status"
-        ],
+        "required": ["status"],
         "properties": {
           "status": {
             "type": "string"
@@ -10368,9 +9864,7 @@
       "HostListRequest": {
         "type": "object",
         "description": "Replace the persisted Host allowlist (CLI hosts are always retained).",
-        "required": [
-          "hosts"
-        ],
+        "required": ["hosts"],
         "properties": {
           "hosts": {
             "type": "array",
@@ -10384,9 +9878,7 @@
       "HostListResponse": {
         "type": "object",
         "description": "Effective Host allowlist (CLI hosts plus persisted extras).",
-        "required": [
-          "hosts"
-        ],
+        "required": ["hosts"],
         "properties": {
           "hosts": {
             "type": "array",
@@ -10398,11 +9890,7 @@
       },
       "ImportApplyRequest": {
         "type": "object",
-        "required": [
-          "format",
-          "content",
-          "fingerprint"
-        ],
+        "required": ["format", "content", "fingerprint"],
         "properties": {
           "content": {
             "type": "string"
@@ -10430,41 +9918,25 @@
       },
       "ImportDraftDto": {
         "type": "object",
-        "required": [
-          "title",
-          "tag_names",
-          "line"
-        ],
+        "required": ["title", "tag_names", "line"],
         "properties": {
           "description": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "line": {
             "type": "integer",
             "minimum": 0
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "tag_names": {
             "type": "array",
@@ -10479,10 +9951,7 @@
       },
       "ImportPreviewRequest": {
         "type": "object",
-        "required": [
-          "format",
-          "content"
-        ],
+        "required": ["format", "content"],
         "properties": {
           "content": {
             "type": "string"
@@ -10495,10 +9964,7 @@
       },
       "KeyboardShortcutDto": {
         "type": "object",
-        "required": [
-          "action",
-          "chord"
-        ],
+        "required": ["action", "chord"],
         "properties": {
           "action": {
             "type": "string"
@@ -10510,10 +9976,7 @@
       },
       "LocalDueTimeDto": {
         "type": "object",
-        "required": [
-          "time",
-          "time_zone"
-        ],
+        "required": ["time", "time_zone"],
         "properties": {
           "time": {
             "type": "string",
@@ -10551,18 +10014,13 @@
       },
       "MarkOwnerLostRemindersRequest": {
         "type": "object",
-        "required": [
-          "fence_term"
-        ],
+        "required": ["fence_term"],
         "properties": {
           "fence_term": {
             "type": "string"
           },
           "limit": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           }
@@ -10571,9 +10029,7 @@
       },
       "MarkOwnerLostRemindersResponse": {
         "type": "object",
-        "required": [
-          "marked"
-        ],
+        "required": ["marked"],
         "properties": {
           "marked": {
             "type": "integer",
@@ -10596,24 +10052,15 @@
             ]
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "section_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           }
         },
@@ -10621,16 +10068,10 @@
       },
       "MoveTimeBlockRequest": {
         "type": "object",
-        "required": [
-          "start",
-          "end"
-        ],
+        "required": ["start", "end"],
         "properties": {
           "date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "end": {
@@ -10640,10 +10081,7 @@
             "type": "string"
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
@@ -10651,9 +10089,7 @@
       "MutationResponse": {
         "type": "object",
         "description": "Mutation responses carry exactly one committed event. `newly_committed` is never exposed.",
-        "required": [
-          "event"
-        ],
+        "required": ["event"],
         "properties": {
           "event": {
             "$ref": "#/components/schemas/CommittedEventDto"
@@ -10673,10 +10109,7 @@
       },
       "NameMappingDto": {
         "type": "object",
-        "required": [
-          "from",
-          "to"
-        ],
+        "required": ["from", "to"],
         "properties": {
           "from": {
             "type": "string"
@@ -10689,11 +10122,7 @@
       },
       "NeglectedProjectFactDto": {
         "type": "object",
-        "required": [
-          "project_id",
-          "overdue_count",
-          "reason"
-        ],
+        "required": ["project_id", "overdue_count", "reason"],
         "properties": {
           "overdue_count": {
             "type": "integer",
@@ -10711,18 +10140,11 @@
       },
       "NeglectedProjectReasonDto": {
         "type": "string",
-        "enum": [
-          "overdue_tasks",
-          "no_activity"
-        ]
+        "enum": ["overdue_tasks", "no_activity"]
       },
       "NotificationSettingsDto": {
         "type": "object",
-        "required": [
-          "channels",
-          "reminder_defaults",
-          "sound_enabled"
-        ],
+        "required": ["channels", "reminder_defaults", "sound_enabled"],
         "properties": {
           "channels": {
             "type": "array",
@@ -10740,11 +10162,7 @@
       },
       "NudgeRuleFactsDto": {
         "type": "object",
-        "required": [
-          "kind",
-          "task_ids",
-          "has_more"
-        ],
+        "required": ["kind", "task_ids", "has_more"],
         "properties": {
           "has_more": {
             "type": "boolean"
@@ -10763,20 +10181,11 @@
       },
       "NudgeRuleKindDto": {
         "type": "string",
-        "enum": [
-          "overdue",
-          "approaching_deadline",
-          "stale_task",
-          "empty_today",
-          "overloaded_day"
-        ]
+        "enum": ["overdue", "approaching_deadline", "stale_task", "empty_today", "overloaded_day"]
       },
       "NudgeRuleSettingsDto": {
         "type": "object",
-        "required": [
-          "kind",
-          "enabled"
-        ],
+        "required": ["kind", "enabled"],
         "properties": {
           "enabled": {
             "type": "boolean"
@@ -10785,10 +10194,7 @@
             "$ref": "#/components/schemas/NudgeRuleKindDto"
           },
           "threshold": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           }
@@ -10796,12 +10202,7 @@
       },
       "NudgesResponse": {
         "type": "object",
-        "required": [
-          "rules",
-          "has_more",
-          "tasks",
-          "revision"
-        ],
+        "required": ["rules", "has_more", "tasks", "revision"],
         "properties": {
           "has_more": {
             "type": "boolean"
@@ -10829,33 +10230,23 @@
         "oneOf": [
           {
             "type": "string",
-            "enum": [
-              "keep"
-            ]
+            "enum": ["keep"]
           },
           {
             "type": "string",
-            "enum": [
-              "first"
-            ]
+            "enum": ["first"]
           },
           {
             "type": "string",
-            "enum": [
-              "last"
-            ]
+            "enum": ["last"]
           },
           {
             "type": "object",
-            "required": [
-              "before"
-            ],
+            "required": ["before"],
             "properties": {
               "before": {
                 "type": "object",
-                "required": [
-                  "task_id"
-                ],
+                "required": ["task_id"],
                 "properties": {
                   "task_id": {
                     "type": "string",
@@ -10867,15 +10258,11 @@
           },
           {
             "type": "object",
-            "required": [
-              "after"
-            ],
+            "required": ["after"],
             "properties": {
               "after": {
                 "type": "object",
-                "required": [
-                  "task_id"
-                ],
+                "required": ["task_id"],
                 "properties": {
                   "task_id": {
                     "type": "string",
@@ -10889,9 +10276,7 @@
       },
       "ParseFilterRequest": {
         "type": "object",
-        "required": [
-          "input"
-        ],
+        "required": ["input"],
         "properties": {
           "input": {
             "type": "string"
@@ -10901,9 +10286,7 @@
       },
       "ParseQuickEntryRequest": {
         "type": "object",
-        "required": [
-          "input"
-        ],
+        "required": ["input"],
         "properties": {
           "input": {
             "type": "string"
@@ -10913,9 +10296,7 @@
       },
       "ParseTextImportRequest": {
         "type": "object",
-        "required": [
-          "input"
-        ],
+        "required": ["input"],
         "properties": {
           "input": {
             "type": "string"
@@ -10925,11 +10306,7 @@
       },
       "ParsedFilterResponse": {
         "type": "object",
-        "required": [
-          "filter",
-          "sort",
-          "as_of_date"
-        ],
+        "required": ["filter", "sort", "as_of_date"],
         "properties": {
           "as_of_date": {
             "type": "string",
@@ -10945,9 +10322,7 @@
       },
       "PatchCommentRequest": {
         "type": "object",
-        "required": [
-          "content"
-        ],
+        "required": ["content"],
         "properties": {
           "content": {
             "type": "string"
@@ -10959,47 +10334,26 @@
         "type": "object",
         "properties": {
           "archived": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "favorite": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "icon": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "view": {
@@ -11019,28 +10373,16 @@
         "type": "object",
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "query": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           }
         },
@@ -11050,22 +10392,13 @@
         "type": "object",
         "properties": {
           "collapsed": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           }
         },
@@ -11105,10 +10438,7 @@
             ]
           },
           "keyboard_shortcuts": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": ["array", "null"],
             "items": {
               "$ref": "#/components/schemas/KeyboardShortcutDto"
             }
@@ -11149,16 +10479,10 @@
         "type": "object",
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
@@ -11167,39 +10491,24 @@
         "type": "object",
         "properties": {
           "actual_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "deadline": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "description": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "dread": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_time": {
@@ -11213,76 +10522,46 @@
             ]
           },
           "estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "description": "`null` clears priority; omit leaves unchanged.",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "section_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "someday": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "tag_ids": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": ["array", "null"],
             "items": {
               "type": "string"
             }
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
@@ -11291,59 +10570,35 @@
         "type": "object",
         "properties": {
           "description": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "sort_order": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64"
           },
           "tag_names": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": ["array", "null"],
             "items": {
               "type": "string"
             }
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
@@ -11352,67 +10607,37 @@
         "type": "object",
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "end": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "locked": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "slot_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "start": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "task_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
@@ -11421,64 +10646,37 @@
         "type": "object",
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "end": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "start": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
       },
       "PlanningSettingsDto": {
         "type": "object",
-        "required": [
-          "capacity_minutes",
-          "nudge_rules"
-        ],
+        "required": ["capacity_minutes", "nudge_rules"],
         "properties": {
           "capacity_minutes": {
             "type": "integer",
@@ -11505,9 +10703,7 @@
       },
       "ProfileResponse": {
         "type": "object",
-        "required": [
-          "revision"
-        ],
+        "required": ["revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -11544,10 +10740,7 @@
             "type": "boolean"
           },
           "icon": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "id": {
             "type": "string",
@@ -11557,10 +10750,7 @@
             "type": "string"
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "sort_order": {
@@ -11578,69 +10768,40 @@
       },
       "ProjectViewDto": {
         "type": "string",
-        "enum": [
-          "list",
-          "board",
-          "calendar"
-        ]
+        "enum": ["list", "board", "calendar"]
       },
       "QuickEntryDto": {
         "type": "object",
-        "required": [
-          "title",
-          "tag_names",
-          "someday"
-        ],
+        "required": ["title", "tag_names", "someday"],
         "properties": {
           "deadline": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "dread": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "someday": {
             "type": "boolean"
@@ -11659,10 +10820,7 @@
       "RecoveryStatusResponse": {
         "type": "object",
         "description": "Narrow recovery-mode status (no auth).",
-        "required": [
-          "mode",
-          "restart_required"
-        ],
+        "required": ["mode", "restart_required"],
         "properties": {
           "mode": {
             "type": "string"
@@ -11674,11 +10832,7 @@
       },
       "RelationDto": {
         "type": "object",
-        "required": [
-          "from_task_id",
-          "to_task_id",
-          "kind"
-        ],
+        "required": ["from_task_id", "to_task_id", "kind"],
         "properties": {
           "from_task_id": {
             "type": "string",
@@ -11695,9 +10849,7 @@
       },
       "RelationListResponse": {
         "type": "object",
-        "required": [
-          "relations"
-        ],
+        "required": ["relations"],
         "properties": {
           "relations": {
             "type": "array",
@@ -11709,9 +10861,7 @@
       },
       "ReleaseReminderLeaseRequest": {
         "type": "object",
-        "required": [
-          "fence_term"
-        ],
+        "required": ["fence_term"],
         "properties": {
           "fence_term": {
             "type": "string"
@@ -11721,20 +10871,11 @@
       },
       "ReminderChannelDto": {
         "type": "string",
-        "enum": [
-          "in_app",
-          "web_notification",
-          "sound",
-          "native"
-        ]
+        "enum": ["in_app", "web_notification", "sound", "native"]
       },
       "ReminderDeliveryLeaseDto": {
         "type": "object",
-        "required": [
-          "fence_term",
-          "expires_at",
-          "updated_at"
-        ],
+        "required": ["fence_term", "expires_at", "updated_at"],
         "properties": {
           "expires_at": {
             "type": "string",
@@ -11751,18 +10892,11 @@
       },
       "ReminderFailureCodeDto": {
         "type": "string",
-        "enum": [
-          "permission_denied",
-          "temporarily_unavailable",
-          "channel_failed",
-          "owner_lost"
-        ]
+        "enum": ["permission_denied", "temporarily_unavailable", "channel_failed", "owner_lost"]
       },
       "ReminderListResponse": {
         "type": "object",
-        "required": [
-          "reminders"
-        ],
+        "required": ["reminders"],
         "properties": {
           "reminders": {
             "type": "array",
@@ -11774,14 +10908,7 @@
       },
       "ReminderOccurrenceDto": {
         "type": "object",
-        "required": [
-          "task_id",
-          "remind_at",
-          "state",
-          "attempts",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["task_id", "remind_at", "state", "attempts", "created_at", "updated_at"],
         "properties": {
           "attempts": {
             "type": "integer",
@@ -11789,27 +10916,18 @@
             "minimum": 0
           },
           "claim_expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "claim_term": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "created_at": {
             "type": "string",
             "format": "date-time"
           },
           "next_attempt_at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "remind_at": {
@@ -11851,19 +10969,11 @@
       },
       "ReminderOccurrenceStateDto": {
         "type": "string",
-        "enum": [
-          "pending",
-          "claimed",
-          "delivered",
-          "failed",
-          "cancelled"
-        ]
+        "enum": ["pending", "claimed", "delivered", "failed", "cancelled"]
       },
       "ReminderSettingsDto": {
         "type": "object",
-        "required": [
-          "channels"
-        ],
+        "required": ["channels"],
         "properties": {
           "channels": {
             "type": "array",
@@ -11872,10 +10982,7 @@
             }
           },
           "default_lead_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           }
@@ -11884,10 +10991,7 @@
       "ReminderWakeEventDto": {
         "type": "object",
         "description": "Ephemeral wake payload for `/api/v1/reminders/events`.",
-        "required": [
-          "sequence",
-          "server_now"
-        ],
+        "required": ["sequence", "server_now"],
         "properties": {
           "sequence": {
             "type": "integer",
@@ -11904,18 +11008,13 @@
       },
       "RenewReminderLeaseRequest": {
         "type": "object",
-        "required": [
-          "fence_term"
-        ],
+        "required": ["fence_term"],
         "properties": {
           "fence_term": {
             "type": "string"
           },
           "lease_secs": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int64",
             "minimum": 0
           }
@@ -11924,9 +11023,7 @@
       },
       "ReorderTasksRequest": {
         "type": "object",
-        "required": [
-          "ordered_ids"
-        ],
+        "required": ["ordered_ids"],
         "properties": {
           "ordered_ids": {
             "type": "array",
@@ -11936,24 +11033,15 @@
             }
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "section_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           }
         },
@@ -11961,9 +11049,7 @@
       },
       "ReplaceTimeSlotTasksRequest": {
         "type": "object",
-        "required": [
-          "task_ids"
-        ],
+        "required": ["task_ids"],
         "properties": {
           "task_ids": {
             "type": "array",
@@ -11977,19 +11063,11 @@
       },
       "ReplanTimeBlocksActionDto": {
         "type": "string",
-        "enum": [
-          "move_to_today",
-          "move_to_tomorrow",
-          "delete"
-        ]
+        "enum": ["move_to_today", "move_to_tomorrow", "delete"]
       },
       "ReplanTimeBlocksPreviewResponse": {
         "type": "object",
-        "required": [
-          "as_of_date",
-          "candidate_ids",
-          "time_blocks"
-        ],
+        "required": ["as_of_date", "candidate_ids", "time_blocks"],
         "properties": {
           "as_of_date": {
             "type": "string",
@@ -12013,11 +11091,7 @@
       "ReplanTimeBlocksRequest": {
         "type": "object",
         "description": "Automatic replan for unlocked blocks in the prior seven complete civil days.",
-        "required": [
-          "action",
-          "expected_as_of_date",
-          "expected_candidate_ids"
-        ],
+        "required": ["action", "expected_as_of_date", "expected_candidate_ids"],
         "properties": {
           "action": {
             "$ref": "#/components/schemas/ReplanTimeBlocksActionDto"
@@ -12038,9 +11112,7 @@
       },
       "RescheduleReminderRequest": {
         "type": "object",
-        "required": [
-          "remind_at"
-        ],
+        "required": ["remind_at"],
         "properties": {
           "remind_at": {
             "type": "string",
@@ -12051,16 +11123,10 @@
       },
       "ResizeTimeBlockRequest": {
         "type": "object",
-        "required": [
-          "start",
-          "end"
-        ],
+        "required": ["start", "end"],
         "properties": {
           "date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "end": {
@@ -12070,20 +11136,14 @@
             "type": "string"
           },
           "time_zone": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "additionalProperties": false
       },
       "ResourceRefDto": {
         "type": "object",
-        "required": [
-          "resource_type",
-          "id"
-        ],
+        "required": ["resource_type", "id"],
         "properties": {
           "id": {
             "type": "string"
@@ -12097,16 +11157,11 @@
         "oneOf": [
           {
             "type": "object",
-            "required": [
-              "task",
-              "resource_type"
-            ],
+            "required": ["task", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "task"
-                ]
+                "enum": ["task"]
               },
               "task": {
                 "$ref": "#/components/schemas/TaskDto"
@@ -12115,34 +11170,24 @@
           },
           {
             "type": "object",
-            "required": [
-              "project",
-              "resource_type"
-            ],
+            "required": ["project", "resource_type"],
             "properties": {
               "project": {
                 "$ref": "#/components/schemas/ProjectDto"
               },
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "project"
-                ]
+                "enum": ["project"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "section",
-              "resource_type"
-            ],
+            "required": ["section", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "section"
-                ]
+                "enum": ["section"]
               },
               "section": {
                 "$ref": "#/components/schemas/SectionDto"
@@ -12151,16 +11196,11 @@
           },
           {
             "type": "object",
-            "required": [
-              "tag",
-              "resource_type"
-            ],
+            "required": ["tag", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "tag"
-                ]
+                "enum": ["tag"]
               },
               "tag": {
                 "$ref": "#/components/schemas/TagDto"
@@ -12169,16 +11209,11 @@
           },
           {
             "type": "object",
-            "required": [
-              "template",
-              "resource_type"
-            ],
+            "required": ["template", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "template"
-                ]
+                "enum": ["template"]
               },
               "template": {
                 "$ref": "#/components/schemas/TemplateDto"
@@ -12187,16 +11222,11 @@
           },
           {
             "type": "object",
-            "required": [
-              "saved_filter",
-              "resource_type"
-            ],
+            "required": ["saved_filter", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "saved_filter"
-                ]
+                "enum": ["saved_filter"]
               },
               "saved_filter": {
                 "$ref": "#/components/schemas/SavedFilterDto"
@@ -12205,34 +11235,24 @@
           },
           {
             "type": "object",
-            "required": [
-              "comment",
-              "resource_type"
-            ],
+            "required": ["comment", "resource_type"],
             "properties": {
               "comment": {
                 "$ref": "#/components/schemas/CommentDto"
               },
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "comment"
-                ]
+                "enum": ["comment"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "time_block",
-              "resource_type"
-            ],
+            "required": ["time_block", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "time_block"
-                ]
+                "enum": ["time_block"]
               },
               "time_block": {
                 "$ref": "#/components/schemas/TimeBlockDto"
@@ -12241,16 +11261,11 @@
           },
           {
             "type": "object",
-            "required": [
-              "time_slot",
-              "resource_type"
-            ],
+            "required": ["time_slot", "resource_type"],
             "properties": {
               "resource_type": {
                 "type": "string",
-                "enum": [
-                  "time_slot"
-                ]
+                "enum": ["time_slot"]
               },
               "time_slot": {
                 "$ref": "#/components/schemas/TimeSlotDto"
@@ -12279,9 +11294,7 @@
       "RestoreResponse": {
         "type": "object",
         "description": "Successful restore response; process must restart before normal traffic resumes.",
-        "required": [
-          "restart_required"
-        ],
+        "required": ["restart_required"],
         "properties": {
           "restart_required": {
             "type": "boolean"
@@ -12290,11 +11303,7 @@
       },
       "ResyncScopeDto": {
         "type": "object",
-        "required": [
-          "tasks",
-          "catalog",
-          "settings"
-        ],
+        "required": ["tasks", "catalog", "settings"],
         "properties": {
           "catalog": {
             "type": "boolean"
@@ -12309,20 +11318,10 @@
       },
       "SavedFilterDto": {
         "type": "object",
-        "required": [
-          "id",
-          "name",
-          "query",
-          "sort_order",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "name", "query", "sort_order", "created_at", "updated_at"],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "created_at": {
             "type": "string",
@@ -12390,13 +11389,7 @@
       },
       "SettleReminderDeliveredRequest": {
         "type": "object",
-        "required": [
-          "fence_term",
-          "task_id",
-          "remind_at",
-          "claim_attempt",
-          "channel"
-        ],
+        "required": ["fence_term", "task_id", "remind_at", "claim_attempt", "channel"],
         "properties": {
           "channel": {
             "$ref": "#/components/schemas/ReminderChannelDto"
@@ -12423,13 +11416,7 @@
       },
       "SettleReminderFailedRequest": {
         "type": "object",
-        "required": [
-          "fence_term",
-          "task_id",
-          "remind_at",
-          "claim_attempt",
-          "error"
-        ],
+        "required": ["fence_term", "task_id", "remind_at", "claim_attempt", "error"],
         "properties": {
           "claim_attempt": {
             "type": "integer",
@@ -12469,18 +11456,12 @@
         ],
         "properties": {
           "average_actual_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "average_estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
@@ -12496,10 +11477,7 @@
             }
           },
           "estimate_accuracy_percent": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
@@ -12540,13 +11518,7 @@
       },
       "TagDto": {
         "type": "object",
-        "required": [
-          "id",
-          "name",
-          "color",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "name", "color", "created_at", "updated_at"],
         "properties": {
           "color": {
             "type": "string"
@@ -12570,14 +11542,7 @@
       },
       "TaskActivityDto": {
         "type": "object",
-        "required": [
-          "revision",
-          "sequence",
-          "operation_id",
-          "task_id",
-          "action",
-          "created_at"
-        ],
+        "required": ["revision", "sequence", "operation_id", "task_id", "action", "created_at"],
         "properties": {
           "action": {
             "type": "string"
@@ -12587,22 +11552,13 @@
             "format": "date-time"
           },
           "field": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "new_value": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "old_value": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "operation_id": {
             "type": "string",
@@ -12626,9 +11582,7 @@
       },
       "TaskActivityResponse": {
         "type": "object",
-        "required": [
-          "activity"
-        ],
+        "required": ["activity"],
         "properties": {
           "activity": {
             "type": "array",
@@ -12640,23 +11594,15 @@
       },
       "TaskDefaultsDto": {
         "type": "object",
-        "required": [
-          "default_view"
-        ],
+        "required": ["default_view"],
         "properties": {
           "default_estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "default_priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
@@ -12681,18 +11627,12 @@
         ],
         "properties": {
           "actual_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "completed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "created_at": {
@@ -12700,28 +11640,19 @@
             "format": "date-time"
           },
           "deadline": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "description": {
             "type": "string"
           },
           "dread": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "due_date": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_time": {
@@ -12735,10 +11666,7 @@
             ]
           },
           "estimated_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
@@ -12747,38 +11675,23 @@
             "format": "uuid"
           },
           "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "remind_at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "revision": {
@@ -12787,10 +11700,7 @@
             "minimum": 0
           },
           "section_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "someday": {
@@ -12821,63 +11731,36 @@
       },
       "TaskFilterDto": {
         "type": "object",
-        "required": [
-          "statuses",
-          "tag_names"
-        ],
+        "required": ["statuses", "tag_names"],
         "properties": {
           "due_after": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_before": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "due_on": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "overdue": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "search": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "someday": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "statuses": {
             "type": "array",
@@ -12895,11 +11778,7 @@
       },
       "TaskJarResponse": {
         "type": "object",
-        "required": [
-          "task_ids",
-          "tasks",
-          "revision"
-        ],
+        "required": ["task_ids", "tasks", "revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -12923,21 +11802,14 @@
       },
       "TaskListResponse": {
         "type": "object",
-        "required": [
-          "tasks",
-          "revision",
-          "as_of_date"
-        ],
+        "required": ["tasks", "revision", "as_of_date"],
         "properties": {
           "as_of_date": {
             "type": "string",
             "format": "date"
           },
           "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "revision": {
             "type": "integer",
@@ -12967,23 +11839,11 @@
       },
       "TaskStatusDto": {
         "type": "string",
-        "enum": [
-          "pending",
-          "completed",
-          "cancelled"
-        ]
+        "enum": ["pending", "completed", "cancelled"]
       },
       "TaskViewPresetDto": {
         "type": "string",
-        "enum": [
-          "inbox",
-          "today",
-          "upcoming",
-          "someday",
-          "completed",
-          "cancelled",
-          "project"
-        ]
+        "enum": ["inbox", "today", "upcoming", "someday", "completed", "cancelled", "project"]
       },
       "TemplateDto": {
         "type": "object",
@@ -13013,25 +11873,16 @@
             "type": "string"
           },
           "priority": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "sort_order": {
             "type": "integer",
@@ -13054,10 +11905,7 @@
       },
       "TemplateVariableDto": {
         "type": "object",
-        "required": [
-          "name",
-          "value"
-        ],
+        "required": ["name", "value"],
         "properties": {
           "name": {
             "type": "string"
@@ -13103,11 +11951,7 @@
       },
       "TextImportDraftDto": {
         "type": "object",
-        "required": [
-          "title",
-          "completed",
-          "description"
-        ],
+        "required": ["title", "completed", "description"],
         "properties": {
           "completed": {
             "type": "boolean"
@@ -13122,9 +11966,7 @@
       },
       "TextImportResponse": {
         "type": "object",
-        "required": [
-          "drafts"
-        ],
+        "required": ["drafts"],
         "properties": {
           "drafts": {
             "type": "array",
@@ -13136,11 +11978,7 @@
       },
       "ThemeDto": {
         "type": "string",
-        "enum": [
-          "light",
-          "dark",
-          "nord"
-        ]
+        "enum": ["light", "dark", "nord"]
       },
       "TimeBlockDto": {
         "type": "object",
@@ -13159,10 +11997,7 @@
         ],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "created_at": {
             "type": "string",
@@ -13187,17 +12022,11 @@
             "description": "Stable response-only UI key: `{id}:{civil_date}` (owner id for virtual rows)."
           },
           "recurrence_parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "revision": {
             "type": "integer",
@@ -13205,20 +12034,14 @@
             "minimum": 0
           },
           "slot_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "start": {
             "type": "string"
           },
           "task_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "time_zone": {
@@ -13235,10 +12058,7 @@
       },
       "TimeBlockListResponse": {
         "type": "object",
-        "required": [
-          "time_blocks",
-          "revision"
-        ],
+        "required": ["time_blocks", "revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -13255,10 +12075,7 @@
       },
       "TimeFormatDto": {
         "type": "string",
-        "enum": [
-          "h24",
-          "h12"
-        ]
+        "enum": ["h24", "h12"]
       },
       "TimeSlotDto": {
         "type": "object",
@@ -13276,10 +12093,7 @@
         ],
         "properties": {
           "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "created_at": {
             "type": "string",
@@ -13301,24 +12115,15 @@
             "description": "Stable response-only UI key: `{id}:{civil_date}` (owner id for virtual rows)."
           },
           "project_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_parent_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "revision": {
             "type": "integer",
@@ -13348,10 +12153,7 @@
       },
       "TimeSlotListResponse": {
         "type": "object",
-        "required": [
-          "time_slots",
-          "revision"
-        ],
+        "required": ["time_slots", "revision"],
         "properties": {
           "revision": {
             "type": "integer",
@@ -13369,9 +12171,7 @@
       "TokenRotationResponse": {
         "type": "object",
         "description": "One-time response after a successful access-token rotation.",
-        "required": [
-          "token"
-        ],
+        "required": ["token"],
         "properties": {
           "token": {
             "type": "string",
@@ -13381,12 +12181,7 @@
       },
       "TransferFormatDto": {
         "type": "string",
-        "enum": [
-          "json",
-          "csv",
-          "markdown",
-          "todoist_json"
-        ]
+        "enum": ["json", "csv", "markdown", "todoist_json"]
       },
       "TransferPreviewResponse": {
         "type": "object",
@@ -13433,10 +12228,7 @@
       },
       "TransferWarningDto": {
         "type": "object",
-        "required": [
-          "line",
-          "message"
-        ],
+        "required": ["line", "message"],
         "properties": {
           "line": {
             "type": "integer",
@@ -13450,25 +12242,15 @@
       "UncompleteOutcomeDto": {
         "type": "string",
         "description": "How an ordinary uncomplete handled recurring work.",
-        "enum": [
-          "exact",
-          "source_only"
-        ]
+        "enum": ["exact", "source_only"]
       },
       "WeekStartDto": {
         "type": "string",
-        "enum": [
-          "sunday",
-          "monday"
-        ]
+        "enum": ["sunday", "monday"]
       },
       "WeeklyDayStatsDto": {
         "type": "object",
-        "required": [
-          "date",
-          "completed",
-          "created"
-        ],
+        "required": ["date", "completed", "created"],
         "properties": {
           "completed": {
             "type": "integer",
@@ -13514,10 +12296,7 @@
             "description": "Server-local civil date used to derive this review."
           },
           "busiest_day": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date"
           },
           "cancelled_count": {
@@ -13621,10 +12400,7 @@
         "oneOf": [
           {
             "type": "object",
-            "required": [
-              "count",
-              "kind"
-            ],
+            "required": ["count", "kind"],
             "properties": {
               "count": {
                 "type": "integer",
@@ -13633,24 +12409,17 @@
               },
               "kind": {
                 "type": "string",
-                "enum": [
-                  "tackle_overdue"
-                ]
+                "enum": ["tackle_overdue"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "project_ids",
-              "kind"
-            ],
+            "required": ["project_ids", "kind"],
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": [
-                  "check_neglected"
-                ]
+                "enum": ["check_neglected"]
               },
               "project_ids": {
                 "type": "array",
@@ -13663,24 +12432,17 @@
           },
           {
             "type": "object",
-            "required": [
-              "kind"
-            ],
+            "required": ["kind"],
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": [
-                  "created_more_than_completed"
-                ]
+                "enum": ["created_more_than_completed"]
               }
             }
           },
           {
             "type": "object",
-            "required": [
-              "days",
-              "kind"
-            ],
+            "required": ["days", "kind"],
             "properties": {
               "days": {
                 "type": "integer",
@@ -13689,9 +12451,7 @@
               },
               "kind": {
                 "type": "string",
-                "enum": [
-                  "keep_streak"
-                ]
+                "enum": ["keep_streak"]
               }
             }
           }
@@ -13699,10 +12459,7 @@
       },
       "WorkHoursDto": {
         "type": "object",
-        "required": [
-          "start_minute",
-          "end_minute"
-        ],
+        "required": ["start_minute", "end_minute"],
         "properties": {
           "end_minute": {
             "type": "integer",

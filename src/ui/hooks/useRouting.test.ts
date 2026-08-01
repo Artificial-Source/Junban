@@ -54,7 +54,7 @@ describe("parseRoute / routeToPath round trips", () => {
 describe("parseRoute rejection", () => {
   it.each([
     "/unknown",
-    "/settings",
+    "/settings/unknown",
     "/focus",
     "/projects/not-a-uuid",
     "/tasks/nope",
@@ -62,6 +62,27 @@ describe("parseRoute rejection", () => {
     "/projects//board",
   ])("rejects %s", (path) => {
     expect(parseRoute(path)).toBeNull();
+  });
+});
+
+describe("parseRoute Phase 4 settings", () => {
+  it("accepts settings sections", () => {
+    expect(parseRoute("/settings")).toEqual({ name: "settings", section: "general" });
+    expect(parseRoute("/settings/data")).toEqual({ name: "settings", section: "data" });
+    expect(parseRoute("/settings/hosted")).toEqual({ name: "settings", section: "hosted" });
+    expect(parseRoute("/settings/diagnostics")).toEqual({
+      name: "settings",
+      section: "diagnostics",
+    });
+  });
+
+  it("builds canonical settings paths", () => {
+    expect(routeToPath({ name: "settings", section: "general" })).toBe("/settings");
+    expect(routeToPath({ name: "settings", section: "data" })).toBe("/settings/data");
+    expect(routeToPath({ name: "settings", section: "hosted" })).toBe("/settings/hosted");
+    expect(routeToPath({ name: "settings", section: "diagnostics" })).toBe(
+      "/settings/diagnostics",
+    );
   });
 });
 

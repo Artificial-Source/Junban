@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Simple view names used by chrome and Phase 3 destinations. */
+export type SettingsSection = "general" | "data" | "hosted" | "diagnostics";
+
 export type View =
   | "today"
   | "inbox"
@@ -24,7 +26,8 @@ export type View =
   | "matrix"
   | "stats"
   | "dopamine-menu"
-  | "timeblocking";
+  | "timeblocking"
+  | "settings";
 
 /** Structured application route. */
 export type AppRoute =
@@ -43,7 +46,8 @@ export type AppRoute =
   | { name: "matrix" }
   | { name: "stats" }
   | { name: "dopamine-menu" }
-  | { name: "timeblocking" };
+  | { name: "timeblocking" }
+  | { name: "settings"; section: SettingsSection };
 
 export type NavigateTarget = View | AppRoute;
 
@@ -117,6 +121,14 @@ export function parseRoute(path: string): AppRoute | null {
       return { name: "dopamine-menu" };
     case "/timeblocking":
       return { name: "timeblocking" };
+    case "/settings":
+      return { name: "settings", section: "general" };
+    case "/settings/data":
+      return { name: "settings", section: "data" };
+    case "/settings/hosted":
+      return { name: "settings", section: "hosted" };
+    case "/settings/diagnostics":
+      return { name: "settings", section: "diagnostics" };
     default:
       break;
   }
@@ -193,6 +205,18 @@ export function routeToPath(route: AppRoute): string {
       return "/dopamine-menu";
     case "timeblocking":
       return "/timeblocking";
+    case "settings":
+      switch (route.section) {
+        case "data":
+          return "/settings/data";
+        case "hosted":
+          return "/settings/hosted";
+        case "diagnostics":
+          return "/settings/diagnostics";
+        case "general":
+        default:
+          return "/settings";
+      }
   }
 }
 
@@ -213,6 +237,8 @@ export function viewToRoute(view: View): AppRoute | null {
     case "dopamine-menu":
     case "timeblocking":
       return { name: view };
+    case "settings":
+      return { name: "settings", section: "general" };
     case "saved-filter":
     case "project":
     case "task":

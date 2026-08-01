@@ -51,7 +51,12 @@ import { Matrix } from "../views/Matrix";
 import { Stats } from "../views/Stats";
 import { DopamineMenu } from "../views/DopamineMenu";
 import { Timeblocking } from "../views/Timeblocking";
+import { SettingsPage } from "../views/settings/SettingsPage";
+import { DataPage } from "../views/settings/DataPage";
+import { HostedPage } from "../views/settings/HostedPage";
+import { DiagnosticsPage } from "../views/settings/DiagnosticsPage";
 import type { TaskDto } from "../api/client";
+import type { SettingsSection } from "../hooks/useRouting";
 import { getTask, hasStoredToken } from "../api/client";
 import { detailRefreshFromEvent } from "./detailRefresh";
 import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "./shellIsolation";
@@ -511,6 +516,16 @@ export function AppLayout() {
             callback: () => handleNavigate("timeblocking"),
           },
           {
+            id: "settings",
+            name: "Go to Settings",
+            callback: () => handleNavigate({ name: "settings", section: "general" }),
+          },
+          {
+            id: "settings-data",
+            name: "Go to Data",
+            callback: () => handleNavigate({ name: "settings", section: "data" }),
+          },
+          {
             id: "focus-mode",
             name: "Enter Focus Mode",
             callback: () => handleEnterFocusMode(),
@@ -730,6 +745,34 @@ export function AppLayout() {
                 )}
                 {route.name === "timeblocking" && (
                   <Timeblocking onSelectTask={handleSelectTask} onToggleTask={handleToggleTask} />
+                )}
+                {route.name === "settings" && route.section === "general" && (
+                  <SettingsPage
+                    onNavigateSection={(section: SettingsSection) =>
+                      handleNavigate({ name: "settings", section })
+                    }
+                  />
+                )}
+                {route.name === "settings" && route.section === "data" && (
+                  <DataPage
+                    onNavigateSection={(section: SettingsSection) =>
+                      handleNavigate({ name: "settings", section })
+                    }
+                  />
+                )}
+                {route.name === "settings" && route.section === "hosted" && (
+                  <HostedPage
+                    onNavigateSection={(section: SettingsSection) =>
+                      handleNavigate({ name: "settings", section })
+                    }
+                  />
+                )}
+                {route.name === "settings" && route.section === "diagnostics" && (
+                  <DiagnosticsPage
+                    onNavigateSection={(section: SettingsSection) =>
+                      handleNavigate({ name: "settings", section })
+                    }
+                  />
                 )}
               </div>
             </ErrorBoundary>

@@ -9,8 +9,10 @@ import { subscribeToEvents, hasStoredToken, type CommittedEventDto } from "../ap
 export interface SseFanOut {
   onTaskEvent: (event: CommittedEventDto) => void;
   onCatalogEvent: (event: CommittedEventDto) => void;
+  onSettingsEvent?: (event: CommittedEventDto) => void;
   onTaskResync: () => void;
   onCatalogResync: () => void;
+  onSettingsResync?: () => void;
   onReconnect: () => void;
   onTerminalError: (message: string) => void;
 }
@@ -31,6 +33,7 @@ export function useSseSubscription(
         const event = sseEvent.data;
         fanOutRef.current.onTaskEvent(event);
         fanOutRef.current.onCatalogEvent(event);
+        fanOutRef.current.onSettingsEvent?.(event);
       },
       () => {
         fanOutRef.current.onReconnect();
@@ -42,6 +45,7 @@ export function useSseSubscription(
       (scope, _reason) => {
         if (scope.tasks) fanOutRef.current.onTaskResync();
         if (scope.catalog) fanOutRef.current.onCatalogResync();
+        if (scope.settings) fanOutRef.current.onSettingsResync?.();
       },
     );
 

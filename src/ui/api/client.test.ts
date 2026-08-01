@@ -22,6 +22,18 @@ import {
   getWeeklyReview,
   getStoredToken,
   getTemporalSettings,
+  getSettings,
+  patchSettings,
+  previewImport,
+  applyImport,
+  exportTasks,
+  createBackup,
+  restoreBackup,
+  getHosts,
+  putHosts,
+  rotateToken,
+  getDiagnostics,
+  clearDiagnostics,
   hasStoredToken,
   listCalendarTasks,
   listTaskReminders,
@@ -711,12 +723,12 @@ describe("event stream lifecycle", () => {
     await vi.waitFor(() => expect(onResync).toHaveBeenCalledTimes(2));
     expect(onResync).toHaveBeenNthCalledWith(
       1,
-      { tasks: true, catalog: true },
+      { tasks: true, catalog: true, settings: true },
       "sync.resync_required",
     );
     expect(onResync).toHaveBeenNthCalledWith(
       2,
-      { tasks: true, catalog: false },
+      { tasks: true, catalog: false, settings: false },
       "unknown_event_type",
     );
     expect(onEvent).not.toHaveBeenCalled();
@@ -1020,3 +1032,190 @@ describe("Phase 3 endpoint request shapes", () => {
     expect(settleInit.headers).not.toHaveProperty("Idempotency-Key");
   });
 });
+
+describe("Phase 4 endpoint request shapes", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    storeToken("test-token");
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads and patches settings", async () => {
+    const settingsBody = {
+      appearance: {
+        theme: "dark",
+        accent: "blue",
+        density: "comfortable",
+        font_size: "medium",
+        reduced_motion: false,
+      },
+      date_time: {
+        week_start: "sunday",
+        time_zone: "UTC",
+        calendar_default: "week",
+        date_format: "iso",
+        time_format: "h24",
+      },
+      task_defaults: {
+        default_priority: null,
+        default_view: "inbox",
+        default_estimated_minutes: null,
+      },
+      notifications: {
+        channels: ["in_app"],
+        reminder_defaults: { channels: ["in_app"], default_lead_minutes: 30 },
+        sound_enabled: true,
+      },
+      features: {
+        nudges_enabled: true,
+        eat_the_frog_enabled: false,
+        task_jar_enabled: false,
+        focus_mode_enabled: true,
+        daily_planning_enabled: true,
+        weekly_review_enabled: true,
+      },
+      planning: {
+        capacity_minutes: 480,
+        work_hours: null,
+        nudge_rules: [],
+      },
+      keyboard_shortcuts: [{ action: "quick_add", chord: "Ctrl+K" }],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, settingsBody))
+      .mockResolvedValueOnce(jsonResponse(200, mutationEvent({ event_type: "settings.updated" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getSettings();
+    await patchSettings(
+      {
+        appearance: {
+          theme: "dark",
+          accent: "blue",
+          density: "comfortable",
+          font_size: "medium",
+          reduced_motion: false,
+        },
+      },
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/settings");
+    const patchCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(patchCall[0]).toBe("/api/v1/settings");
+    expect(patchCall[1].method).toBe("PATCH");
+    expect(patchCall[1].headers).toMatchObject({
+      Authorization: "Bearer test-token",
+      "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
+      "Content-Type": "application/json",
+    });
+  });
+
+  it("previews and applies imports", async () => {
+    const preview = {
+      format: "json",
+      content_fingerprint: "abc",
+      drafts: [],
+      project_names: [],
+      tag_names: [],
+      warnings: [],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, preview))
+      .mockResolvedValueOnce(jsonResponse(200, mutationEvent({ event_type: "import.applied" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await previewImport({ format: "json", content: "[]" });
+    await applyImport(
+      { format: "json", content: "[]", fingerprint: "abc" },
+      "22222222-2222-4222-8222-222222222222",
+    );
+
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/imports/preview");
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe("POST");
+    const applyCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(applyCall[0]).toBe("/api/v1/imports/apply");
+    expect(applyCall[1].headers).toMatchObject({
+      "Idempotency-Key": "22222222-2222-4222-8222-222222222222",
+    });
+  });
+
+  it("exports tasks and creates backups as download artifacts", async () => {
+    const exportResponse = new Response("title\nA", {
+      status: 200,
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition": 'attachment; filename="tasks.csv"',
+      },
+    });
+    const backupBytes = new Uint8Array([1, 2, 3]);
+    const backupResponse = new Response(backupBytes, {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-disposition": 'attachment; filename="junban.junban-backup"',
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(exportResponse)
+      .mockResolvedValueOnce(backupResponse);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const exported = await exportTasks({ format: "csv" });
+    expect(exported.filename).toBe("tasks.csv");
+    expect(exported.contentType).toContain("text/csv");
+    expect(await exported.blob.text()).toBe("title\nA");
+
+    const backup = await createBackup();
+    expect(backup.filename).toBe("junban.junban-backup");
+    expect(backup.blob.size).toBe(3);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/exports/tasks?format=csv");
+    expect(fetchMock.mock.calls[1]![0]).toBe("/api/v1/backup");
+  });
+
+  it("restores backups, manages hosts, rotates tokens, and clears diagnostics", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { hosts: ["a.example"] }))
+      .mockResolvedValueOnce(jsonResponse(200, { hosts: ["a.example", "b.example"] }))
+      .mockResolvedValueOnce(jsonResponse(200, { token: "new-token-value" }))
+      .mockResolvedValueOnce(jsonResponse(200, { entries: [] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const restore = await restoreBackup(new Blob([new Uint8Array([9])]));
+    expect(restore.restart_required).toBe(true);
+    const restoreCall = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(restoreCall[0]).toBe("/api/v1/backup/restore");
+    expect(restoreCall[1].method).toBe("POST");
+    expect(restoreCall[1].headers).toMatchObject({
+      Authorization: "Bearer test-token",
+      "Content-Type": "application/octet-stream",
+    });
+
+    await getHosts();
+    await putHosts({ hosts: ["a.example", "b.example"] });
+    const putCall = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(putCall[0]).toBe("/api/v1/hosts");
+    expect(putCall[1].method).toBe("PUT");
+
+    const rotated = await rotateToken("33333333-3333-4333-8333-333333333333");
+    expect(rotated.token).toBe("new-token-value");
+    const rotateCall = fetchMock.mock.calls[3] as [string, RequestInit];
+    expect(rotateCall[0]).toBe("/api/v1/auth/rotate");
+    expect(rotateCall[1].headers).toMatchObject({
+      "Idempotency-Key": "33333333-3333-4333-8333-333333333333",
+    });
+
+    await getDiagnostics();
+    await clearDiagnostics();
+    expect(fetchMock.mock.calls[4]![0]).toBe("/api/v1/diagnostics");
+    expect((fetchMock.mock.calls[5] as [string, RequestInit])[1].method).toBe("DELETE");
+  });
+});
+

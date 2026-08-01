@@ -54,3 +54,58 @@ export function initTheme(): ThemeId {
   applyThemeClass(theme);
   return theme;
 }
+
+/** Named accent tokens from the settings aggregate. */
+export type AccentColorId =
+  | "blue"
+  | "green"
+  | "purple"
+  | "orange"
+  | "red"
+  | "pink"
+  | "teal"
+  | "yellow";
+
+const ACCENT_HEX: Record<AccentColorId, string> = {
+  blue: "#3b82f6",
+  green: "#22c55e",
+  purple: "#a855f7",
+  orange: "#f97316",
+  red: "#ef4444",
+  pink: "#ec4899",
+  teal: "#14b8a6",
+  yellow: "#eab308",
+};
+
+export type AppearanceApplication = {
+  theme: ThemeId;
+  accent: AccentColorId;
+  density: "comfortable" | "compact";
+  font_size: "small" | "medium" | "large";
+  reduced_motion: boolean;
+};
+
+/** Apply a confirmed server appearance payload to the document. */
+export function applyAppearance(appearance: AppearanceApplication): void {
+  applyThemeClass(appearance.theme);
+  // Cache theme only as a first-paint hint; server settings remain authority.
+  try {
+    localStorage.setItem(STORAGE_KEY, appearance.theme);
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
+
+  const root = document.documentElement;
+  const hex = ACCENT_HEX[appearance.accent] ?? DEFAULT_ACCENT_COLOR;
+  root.style.removeProperty("--color-accent-hover");
+  root.style.setProperty("--color-accent", hex);
+
+  root.dataset.density = appearance.density;
+  root.dataset.fontSize = appearance.font_size;
+
+  if (appearance.reduced_motion) {
+    root.classList.add("reduce-motion");
+  } else {
+    root.classList.remove("reduce-motion");
+  }
+}

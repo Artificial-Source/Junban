@@ -18,12 +18,49 @@ const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
   saved_filters: [],
   revision: 1,
 }));
+const getSettings = vi.fn(async () => ({
+  appearance: {
+    theme: "dark" as const,
+    accent: "blue" as const,
+    density: "comfortable" as const,
+    font_size: "medium" as const,
+    reduced_motion: false,
+  },
+  date_time: {
+    week_start: "sunday" as const,
+    time_zone: "UTC",
+    calendar_default: "week" as const,
+    date_format: "iso" as const,
+    time_format: "h24" as const,
+  },
+  task_defaults: {
+    default_priority: null,
+    default_view: "inbox" as const,
+    default_estimated_minutes: null,
+  },
+  notifications: {
+    channels: ["in_app" as const],
+    reminder_defaults: { channels: ["in_app" as const], default_lead_minutes: 30 },
+    sound_enabled: true,
+  },
+  features: {
+    nudges_enabled: true,
+    eat_the_frog_enabled: false,
+    task_jar_enabled: false,
+    focus_mode_enabled: true,
+    daily_planning_enabled: true,
+    weekly_review_enabled: true,
+  },
+  planning: { capacity_minutes: 480, work_hours: null, nudge_rules: [] },
+  keyboard_shortcuts: [],
+}));
 const hasStoredToken = vi.fn(() => true);
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
     ...actual,
     getCatalog: () => getCatalog(),
+    getSettings: () => getSettings(),
     hasStoredToken: () => hasStoredToken(),
     subscribeToEvents: () => () => {},
   };
@@ -68,6 +105,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   getCatalog.mockClear();
+  getSettings.mockClear();
   hasStoredToken.mockReturnValue(true);
 });
 

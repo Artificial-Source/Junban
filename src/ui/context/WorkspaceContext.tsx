@@ -9,17 +9,25 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import type { CatalogResponse, CommittedEventDto, MutationResponse } from "../api/client";
-import { hasStoredToken } from "../api/client";
+import type {
+  AppSettingsResponse,
+  CatalogResponse,
+  CommittedEventDto,
+  MutationResponse,
+  PatchSettingsRequest,
+} from "../api/client";
+import { getSettings, hasStoredToken, patchSettings } from "../api/client";
 import { useCatalog } from "../hooks/useCatalog";
 import { useMutations, type MutationPhase } from "../hooks/useMutations";
 import { useToasts, type ShowToastOptions, type ToastEntry } from "../components/Toast";
 import { useSseSubscription } from "../hooks/useSseSubscription";
+import { applyAppearance } from "../themes/manager";
 
 // Session undo/redo stacks: 50 entries max (per context map rule).
 // Server undo-of-undo is redo; the browser only stores operation IDs + labels.
@@ -76,6 +84,13 @@ export interface WorkspaceContextValue {
     },
   ) => Promise<MutationResponse | null>;
 
+  // Settings (Phase 4)
+  settings: AppSettingsResponse | null;
+  settingsLoading: boolean;
+  settingsError: string | null;
+  refreshSettings: () => Promise<void>;
+  saveSettings: (patch: PatchSettingsRequest) => Promise<MutationResponse | null>;
+
   // Revision tracking
   revision: number;
 }
@@ -99,6 +114,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [revision, setRevision] = useState(0);
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  const [settings, setSettings] = useState<AppSettingsResponse | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   // Refs keep toast/keyboard handlers on the latest stacks without stale closures.
   const undoStackRef = useRef(undoStack);
   const redoStackRef = useRef(redoStack);
@@ -108,6 +126,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Task event handler registry — views register/unregister as they mount.
   const taskEventHandlersRef = useRef(new Set<(event: CommittedEventDto) => void>());
   const taskResyncHandlersRef = useRef(new Set<() => void>());
+
+  const applySettingsPayload = useCallback((next: AppSettingsResponse) => {
+    setSettings(next);
+    applyAppearance(next.appearance);
+  }, []);
+
+  const refreshSettings = useCallback(async () => {
+    if (!hasStoredToken()) return;
+    setSettingsLoading(true);
+    setSettingsError(null);
+    try {
+      const next = await getSettings();
+      applySettingsPayload(next);
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : "Could not load settings");
+    } finally {
+      setSettingsLoading(false);
+    }
+  }, [applySettingsPayload]);
+
+  useEffect(() => {
+    void refreshSettings();
+  }, [refreshSettings]);
 
   const registerTaskEventHandler = useCallback((handler: (event: CommittedEventDto) => void) => {
     taskEventHandlersRef.current.add(handler);
@@ -148,12 +189,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     requestCatalogResync();
   }, [requestCatalogResync]);
 
+  const onSettingsEvent = useCallback(
+    (event: CommittedEventDto) => {
+      setRevision((prev) => Math.max(prev, event.revision));
+      if (event.event_type === "settings.updated" || event.resync.settings) {
+        void refreshSettings();
+      }
+    },
+    [refreshSettings],
+  );
+
+  const onSettingsResync = useCallback(() => {
+    void refreshSettings();
+  }, [refreshSettings]);
+
   const onReconnect = useCallback(() => {
     // On reconnect, SSE client sends Last-Event-ID for catch-up.
     // If catch-up fails, the server sends sync.resync_required which triggers onTaskResync/onCatalogResync.
     // Also force a catalog refresh as a safety net.
     requestCatalogResync();
-  }, [requestCatalogResync]);
+    void refreshSettings();
+  }, [requestCatalogResync, refreshSettings]);
 
   const onTerminalError = useCallback((message: string) => {
     setSseError(message);
@@ -163,7 +219,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const sseEnabled = hasStoredToken();
 
   useSseSubscription(
-    { onTaskEvent, onCatalogEvent, onTaskResync, onCatalogResync, onReconnect, onTerminalError },
+    {
+      onTaskEvent,
+      onCatalogEvent,
+      onSettingsEvent,
+      onTaskResync,
+      onCatalogResync,
+      onSettingsResync,
+      onReconnect,
+      onTerminalError,
+    },
     revision,
     sseEnabled,
   );
@@ -180,8 +245,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } else {
         applyCatalogEventFn(event);
       }
+      if (event.event_type === "settings.updated" || event.resync.settings) {
+        void refreshSettings();
+      }
     },
-    [applyCatalogEventFn, requestCatalogResync],
+    [applyCatalogEventFn, requestCatalogResync, refreshSettings],
   );
 
   /** One coalesced task + catalog resync after ambiguous network failure. */
@@ -191,6 +259,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
     requestCatalogResync();
   }, [requestCatalogResync]);
+
+  const saveSettings = useCallback(
+    async (patch: PatchSettingsRequest): Promise<MutationResponse | null> => {
+      const result = await runRaw((operationId) => patchSettings(patch, operationId), {
+        onOutcomeUnknown: async () => {
+          resyncAfterOutcomeUnknown();
+          void refreshSettings();
+        },
+      });
+      if (result) {
+        applyOwnCommittedEvent(result.event);
+        // Authoritative refresh so appearance applies only after confirmed persistence.
+        await refreshSettings();
+      }
+      return result;
+    },
+    [runRaw, applyOwnCommittedEvent, refreshSettings, resyncAfterOutcomeUnknown],
+  );
 
   const runMutation = useCallback(
     async (
@@ -321,6 +407,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       registerTaskEventHandler,
       registerTaskResyncHandler,
       runMutation,
+      settings,
+      settingsLoading,
+      settingsError,
+      refreshSettings,
+      saveSettings,
       revision,
     }),
     [
@@ -341,6 +432,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       registerTaskEventHandler,
       registerTaskResyncHandler,
       runMutation,
+      settings,
+      settingsLoading,
+      settingsError,
+      refreshSettings,
+      saveSettings,
       revision,
     ],
   );

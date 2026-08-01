@@ -26,6 +26,23 @@
   h6 {
     font-family: var(--font-heading);
   }
+
+  /* Server-confirmed appearance density / type scale (Phase 4 settings). */
+  html[data-font-size="small"] {
+    font-size: 14px;
+  }
+  html[data-font-size="medium"] {
+    font-size: 16px;
+  }
+  html[data-font-size="large"] {
+    font-size: 18px;
+  }
+  html[data-density="compact"] {
+    --junban-row-pad-y: 0.25rem;
+  }
+  html[data-density="comfortable"] {
+    --junban-row-pad-y: 0.5rem;
+  }
 }
 
 /* Unlayered so these system roles override the unlayered built-in theme files. */

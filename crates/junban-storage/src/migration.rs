@@ -965,7 +965,9 @@ CREATE TABLE app_settings (
     // Migration has no host zone sample; persist UTC until a settings write replaces it.
     settings.date_time.time_zone = "UTC".to_owned();
     settings.validate().map_err(|error| {
-        migration_err(format!("default settings invalid after v5 migrate: {error}"))
+        migration_err(format!(
+            "default settings invalid after v5 migrate: {error}"
+        ))
     })?;
 
     let settings_json =
@@ -2835,7 +2837,10 @@ INSERT INTO app_settings(key, value_json, updated_at) VALUES
             )
             .unwrap();
         let settings: junban_domain::AppSettings = serde_json::from_str(&settings_json).unwrap();
-        assert_eq!(settings.date_time.week_start, junban_domain::WeekStart::Monday);
+        assert_eq!(
+            settings.date_time.week_start,
+            junban_domain::WeekStart::Monday
+        );
         assert_eq!(settings.planning.capacity_minutes, 240);
         assert_eq!(settings.date_time.time_zone, "UTC");
         let count: i64 = connection

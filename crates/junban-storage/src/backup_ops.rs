@@ -296,7 +296,9 @@ fn read_inventory(connection: &Connection) -> Result<Inventory, RepositoryError>
 fn table_count(connection: &Connection, table: &str) -> Result<u64, RepositoryError> {
     // Table names are crate-internal literals only.
     let count: i64 = connection
-        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
         .map_err(storage_error)?;
     u64::try_from(count).map_err(|error| RepositoryError::Storage(error.to_string()))
 }
@@ -320,9 +322,7 @@ fn read_settings(connection: &Connection) -> Result<AppSettings, RepositoryError
         .map_err(storage_error)?
         .ok_or_else(|| RepositoryError::Storage("settings_json row is missing".to_owned()))?;
     let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
-    settings
-        .validate()
-        .map_err(crate::helpers::validation)?;
+    settings.validate().map_err(crate::helpers::validation)?;
     Ok(settings)
 }
 
@@ -354,10 +354,7 @@ fn copy_database(source: &Connection, dest: &mut Connection) -> Result<(), Repos
         .map_err(storage_error)
 }
 
-fn serialize_database(
-    connection: &Connection,
-    path: &Path,
-) -> Result<Vec<u8>, RepositoryError> {
+fn serialize_database(connection: &Connection, path: &Path) -> Result<Vec<u8>, RepositoryError> {
     if path.exists() {
         fs::remove_file(path).map_err(storage_error)?;
     }
@@ -431,9 +428,9 @@ fn ensure_backup_dir(profile_dir: &Path) -> Result<(), RepositoryError> {
 fn temp_backup_path(profile_dir: &Path, kind: &str) -> Result<PathBuf, RepositoryError> {
     let stamp = Timestamp::now().to_string().replace(':', "-");
     let unique = TaskId::new().as_uuid().to_string();
-    Ok(profile_dir.join(BACKUPS_DIR).join(format!(
-        ".{kind}-{stamp}-{unique}.sqlite3"
-    )))
+    Ok(profile_dir
+        .join(BACKUPS_DIR)
+        .join(format!(".{kind}-{stamp}-{unique}.sqlite3")))
 }
 
 fn write_private_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -461,19 +458,19 @@ fn map_backup_error(error: BackupError) -> RepositoryError {
         | BackupError::PayloadTooLarge(_)
         | BackupError::ManifestHashMismatch
         | BackupError::PayloadHashMismatch
-        | BackupError::InvalidManifest(_) => RepositoryError::Validation(
-            junban_domain::ValidationError::Invalid {
+        | BackupError::InvalidManifest(_) => {
+            RepositoryError::Validation(junban_domain::ValidationError::Invalid {
                 field: "backup",
                 reason: "invalid or unsupported backup artifact",
-            },
-        ),
+            })
+        }
         // Truncated or mis-framed uploads are client errors, not storage faults.
-        BackupError::Io(_error) => RepositoryError::Validation(
-            junban_domain::ValidationError::Invalid {
+        BackupError::Io(_error) => {
+            RepositoryError::Validation(junban_domain::ValidationError::Invalid {
                 field: "backup",
                 reason: "invalid or unsupported backup artifact",
-            },
-        ),
+            })
+        }
     }
 }
 

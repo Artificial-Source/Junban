@@ -5782,7 +5782,6 @@ async fn p3_tb_004_invalid_civil_ranges_are_rejected_without_durable_rows() {
     assert_eq!(page.slots[0].range.end.to_string(), "12:00:00");
 }
 
-
 #[tokio::test]
 async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
     let directory = TestDir::new();
@@ -5829,7 +5828,10 @@ async fn settings_defaults_round_trip_and_patch_emits_settings_resync() {
     assert!(updated.features.task_jar_enabled);
     assert_eq!(updated.planning.capacity_minutes, 300);
     assert_eq!(
-        updated.planning.work_hours.map(|h| (h.start_minute, h.end_minute)),
+        updated
+            .planning
+            .work_hours
+            .map(|h| (h.start_minute, h.end_minute)),
         Some((540, 1020))
     );
     assert_eq!(updated.appearance.theme, junban_domain::Theme::Light);
@@ -5858,7 +5860,6 @@ async fn settings_patch_rejects_reserved_browser_chords() {
         .unwrap_err();
     assert!(matches!(error, RepositoryError::Validation(_)));
 }
-
 
 #[test]
 fn load_and_save_allowed_hosts_merges_cli_and_persisted() {

@@ -3735,7 +3735,6 @@ async fn motivation_ordering_and_temporal_defaults() {
     assert_eq!(status, StatusCode::OK);
 }
 
-
 #[tokio::test]
 async fn token_rotation_invalidates_old_token_and_closes_sse() {
     let context = TestContext::new();
@@ -3830,7 +3829,8 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
     assert!(hosts.iter().any(|h| h == "device.tailnet.ts.net"));
     assert!(hosts.iter().any(|h| h == HOST));
 
-    let file = fs::read_to_string(context.directory.join("profile").join("allowed-hosts.json")).unwrap();
+    let file =
+        fs::read_to_string(context.directory.join("profile").join("allowed-hosts.json")).unwrap();
     assert!(file.contains("device.tailnet.ts.net"));
     assert!(!file.contains(HOST), "CLI hosts must not be re-persisted");
 

@@ -11,28 +11,28 @@ use axum::{
 };
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use junban_app::ExportFormat;
-use junban_storage::{ensure_private_dir, write_private_file};
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
     TemplateId, TimeBlockId, TimeSlotId, WeekStart, parse_filter, parse_quick_entry,
     parse_text_import, validate_page_limit,
 };
+use junban_storage::{ensure_private_dir, write_private_file};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::cursor::decode_task_cursor;
 use crate::dto::{
-    AcquireReminderLeaseRequest, AddRelationRequest, AppSettingsResponse, AppendTimeSlotTaskRequest,
-    ApplyTemplateRequest, BulkTasksRequest, CalendarTasksResponse, CatalogResponse,
-    ClaimRemindersRequest, ClaimRemindersResponse, CommentDto, CommentListResponse,
-    CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest, CreateSectionRequest,
-    CreateTagRequest, CreateTaskRequest, CreateTemplateRequest, CreateTimeBlockRequest,
-    CreateTimeSlotRequest, DailyPlanResponse, DiagnosticsResponse, DopamineMenuResponse,
-    EatTheFrogResponse, EndOfDayResponse, ExportTasksQuery, HealthResponse, HostListRequest,
-    HostListResponse, ImportApplyRequest, ImportPreviewRequest, MaintenanceStatusResponse,
-    MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse, MoveTaskRequest,
-    MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    AcquireReminderLeaseRequest, AddRelationRequest, AppSettingsResponse,
+    AppendTimeSlotTaskRequest, ApplyTemplateRequest, BulkTasksRequest, CalendarTasksResponse,
+    CatalogResponse, ClaimRemindersRequest, ClaimRemindersResponse, CommentDto,
+    CommentListResponse, CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest,
+    CreateSectionRequest, CreateTagRequest, CreateTaskRequest, CreateTemplateRequest,
+    CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse, DiagnosticsResponse,
+    DopamineMenuResponse, EatTheFrogResponse, EndOfDayResponse, ExportTasksQuery, HealthResponse,
+    HostListRequest, HostListResponse, ImportApplyRequest, ImportPreviewRequest,
+    MaintenanceStatusResponse, MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse,
+    MoveTaskRequest, MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
     ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
     PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
     PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
@@ -40,11 +40,12 @@ use crate::dto::{
     RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
     ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
     ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
-    RescheduleReminderRequest, ResizeTimeBlockRequest, SettleReminderDeliveredRequest,
-    SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
-    TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
-    TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
-    RestoreResponse, TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
+    RescheduleReminderRequest, ResizeTimeBlockRequest, RestoreResponse,
+    SettleReminderDeliveredRequest, SettleReminderFailedRequest, StatsResponse, TaskActivityDto,
+    TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
+    TaskViewPresetDto, TemporalSettingsResponse, TextImportDraftDto, TextImportResponse,
+    TimeBlockListResponse, TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse,
+    WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::reminder_wake::open_reminder_sse_stream;
@@ -111,9 +112,7 @@ pub async fn get_maintenance_status(
     operation_id = "get_recovery_status",
     responses((status = 200, body = RecoveryStatusResponse))
 )]
-pub async fn get_recovery_status(
-    State(state): State<ServerState>,
-) -> Json<RecoveryStatusResponse> {
+pub async fn get_recovery_status(State(state): State<ServerState>) -> Json<RecoveryStatusResponse> {
     Json(RecoveryStatusResponse {
         mode: "recovery",
         restart_required: state.maintenance().restart_required(),
@@ -121,9 +120,7 @@ pub async fn get_recovery_status(
 }
 
 /// Catch-all for API routes while the process is in recovery mode.
-pub async fn recovery_api_unavailable(
-    Extension(request_id): Extension<RequestId>,
-) -> ApiError {
+pub async fn recovery_api_unavailable(Extension(request_id): Extension<RequestId>) -> ApiError {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "recovery_mode",
@@ -2913,10 +2910,9 @@ pub async fn export_tasks(
         HeaderValue::from_str(&format!("attachment; filename=\"{}\"", format.file_name()))
             .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -3165,10 +3161,9 @@ pub async fn rotate_token(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -3405,10 +3400,9 @@ pub async fn create_backup(
         HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
             .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -3490,7 +3484,11 @@ pub async fn restore_backup(
     state.invalidate_sessions();
 
     let forwarder_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while state.active_forwarders.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+    while state
+        .active_forwarders
+        .load(std::sync::atomic::Ordering::SeqCst)
+        > 0
+    {
         if tokio::time::Instant::now() >= forwarder_deadline {
             break;
         }

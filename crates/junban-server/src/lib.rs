@@ -30,7 +30,9 @@ use axum::{
 };
 use junban_app::{CommittedEvent, EventSink, TaskService};
 use junban_domain::OperationId;
-use junban_storage::{SqliteRepository, load_allowed_hosts, save_allowed_hosts, write_private_file};
+use junban_storage::{
+    SqliteRepository, load_allowed_hosts, save_allowed_hosts, write_private_file,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -46,23 +48,25 @@ use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
 use crate::routes::{
     acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import,
-    apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders, clear_diagnostics,
-    complete_task, create_comment, create_project, create_saved_filter, create_section, create_tag,
-    create_task, create_template, create_time_block, create_time_slot, delete_comment, delete_project,
-    delete_saved_filter, delete_section, delete_tag, delete_task, delete_template, delete_time_block,
-    create_backup, delete_time_slot, dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog,
-    get_diagnostics, get_maintenance_status, get_profile, get_recovery_status, get_settings, get_task,
+    apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders,
+    clear_diagnostics, complete_task, create_backup, create_comment, create_project,
+    create_saved_filter, create_section, create_tag, create_task, create_template,
+    create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
+    delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
+    dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog, get_diagnostics,
+    get_maintenance_status, get_profile, get_recovery_status, get_settings, get_task,
     get_temporal_settings, health, list_comments, list_relations, list_task_activity,
     list_task_reminders, list_tasks, list_time_blocks, list_time_slots, mark_owner_lost_reminders,
     motivation_dopamine_menu, motivation_eat_the_frog, motivation_task_jar, move_task,
     move_time_block, nudges, parse_filter_route, parse_quick_entry_route, parse_text_import_route,
     patch_comment, patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag,
-    patch_task, patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
-    planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
-    recovery_api_unavailable, release_reminder_lease, reminder_events, remove_relation,
-    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks, restore_backup, replace_time_slot_tasks,
-    replan_time_blocks, reschedule_reminder, resize_time_block, rotate_token,
-    settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task, undo_operation,
+    patch_task, patch_template, patch_time_block, patch_time_slot, planning_daily,
+    planning_end_of_day, planning_weekly, preview_import, preview_replan_time_blocks,
+    put_allowed_hosts, recovery_api_unavailable, release_reminder_lease, reminder_events,
+    remove_relation, remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
+    replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
+    restore_backup, rotate_token, settle_reminder_delivered, settle_reminder_failed, stats,
+    uncomplete_task, undo_operation,
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
@@ -235,14 +239,14 @@ impl ServerState {
     }
 
     /// Replace persisted hosts and refresh the effective allowlist.
-    pub(crate) fn set_persisted_hosts(&self, persisted: Vec<String>) -> io::Result<HashSet<String>> {
+    pub(crate) fn set_persisted_hosts(
+        &self,
+        persisted: Vec<String>,
+    ) -> io::Result<HashSet<String>> {
         let mut effective: HashSet<String> = self.cli_hosts.iter().cloned().collect();
         effective.extend(persisted);
         save_allowed_hosts(&self.profile_dir, &effective, self.cli_hosts.as_slice())?;
-        *self
-            .allowed_hosts
-            .write()
-            .expect("allowed hosts poisoned") = effective.clone();
+        *self.allowed_hosts.write().expect("allowed hosts poisoned") = effective.clone();
         self.diagnostics.log(
             DiagnosticSeverity::Info,
             "hosts_updated",
@@ -331,8 +335,7 @@ impl ServerState {
     ) {
         let token = self.current_token();
         let redacted = crate::diagnostics::redact_secrets(message, token.as_ref());
-        self.diagnostics
-            .log(severity, code, request_id, &redacted);
+        self.diagnostics.log(severity, code, request_id, &redacted);
     }
 }
 
@@ -509,10 +512,7 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         .route("/api/v1/planning/weekly", get(planning_weekly))
         .route("/api/v1/stats", get(stats))
         .route("/api/v1/nudges", get(nudges))
-        .route(
-            "/api/v1/settings",
-            get(get_settings).patch(patch_settings),
-        )
+        .route("/api/v1/settings", get(get_settings).patch(patch_settings))
         .route("/api/v1/settings/temporal", get(get_temporal_settings))
         .route(
             "/api/v1/imports/preview",
@@ -545,7 +545,10 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         .route("/api/v1/maintenance/status", get(get_maintenance_status))
         .route("/api/v1/recovery/status", get(get_recovery_status))
         .route("/api/v1/auth/rotate", post(rotate_token))
-        .route("/api/v1/hosts", get(get_allowed_hosts).put(put_allowed_hosts))
+        .route(
+            "/api/v1/hosts",
+            get(get_allowed_hosts).put(put_allowed_hosts),
+        )
         .route(
             "/api/v1/diagnostics",
             get(get_diagnostics).delete(clear_diagnostics),
@@ -578,7 +581,10 @@ pub fn recovery_router(state: ServerState, web_dir: impl Into<PathBuf>) -> Route
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/recovery/status", get(get_recovery_status))
-        .route("/api", get(recovery_api_unavailable).fallback(recovery_api_unavailable))
+        .route(
+            "/api",
+            get(recovery_api_unavailable).fallback(recovery_api_unavailable),
+        )
         .route(
             "/api/{*path}",
             get(recovery_api_unavailable).fallback(recovery_api_unavailable),

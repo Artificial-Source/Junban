@@ -8,16 +8,17 @@ use junban_domain::{
     DEFAULT_REMINDER_CLAIM_SECS, DEFAULT_REMINDER_LEASE_SECS, DailyCapacityMinutes, EntityName,
     FilterQuery, HexColor, MAX_CALENDAR_TASKS, MAX_QUERY_PAGE_LIMIT, MAX_TIMEBLOCK_RANGE_ITEMS,
     MarkdownText, NudgeRuleKind, OperationId, ProjectId, RelationKind, ReminderChannel,
-    ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence, SavedFilterId,
-    SectionId, SettingsPatch, TagId, TagName, Task, TaskActivity, TaskDraft, TaskId, TaskQuery,
-    TaskRelation, TaskSort, TaskStatus, TaskTitle, TemplateId, TimeBlock, TimeBlockDraft,
-    TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, TransferApply, TransferError, TransferFormat,
-    TransferPreview, ValidationError, WeekStart, civil_occurrences_in_range, daily_plan_summary,
-    dopamine_menu_task_ids, end_of_day_summary, evaluate_nudges, export_tasks_csv_with_names,
-    export_tasks_json, export_tasks_markdown, preview_transfer, select_eat_the_frog, stats_summary,
-    task_jar_candidates, validate_calendar_date_range, validate_owner_lost_mark_limit,
-    validate_preview_matches_apply, validate_reminder_claim_limit, validate_reminder_lease_secs,
-    validate_stats_date_range, validate_timeblock_date_range, weekly_review_summary,
+    ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence,
+    SavedFilterId, SectionId, SettingsPatch, TagId, TagName, Task, TaskActivity, TaskDraft, TaskId,
+    TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle, TemplateId, TimeBlock,
+    TimeBlockDraft, TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, TransferApply, TransferError,
+    TransferFormat, TransferPreview, ValidationError, WeekStart, civil_occurrences_in_range,
+    daily_plan_summary, dopamine_menu_task_ids, end_of_day_summary, evaluate_nudges,
+    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, preview_transfer,
+    select_eat_the_frog, stats_summary, task_jar_candidates, validate_calendar_date_range,
+    validate_owner_lost_mark_limit, validate_preview_matches_apply, validate_reminder_claim_limit,
+    validate_reminder_lease_secs, validate_stats_date_range, validate_timeblock_date_range,
+    weekly_review_summary,
 };
 
 use crate::{
@@ -26,9 +27,9 @@ use crate::{
     EndOfDayPage, EventCatchUp, ExportFormat, MoveTarget, NudgesPage, ProjectDraft, ProjectPatch,
     ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository, RepositoryError,
     SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, StatsPage, TagDraft, TagPatch,
-    TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
-    TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
+    TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft,
+    TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch,
+    TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
 };
 
 /// Cursor page size used when collecting multi-page task reads.
@@ -703,10 +704,7 @@ where
     }
 
     pub async fn get_event_epoch(&self) -> Result<String, AppError> {
-        self.repository
-            .get_event_epoch()
-            .await
-            .map_err(Into::into)
+        self.repository.get_event_epoch().await.map_err(Into::into)
     }
 
     pub async fn undo(
@@ -1212,10 +1210,7 @@ where
     }
 
     pub async fn get_settings(&self) -> Result<AppSettings, AppError> {
-        self.repository
-            .get_settings()
-            .await
-            .map_err(AppError::from)
+        self.repository.get_settings().await.map_err(AppError::from)
     }
 
     pub async fn patch_settings(
@@ -1330,7 +1325,9 @@ where
         let settings = self.get_settings().await?;
         let capacity = match capacity {
             Some(value) => Some(value),
-            None => Some(DailyCapacityMinutes::new(settings.planning.capacity_minutes)?),
+            None => Some(DailyCapacityMinutes::new(
+                settings.planning.capacity_minutes,
+            )?),
         };
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
         let collected = self.load_analysis_tasks(as_of).await?;

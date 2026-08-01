@@ -1,7 +1,7 @@
 //! Process-wide maintenance barrier and recovery-mode gate.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Process-wide maintenance state.
@@ -110,9 +110,11 @@ impl MaintenanceGate {
     /// Release an admitted request count.
     pub fn release(&self) {
         // Saturating sub keeps a mismatched release from wrapping the counter.
-        let _ = self.admitted.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-            count.checked_sub(1)
-        });
+        let _ = self
+            .admitted
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_sub(1)
+            });
     }
 
     /// Wait for all admitted requests to drain, up to `deadline`.

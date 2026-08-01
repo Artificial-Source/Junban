@@ -146,7 +146,9 @@ fn redact_authorization_header_values(input: &str) -> String {
                 break;
             }
             // Skip a single space/tab between Bearer and the credential.
-            if cursor < input.len() && (input.as_bytes()[cursor] == b' ' || input.as_bytes()[cursor] == b'\t') {
+            if cursor < input.len()
+                && (input.as_bytes()[cursor] == b' ' || input.as_bytes()[cursor] == b'\t')
+            {
                 // Only continue to the second token when the first looked like Bearer.
                 let first = input[before..cursor].eq_ignore_ascii_case("bearer");
                 if first {

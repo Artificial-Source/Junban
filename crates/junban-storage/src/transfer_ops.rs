@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use junban_app::{
-    AffectedIds, CommittedMutation, EventType, RepositoryError, ResyncScope,
-};
+use junban_app::{AffectedIds, CommittedMutation, EventType, RepositoryError, ResyncScope};
 use junban_domain::{
     EntityName, HexColor, MAX_BULK_IDS, OperationId, Project, ProjectId, SortOrder, Tag, TagId,
     TagName, Task, TaskActivityAction, TaskDraft, TaskId, TransferApply, TransferFormat,
@@ -16,9 +14,7 @@ use serde::Serialize;
 
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
-use crate::rows::{
-    field_activity, insert_task, load_task, normalize_tag_name, storage_error,
-};
+use crate::rows::{field_activity, insert_task, load_task, normalize_tag_name, storage_error};
 use crate::tx::{MutationEffect, canonical_json, mutate};
 
 /// Default color for projects/tags created during import when none is provided.
@@ -58,142 +54,146 @@ pub(crate) fn apply_import(
     // Content is intentionally excluded from the canonical receipt request so exact
     // retries with the same operation id and fingerprint replay without re-hashing
     // multi-megabyte payloads into the receipt key. The fingerprint binds content.
-    mutate(connection, operation_id, request, now, move |tx, revision| {
-        let preview = preview_transfer(apply.format, &apply.content).map_err(map_transfer)?;
-        if preview.content_fingerprint != apply.fingerprint {
-            return Err(RepositoryError::Conflict);
-        }
-        if preview.drafts.len() > MAX_BULK_IDS {
-            return Err(RepositoryError::OperationTooLarge);
-        }
-
-        let project_map = mapping_table(&apply.project_name_mapping);
-        let tag_map = mapping_table(&apply.tag_name_mapping);
-
-        let mut project_ids_by_name: HashMap<String, ProjectId> = HashMap::new();
-        let mut created_project_ids = Vec::new();
-        for original in &preview.project_names {
-            let resolved = project_map
-                .get(original.as_str())
-                .map(String::as_str)
-                .unwrap_or(original.as_str());
-            let (id, created) = ensure_project_named(tx, resolved, now)?;
-            project_ids_by_name.insert(original.clone(), id);
-            // Also index by resolved name so drafts that already carry the mapped name work.
-            project_ids_by_name.insert(resolved.to_owned(), id);
-            if created {
-                created_project_ids.push(id);
+    mutate(
+        connection,
+        operation_id,
+        request,
+        now,
+        move |tx, revision| {
+            let preview = preview_transfer(apply.format, &apply.content).map_err(map_transfer)?;
+            if preview.content_fingerprint != apply.fingerprint {
+                return Err(RepositoryError::Conflict);
             }
-        }
-
-        let mut tag_ids_by_name: HashMap<String, TagId> = HashMap::new();
-        let mut created_tag_ids = Vec::new();
-        for original in &preview.tag_names {
-            let resolved = tag_map
-                .get(original.as_str())
-                .map(String::as_str)
-                .unwrap_or(original.as_str());
-            let (id, created) = ensure_tag_named(tx, resolved, now)?;
-            tag_ids_by_name.insert(original.clone(), id);
-            tag_ids_by_name.insert(resolved.to_owned(), id);
-            if created {
-                created_tag_ids.push(id);
+            if preview.drafts.len() > MAX_BULK_IDS {
+                return Err(RepositoryError::OperationTooLarge);
             }
-        }
 
-        let mut created_tasks = Vec::with_capacity(preview.drafts.len());
-        let mut activity = Vec::with_capacity(preview.drafts.len());
-        for (index, draft) in preview.drafts.iter().enumerate() {
-            let (title, description, priority, due_date) =
-                draft_to_task_fields(draft).map_err(map_transfer)?;
-            let project_id = draft
-                .project_name
-                .as_ref()
-                .map(|name| name.trim())
-                .filter(|name| !name.is_empty())
-                .and_then(|name| {
-                    let resolved = project_map
-                        .get(name)
-                        .map(String::as_str)
-                        .unwrap_or(name);
-                    project_ids_by_name.get(name).or_else(|| project_ids_by_name.get(resolved)).copied()
-                });
-            let mut tag_ids = Vec::new();
-            for name in &draft.tag_names {
-                let trimmed = name.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let resolved = tag_map
-                    .get(trimmed)
+            let project_map = mapping_table(&apply.project_name_mapping);
+            let tag_map = mapping_table(&apply.tag_name_mapping);
+
+            let mut project_ids_by_name: HashMap<String, ProjectId> = HashMap::new();
+            let mut created_project_ids = Vec::new();
+            for original in &preview.project_names {
+                let resolved = project_map
+                    .get(original.as_str())
                     .map(String::as_str)
-                    .unwrap_or(trimmed);
-                if let Some(id) = tag_ids_by_name
-                    .get(trimmed)
-                    .or_else(|| tag_ids_by_name.get(resolved))
-                    .copied()
-                    && !tag_ids.contains(&id)
-                {
-                    tag_ids.push(id);
+                    .unwrap_or(original.as_str());
+                let (id, created) = ensure_project_named(tx, resolved, now)?;
+                project_ids_by_name.insert(original.clone(), id);
+                // Also index by resolved name so drafts that already carry the mapped name work.
+                project_ids_by_name.insert(resolved.to_owned(), id);
+                if created {
+                    created_project_ids.push(id);
                 }
             }
 
-            let mut task_draft = TaskDraft::new(title);
-            task_draft.description = description;
-            task_draft.priority = priority;
-            task_draft.due_date = due_date;
-            task_draft.project_id = project_id;
-            task_draft.tag_ids = tag_ids;
-            task_draft.sort_order = SortOrder::new(i64::try_from(index).unwrap_or(i64::MAX));
+            let mut tag_ids_by_name: HashMap<String, TagId> = HashMap::new();
+            let mut created_tag_ids = Vec::new();
+            for original in &preview.tag_names {
+                let resolved = tag_map
+                    .get(original.as_str())
+                    .map(String::as_str)
+                    .unwrap_or(original.as_str());
+                let (id, created) = ensure_tag_named(tx, resolved, now)?;
+                tag_ids_by_name.insert(original.clone(), id);
+                tag_ids_by_name.insert(resolved.to_owned(), id);
+                if created {
+                    created_tag_ids.push(id);
+                }
+            }
 
-            let task_id = TaskId::new();
-            let task = Task::from_draft(task_id, task_draft, now, revision).map_err(validation)?;
-            validate_task_refs(tx, &task)?;
-            insert_task(tx, &task)?;
-            activity.push(field_activity(
-                revision,
-                u32::try_from(index).unwrap_or(0),
-                operation_id,
-                task.id,
-                TaskActivityAction::Created,
-                Some("import"),
-                None,
-                Some(apply.format.as_str().to_owned()),
-                now,
-            ));
-            created_tasks.push(task);
-        }
+            let mut created_tasks = Vec::with_capacity(preview.drafts.len());
+            let mut activity = Vec::with_capacity(preview.drafts.len());
+            for (index, draft) in preview.drafts.iter().enumerate() {
+                let (title, description, priority, due_date) =
+                    draft_to_task_fields(draft).map_err(map_transfer)?;
+                let project_id = draft
+                    .project_name
+                    .as_ref()
+                    .map(|name| name.trim())
+                    .filter(|name| !name.is_empty())
+                    .and_then(|name| {
+                        let resolved = project_map.get(name).map(String::as_str).unwrap_or(name);
+                        project_ids_by_name
+                            .get(name)
+                            .or_else(|| project_ids_by_name.get(resolved))
+                            .copied()
+                    });
+                let mut tag_ids = Vec::new();
+                for name in &draft.tag_names {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let resolved = tag_map.get(trimmed).map(String::as_str).unwrap_or(trimmed);
+                    if let Some(id) = tag_ids_by_name
+                        .get(trimmed)
+                        .or_else(|| tag_ids_by_name.get(resolved))
+                        .copied()
+                        && !tag_ids.contains(&id)
+                    {
+                        tag_ids.push(id);
+                    }
+                }
 
-        if created_tasks.len() > MAX_BULK_IDS {
-            return Err(RepositoryError::OperationTooLarge);
-        }
+                let mut task_draft = TaskDraft::new(title);
+                task_draft.description = description;
+                task_draft.priority = priority;
+                task_draft.due_date = due_date;
+                task_draft.project_id = project_id;
+                task_draft.tag_ids = tag_ids;
+                task_draft.sort_order = SortOrder::new(i64::try_from(index).unwrap_or(i64::MAX));
 
-        let task_ids: Vec<TaskId> = created_tasks.iter().map(|task| task.id).collect();
-        let undo = undo_pair(
-            &Inverse::DeleteTasks {
-                task_ids: task_ids.clone(),
-            },
-            &post_from_tasks(created_tasks),
-        )?;
+                let task_id = TaskId::new();
+                let task =
+                    Task::from_draft(task_id, task_draft, now, revision).map_err(validation)?;
+                validate_task_refs(tx, &task)?;
+                insert_task(tx, &task)?;
+                activity.push(field_activity(
+                    revision,
+                    u32::try_from(index).unwrap_or(0),
+                    operation_id,
+                    task.id,
+                    TaskActivityAction::Created,
+                    Some("import"),
+                    None,
+                    Some(apply.format.as_str().to_owned()),
+                    now,
+                ));
+                created_tasks.push(task);
+            }
 
-        Ok(MutationEffect {
-            event_type: EventType::new(EventType::IMPORT_APPLIED),
-            primary: None,
-            snapshot: None,
-            affected: AffectedIds {
-                task_ids,
-                project_ids: created_project_ids,
-                tag_ids: created_tag_ids,
-                ..AffectedIds::default()
-            },
-            resync: ResyncScope::BOTH,
-            task_activity: activity,
-            summary_subject: Some(("import".into(), apply.fingerprint.clone())),
-            undo: Some(undo),
-            mark_undone: None,
-            uncomplete_outcome: None,
-        })
-    })
+            if created_tasks.len() > MAX_BULK_IDS {
+                return Err(RepositoryError::OperationTooLarge);
+            }
+
+            let task_ids: Vec<TaskId> = created_tasks.iter().map(|task| task.id).collect();
+            let undo = undo_pair(
+                &Inverse::DeleteTasks {
+                    task_ids: task_ids.clone(),
+                },
+                &post_from_tasks(created_tasks),
+            )?;
+
+            Ok(MutationEffect {
+                event_type: EventType::new(EventType::IMPORT_APPLIED),
+                primary: None,
+                snapshot: None,
+                affected: AffectedIds {
+                    task_ids,
+                    project_ids: created_project_ids,
+                    tag_ids: created_tag_ids,
+                    ..AffectedIds::default()
+                },
+                resync: ResyncScope::BOTH,
+                task_activity: activity,
+                summary_subject: Some(("import".into(), apply.fingerprint.clone())),
+                undo: Some(undo),
+                mark_undone: None,
+                uncomplete_outcome: None,
+            })
+        },
+    )
 }
 
 /// Load every task ordered for deterministic export.
@@ -299,12 +299,12 @@ fn ensure_tag_named(
 fn map_transfer(error: junban_domain::TransferError) -> RepositoryError {
     match error {
         junban_domain::TransferError::ValidationError(error) => RepositoryError::Validation(error),
-        junban_domain::TransferError::UnsupportedFormat => RepositoryError::Validation(
-            junban_domain::ValidationError::Invalid {
+        junban_domain::TransferError::UnsupportedFormat => {
+            RepositoryError::Validation(junban_domain::ValidationError::Invalid {
                 field: "format",
                 reason: "unsupported transfer format",
-            },
-        ),
+            })
+        }
         junban_domain::TransferError::ParseError { .. } => {
             RepositoryError::Validation(junban_domain::ValidationError::Invalid {
                 field: "content",
@@ -313,4 +313,3 @@ fn map_transfer(error: junban_domain::TransferError) -> RepositoryError {
         }
     }
 }
-

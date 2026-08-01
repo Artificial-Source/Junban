@@ -14,7 +14,9 @@ use junban_domain::{
     WeeklyReviewSummary,
 };
 
-pub use junban_domain::{AppSettings, SettingsPatch, TransferApply, TransferFormat, TransferPreview};
+pub use junban_domain::{
+    AppSettings, SettingsPatch, TransferApply, TransferFormat, TransferPreview,
+};
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVITY_PAGE_DEFAULT: u32 = 50;

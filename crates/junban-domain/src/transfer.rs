@@ -186,9 +186,8 @@ pub fn parse_backup_envelope(data: &[u8]) -> Result<(BackupManifest, Vec<u8>), B
     validate_backup_header(&header)?;
 
     let manifest_len = header.manifest_len as usize;
-    let payload_len = usize::try_from(header.payload_len).map_err(|_| {
-        BackupError::PayloadTooLarge(header.payload_len)
-    })?;
+    let payload_len = usize::try_from(header.payload_len)
+        .map_err(|_| BackupError::PayloadTooLarge(header.payload_len))?;
     let expected_total = BACKUP_HEADER_LEN
         .checked_add(manifest_len)
         .and_then(|value| value.checked_add(payload_len))
@@ -231,8 +230,8 @@ pub fn frame_backup_envelope(
 ) -> Result<Vec<u8>, BackupError> {
     let manifest_json = serde_json::to_vec(manifest)
         .map_err(|error| BackupError::InvalidManifest(error.to_string()))?;
-    let manifest_len = u32::try_from(manifest_json.len())
-        .map_err(|_| BackupError::ManifestTooLarge(u32::MAX))?;
+    let manifest_len =
+        u32::try_from(manifest_json.len()).map_err(|_| BackupError::ManifestTooLarge(u32::MAX))?;
     if manifest_len == 0 || manifest_len > MAX_BACKUP_MANIFEST_BYTES {
         return Err(BackupError::ManifestTooLarge(manifest_len));
     }
@@ -417,7 +416,9 @@ pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError
             {
                 warnings.push(TransferWarning {
                     line: 0,
-                    message: format!("unsupported transfer version `{version}` treated as best-effort"),
+                    message: format!(
+                        "unsupported transfer version `{version}` treated as best-effort"
+                    ),
                 });
             }
             match map.get("tasks") {
@@ -472,8 +473,8 @@ pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError
         }
         let priority = optional_priority(object.get("priority"), line, &mut warnings)?;
         let due_date = optional_due_date(object.get("due_date"), line, &mut warnings)?;
-        let project_name = optional_string(object, "project")
-            .or_else(|| optional_string(object, "project_name"));
+        let project_name =
+            optional_string(object, "project").or_else(|| optional_string(object, "project_name"));
         let tag_names = read_string_list(object.get("tags"), line)?;
         drafts.push(ImportDraft {
             title,
@@ -486,7 +487,12 @@ pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError
         });
     }
 
-    Ok(finish_preview(TransferFormat::Json, drafts, warnings, input))
+    Ok(finish_preview(
+        TransferFormat::Json,
+        drafts,
+        warnings,
+        input,
+    ))
 }
 
 /// Parse strict CSV with columns: title,description,priority,due_date,project,tags.
@@ -498,7 +504,14 @@ pub fn parse_csv_transfer(input: &str) -> Result<TransferPreview, TransferError>
     }
 
     let header = normalize_csv_header(&rows[0]);
-    let expected = ["title", "description", "priority", "due_date", "project", "tags"];
+    let expected = [
+        "title",
+        "description",
+        "priority",
+        "due_date",
+        "project",
+        "tags",
+    ];
     if header.len() != expected.len() || header.iter().zip(expected).any(|(a, b)| a != b) {
         return Err(TransferError::parse(format!(
             "CSV header must be exactly {}",
@@ -525,11 +538,7 @@ pub fn parse_csv_transfer(input: &str) -> Result<TransferPreview, TransferError>
         if row.len() != expected.len() {
             return Err(TransferError::parse_at(
                 line,
-                format!(
-                    "expected {} columns, found {}",
-                    expected.len(),
-                    row.len()
-                ),
+                format!("expected {} columns, found {}", expected.len(), row.len()),
             ));
         }
         let title = row[0].trim();
@@ -598,8 +607,9 @@ pub fn parse_markdown_transfer(input: &str) -> Result<TransferPreview, TransferE
         if draft.completed {
             warnings.push(TransferWarning {
                 line: line_no,
-                message: "checked checkbox imported as a pending task (completion is not transferred)"
-                    .into(),
+                message:
+                    "checked checkbox imported as a pending task (completion is not transferred)"
+                        .into(),
             });
         }
         drafts.push(ImportDraft {
@@ -649,9 +659,7 @@ pub fn parse_todoist_json(input: &str) -> Result<TransferPreview, TransferError>
             return Err(TransferError::parse("Todoist items must be a JSON array"));
         }
         None => {
-            return Err(TransferError::parse(
-                "Todoist JSON requires an items array",
-            ));
+            return Err(TransferError::parse("Todoist JSON requires an items array"));
         }
     };
 
@@ -842,7 +850,10 @@ pub fn export_tasks_json(tasks: &[Task], projects: &[Project], tags: &[Tag]) -> 
             );
         }
         if let Some(due) = task.due_date {
-            entry.insert("due_date".into(), serde_json::Value::String(due.to_string()));
+            entry.insert(
+                "due_date".into(),
+                serde_json::Value::String(due.to_string()),
+            );
         }
         if let Some(project_id) = task.project_id
             && let Some(name) = project_names.get(&project_id)
@@ -978,12 +989,14 @@ pub fn draft_to_task_fields(
         _ => MarkdownText::empty(),
     };
     let due_date = match draft.due_date.as_deref() {
-        Some(raw) if !raw.is_empty() => Some(
-            Date::strptime("%Y-%m-%d", raw).map_err(|_| ValidationError::InvalidFormat {
-                field: "due_date",
-                expected: "YYYY-MM-DD",
-            })?,
-        ),
+        Some(raw) if !raw.is_empty() => {
+            Some(
+                Date::strptime("%Y-%m-%d", raw).map_err(|_| ValidationError::InvalidFormat {
+                    field: "due_date",
+                    expected: "YYYY-MM-DD",
+                })?,
+            )
+        }
         _ => None,
     };
     Ok((title, description, draft.priority, due_date))
@@ -1000,13 +1013,7 @@ const JSON_TASK_KNOWN_FIELDS: &[&str] = &[
 ];
 
 const TODOIST_ROOT_KNOWN_FIELDS: &[&str] = &[
-    "items",
-    "projects",
-    "labels",
-    "notes",
-    "sections",
-    "filters",
-    "version",
+    "items", "projects", "labels", "notes", "sections", "filters", "version",
 ];
 
 const TODOIST_ITEM_KNOWN_FIELDS: &[&str] = &[
@@ -1075,8 +1082,14 @@ fn required_string(
 ) -> Result<String, TransferError> {
     match object.get(key).and_then(serde_json::Value::as_str) {
         Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
-        Some(_) => Err(TransferError::parse_at(line, format!("{key} must not be empty"))),
-        None => Err(TransferError::parse_at(line, format!("missing required field `{key}`"))),
+        Some(_) => Err(TransferError::parse_at(
+            line,
+            format!("{key} must not be empty"),
+        )),
+        None => Err(TransferError::parse_at(
+            line,
+            format!("missing required field `{key}`"),
+        )),
     }
 }
 
@@ -1425,7 +1438,10 @@ fn parse_csv_rows(input: &str) -> Result<Vec<Vec<String>>, TransferError> {
     }
 
     if in_quotes {
-        return Err(TransferError::parse_at(line, "unterminated quoted CSV field"));
+        return Err(TransferError::parse_at(
+            line,
+            "unterminated quoted CSV field",
+        ));
     }
     if saw_field || !field.is_empty() || !row.is_empty() {
         row.push(field);
@@ -1500,7 +1516,10 @@ mod tests {
         let preview = parse_csv_transfer(input).unwrap();
         assert_eq!(preview.drafts.len(), 1);
         assert_eq!(preview.drafts[0].title, "Hello, world");
-        assert_eq!(preview.drafts[0].tag_names, vec!["x".to_owned(), "y".to_owned()]);
+        assert_eq!(
+            preview.drafts[0].tag_names,
+            vec!["x".to_owned(), "y".to_owned()]
+        );
         assert!(parse_csv_transfer("title,description\nA,B\n").is_err());
     }
 
@@ -1574,7 +1593,13 @@ mod tests {
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let project_id = ProjectId::new();
         let tag_id = TagId::new();
-        let mut task = Task::new(TaskId::new(), TaskTitle::new("Alpha").unwrap(), None, now, 1);
+        let mut task = Task::new(
+            TaskId::new(),
+            TaskTitle::new("Alpha").unwrap(),
+            None,
+            now,
+            1,
+        );
         task.project_id = Some(project_id);
         task.tag_ids = vec![tag_id];
         task.priority = Some(Priority::new(2).unwrap());

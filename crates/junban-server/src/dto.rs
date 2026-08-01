@@ -6,7 +6,8 @@ use junban_app::{
     CommittedMutation, MoveTarget, OrderAnchor, ProjectDraft, ProjectPatch, ReorderScope,
     ResourceRef, ResourceSnapshot, ResourceType, ResyncScope, SavedFilterDraft, SavedFilterPatch,
     SectionDraft, SectionPatch, SettingsPatch, TagDraft, TagPatch, TaskListPage, TaskPatch,
-    TemplateApply, TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch,
+    TimeSlotPatch,
 };
 use junban_domain::{
     AccentColor, ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange,
@@ -16,13 +17,13 @@ use junban_domain::{
     MarkdownText, NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts,
     NudgeRuleFacts, NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project,
     ProjectId, ProjectView, QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet,
-    ReminderLeadMinutes, ReminderSettings, SavedFilter, Section, SectionId, SortOrder, StatsSummary,
-    Tag, TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDefaults, TaskDraft, TaskId,
-    TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
-    TextImportDraft, Theme, TimeBlock, TimeBlockDraft, TimeFormat, TimeSlot, TimeSlotDraft,
-    TimeSlotId, TimeZoneName, TransferApply, TransferFormat, TransferPreview, TransferWarning,
-    UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary,
-    WeeklySuggestion, WorkHours,
+    ReminderLeadMinutes, ReminderSettings, SavedFilter, Section, SectionId, SortOrder,
+    StatsSummary, Tag, TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDefaults,
+    TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset,
+    Template, TemplateId, TextImportDraft, Theme, TimeBlock, TimeBlockDraft, TimeFormat, TimeSlot,
+    TimeSlotDraft, TimeSlotId, TimeZoneName, TransferApply, TransferFormat, TransferPreview,
+    TransferWarning, UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats,
+    WeeklyReviewSummary, WeeklySuggestion, WorkHours,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -3357,10 +3358,9 @@ impl PatchSettingsRequest {
         let notifications = self
             .notifications
             .map(|value| {
-                let channels = ReminderChannelSet::new(
-                    value.channels.into_iter().map(Into::into).collect(),
-                )
-                .map_err(|error| validation_error(error, request_id))?;
+                let channels =
+                    ReminderChannelSet::new(value.channels.into_iter().map(Into::into).collect())
+                        .map_err(|error| validation_error(error, request_id))?;
                 let reminder_channels = ReminderChannelSet::new(
                     value
                         .reminder_defaults
@@ -3378,7 +3378,10 @@ impl PatchSettingsRequest {
                     .map_err(|error| validation_error(error, request_id))?;
                 Ok(NotificationSettings {
                     channels,
-                    reminder_defaults: ReminderSettings::new(reminder_channels, default_lead_minutes),
+                    reminder_defaults: ReminderSettings::new(
+                        reminder_channels,
+                        default_lead_minutes,
+                    ),
                     sound_enabled: value.sound_enabled,
                 })
             })
@@ -3835,4 +3838,3 @@ impl From<junban_domain::BackupManifest> for BackupManifestDto {
 pub struct RestoreResponse {
     pub restart_required: bool,
 }
-

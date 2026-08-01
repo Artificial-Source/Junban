@@ -315,9 +315,7 @@ impl DateTimeSettings {
 fn validate_time_zone(value: &str) -> Result<(), ValidationError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(ValidationError::Empty {
-            field: "time_zone",
-        });
+        return Err(ValidationError::Empty { field: "time_zone" });
     }
     if trimmed.chars().count() > crate::MAX_TIMEZONE_NAME_CHARS {
         return Err(ValidationError::TooLong {
@@ -650,7 +648,10 @@ fn validate_keyboard_shortcuts(shortcuts: &[KeyboardShortcut]) -> Result<(), Val
     for shortcut in shortcuts {
         shortcut.validate()?;
         let action = shortcut.action.trim();
-        if seen_actions.iter().any(|existing: &String| existing == action) {
+        if seen_actions
+            .iter()
+            .any(|existing: &String| existing == action)
+        {
             return Err(ValidationError::Duplicate {
                 field: "keyboard_shortcuts.action",
             });

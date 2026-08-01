@@ -1326,7 +1326,9 @@ fn openapi_declares_security_and_operation_ids() {
                 if op.get("operationId").and_then(|v| v.as_str()).is_none() {
                     missing.push(format!("{method} {path}"));
                 }
+                // Health and recovery status are intentionally unauthenticated.
                 if path != "/api/v1/health"
+                    && path != "/api/v1/recovery/status"
                     && op
                         .get("security")
                         .and_then(|v| v.as_array())

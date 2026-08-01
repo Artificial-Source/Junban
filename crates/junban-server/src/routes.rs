@@ -2,11 +2,13 @@
 
 use axum::{
     Json,
+    body::Body,
     extract::{Extension, Path as AxumPath, Query, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use jiff::{Zoned, civil::Date, tz::TimeZone};
+use junban_app::ExportFormat;
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
@@ -24,21 +26,21 @@ use crate::dto::{
     CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest, CreateSectionRequest,
     CreateTagRequest, CreateTaskRequest, CreateTemplateRequest, CreateTimeBlockRequest,
     CreateTimeSlotRequest, DailyPlanResponse, DopamineMenuResponse, EatTheFrogResponse,
-    EndOfDayResponse, HealthResponse, MarkOwnerLostRemindersRequest,
-    MarkOwnerLostRemindersResponse, MoveTaskRequest, MoveTimeBlockRequest, MutationResponse,
-    NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest, ParseTextImportRequest,
-    ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest, PatchSavedFilterRequest,
-    PatchSectionRequest, PatchSettingsRequest, PatchTagRequest, PatchTaskRequest,
-    PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse,
-    QuickEntryDto, RelationDto, RelationListResponse, ReleaseReminderLeaseRequest,
-    ReminderDeliveryLeaseDto, ReminderListResponse, ReminderOccurrenceDto,
-    RenewReminderLeaseRequest, ReorderTasksRequest, ReplaceTimeSlotTasksRequest,
-    ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest, RescheduleReminderRequest,
-    ResizeTimeBlockRequest, SettleReminderDeliveredRequest, SettleReminderFailedRequest,
-    StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto, TaskJarResponse,
-    TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
+    EndOfDayResponse, ExportTasksQuery, HealthResponse, ImportApplyRequest, ImportPreviewRequest,
+    MaintenanceStatusResponse, MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse,
+    MoveTaskRequest, MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
+    PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
+    PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
+    PatchTimeSlotRequest, ProfileResponse, QuickEntryDto, RecoveryStatusResponse, RelationDto,
+    RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
+    ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
+    ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
+    RescheduleReminderRequest, ResizeTimeBlockRequest, SettleReminderDeliveredRequest,
+    SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
+    TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
     TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
-    WeeklyReviewResponse,
+    TransferPreviewResponse, WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::reminder_wake::open_reminder_sse_stream;
@@ -74,6 +76,57 @@ pub fn server_planning_clock() -> (Date, TimeZone) {
 )]
 pub async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/maintenance/status",
+    operation_id = "get_maintenance_status",
+    responses(
+        (status = 200, body = MaintenanceStatusResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_maintenance_status(
+    State(state): State<ServerState>,
+) -> Json<MaintenanceStatusResponse> {
+    let gate = state.maintenance();
+    Json(MaintenanceStatusResponse {
+        maintenance_active: gate.maintenance_active(),
+        restart_required: gate.restart_required(),
+        recovery_mode: gate.recovery_mode(),
+        admitted_requests: gate.admitted_requests(),
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/recovery/status",
+    operation_id = "get_recovery_status",
+    responses((status = 200, body = RecoveryStatusResponse))
+)]
+pub async fn get_recovery_status(
+    State(state): State<ServerState>,
+) -> Json<RecoveryStatusResponse> {
+    Json(RecoveryStatusResponse {
+        mode: "recovery",
+        restart_required: state.maintenance().restart_required(),
+    })
+}
+
+/// Catch-all for API routes while the process is in recovery mode.
+pub async fn recovery_api_unavailable(
+    Extension(request_id): Extension<RequestId>,
+) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "recovery_mode",
+        "server is in recovery mode; only health and recovery endpoints are available",
+        false,
+        &request_id,
+    )
 }
 
 #[utoipa::path(
@@ -1381,6 +1434,8 @@ pub async fn parse_text_import_route(
 #[derive(Debug, Default, Deserialize)]
 pub struct EventQuery {
     since: Option<u64>,
+    /// Client-held event epoch. Mismatch returns `409 event_reset_required`.
+    epoch: Option<String>,
 }
 
 #[utoipa::path(
@@ -1389,12 +1444,14 @@ pub struct EventQuery {
     operation_id = "events",
     params(
         ("since" = Option<u64>, Query),
+        ("epoch" = Option<String>, Query),
         ("Last-Event-ID" = Option<u64>, Header)
     ),
     responses(
         (status = 200, description = "Revisioned committed-event stream", content_type = "text/event-stream"),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))
@@ -1405,6 +1462,23 @@ pub async fn events(
     Query(query): Query<EventQuery>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
+    if let Some(client_epoch) = query.epoch.as_deref() {
+        let stored_epoch = state
+            .service
+            .get_event_epoch()
+            .await
+            .map_err(|error| ApiError::from_app(error, &request_id))?;
+        if client_epoch != stored_epoch {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "event_reset_required",
+                "event history was reset; full resync is required",
+                false,
+                &request_id,
+            ));
+        }
+    }
+
     let since = if let Some(since) = query.since {
         since
     } else if let Some(value) = headers.get("last-event-id") {
@@ -2726,6 +2800,120 @@ pub async fn patch_settings(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(mutation.into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/imports/preview",
+    operation_id = "preview_import",
+    request_body = ImportPreviewRequest,
+    responses(
+        (status = 200, body = TransferPreviewResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn preview_import(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<ImportPreviewRequest>, JsonRejection>,
+) -> Result<Json<TransferPreviewResponse>, ApiError> {
+    let payload = extract_json(payload, &request_id)?;
+    let preview = state
+        .service
+        .preview_import(payload.format.into_domain(), payload.content)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(preview.into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/imports/apply",
+    operation_id = "apply_import",
+    request_body = ImportApplyRequest,
+    params(
+        ("Idempotency-Key" = String, Header, format = Uuid)
+    ),
+    responses(
+        (status = 200, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn apply_import(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<ImportApplyRequest>, JsonRejection>,
+) -> Result<Json<MutationResponse>, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let mutation = state
+        .service
+        .apply_import(operation_id, payload.into_apply())
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(mutation.into()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/exports/tasks",
+    operation_id = "export_tasks",
+    params(ExportTasksQuery),
+    responses(
+        (status = 200, description = "Transfer document body"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn export_tasks(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    Query(query): Query<ExportTasksQuery>,
+) -> Result<Response, ApiError> {
+    let format = ExportFormat::parse(&query.format).map_err(|_| {
+        validation_error(
+            junban_domain::ValidationError::Invalid {
+                field: "format",
+                reason: "unsupported export format",
+            },
+            &request_id,
+        )
+    })?;
+    let body = state
+        .service
+        .export_tasks(format)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(format.content_type()),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", format.file_name()))
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
 }
 
 #[utoipa::path(

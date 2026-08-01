@@ -375,6 +375,14 @@
             }
           },
           {
+            "name": "epoch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "Last-Event-ID",
             "in": "header",
             "required": false,
@@ -406,6 +414,75 @@
             }
           },
           "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/exports/tasks": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "export_tasks",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "path",
+            "description": "One of `json`, `csv`, or `markdown`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer document body"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
             "description": "",
             "content": {
               "application/json": {
@@ -451,6 +528,242 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/imports/apply": {
+      "post": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "apply_import",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/preview": {
+      "post": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "preview_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/maintenance/status": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "get_maintenance_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/motivation/dopamine-menu": {
@@ -1674,6 +1987,26 @@
             "bearer_auth": []
           }
         ]
+      }
+    },
+    "/api/v1/recovery/status": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "operationId": "get_recovery_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryStatusResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/reminders/claim": {
@@ -9453,6 +9786,18 @@
           }
         }
       },
+      "ExportTasksQuery": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "One of `json`, `csv`, or `markdown`."
+          }
+        }
+      },
       "FeatureSettingsDto": {
         "type": "object",
         "required": [
@@ -9503,6 +9848,103 @@
           }
         }
       },
+      "ImportApplyRequest": {
+        "type": "object",
+        "required": [
+          "format",
+          "content",
+          "fingerprint"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/TransferFormatDto"
+          },
+          "project_name_mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameMappingDto"
+            }
+          },
+          "tag_name_mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameMappingDto"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportDraftDto": {
+        "type": "object",
+        "required": [
+          "title",
+          "tag_names",
+          "line"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "project_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportPreviewRequest": {
+        "type": "object",
+        "required": [
+          "format",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/TransferFormatDto"
+          }
+        },
+        "additionalProperties": false
+      },
       "KeyboardShortcutDto": {
         "type": "object",
         "required": [
@@ -9531,6 +9973,31 @@
           },
           "time_zone": {
             "type": "string"
+          }
+        }
+      },
+      "MaintenanceStatusResponse": {
+        "type": "object",
+        "description": "Process-wide maintenance barrier snapshot.",
+        "required": [
+          "maintenance_active",
+          "restart_required",
+          "recovery_mode",
+          "admitted_requests"
+        ],
+        "properties": {
+          "admitted_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maintenance_active": {
+            "type": "boolean"
+          },
+          "recovery_mode": {
+            "type": "boolean"
+          },
+          "restart_required": {
+            "type": "boolean"
           }
         }
       },
@@ -9655,6 +10122,22 @@
             ]
           }
         }
+      },
+      "NameMappingDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "NeglectedProjectFactDto": {
         "type": "object",
@@ -10622,6 +11105,22 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "RecoveryStatusResponse": {
+        "type": "object",
+        "description": "Narrow recovery-mode status (no auth).",
+        "required": [
+          "mode",
+          "restart_required"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "restart_required": {
+            "type": "boolean"
           }
         }
       },
@@ -12304,6 +12803,74 @@
             "items": {
               "$ref": "#/components/schemas/TimeSlotDto"
             }
+          }
+        }
+      },
+      "TransferFormatDto": {
+        "type": "string",
+        "enum": [
+          "json",
+          "csv",
+          "markdown",
+          "todoist_json"
+        ]
+      },
+      "TransferPreviewResponse": {
+        "type": "object",
+        "required": [
+          "format",
+          "drafts",
+          "project_names",
+          "tag_names",
+          "warnings",
+          "content_fingerprint"
+        ],
+        "properties": {
+          "content_fingerprint": {
+            "type": "string"
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportDraftDto"
+            }
+          },
+          "format": {
+            "$ref": "#/components/schemas/TransferFormatDto"
+          },
+          "project_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferWarningDto"
+            }
+          }
+        }
+      },
+      "TransferWarningDto": {
+        "type": "object",
+        "required": [
+          "line",
+          "message"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
           }
         }
       },

@@ -11,21 +11,22 @@ use junban_domain::{
     ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence, SavedFilterId,
     SectionId, SettingsPatch, TagId, TagName, Task, TaskActivity, TaskDraft, TaskId, TaskQuery,
     TaskRelation, TaskSort, TaskStatus, TaskTitle, TemplateId, TimeBlock, TimeBlockDraft,
-    TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, ValidationError, WeekStart,
-    civil_occurrences_in_range, daily_plan_summary, dopamine_menu_task_ids, end_of_day_summary,
-    evaluate_nudges, select_eat_the_frog, stats_summary, task_jar_candidates,
-    validate_calendar_date_range, validate_owner_lost_mark_limit, validate_reminder_claim_limit,
-    validate_reminder_lease_secs, validate_stats_date_range, validate_timeblock_date_range,
-    weekly_review_summary,
+    TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId, TransferApply, TransferError, TransferFormat,
+    TransferPreview, ValidationError, WeekStart, civil_occurrences_in_range, daily_plan_summary,
+    dopamine_menu_task_ids, end_of_day_summary, evaluate_nudges, export_tasks_csv_with_names,
+    export_tasks_json, export_tasks_markdown, preview_transfer, select_eat_the_frog, stats_summary,
+    task_jar_candidates, validate_calendar_date_range, validate_owner_lost_mark_limit,
+    validate_preview_matches_apply, validate_reminder_claim_limit, validate_reminder_lease_secs,
+    validate_stats_date_range, validate_timeblock_date_range, weekly_review_summary,
 };
 
 use crate::{
     AppError, BulkAction, CalendarTasksPage, CatalogSnapshot, CollectedTasks, CommentPatch,
     CommittedEvent, CommittedMutation, DailyPlanPage, DopamineMenuPage, EatTheFrogPage,
-    EndOfDayPage, EventCatchUp, MoveTarget, NudgesPage, ProjectDraft, ProjectPatch, ReorderScope,
-    ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository, RepositoryError, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, StatsPage, TagDraft, TagPatch, TaskJarPage,
-    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    EndOfDayPage, EventCatchUp, ExportFormat, MoveTarget, NudgesPage, ProjectDraft, ProjectPatch,
+    ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository, RepositoryError,
+    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, StatsPage, TagDraft, TagPatch,
+    TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
     TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
     TimeblockingRangePage, TimeblockingRangeQuery, WeeklyReviewPage,
 };
@@ -701,6 +702,13 @@ where
         self.repository.list_events(since).await.map_err(Into::into)
     }
 
+    pub async fn get_event_epoch(&self) -> Result<String, AppError> {
+        self.repository
+            .get_event_epoch()
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn undo(
         &self,
         source_operation_id: OperationId,
@@ -1223,6 +1231,69 @@ where
         )
     }
 
+    /// Parse transfer content into a fingerprint-bound import preview.
+    pub async fn preview_import(
+        &self,
+        format: TransferFormat,
+        content: String,
+    ) -> Result<TransferPreview, AppError> {
+        self.repository
+            .preview_import(format, content)
+            .await
+            .map_err(AppError::from)
+    }
+
+    /// Apply a transfer import after re-validating the content fingerprint.
+    pub async fn apply_import(
+        &self,
+        operation_id: OperationId,
+        apply: TransferApply,
+    ) -> Result<CommittedMutation, AppError> {
+        let fresh = preview_transfer(apply.format, &apply.content).map_err(map_transfer_error)?;
+        if fresh.content_fingerprint != apply.fingerprint
+            || !validate_preview_matches_apply(&fresh, &apply)
+        {
+            return Err(AppError::Conflict);
+        }
+        self.commit(
+            self.repository
+                .apply_import(operation_id, apply, Timestamp::now())
+                .await,
+        )
+    }
+
+    /// Serialize transferable tasks for download. Output is built from paged storage reads.
+    pub async fn export_tasks(&self, format: ExportFormat) -> Result<String, AppError> {
+        let tasks = self
+            .repository
+            .list_export_tasks()
+            .await
+            .map_err(AppError::from)?;
+        let catalog = self
+            .repository
+            .list_catalog()
+            .await
+            .map_err(AppError::from)?;
+        let body = match format {
+            ExportFormat::Json => export_tasks_json(&tasks, &catalog.projects, &catalog.tags),
+            ExportFormat::Csv => {
+                let project_names = catalog
+                    .projects
+                    .iter()
+                    .map(|project| (project.id, project.name.as_str().to_owned()))
+                    .collect();
+                let tag_names = catalog
+                    .tags
+                    .iter()
+                    .map(|tag| (tag.id, tag.name.as_str().to_owned()))
+                    .collect();
+                export_tasks_csv_with_names(&tasks, &project_names, &tag_names)
+            }
+            ExportFormat::Markdown => export_tasks_markdown(&tasks),
+        };
+        Ok(body)
+    }
+
     /// Compatibility projection of persisted settings for Phase 3 temporal callers.
     pub async fn temporal_settings_from_store(&self) -> Result<TemporalSettings, AppError> {
         let settings = self.get_settings().await?;
@@ -1450,6 +1521,20 @@ fn tasks_for_ids(tasks: &[Task], ids: &[TaskId]) -> Vec<Task> {
     ids.iter()
         .filter_map(|id| tasks.iter().find(|task| task.id == *id).cloned())
         .collect()
+}
+
+fn map_transfer_error(error: TransferError) -> AppError {
+    match error {
+        TransferError::ValidationError(error) => AppError::Validation(error),
+        TransferError::UnsupportedFormat => AppError::Validation(ValidationError::Invalid {
+            field: "format",
+            reason: "unsupported transfer format",
+        }),
+        TransferError::ParseError { .. } => AppError::Validation(ValidationError::Invalid {
+            field: "content",
+            reason: "invalid transfer content",
+        }),
+    }
 }
 
 /// Phase 3-compatible temporal defaults derived from [`AppSettings`].
@@ -1912,6 +1997,10 @@ mod tests {
                 })
             })
         }
+        fn get_event_epoch(&self) -> crate::RepositoryFuture<'_, String> {
+            self.calls.lock().unwrap().push("get_event_epoch");
+            Box::pin(async { Ok("test-event-epoch".to_owned()) })
+        }
         fn undo(
             &self,
             _: OperationId,
@@ -2140,6 +2229,30 @@ mod tests {
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("patch_settings")
+        }
+        fn preview_import(
+            &self,
+            _: TransferFormat,
+            _: String,
+        ) -> crate::RepositoryFuture<'_, TransferPreview> {
+            self.calls.lock().unwrap().push("preview_import");
+            Box::pin(async {
+                Err(RepositoryError::Storage(
+                    "preview_import unused in unit fake".into(),
+                ))
+            })
+        }
+        fn apply_import(
+            &self,
+            _: OperationId,
+            _: TransferApply,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("apply_import")
+        }
+        fn list_export_tasks(&self) -> crate::RepositoryFuture<'_, Vec<Task>> {
+            self.calls.lock().unwrap().push("list_export_tasks");
+            Box::pin(async { Ok(Vec::new()) })
         }
     }
 

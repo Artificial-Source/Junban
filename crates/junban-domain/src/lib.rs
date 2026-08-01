@@ -14,6 +14,7 @@ mod settings;
 mod task;
 mod text_import;
 mod timeblock;
+mod transfer;
 mod values;
 
 pub use catalog::{
@@ -80,6 +81,13 @@ pub use timeblock::{
     CivilTimeRange, MAX_SLOT_MEMBERSHIP, MAX_TIMEBLOCK_RANGE_DAYS, MAX_TIMEBLOCK_RANGE_ITEMS,
     OrderedSlotMembership, REPLAN_LOOKBACK_DAYS, TimeBlock, TimeBlockDraft, TimeSlot,
     TimeSlotDraft, replan_window, validate_timeblock_date_range,
+};
+pub use transfer::{
+    ImportDraft, MAX_TRANSFER_CONTENT_BYTES, TransferApply, TransferError, TransferFormat,
+    TransferPreview, TransferWarning, content_fingerprint, draft_to_task_fields, export_tasks_csv,
+    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, parse_csv_transfer,
+    parse_json_transfer, parse_markdown_transfer, parse_todoist_json, preview_transfer,
+    validate_preview_matches_apply,
 };
 pub use values::{
     ActualMinutes, CommentBody, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,

@@ -12,19 +12,20 @@ use junban_domain::{
     AccentColor, ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange,
     Comment, CompletionTimeBucket, CompletionTimeBuckets, DailyStatBucket, DateFormat,
     DateTimeSettings, Density, DreadLevel, EntityName, EstimatedMinutes, FeatureSettings,
-    FilterQuery, FontSize, HexColor, IconText, KeyboardShortcut, LocalDueTime, MarkdownText,
-    NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts, NudgeRuleFacts,
-    NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project, ProjectId, ProjectView,
-    QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet, ReminderLeadMinutes,
-    ReminderSettings, SavedFilter, Section, SectionId, SortOrder, StatsSummary,
+    FilterQuery, FontSize, HexColor, IconText, ImportDraft, KeyboardShortcut, LocalDueTime,
+    MarkdownText, NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts,
+    NudgeRuleFacts, NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project,
+    ProjectId, ProjectView, QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet,
+    ReminderLeadMinutes, ReminderSettings, SavedFilter, Section, SectionId, SortOrder, StatsSummary,
     Tag, TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDefaults, TaskDraft, TaskId,
     TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
     TextImportDraft, Theme, TimeBlock, TimeBlockDraft, TimeFormat, TimeSlot, TimeSlotDraft,
-    TimeSlotId, TimeZoneName, UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats,
-    WeeklyReviewSummary, WeeklySuggestion, WorkHours,
+    TimeSlotId, TimeZoneName, TransferApply, TransferFormat, TransferPreview, TransferWarning,
+    UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary,
+    WeeklySuggestion, WorkHours,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::RequestId;
 use crate::cursor::encode_task_cursor;
@@ -1969,6 +1970,22 @@ pub struct HealthResponse {
     pub status: &'static str,
 }
 
+/// Process-wide maintenance barrier snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MaintenanceStatusResponse {
+    pub maintenance_active: bool,
+    pub restart_required: bool,
+    pub recovery_mode: bool,
+    pub admitted_requests: usize,
+}
+
+/// Narrow recovery-mode status (no auth).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecoveryStatusResponse {
+    pub mode: &'static str,
+    pub restart_required: bool,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProfileResponse {
     pub revision: u64,
@@ -3413,6 +3430,158 @@ pub struct DopamineMenuResponse {
     pub task_ids: Vec<String>,
     pub tasks: Vec<TaskDto>,
     pub revision: u64,
+}
+
+// ── import / export transfer ───────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferFormatDto {
+    Json,
+    Csv,
+    Markdown,
+    TodoistJson,
+}
+
+impl From<TransferFormat> for TransferFormatDto {
+    fn from(value: TransferFormat) -> Self {
+        match value {
+            TransferFormat::Json => Self::Json,
+            TransferFormat::Csv => Self::Csv,
+            TransferFormat::Markdown => Self::Markdown,
+            TransferFormat::TodoistJson => Self::TodoistJson,
+        }
+    }
+}
+
+impl TransferFormatDto {
+    pub fn into_domain(self) -> TransferFormat {
+        match self {
+            Self::Json => TransferFormat::Json,
+            Self::Csv => TransferFormat::Csv,
+            Self::Markdown => TransferFormat::Markdown,
+            Self::TodoistJson => TransferFormat::TodoistJson,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPreviewRequest {
+    pub format: TransferFormatDto,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImportDraftDto {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    pub tag_names: Vec<String>,
+    pub line: usize,
+}
+
+impl From<ImportDraft> for ImportDraftDto {
+    fn from(draft: ImportDraft) -> Self {
+        Self {
+            title: draft.title,
+            description: draft.description,
+            priority: draft.priority.map(Priority::get),
+            due_date: draft.due_date,
+            project_name: draft.project_name,
+            tag_names: draft.tag_names,
+            line: draft.line,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TransferWarningDto {
+    pub line: usize,
+    pub message: String,
+}
+
+impl From<TransferWarning> for TransferWarningDto {
+    fn from(warning: TransferWarning) -> Self {
+        Self {
+            line: warning.line,
+            message: warning.message,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TransferPreviewResponse {
+    pub format: TransferFormatDto,
+    pub drafts: Vec<ImportDraftDto>,
+    pub project_names: Vec<String>,
+    pub tag_names: Vec<String>,
+    pub warnings: Vec<TransferWarningDto>,
+    pub content_fingerprint: String,
+}
+
+impl From<TransferPreview> for TransferPreviewResponse {
+    fn from(preview: TransferPreview) -> Self {
+        Self {
+            format: preview.format.into(),
+            drafts: preview.drafts.into_iter().map(Into::into).collect(),
+            project_names: preview.project_names,
+            tag_names: preview.tag_names,
+            warnings: preview.warnings.into_iter().map(Into::into).collect(),
+            content_fingerprint: preview.content_fingerprint,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NameMappingDto {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportApplyRequest {
+    pub format: TransferFormatDto,
+    pub content: String,
+    pub fingerprint: String,
+    #[serde(default)]
+    pub project_name_mapping: Vec<NameMappingDto>,
+    #[serde(default)]
+    pub tag_name_mapping: Vec<NameMappingDto>,
+}
+
+impl ImportApplyRequest {
+    pub fn into_apply(self) -> TransferApply {
+        TransferApply {
+            format: self.format.into_domain(),
+            content: self.content,
+            fingerprint: self.fingerprint,
+            project_name_mapping: self
+                .project_name_mapping
+                .into_iter()
+                .map(|entry| (entry.from, entry.to))
+                .collect(),
+            tag_name_mapping: self
+                .tag_name_mapping
+                .into_iter()
+                .map(|entry| (entry.from, entry.to))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+pub struct ExportTasksQuery {
+    /// One of `json`, `csv`, or `markdown`.
+    pub format: String,
 }
 
 // ── optional/nullable helpers ──────────────────────────────────────────────

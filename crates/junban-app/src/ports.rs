@@ -8,7 +8,7 @@ use junban_domain::{
     RelationKind, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
     ReminderOccurrence, SavedFilterId, SectionId, SettingsPatch, TagId, Task, TaskActivity,
     TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
-    TimeSlotDraft, TimeSlotId,
+    TimeSlotDraft, TimeSlotId, TransferApply, TransferFormat, TransferPreview,
 };
 
 use crate::{
@@ -295,6 +295,11 @@ pub trait Repository: Send + Sync + 'static {
 
     fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp>;
 
+    /// Read the durable event-stream epoch from `app_state`.
+    ///
+    /// Clients pair this with catch-up cursors; a mismatch means full resync.
+    fn get_event_epoch(&self) -> RepositoryFuture<'_, String>;
+
     fn undo(
         &self,
         source_operation_id: OperationId,
@@ -500,4 +505,22 @@ pub trait Repository: Send + Sync + 'static {
         patch: SettingsPatch,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
+
+    /// Parse transfer content into a fingerprint-bound import preview.
+    fn preview_import(
+        &self,
+        format: TransferFormat,
+        content: String,
+    ) -> RepositoryFuture<'_, TransferPreview>;
+
+    /// Apply a previously previewed import in one transaction.
+    fn apply_import(
+        &self,
+        operation_id: OperationId,
+        apply: TransferApply,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
+
+    /// Load every task for transfer export serialization.
+    fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>>;
 }

@@ -14,7 +14,7 @@ use junban_domain::{
     WeeklyReviewSummary,
 };
 
-pub use junban_domain::{AppSettings, SettingsPatch};
+pub use junban_domain::{AppSettings, SettingsPatch, TransferApply, TransferFormat, TransferPreview};
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVITY_PAGE_DEFAULT: u32 = 50;
@@ -773,6 +773,85 @@ impl TimeBlockPatch {
                 time_zone: Some(range.time_zone),
             }),
             ..Self::default()
+        }
+    }
+}
+
+/// Preview a transfer import without writing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportPreviewRequest {
+    pub format: TransferFormat,
+    pub content: String,
+}
+
+/// Apply a previously previewed transfer import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportApplyRequest {
+    pub format: TransferFormat,
+    pub content: String,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_name_mapping: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_name_mapping: Vec<(String, String)>,
+}
+
+impl ImportApplyRequest {
+    #[must_use]
+    pub fn into_apply(self) -> TransferApply {
+        TransferApply {
+            format: self.format,
+            content: self.content,
+            fingerprint: self.fingerprint,
+            project_name_mapping: self.project_name_mapping,
+            tag_name_mapping: self.tag_name_mapping,
+        }
+    }
+}
+
+/// Export format for task transfer downloads (`todoist_json` is import-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Csv,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn parse(value: &str) -> Result<Self, junban_domain::TransferError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "json" => Ok(Self::Json),
+            "csv" => Ok(Self::Csv),
+            "markdown" | "md" => Ok(Self::Markdown),
+            _ => Err(junban_domain::TransferError::UnsupportedFormat),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Csv => "csv",
+            Self::Markdown => "markdown",
+        }
+    }
+
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Json => "application/json; charset=utf-8",
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Markdown => "text/markdown; charset=utf-8",
+        }
+    }
+
+    #[must_use]
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Json => "junban-tasks.json",
+            Self::Csv => "junban-tasks.csv",
+            Self::Markdown => "junban-tasks.md",
         }
     }
 }

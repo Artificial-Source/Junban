@@ -13,6 +13,7 @@ pub mod scale_seed;
 mod settings_ops;
 mod task_ops;
 mod timeblock_ops;
+mod transfer_ops;
 mod tx;
 mod undo_ops;
 
@@ -41,6 +42,7 @@ use junban_domain::{
     ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
     ReminderOccurrence, SavedFilterId, SectionId, TagId, Task, TaskActivity, TaskDraft, TaskId,
     TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId, TimeSlotDraft, TimeSlotId,
+    TransferApply, TransferFormat, TransferPreview,
 };
 use rusqlite::Connection;
 use thiserror::Error;
@@ -815,6 +817,9 @@ impl Repository for SqliteRepository {
     fn list_events(&self, since: u64) -> RepositoryFuture<'_, EventCatchUp> {
         mut_cmd!(self, ListEvents { since })
     }
+    fn get_event_epoch(&self) -> RepositoryFuture<'_, String> {
+        mut_cmd!(self, GetEventEpoch {})
+    }
     fn undo(
         &self,
         source_operation_id: OperationId,
@@ -1193,6 +1198,31 @@ impl Repository for SqliteRepository {
             }
         )
     }
+    fn preview_import(
+        &self,
+        format: TransferFormat,
+        content: String,
+    ) -> RepositoryFuture<'_, TransferPreview> {
+        mut_cmd!(self, PreviewImport { format, content })
+    }
+    fn apply_import(
+        &self,
+        operation_id: OperationId,
+        apply: TransferApply,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            ApplyImport {
+                operation_id,
+                apply,
+                now
+            }
+        )
+    }
+    fn list_export_tasks(&self) -> RepositoryFuture<'_, Vec<Task>> {
+        mut_cmd!(self, ListExportTasks {})
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1442,6 +1472,9 @@ enum Command {
         since: u64,
         reply: oneshot::Sender<Result<EventCatchUp, RepositoryError>>,
     },
+    GetEventEpoch {
+        reply: oneshot::Sender<Result<String, RepositoryError>>,
+    },
     Undo {
         source_operation_id: OperationId,
         new_operation_id: OperationId,
@@ -1609,6 +1642,20 @@ enum Command {
         patch: SettingsPatch,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
+    PreviewImport {
+        format: TransferFormat,
+        content: String,
+        reply: oneshot::Sender<Result<TransferPreview, RepositoryError>>,
+    },
+    ApplyImport {
+        operation_id: OperationId,
+        apply: TransferApply,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
+    ListExportTasks {
+        reply: oneshot::Sender<Result<Vec<Task>, RepositoryError>>,
     },
     #[cfg(test)]
     Diagnostics(oneshot::Sender<Result<Diagnostics, RepositoryError>>),
@@ -2117,6 +2164,9 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
             Command::ListEvents { since, reply } => {
                 let _ = reply.send(detail_ops::list_events(connection, since));
             }
+            Command::GetEventEpoch { reply } => {
+                let _ = reply.send(read_event_epoch(connection));
+            }
             Command::Undo {
                 source_operation_id,
                 new_operation_id,
@@ -2444,6 +2494,29 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
                     now,
                 ));
             }
+            Command::PreviewImport {
+                format,
+                content,
+                reply,
+            } => {
+                let _ = reply.send(transfer_ops::preview_import(connection, format, &content));
+            }
+            Command::ApplyImport {
+                operation_id,
+                apply,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(transfer_ops::apply_import(
+                    connection,
+                    operation_id,
+                    apply,
+                    now,
+                ));
+            }
+            Command::ListExportTasks { reply } => {
+                let _ = reply.send(transfer_ops::list_export_tasks(connection));
+            }
             #[cfg(test)]
             Command::Diagnostics(reply) => {
                 let _ = reply.send(read_diagnostics(connection));
@@ -2457,6 +2530,16 @@ fn run_worker(connection: &mut Connection, receiver: mpsc::Receiver<Command>) {
             }
         }
     }
+}
+
+fn read_event_epoch(connection: &Connection) -> Result<String, RepositoryError> {
+    connection
+        .query_row(
+            "SELECT event_epoch FROM app_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| RepositoryError::Storage(error.to_string()))
 }
 
 fn open_connection(path: &Path) -> rusqlite::Result<Connection> {

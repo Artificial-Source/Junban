@@ -56,6 +56,7 @@ impl EventType {
     pub const TIME_SLOT_DELETED: &'static str = "time_slot.deleted";
     pub const TIME_SLOT_MEMBERSHIP_UPDATED: &'static str = "time_slot.membership_updated";
     pub const SETTINGS_UPDATED: &'static str = "settings.updated";
+    pub const IMPORT_APPLIED: &'static str = "import.applied";
 
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {

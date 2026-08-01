@@ -3,6 +3,7 @@
 mod cursor;
 mod dto;
 mod error;
+mod maintenance;
 mod reminder_wake;
 mod routes;
 mod sse;
@@ -40,31 +41,33 @@ use uuid::Uuid;
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
 use crate::routes::{
-    acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_template,
+    acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import, apply_template,
     bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders, complete_task, create_comment,
     create_project, create_saved_filter, create_section, create_tag, create_task, create_template,
     create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
     delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
-    dismiss_reminder, events, get_catalog, get_profile, get_settings, get_task,
-    get_temporal_settings, health,
-    list_comments, list_relations, list_task_activity, list_task_reminders, list_tasks,
-    list_time_blocks, list_time_slots, mark_owner_lost_reminders, motivation_dopamine_menu,
-    motivation_eat_the_frog, motivation_task_jar, move_task, move_time_block, nudges,
-    parse_filter_route, parse_quick_entry_route, parse_text_import_route, patch_comment,
-    patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task,
-    patch_template,
-    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly,
-    preview_replan_time_blocks, release_reminder_lease, reminder_events, remove_relation,
-    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
+    dismiss_reminder, events, export_tasks, get_catalog, get_maintenance_status, get_profile, get_recovery_status,
+    get_settings, get_task, get_temporal_settings, health, list_comments, list_relations,
+    list_task_activity, list_task_reminders, list_tasks, list_time_blocks, list_time_slots,
+    mark_owner_lost_reminders, motivation_dopamine_menu, motivation_eat_the_frog,
+    motivation_task_jar, move_task, move_time_block, nudges, parse_filter_route,
+    parse_quick_entry_route, parse_text_import_route, patch_comment, patch_project,
+    patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task, patch_template,
+    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly, preview_import,
+    preview_replan_time_blocks, recovery_api_unavailable, release_reminder_lease, reminder_events,
+    remove_relation, remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
     replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
     settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task, undo_operation,
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
+pub use crate::maintenance::MaintenanceGate;
 pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE};
 
 /// Phase 2 HTTP body ceiling (matches frozen transport plan).
 pub const MAX_BODY_BYTES: usize = 512 * 1024;
+/// Transfer upload ceiling for import preview/apply bodies.
+pub const MAX_TRANSFER_BODY_BYTES: usize = 8 * 1024 * 1024;
 const AUTH_ATTEMPTS: usize = 8;
 const AUTH_WINDOW: Duration = Duration::from_secs(30);
 pub const TOKEN_FILE: &str = "access-token";
@@ -105,6 +108,7 @@ pub struct ServerState {
     pub(crate) service: AppService,
     pub(crate) events: Arc<BroadcastEventSink>,
     pub(crate) reminder_wakes: Arc<ReminderWakeHub>,
+    maintenance: Arc<MaintenanceGate>,
     bearer_token: Arc<str>,
     allowed_hosts: Arc<HashSet<String>>,
     auth_limiter: Arc<AuthLimiter>,
@@ -133,6 +137,7 @@ impl ServerState {
             service,
             events,
             reminder_wakes,
+            maintenance: MaintenanceGate::new(),
             bearer_token: Arc::from(bearer_token),
             allowed_hosts: Arc::new(allowed_hosts.into_iter().collect()),
             auth_limiter: Arc::new(AuthLimiter::new()),
@@ -140,6 +145,12 @@ impl ServerState {
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Process-wide maintenance / recovery barrier.
+    #[must_use]
+    pub fn maintenance(&self) -> &MaintenanceGate {
+        self.maintenance.as_ref()
     }
 
     /// Cancelled when the process begins graceful shutdown.
@@ -349,6 +360,18 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         )
         .route("/api/v1/settings/temporal", get(get_temporal_settings))
         .route(
+            "/api/v1/imports/preview",
+            post(preview_import).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
+        )
+        .route(
+            "/api/v1/imports/apply",
+            post(apply_import).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
+        )
+        .route(
+            "/api/v1/exports/tasks",
+            get(export_tasks).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
+        )
+        .route(
             "/api/v1/motivation/eat-the-frog",
             get(motivation_eat_the_frog),
         )
@@ -358,6 +381,8 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
             get(motivation_dopamine_menu),
         )
         .route("/api/v1/events", get(events))
+        .route("/api/v1/maintenance/status", get(get_maintenance_status))
+        .route("/api/v1/recovery/status", get(get_recovery_status))
         .route("/api", get(api_not_found))
         .route("/api/{*path}", get(api_not_found).fallback(api_not_found))
         .fallback_service(static_files)
@@ -366,7 +391,126 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
             state.clone(),
             security_guard,
         ))
+        // Outermost: admit/reject before auth so restore can drain cleanly.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            maintenance_guard,
+        ))
         .with_state(state)
+}
+
+/// Minimal router used when storage cannot open a normal application service.
+///
+/// Serves health, recovery status, static recovery UI, and 503s every other API
+/// path. Authentication is not required on the recovery surface.
+pub fn recovery_router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
+    let web_dir = web_dir.into();
+    let index = web_dir.join("index.html");
+    let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
+
+    Router::new()
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/recovery/status", get(get_recovery_status))
+        .route("/api", get(recovery_api_unavailable).fallback(recovery_api_unavailable))
+        .route(
+            "/api/{*path}",
+            get(recovery_api_unavailable).fallback(recovery_api_unavailable),
+        )
+        .fallback_service(static_files)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            recovery_security_guard,
+        ))
+        .with_state(state)
+}
+
+/// Outer middleware: process-wide maintenance / recovery admission.
+async fn maintenance_guard(
+    State(state): State<ServerState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let request_id = RequestId(Uuid::now_v7().to_string());
+    let path = request.uri().path();
+    let gate = state.maintenance();
+
+    if gate.recovery_mode() {
+        if is_recovery_open_path(path) {
+            return next.run(request).await;
+        }
+        return secure_response(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "recovery_mode",
+                "server is in recovery mode; only health and recovery endpoints are available",
+                false,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
+
+    if gate.restart_required() {
+        if path == "/api/v1/health" {
+            return next.run(request).await;
+        }
+        return secure_response(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "restart_required",
+                "server restart is required after restore",
+                false,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
+
+    if gate.maintenance_active() {
+        if path == "/api/v1/health" {
+            return next.run(request).await;
+        }
+        return secure_response(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
+
+    if !gate.try_admit() {
+        return secure_response(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
+
+    let response = next.run(request).await;
+    gate.release();
+    response
+}
+
+fn is_recovery_open_path(path: &str) -> bool {
+    path == "/api/v1/health" || path.starts_with("/api/v1/recovery/")
+}
+
+fn is_public_api_path(path: &str) -> bool {
+    path == "/api/v1/health" || path.starts_with("/api/v1/recovery/")
 }
 
 async fn security_guard(
@@ -422,7 +566,7 @@ async fn security_guard(
     }
 
     let path = request.uri().path();
-    if path.starts_with("/api/v1") && path != "/api/v1/health" {
+    if path.starts_with("/api/v1") && !is_public_api_path(path) {
         let expected = format!("Bearer {}", state.bearer_token);
         let authenticated = request
             .headers()
@@ -469,6 +613,43 @@ async fn security_guard(
         }
     };
     let request = Request::from_parts(parts, Body::from(body));
+    let response = next.run(request).await;
+    let response = if api_request {
+        normalize_api_error(response, &request_id)
+    } else {
+        response
+    };
+    secure_response(response, &request_id)
+}
+
+/// Host validation and security headers for the recovery surface (no auth).
+async fn recovery_security_guard(
+    State(state): State<ServerState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let request_id = RequestId(Uuid::now_v7().to_string());
+    request.extensions_mut().insert(request_id.clone());
+
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    if !host.is_some_and(|host| state.allowed_hosts.contains(host)) {
+        return secure_response(
+            ApiError::new(
+                StatusCode::MISDIRECTED_REQUEST,
+                "host_not_allowed",
+                "request Host is not allowed",
+                false,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
+
+    let api_request = request.uri().path().starts_with("/api");
     let response = next.run(request).await;
     let response = if api_request {
         normalize_api_error(response, &request_id)
@@ -574,6 +755,8 @@ impl Modify for SecurityAddon {
     info(title = "Junban API", version = "1.0.0"),
     paths(
         routes::health,
+        routes::get_maintenance_status,
+        routes::get_recovery_status,
         routes::get_profile,
         routes::list_tasks,
         routes::create_task,
@@ -652,6 +835,9 @@ impl Modify for SecurityAddon {
         routes::get_settings,
         routes::patch_settings,
         routes::get_temporal_settings,
+        routes::preview_import,
+        routes::apply_import,
+        routes::export_tasks,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu
@@ -660,6 +846,8 @@ impl Modify for SecurityAddon {
         ErrorEnvelope,
         ErrorBody,
         dto::HealthResponse,
+        dto::MaintenanceStatusResponse,
+        dto::RecoveryStatusResponse,
         dto::ProfileResponse,
         dto::TaskStatusDto,
         dto::UncompleteOutcomeDto,
@@ -790,6 +978,14 @@ impl Modify for SecurityAddon {
         dto::EatTheFrogResponse,
         dto::TaskJarResponse,
         dto::DopamineMenuResponse,
+        dto::TransferFormatDto,
+        dto::ImportPreviewRequest,
+        dto::ImportDraftDto,
+        dto::TransferWarningDto,
+        dto::TransferPreviewResponse,
+        dto::NameMappingDto,
+        dto::ImportApplyRequest,
+        dto::ExportTasksQuery,
         ReminderWakeEventDto
     )),
     modifiers(&SecurityAddon)

@@ -90,8 +90,11 @@ pub fn server_planning_clock() -> (Date, TimeZone) {
     operation_id = "health",
     responses((status = 200, body = HealthResponse))
 )]
-pub async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "ok" })
+pub async fn health(State(state): State<ServerState>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        instance_id: state.instance_id().to_owned(),
+    })
 }
 
 #[utoipa::path(
@@ -176,8 +179,11 @@ form.addEventListener('submit',async(event)=>{
         .into_response()
 }
 
-pub async fn recovery_health() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "recovery" })
+pub async fn recovery_health(State(state): State<RecoveryState>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "recovery",
+        instance_id: state.instance_id().to_owned(),
+    })
 }
 
 pub async fn recovery_status() -> Json<RecoveryStatusResponse> {

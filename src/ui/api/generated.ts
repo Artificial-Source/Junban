@@ -1655,6 +1655,8 @@ export interface components {
     /** @enum {string} */
     FontSizeDto: "small" | "medium" | "large";
     HealthResponse: {
+      /** @description Random per-process id mirrored from private runtime metadata. */
+      instance_id: string;
       status: string;
     };
     /** @description Replace the persisted Host allowlist (CLI hosts are always retained). */

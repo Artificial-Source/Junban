@@ -1968,6 +1968,8 @@ impl From<CommittedMutation> for MutationResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
     pub status: &'static str,
+    /// Random per-process id mirrored from private runtime metadata.
+    pub instance_id: String,
 }
 
 /// Process-wide maintenance barrier snapshot.

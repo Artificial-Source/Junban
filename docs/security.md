@@ -16,7 +16,7 @@ The hosted Rust server implements:
 
 - `127.0.0.1:4219` as the default bind, with explicit bind override;
 - exact raw `Host` allowlisting on every request; `Forwarded` and `X-Forwarded-Host` are ignored;
-- unauthenticated health and static shell/assets, with bearer authentication on every other `/api/v1` request including fetch-parsed SSE;
+- unauthenticated health (includes non-secret `instance_id` for runtime matching) and static shell/assets, with bearer authentication on every other `/api/v1` request including fetch-parsed SSE;
 - a persistent random bearer token in the private profile's operator-readable `access-token` file; rotation first durably records one private recovery receipt, and the immediately previous token is accepted only for an exact retry of `POST /api/v1/auth/rotate` with that receipt's operation ID; tokens are never placed in runtime metadata or logs;
 - a small global in-memory invalid-auth limiter (eight attempts per rolling 30 seconds). It is deliberately bounded and resets at process restart; per-client/scoped credentials belong to the CLI/MCP phase;
 - authenticated bearer holders are untrusted for availability: concurrent SSE connections are hard-capped at 64 per process with a retryable `503 sse_connection_limit` overflow, and SSE forwarders cancel on client disconnect and graceful shutdown so open streams cannot pin the process;

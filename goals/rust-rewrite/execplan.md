@@ -712,6 +712,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 3 temporal benchmark harness and five-sample release evidence recorded; `P3-FINAL-007` is fixed after the bounded analysis snapshot rerun passed every frozen latency and memory budget.
 - [x] Phase 3 recurrence, reminder, planning, timeblocking, visual, accessibility, performance, review and delivery implementation.
 - [x] Phase 4 settings, portability, backup/recovery, hosted operations, performance, dogfood and specialist acceptance; all `P4-DB`, `P4-SEC`, `P4-UI`, and dogfood findings are closed.
+- [x] Phase 5 context, ownership, credential, catalog, MCP lifecycle, conformance and performance plan approved; `P5-PLAN-001` and `P5-PLAN-002` are closed.
 - [ ] Phase 5 implementation.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.
@@ -767,6 +768,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - 2026-07-31: the Phase 3 temporal benchmark extends the existing hosted cgroup harness and existing development-only scale seeder rather than adding a runner or dependency. Its recurring bulk covers 250 sources plus 250 generated children because the frozen 500 affected-task ceiling includes generated occurrences.
 - 2026-07-31: completed Phase 3 over the existing four crates with no scheduler/recurrence framework. One dormant reminder coordinator, server-civil-date planning authority, exact replan candidate binding, immutable cancellation-transition history, and immutable Phase 3 visual authorities preserve correctness while keeping the optimized 10,000-task workload below 18.20 MiB peak.
 - 2026-08-02: completed Phase 4 in the existing four crates. Settings remain one typed server-confirmed aggregate; complete backups use private bounded staging and fail-closed recovery; one server-wide permit serializes large artifacts; the legacy Settings modal is the visual authority. Linux drops durable rollback file-cache pages before cutover so a 10,000-task restore remains under the frozen 32 MiB peak without weakening rollback.
+- 2026-08-02: approved the Phase 5 contract plan after `P5-PLAN-001` and `P5-PLAN-002` were fixed. Phase 5 adds the two planned CLI/MCP crates, uses official slim `rmcp` over persistent stdio, verifies local owners through versioned instance-matched metadata, and uses one authenticated HTTP execution path with an in-process temporary owner after exclusive lock acquisition. Automation credentials are private-file-backed, hashed, non-admin, and scope-limited; explicit remote targets require a credential file, HTTPS, no redirects, and no URL credentials.
 
 ## Discoveries and risks
 

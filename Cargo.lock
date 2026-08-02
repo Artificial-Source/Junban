@@ -935,6 +935,7 @@ name = "junban-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "jiff",
  "junban-server",
  "junban-storage",
  "reqwest",
@@ -943,6 +944,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -989,6 +991,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror",
  "tokio",
  "tokio-util",

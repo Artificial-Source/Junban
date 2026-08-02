@@ -10,6 +10,227 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/auth/credentials": {
+      "get": {
+        "tags": ["routes"],
+        "operationId": "list_automation_credentials",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationCredentialListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": ["routes"],
+        "operationId": "create_automation_credential",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAutomationCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationCredentialDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/credentials/{credential_id}": {
+      "delete": {
+        "tags": ["routes"],
+        "operationId": "revoke_automation_credential",
+        "parameters": [
+          {
+            "name": "credential_id",
+            "in": "path",
+            "description": "Credential UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Credential revoked or already absent"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/rotate": {
       "post": {
         "tags": ["routes"],
@@ -8789,6 +9010,51 @@
         },
         "additionalProperties": false
       },
+      "AutomationCredentialDto": {
+        "type": "object",
+        "description": "Public automation credential metadata (never includes secrets or hashes).",
+        "required": ["id", "label", "created_at", "scopes"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationScope"
+            }
+          }
+        }
+      },
+      "AutomationCredentialListResponse": {
+        "type": "object",
+        "description": "Operator-only list of automation credentials.",
+        "required": ["credentials"],
+        "properties": {
+          "credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCredentialDto"
+            }
+          }
+        }
+      },
+      "AutomationScope": {
+        "type": "string",
+        "description": "Issuable automation scopes. None implies another.",
+        "enum": ["read", "write", "data"]
+      },
       "BackupManifestDto": {
         "type": "object",
         "description": "Inventory snapshot embedded in a backup artifact (wire projection).",
@@ -9253,6 +9519,38 @@
             "minimum": 0
           }
         }
+      },
+      "CreateAutomationCredentialRequest": {
+        "type": "object",
+        "description": "Operator-only create body. The client generates the id and one-time token.",
+        "required": ["id", "label", "scopes", "token"],
+        "properties": {
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Optional expiry instant; must be strictly after creation time."
+          },
+          "id": {
+            "type": "string",
+            "description": "Client-generated credential UUID."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human label for operator listing."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationScope"
+            },
+            "description": "Exact scopes requested (duplicates rejected)."
+          },
+          "token": {
+            "type": "string",
+            "description": "Full high-entropy automation bearer. Persisted only as a one-way hash."
+          }
+        },
+        "additionalProperties": false
       },
       "CreateCommentRequest": {
         "type": "object",

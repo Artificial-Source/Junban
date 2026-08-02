@@ -2,6 +2,7 @@
 //!
 //! `junban-mcp` depends on this crate deliberately. No generic shared client crate.
 
+pub mod auth;
 pub mod discovery;
 pub mod error;
 pub mod output;

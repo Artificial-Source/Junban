@@ -32,24 +32,30 @@ use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
+use crate::credentials::{
+    CredentialStoreError, StoredAutomationCredential, validate_create_token,
+    validate_credential_label, validate_scope_list,
+};
 use crate::cursor::decode_task_cursor;
 use crate::dto::{
     AcquireReminderLeaseRequest, AddRelationRequest, AppSettingsResponse,
-    AppendTimeSlotTaskRequest, ApplyTemplateRequest, BulkTasksRequest, CalendarTasksResponse,
-    CatalogResponse, ClaimRemindersRequest, ClaimRemindersResponse, CommentDto,
-    CommentListResponse, CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest,
-    CreateSectionRequest, CreateTagRequest, CreateTaskRequest, CreateTemplateRequest,
-    CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse, DiagnosticsResponse,
-    DopamineMenuResponse, EatTheFrogResponse, EndOfDayResponse, ExportTasksQuery, HealthResponse,
-    HostListRequest, HostListResponse, ImportApplyRequest, ImportPreviewRequest,
-    MaintenanceStatusResponse, MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse,
-    MoveTaskRequest, MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
-    ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
-    PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
-    PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
-    PatchTimeSlotRequest, ProfileResponse, QuickEntryDto, RecoveryStatusResponse, RelationDto,
-    RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
-    ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
+    AppendTimeSlotTaskRequest, ApplyTemplateRequest, AutomationCredentialDto,
+    AutomationCredentialListResponse, BulkTasksRequest, CalendarTasksResponse, CatalogResponse,
+    ClaimRemindersRequest, ClaimRemindersResponse, CommentDto, CommentListResponse,
+    CreateAutomationCredentialRequest, CreateCommentRequest, CreateProjectRequest,
+    CreateSavedFilterRequest, CreateSectionRequest, CreateTagRequest, CreateTaskRequest,
+    CreateTemplateRequest, CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse,
+    DiagnosticsResponse, DopamineMenuResponse, EatTheFrogResponse, EndOfDayResponse,
+    ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse, ImportApplyRequest,
+    ImportPreviewRequest, MaintenanceStatusResponse, MarkOwnerLostRemindersRequest,
+    MarkOwnerLostRemindersResponse, MoveTaskRequest, MoveTimeBlockRequest, MutationResponse,
+    NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest, ParseTextImportRequest,
+    ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest, PatchSavedFilterRequest,
+    PatchSectionRequest, PatchSettingsRequest, PatchTagRequest, PatchTaskRequest,
+    PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse,
+    QuickEntryDto, RecoveryStatusResponse, RelationDto, RelationListResponse,
+    ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto, ReminderListResponse,
+    ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
     ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
     RescheduleReminderRequest, ResizeTimeBlockRequest, RestoreResponse,
     SettleReminderDeliveredRequest, SettleReminderFailedRequest, StatsResponse, SyncStateResponse,
@@ -3328,6 +3334,212 @@ pub async fn rotate_token(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/credentials",
+    operation_id = "list_automation_credentials",
+    responses(
+        (status = 200, body = AutomationCredentialListResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn list_automation_credentials(
+    State(state): State<ServerState>,
+) -> Json<AutomationCredentialListResponse> {
+    let credentials = state
+        .automation_credentials
+        .list_metadata()
+        .into_iter()
+        .map(AutomationCredentialDto::from)
+        .collect();
+    Json(AutomationCredentialListResponse { credentials })
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/credentials",
+    operation_id = "create_automation_credential",
+    request_body = CreateAutomationCredentialRequest,
+    responses(
+        (status = 200, body = AutomationCredentialDto),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn create_automation_credential(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<CreateAutomationCredentialRequest>, JsonRejection>,
+) -> Result<Json<AutomationCredentialDto>, ApiError> {
+    let body = extract_json(payload, &request_id)?;
+    let id = Uuid::parse_str(body.id.trim()).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("id", "must be a UUID")
+    })?;
+    let label = validate_credential_label(&body.label).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("label", message)
+    })?;
+    let scopes = validate_scope_list(&body.scopes).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("scopes", message)
+    })?;
+    let token_sha256 = validate_create_token(&body.token, &id.to_string()).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("token", message)
+    })?;
+    let created_at = Timestamp::now();
+    if let Some(expires_at) = body.expires_at
+        && expires_at <= created_at
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("expires_at", "must be strictly after creation time"));
+    }
+    let record = StoredAutomationCredential {
+        id: id.to_string(),
+        label,
+        created_at,
+        expires_at: body.expires_at,
+        scopes,
+        token_sha256,
+    };
+    match state.automation_credentials.create(record) {
+        Ok(metadata) => Ok(Json(AutomationCredentialDto::from(metadata))),
+        Err(CredentialStoreError::Conflict) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "credential_conflict",
+            "credential id already exists with different material",
+            false,
+            &request_id,
+        )),
+        Err(CredentialStoreError::BoundExceeded) => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "credential_bound_exceeded",
+            CredentialStoreError::BoundExceeded.to_string(),
+            false,
+            &request_id,
+        )),
+        Err(CredentialStoreError::Invalid(message)) => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("credential", message)),
+        Err(CredentialStoreError::Io(error)) => {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "credential_persist_failed",
+                Some(&request_id.0),
+                &format!("could not persist automation credential: {error}"),
+            );
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "credential_persist_failed",
+                "could not persist automation credential",
+                true,
+                &request_id,
+            ))
+        }
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/credentials/{credential_id}",
+    operation_id = "revoke_automation_credential",
+    params(("credential_id" = String, Path, description = "Credential UUID")),
+    responses(
+        (status = 204, description = "Credential revoked or already absent"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn revoke_automation_credential(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    AxumPath(credential_id): AxumPath<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = Uuid::parse_str(credential_id.trim()).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("credential_id", "must be a UUID")
+    })?;
+    match state.automation_credentials.revoke(&id.to_string()) {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(CredentialStoreError::Io(error)) => {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "credential_revoke_failed",
+                Some(&request_id.0),
+                &format!("could not revoke automation credential: {error}"),
+            );
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "credential_revoke_failed",
+                "could not revoke automation credential",
+                true,
+                &request_id,
+            ))
+        }
+        Err(other) => Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            other.to_string(),
+            true,
+            &request_id,
+        )),
+    }
 }
 
 #[utoipa::path(

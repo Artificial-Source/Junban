@@ -236,10 +236,24 @@ Focused regressions cover strict metadata decode, instance-mismatch (no Authoriz
 
 ### Wave 1 — principal scopes and reusable runtime
 
-- Add strict atomic automation credential persistence and operator-only create/list/revoke routes.
-- Change auth to resolve a principal and enforce route scopes before request bodies or maintenance.
-- Preserve operator token/rotation/recovery behavior and add the full denial matrix.
-- Finish reusable hosted/API-only runtime composition and cross-platform lifecycle tests.
+#### Wave 1 result (frozen)
+
+Date: 2026-08-01 · Base: `f1a8654` · Branch: `phase-5-cli-mcp`
+
+| Decision | Frozen choice |
+| -------- | ------------- |
+| Credential file | Private strict `automation-credentials.json` beside security artifacts; max **32** credentials; SHA-256 of full bearer; `subtle` CT compare |
+| Token format | `jba_<uuid>_<64-hex>`; client-secret-generated create; response/list never include secret/hash |
+| Scopes | Exact `read`, `write`, `data`; none implies another; unknown scopes/fields/versions fail closed |
+| Authorization | Central `authz::classified_routes` + middleware principal resolution **before** body limit and maintenance |
+| Operator-only | rotate, hosts, credential admin, restore, diagnostics, reminder delivery control plane; unknown routes default operator-only |
+| CLI | `junban auth create|list|revoke` with `--write-token`, global `--json`, explicit credential-file contract |
+| Security gate | `goals/rust-rewrite/evidence/phase-5-review-ledger.md` opened with `P5-SEC-000` |
+
+- Add strict atomic automation credential persistence and operator-only create/list/revoke routes. **Done.**
+- Change auth to resolve a principal and enforce route scopes before request bodies or maintenance. **Done.**
+- Preserve operator token/rotation/recovery behavior and add the full denial matrix. **Done.**
+- Finish reusable hosted/API-only runtime composition and cross-platform lifecycle tests. **Wave 0 runtime retained; Wave 1 auth integrated.**
 
 ### Wave 2 — CLI session, catalog, and commands
 

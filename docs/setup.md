@@ -93,7 +93,17 @@ The default listener is `127.0.0.1:4219`. `--bind` changes the listener and repe
 
 ### CLI and MCP (Phase 5 Wave 0)
 
-Release binaries `junban` and `junban-mcp` share the server profile path defaults. `junban status` discovers a verified local owner or starts a temporary API-only owner for the command lifetime; `junban --json status` emits exactly one JSON value on stdout. Explicit `--server` requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`, rejects URL userinfo/fragments and non-HTTPS non-loopback targets, and never follows redirects. `junban-mcp` is a persistent stdio server over the same session; stdout is MCP frames only. Wave 0 exposes a temporary `junban_status` tool/resource only.
+Release binaries `junban` and `junban-mcp` share the server profile path defaults. `junban status` discovers a verified local owner or starts a temporary API-only owner for the command lifetime; `junban --json status` emits exactly one JSON value on stdout. Explicit `--server` requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`, rejects URL userinfo/fragments and non-HTTPS non-loopback targets, and never follows redirects.
+
+Operator credential management (Wave 1):
+
+```bash
+junban auth create --name agent --scope read --scope write --write-token ./agent.token
+junban auth list
+junban auth revoke <credential-id>
+```
+
+`auth create` generates the credential id and high-entropy token locally, writes the token to the private `--write-token` path first (never overwrites), then registers the hash with the server. Success output includes metadata and the file path but never the raw token. On server failure the just-created file is removed. Automatic local discovery may use the profile operator token; explicit `--server` always uses the credential-file contract. `junban-mcp` is a persistent stdio server over the same session; stdout is MCP frames only. Wave 0 still exposes a temporary `junban_status` tool/resource only.
 
 Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
 

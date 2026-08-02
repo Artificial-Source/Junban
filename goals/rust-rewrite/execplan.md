@@ -714,7 +714,8 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 4 settings, portability, backup/recovery, hosted operations, performance, dogfood and specialist acceptance; all `P4-DB`, `P4-SEC`, `P4-UI`, and dogfood findings are closed.
 - [x] Phase 5 context, ownership, credential, catalog, MCP lifecycle, conformance and performance plan approved; `P5-PLAN-001` and `P5-PLAN-002` are closed.
 - [x] Phase 5 Wave 0 dependency/ownership spike: `junban-cli`/`junban-mcp` crates, exact-pinned `rmcp 3.1.0` stdio features, versioned instance-matched runtime metadata, API-only `LocalApiOwner`, `junban status`, temporary MCP status probe, and focused regressions (see `evidence/phase-5-context-map.md`).
-- [ ] Phase 5 Waves 1–4 implementation and phase closure.
+- [x] Phase 5 Wave 1 principal scopes: private hashed automation credentials, centralized pre-body route authorization, operator CLI `auth create|list|revoke`, OpenAPI/TS contract update, and `phase-5-review-ledger.md` security gate entry (`P5-SEC-000` open for specialist review).
+- [ ] Phase 5 Waves 2–4 implementation and phase closure.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.
 - [ ] Phase 8 implementation.

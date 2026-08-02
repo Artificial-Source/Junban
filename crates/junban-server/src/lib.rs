@@ -1,5 +1,7 @@
 //! Axum router, HTTP contract, authentication, static serving, and SSE delivery.
 
+mod authz;
+mod credentials;
 mod cursor;
 mod diagnostics;
 mod dto;
@@ -47,33 +49,41 @@ use utoipa::{
 };
 use uuid::Uuid;
 
+use crate::authz::{AuthorizationDecision, Principal, RouteAccess, authorize, classify_request};
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
 use crate::routes::{
     acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import,
     apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders,
-    clear_diagnostics, complete_task, create_backup, create_comment, create_project,
-    create_saved_filter, create_section, create_tag, create_task, create_template,
+    clear_diagnostics, complete_task, create_automation_credential, create_backup, create_comment,
+    create_project, create_saved_filter, create_section, create_tag, create_task, create_template,
     create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
     delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
     dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog, get_diagnostics,
     get_maintenance_status, get_profile, get_recovery_status, get_settings, get_sync_state,
-    get_task, get_temporal_settings, health, list_comments, list_relations, list_task_activity,
-    list_task_reminders, list_tasks, list_time_blocks, list_time_slots, mark_owner_lost_reminders,
-    motivation_dopamine_menu, motivation_eat_the_frog, motivation_task_jar, move_task,
-    move_time_block, nudges, parse_filter_route, parse_quick_entry_route, parse_text_import_route,
-    patch_comment, patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag,
-    patch_task, patch_template, patch_time_block, patch_time_slot, planning_daily,
-    planning_end_of_day, planning_weekly, preview_import, preview_replan_time_blocks,
-    put_allowed_hosts, recovery_api_unavailable, release_reminder_lease, reminder_events,
-    remove_relation, remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
-    replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
-    restore_backup, rotate_token, settle_reminder_delivered, settle_reminder_failed, stats,
-    uncomplete_task, undo_operation,
+    get_task, get_temporal_settings, health, list_automation_credentials, list_comments,
+    list_relations, list_task_activity, list_task_reminders, list_tasks, list_time_blocks,
+    list_time_slots, mark_owner_lost_reminders, motivation_dopamine_menu, motivation_eat_the_frog,
+    motivation_task_jar, move_task, move_time_block, nudges, parse_filter_route,
+    parse_quick_entry_route, parse_text_import_route, patch_comment, patch_project,
+    patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task, patch_template,
+    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly,
+    preview_import, preview_replan_time_blocks, put_allowed_hosts, recovery_api_unavailable,
+    release_reminder_lease, reminder_events, remove_relation, remove_time_slot_task,
+    renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks, replan_time_blocks,
+    reschedule_reminder, resize_time_block, restore_backup, revoke_automation_credential,
+    rotate_token, settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task,
+    undo_operation,
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
+pub use crate::authz::{AutomationScope, Principal as RequestPrincipal, classified_routes};
+pub use crate::credentials::{
+    AUTOMATION_CREDENTIALS_FILE, AUTOMATION_TOKEN_PREFIX, AutomationCredentialMetadata,
+    AutomationCredentialStore, MAX_AUTOMATION_CREDENTIALS, mint_automation_token,
+    parse_automation_token, validate_create_token,
+};
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::maintenance::MaintenanceGate;
 pub use crate::owner_runtime::{
@@ -289,6 +299,8 @@ pub struct ServerState {
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
     pub(crate) profile_dir: PathBuf,
     auth_limiter: Arc<AuthLimiter>,
+    /// Hashed automation credentials loaded fail-closed at startup.
+    pub(crate) automation_credentials: Arc<AutomationCredentialStore>,
     shutdown: CancellationToken,
     /// Replaced on token rotation so active SSE forwarders observe cancellation.
     session_cancel: Arc<Mutex<CancellationToken>>,
@@ -349,6 +361,8 @@ impl ServerState {
                 "access token was not reconciled with rotation receipt",
             ));
         }
+        // Fail closed on malformed automation authority before admitting traffic.
+        let automation_credentials = AutomationCredentialStore::load(&profile_dir)?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
         let service = TaskService::new(Arc::new(repository), Arc::clone(&events));
@@ -369,6 +383,7 @@ impl ServerState {
             allowed_hosts: Arc::new(RwLock::new(allowed_hosts)),
             profile_dir,
             auth_limiter: Arc::new(AuthLimiter::new()),
+            automation_credentials: Arc::new(automation_credentials),
             shutdown: CancellationToken::new(),
             session_cancel: Arc::new(Mutex::new(CancellationToken::new())),
             rotation_receipt: Arc::new(Mutex::new(rotation_receipt)),
@@ -865,6 +880,14 @@ fn api_route_table() -> Router<ServerState> {
         .route("/api/v1/recovery/status", get(get_recovery_status))
         .route("/api/v1/auth/rotate", post(rotate_token))
         .route(
+            "/api/v1/auth/credentials",
+            get(list_automation_credentials).post(create_automation_credential),
+        )
+        .route(
+            "/api/v1/auth/credentials/{credential_id}",
+            delete(revoke_automation_credential),
+        )
+        .route(
             "/api/v1/hosts",
             get(get_allowed_hosts).put(put_allowed_hosts),
         )
@@ -877,16 +900,18 @@ fn api_route_table() -> Router<ServerState> {
 }
 
 fn finish_api_router(router: Router<ServerState>, state: ServerState) -> Router {
+    // Layer order (outermost last): security → maintenance → body limit → handler.
+    // Authorization must reject before oversized/malformed body processing and before
+    // maintenance/staging admission so missing scope cannot probe those surfaces.
     router
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            security_guard,
+            maintenance_guard,
         ))
-        // Outermost: admit/reject before auth so restore can drain cleanly.
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            maintenance_guard,
+            security_guard,
         ))
         .with_state(state)
 }
@@ -1031,10 +1056,6 @@ fn is_recovery_open_path(path: &str) -> bool {
         || path.starts_with("/api/v1/recovery/")
 }
 
-fn is_public_api_path(path: &str) -> bool {
-    path == "/api/v1/health" || path.starts_with("/api/v1/recovery/")
-}
-
 async fn security_guard(
     State(state): State<ServerState>,
     mut request: Request,
@@ -1107,46 +1128,94 @@ async fn security_guard(
     }
 
     let path = request.uri().path();
-    if path.starts_with("/api/v1") && !is_public_api_path(path) {
+    // Only the versioned API surface is authenticated. Bare `/api` and unknown
+    // `/api/*` fallbacks stay public so they can return JSON 404 without a bearer.
+    let access = if path.starts_with("/api/v1") {
+        classify_request(request.method(), path)
+    } else if path.starts_with("/api") {
+        RouteAccess::Public
+    } else {
+        classify_request(request.method(), path)
+    };
+    if !matches!(access, RouteAccess::Public) {
         let presented = request
             .headers()
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        let authenticated = presented.is_some_and(|presented| {
-            if state.previous_token_retry_allowed(&request, presented) {
-                return true;
+        let principal = match resolve_principal(&state, &request, presented) {
+            Some(principal) => principal,
+            None => {
+                let status = state.auth_limiter.rejected_status();
+                let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
+                    (
+                        "auth_rate_limited",
+                        "too many invalid authentication attempts",
+                        true,
+                    )
+                } else {
+                    (
+                        "authentication_required",
+                        "a valid bearer token is required",
+                        false,
+                    )
+                };
+                state.log_diagnostic(
+                    DiagnosticSeverity::Warning,
+                    code,
+                    Some(&request_id.0),
+                    message,
+                );
+                return secure_response(
+                    ApiError::new(status, code, message, retryable, &request_id).into_response(),
+                    &request_id,
+                );
             }
-            let current = state.current_token();
-            // A receipt-first rotation whose token-file write failed has not completed;
-            // the still-current credential remains valid while an exact retry can finish it.
-            presented.as_bytes() == current.as_bytes()
-        });
-        if !authenticated {
-            let status = state.auth_limiter.rejected_status();
-            let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
-                (
-                    "auth_rate_limited",
-                    "too many invalid authentication attempts",
-                    true,
-                )
-            } else {
-                (
-                    "authentication_required",
-                    "a valid bearer token is required",
-                    false,
-                )
-            };
-            state.log_diagnostic(
-                DiagnosticSeverity::Warning,
-                code,
-                Some(&request_id.0),
-                message,
-            );
-            return secure_response(
-                ApiError::new(status, code, message, retryable, &request_id).into_response(),
-                &request_id,
-            );
+        };
+
+        match authorize(&principal, access) {
+            AuthorizationDecision::Allow => {
+                request.extensions_mut().insert(principal);
+            }
+            AuthorizationDecision::DenyOperatorOnly => {
+                state.log_diagnostic(
+                    DiagnosticSeverity::Warning,
+                    "operator_required",
+                    Some(&request_id.0),
+                    "operator credential required",
+                );
+                return secure_response(
+                    ApiError::new(
+                        StatusCode::FORBIDDEN,
+                        "operator_required",
+                        "this route requires the operator credential",
+                        false,
+                        &request_id,
+                    )
+                    .into_response(),
+                    &request_id,
+                );
+            }
+            AuthorizationDecision::DenyScope(scope) => {
+                state.log_diagnostic(
+                    DiagnosticSeverity::Warning,
+                    "insufficient_scope",
+                    Some(&request_id.0),
+                    &format!("missing required scope {scope}"),
+                );
+                return secure_response(
+                    ApiError::new(
+                        StatusCode::FORBIDDEN,
+                        "insufficient_scope",
+                        format!("this route requires the `{scope}` scope"),
+                        false,
+                        &request_id,
+                    )
+                    .with_field("required_scope", scope.as_str())
+                    .into_response(),
+                    &request_id,
+                );
+            }
         }
     }
 
@@ -1166,6 +1235,31 @@ async fn security_guard(
         );
     }
     secure_response(response, &request_id)
+}
+
+fn resolve_principal(
+    state: &ServerState,
+    request: &Request,
+    presented: Option<&str>,
+) -> Option<Principal> {
+    let presented = presented?;
+    if state.previous_token_retry_allowed(request, presented) {
+        return Some(Principal::Operator);
+    }
+    let current = state.current_token();
+    // A receipt-first rotation whose token-file write failed has not completed;
+    // the still-current credential remains valid while an exact retry can finish it.
+    if presented.as_bytes() == current.as_bytes() {
+        return Some(Principal::Operator);
+    }
+    let now = jiff::Timestamp::now();
+    state
+        .automation_credentials
+        .authenticate(presented, now)
+        .map(|automation| Principal::Automation {
+            id: automation.id,
+            scopes: automation.scopes,
+        })
 }
 
 /// Host/origin validation and bearer auth for recovery restore.
@@ -1440,6 +1534,9 @@ impl Modify for SecurityAddon {
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu,
         routes::rotate_token,
+        routes::list_automation_credentials,
+        routes::create_automation_credential,
+        routes::revoke_automation_credential,
         routes::get_allowed_hosts,
         routes::put_allowed_hosts,
         routes::get_diagnostics,
@@ -1454,6 +1551,10 @@ impl Modify for SecurityAddon {
         dto::ProfileResponse,
         dto::SyncStateResponse,
         dto::TokenRotationResponse,
+        dto::AutomationScopeDto,
+        dto::AutomationCredentialDto,
+        dto::AutomationCredentialListResponse,
+        dto::CreateAutomationCredentialRequest,
         dto::HostListResponse,
         dto::HostListRequest,
         dto::DiagnosticsResponse,

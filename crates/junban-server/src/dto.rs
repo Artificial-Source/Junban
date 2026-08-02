@@ -2007,6 +2007,58 @@ pub struct TokenRotationResponse {
     pub token: String,
 }
 
+/// Issuable automation scope values.
+pub use crate::authz::AutomationScope as AutomationScopeDto;
+
+/// Public automation credential metadata (never includes secrets or hashes).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutomationCredentialDto {
+    pub id: String,
+    pub label: String,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: jiff::Timestamp,
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<jiff::Timestamp>,
+    pub scopes: Vec<AutomationScopeDto>,
+}
+
+impl From<crate::credentials::AutomationCredentialMetadata> for AutomationCredentialDto {
+    fn from(value: crate::credentials::AutomationCredentialMetadata) -> Self {
+        Self {
+            id: value.id,
+            label: value.label,
+            created_at: value.created_at,
+            expires_at: value.expires_at,
+            scopes: value.scopes,
+        }
+    }
+}
+
+/// Operator-only list of automation credentials.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutomationCredentialListResponse {
+    pub credentials: Vec<AutomationCredentialDto>,
+}
+
+/// Operator-only create body. The client generates the id and one-time token.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAutomationCredentialRequest {
+    /// Client-generated credential UUID.
+    pub id: String,
+    /// Human label for operator listing.
+    pub label: String,
+    /// Exact scopes requested (duplicates rejected).
+    pub scopes: Vec<AutomationScopeDto>,
+    /// Optional expiry instant; must be strictly after creation time.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    #[serde(default)]
+    pub expires_at: Option<jiff::Timestamp>,
+    /// Full high-entropy automation bearer. Persisted only as a one-way hash.
+    pub token: String,
+}
+
 /// Effective Host allowlist (CLI hosts plus persisted extras).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostListResponse {

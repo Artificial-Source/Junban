@@ -127,7 +127,7 @@ The complete catalog covers these existing Phase 1–4 workflows:
 | Tasks               | list/query/get/create/patch, complete/uncomplete/cancel/reopen/delete, move/reorder, bulk operations, and undo receipts.                                   |
 | Organization        | projects, sections, tags, templates/application, saved filters, comments, task relations, task detail/activity.                                            |
 | Capture/parsing     | natural-language quick entry, filter parsing, text import parsing, and bounded import preview/apply.                                                       |
-| Reminders           | list, set through task create/patch, snooze/reschedule, and dismiss; delivery lease/claim/settle is excluded as control-plane ownership.                   |
+| Reminders           | list, create-or-reschedule/snooze through `reschedule_reminder`, and dismiss; delivery lease/claim/settle is excluded as control-plane ownership.          |
 | Planning/motivation | daily plan, end-of-day review, weekly review, calendar tasks, stats, nudges, Eat the Frog, Task Jar, and Dopamine Menu.                                    |
 | Timeblocking        | block and slot list/create/update/delete, move/resize, slot membership, replan preview/apply.                                                              |
 | Settings/sync       | typed settings get/update and sync-state reads; settings affect visibility, not authorization.                                                             |
@@ -282,6 +282,8 @@ Date: 2026-08-01 · Base: `dae4090` · Branch: `phase-5-cli-mcp`
 - Add protocol fixtures and real subprocess tests, then write the checked agent skill and MCP setup guide.
 
 ### Wave 4 — conformance, performance, docs, and closure
+
+Preparation is frozen in `phase-5-conformance-protocol.md` and `phase-5-automation-benchmark-protocol.md`. A local-owner CLI dry run proved the 17-revision corpus, parser inputs, reminder create-or-reschedule path, recurrence completion/undo, Markdown fingerprint/apply, planning reads, and four stable error cases before harness implementation.
 
 - Run one frozen corpus through direct HTTP, CLI remote, CLI local-owner, and MCP; compare normalized state/revisions/events/errors.
 - Run release startup, idle-memory, repeated-operation, abrupt-termination, cleanup, and no-Node evidence.

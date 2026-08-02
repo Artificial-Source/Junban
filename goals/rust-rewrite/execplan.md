@@ -717,6 +717,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 5 Wave 1 principal scopes: private hashed automation credentials, centralized pre-body route authorization, operator CLI `auth create|list|revoke`, OpenAPI/TS contract update, and completed security gate; `P5-SEC-001`–`P5-SEC-004` are fixed with focused ambiguity, parent-permission, Windows-ACL, and durable-replacement regressions in `phase-5-review-ledger.md`.
 - [x] Phase 5 Wave 2 CLI session/catalog/commands: versioned 87-tool OpenAPI-bound catalog with exact result schemas, bounded HTTP request plans with idempotent retry, resumable token rotation, private atomic staged upload/download, generic `tools list`/`tool call`, ergonomic task/project/tag/reminder/plan/data/server commands, strict JSON parse errors, `docs/cli.md`, and focused catalog/executor/process regressions. `P5-API-001`–`P5-API-011` are fixed (see `evidence/phase-5-context-map.md` and `evidence/phase-5-review-ledger.md`).
 - [ ] Phase 5 Waves 3–4 MCP, conformance, performance, and phase closure.
+- [x] Phase 5 Wave 4 protocols frozen before measurement: 17-revision cross-surface corpus and fixed CLI/MCP latency, memory, lifecycle, ownership, secrecy, cleanup, and no-Node acceptance budgets; local-owner CLI dry run passed every corpus operation/error assumption.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.
 - [ ] Phase 8 implementation.

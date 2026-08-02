@@ -32,6 +32,7 @@ use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
+use crate::authz::{AutomationScope, Principal};
 use crate::credentials::{
     CredentialStoreError, StoredAutomationCredential, validate_create_token,
     validate_credential_label, validate_scope_list,
@@ -52,10 +53,10 @@ use crate::dto::{
     NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest, ParseTextImportRequest,
     ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest, PatchSavedFilterRequest,
     PatchSectionRequest, PatchSettingsRequest, PatchTagRequest, PatchTaskRequest,
-    PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse,
-    QuickEntryDto, RecoveryStatusResponse, RelationDto, RelationListResponse,
-    ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto, ReminderListResponse,
-    ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
+    PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest, PrincipalKindDto,
+    PrincipalResponse, ProfileResponse, QuickEntryDto, RecoveryStatusResponse, RelationDto,
+    RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
+    ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
     ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
     RescheduleReminderRequest, ResizeTimeBlockRequest, RestoreResponse,
     SettleReminderDeliveredRequest, SettleReminderFailedRequest, StatsResponse, SyncStateResponse,
@@ -208,6 +209,35 @@ pub async fn recovery_api_unavailable(Extension(request_id): Extension<RequestId
         false,
         &request_id,
     )
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/principal",
+    operation_id = "get_principal",
+    responses(
+        (status = 200, body = PrincipalResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_principal(Extension(principal): Extension<Principal>) -> Json<PrincipalResponse> {
+    match principal {
+        Principal::Operator => Json(PrincipalResponse {
+            kind: PrincipalKindDto::Operator,
+            // Operator is treated as holding every routine automation scope.
+            scopes: vec![
+                AutomationScope::Read,
+                AutomationScope::Write,
+                AutomationScope::Data,
+            ],
+        }),
+        Principal::Automation { scopes, .. } => Json(PrincipalResponse {
+            kind: PrincipalKindDto::Automation,
+            scopes: scopes.into_iter().collect(),
+        }),
+    }
 }
 
 #[utoipa::path(

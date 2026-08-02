@@ -43,7 +43,7 @@ junban tool call export_tasks --input '{"format":"json"}' --output ./tasks.json
 { "version": 1, "tools": [/* deterministic order by name */] }
 ```
 
-Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. The catalog currently exposes **87** operations covering tasks, organization, parsing, user reminders, planning/motivation, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery lease/claim/settle, SSE streams, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow.
+Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. The catalog currently exposes **87** operations covering tasks, organization, parsing, user reminders, planning/motivation, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery lease/claim/settle, SSE streams, principal discovery, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow. MCP consumes the same catalog; see [`mcp.md`](mcp.md).
 
 Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 

@@ -36,6 +36,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/auth/principal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["get_principal"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/rotate": {
     parameters: {
       query?: never;
@@ -1994,6 +2010,23 @@ export interface components {
       nudge_rules: components["schemas"]["NudgeRuleSettingsDto"][];
       work_hours?: null | components["schemas"]["WorkHoursDto"];
     };
+    /**
+     * @description Authenticated principal kind (never includes ids, tokens, or secrets).
+     * @enum {string}
+     */
+    PrincipalKindDto: "operator" | "automation";
+    /**
+     * @description Capability snapshot for the active bearer.
+     *
+     *     Operator always reports the full routine scope set (`read`, `write`, `data`).
+     *     Automation reports only the exact issued scopes. Identifiers and secrets are
+     *     intentionally omitted so CLI/MCP clients can filter tools without learning
+     *     credential identity material.
+     */
+    PrincipalResponse: {
+      kind: components["schemas"]["PrincipalKindDto"];
+      scopes: components["schemas"]["AutomationScope"][];
+    };
     ProfileResponse: {
       /** Format: int64 */
       revision: number;
@@ -2795,6 +2828,41 @@ export interface operations {
         };
       };
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_principal: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PrincipalResponse"];
+        };
+      };
+      401: {
         headers: {
           [name: string]: unknown;
         };

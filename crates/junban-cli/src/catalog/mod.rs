@@ -36,6 +36,8 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "health",
     "events",
     "reminder_events",
+    // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
+    "get_principal",
     // Reminder delivery control plane (operator process ownership, not user automation).
     "acquire_reminder_lease",
     "renew_reminder_lease",
@@ -98,6 +100,8 @@ impl ToolAccess {
             // Health stays excluded. Recovery status is public on the wire so the
             // recovery UI can poll, but the automation catalog treats it as operator.
             RouteAccess::Public => Some(Self::OperatorOnly),
+            // Authenticated principal discovery is excluded from the catalog entirely.
+            RouteAccess::Authenticated => None,
             RouteAccess::OperatorOnly => Some(Self::OperatorOnly),
             RouteAccess::Scope(AutomationScope::Read) => Some(Self::Read),
             RouteAccess::Scope(AutomationScope::Write) => Some(Self::Write),

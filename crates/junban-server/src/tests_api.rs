@@ -5345,6 +5345,65 @@ async fn automation_credential_create_list_revoke_idempotent_and_secret() {
 }
 
 #[tokio::test]
+async fn principal_discovery_is_authenticated_without_scopes_and_omits_secrets() {
+    let context = TestContext::new();
+    let (_id, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_id, write_token, _) = create_automation_via_api(&context, &["write"]).await;
+
+    let unauthenticated = context
+        .request(
+            request(Method::GET, "/api/v1/auth/principal")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let read_response = context
+        .request(
+            bearer(Method::GET, "/api/v1/auth/principal", &read_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(read_response.status(), StatusCode::OK);
+    let read_body = json(read_response).await;
+    assert_eq!(read_body["kind"], "automation");
+    assert_eq!(read_body["scopes"], json!(["read"]));
+    let read_dump = read_body.to_string();
+    assert!(!read_dump.contains(&read_token));
+    assert!(!read_dump.contains("Bearer"));
+    assert!(read_body.get("id").is_none());
+    assert!(read_body.get("token").is_none());
+
+    let write_response = context
+        .request(
+            bearer(Method::GET, "/api/v1/auth/principal", &write_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(write_response.status(), StatusCode::OK);
+    let write_body = json(write_response).await;
+    assert_eq!(write_body["kind"], "automation");
+    assert_eq!(write_body["scopes"], json!(["write"]));
+
+    let operator_response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/auth/principal")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(operator_response.status(), StatusCode::OK);
+    let operator_body = json(operator_response).await;
+    assert_eq!(operator_body["kind"], "operator");
+    assert_eq!(operator_body["scopes"], json!(["read", "write", "data"]));
+    let operator_dump = operator_body.to_string();
+    assert!(!operator_dump.contains(TOKEN));
+}
+
+#[tokio::test]
 async fn automation_scope_matrix_allows_and_denies_classified_routes() {
     let context = TestContext::new();
     let (_id, read_token, _) = create_automation_via_api(&context, &["read"]).await;

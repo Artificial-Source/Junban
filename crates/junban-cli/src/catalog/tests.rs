@@ -218,7 +218,7 @@ fn contains_ref(value: &Value) -> bool {
 
 #[test]
 fn catalog_count_is_stable_snapshot() {
-    // 98 OpenAPI ops − 11 excluded (health, 2 SSE, 7 delivery, raw credential create) = 87.
+    // 99 OpenAPI ops − 12 excluded (health, principal, 2 SSE, 7 delivery, raw credential create) = 87.
     let catalog = catalog();
     assert_eq!(
         catalog.tools.len(),
@@ -226,6 +226,10 @@ fn catalog_count_is_stable_snapshot() {
         "unexpected catalog size {}; names={:?}",
         catalog.tools.len(),
         catalog.names()
+    );
+    assert!(
+        !catalog.names().contains(&"get_principal"),
+        "principal discovery must stay out of the shared operator tool catalog"
     );
     let _ = ToolCatalog {
         version: catalog.version,

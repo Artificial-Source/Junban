@@ -257,10 +257,22 @@ Date: 2026-08-01 · Base: `f1a8654` · Branch: `phase-5-cli-mcp`
 
 ### Wave 2 — CLI session, catalog, and commands
 
-- Implement discovery, HTTP session, idempotency, streaming upload/download, timeout classes, and stable error mapping.
-- Build the complete typed catalog and generic list/call commands.
-- Add ergonomic human commands for the named Phase 5 domains and strict JSON mode.
-- Prove token secrecy, stdout purity, stale/runtime races, and remote/local parity.
+#### Wave 2 result (frozen)
+
+Date: 2026-08-01 · Base: `dae4090` · Branch: `phase-5-cli-mcp`
+
+| Decision      | Frozen choice                                                                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog       | Version `1`, **88** tools bound to OpenAPI operation IDs; schemas resolved self-contained from `openapi/junban-v1.json`; excluded health, SSE events, and reminder delivery control plane                         |
+| Executor      | One `RequestPlan` HTTP backend: method/path/query/JSON/file body, timeout classes, one mutation operation UUID with at most one safe retry, never auto-retry restore, download atomic finalize, redirect disabled |
+| Generic CLI   | `junban tools list [--scope]` and `junban tool call <name> --input <JSON\|@file> [--output]`                                                                                                                      |
+| Ergonomic CLI | `task`, `project`, `tag`, `reminder`, `plan`, `data`, retained `status`/`auth`, operator `server hosts\|rotate-token\|diagnostics\|maintenance\|recovery`                                                         |
+| Docs          | Canonical `docs/cli.md` plus setup/architecture/README/execplan links                                                                                                                                             |
+
+- Implement discovery, HTTP session, idempotency, streaming upload/download, timeout classes, and stable error mapping. **Done.**
+- Build the complete typed catalog and generic list/call commands. **Done.**
+- Add ergonomic human commands for the named Phase 5 domains and strict JSON mode. **Done.**
+- Prove token secrecy, stdout purity, stale/runtime races, and remote/local parity. **Done** via catalog/executor unit tests and CLI process tests on temporary-owner and discovered-owner profiles.
 
 ### Wave 3 — MCP, resources, prompts, and skill
 

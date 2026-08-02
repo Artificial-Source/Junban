@@ -715,7 +715,8 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 5 context, ownership, credential, catalog, MCP lifecycle, conformance and performance plan approved; `P5-PLAN-001` and `P5-PLAN-002` are closed.
 - [x] Phase 5 Wave 0 dependency/ownership spike: `junban-cli`/`junban-mcp` crates, exact-pinned `rmcp 3.1.0` stdio features, versioned instance-matched runtime metadata, API-only `LocalApiOwner`, `junban status`, temporary MCP status probe, and focused regressions (see `evidence/phase-5-context-map.md`).
 - [x] Phase 5 Wave 1 principal scopes: private hashed automation credentials, centralized pre-body route authorization, operator CLI `auth create|list|revoke`, OpenAPI/TS contract update, and completed security gate; `P5-SEC-001`–`P5-SEC-004` are fixed with focused ambiguity, parent-permission, Windows-ACL, and durable-replacement regressions in `phase-5-review-ledger.md`.
-- [ ] Phase 5 Waves 2–4 implementation and phase closure.
+- [x] Phase 5 Wave 2 CLI session/catalog/commands: versioned 88-tool OpenAPI-bound catalog, bounded HTTP request plans with idempotent retry and staged upload/download, generic `tools list`/`tool call`, ergonomic task/project/tag/reminder/plan/data/server commands, `docs/cli.md`, and focused catalog/executor/process regressions (see `evidence/phase-5-context-map.md`).
+- [ ] Phase 5 Waves 3–4 MCP, conformance, performance, and phase closure.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.
 - [ ] Phase 8 implementation.

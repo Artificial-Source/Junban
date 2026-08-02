@@ -45,6 +45,10 @@ The aggregate `pnpm check` was also attempted, but its repository-wide Prettier 
 
 A full `x86_64-pc-windows-gnu` workspace check was attempted after installing the Rust standard-library target, but this Linux host has no `x86_64-w64-mingw32-gcc`; the check stopped while compiling bundled SQLite before reaching workspace crates. A dependency-isolated `windows-sys 0.61.2` target check of the exact API signatures/types used by the ACL, DACL-inspection, and write-through replacement code passed. The Windows-native ACL integration assertion was not run on Linux.
 
+## Wave 2 note
+
+Wave 2 did not reopen the Wave 1 security gate. No new material security findings were opened during catalog/CLI implementation. Validation for the Wave 2 temporary commit is recorded in the commit message and `phase-5-context-map.md` Wave 2 result.
+
 ## Disposition rules
 
 - Every material finding receives a stable ID and `open` / `fixed` / `rejected` / `deferred` disposition.

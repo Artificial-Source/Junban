@@ -268,6 +268,8 @@ fn auth_create_list_revoke_round_trip_keeps_token_off_stdout() {
             "auth",
             "revoke",
             &id,
+            "--confirm",
+            "revoke",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

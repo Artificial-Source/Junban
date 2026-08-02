@@ -1,0 +1,231 @@
+//! Catalog inventory, determinism, and OpenAPI alignment invariants.
+
+use std::collections::BTreeSet;
+
+use junban_server::{RouteAccess, classified_routes};
+use serde_json::Value;
+
+use super::{EXCLUDED_OPERATION_IDS, ToolAccess, ToolCatalog, build_catalog, catalog, openapi};
+
+#[test]
+fn catalog_builds_with_expected_inventory_and_no_leakage() {
+    let built = build_catalog().expect("catalog must build");
+    assert_eq!(built.version, 1);
+    assert!(!built.tools.is_empty());
+
+    let names: BTreeSet<&str> = built.tools.iter().map(|tool| tool.name.as_str()).collect();
+    for excluded in EXCLUDED_OPERATION_IDS {
+        assert!(
+            !names.contains(excluded),
+            "excluded operation {excluded} leaked into catalog"
+        );
+    }
+    // Delivery control plane and SSE must stay out.
+    for forbidden in [
+        "acquire_reminder_lease",
+        "claim_due_reminders",
+        "settle_reminder_delivered",
+        "events",
+        "reminder_events",
+        "health",
+    ] {
+        assert!(!names.contains(forbidden));
+    }
+
+    // High-frequency domains must be present.
+    for required in [
+        "list_tasks",
+        "create_task",
+        "complete_task",
+        "delete_task",
+        "bulk_tasks",
+        "undo_operation",
+        "get_catalog",
+        "create_project",
+        "create_tag",
+        "list_task_reminders",
+        "reschedule_reminder",
+        "dismiss_reminder",
+        "planning_daily",
+        "planning_end_of_day",
+        "planning_weekly",
+        "calendar_tasks",
+        "stats",
+        "nudges",
+        "motivation_eat_the_frog",
+        "motivation_task_jar",
+        "motivation_dopamine_menu",
+        "list_time_blocks",
+        "create_time_block",
+        "get_settings",
+        "patch_settings",
+        "preview_import",
+        "apply_import",
+        "export_tasks",
+        "create_backup",
+        "restore_backup",
+        "rotate_token",
+        "get_diagnostics",
+        "clear_diagnostics",
+        "get_maintenance_status",
+        "get_recovery_status",
+    ] {
+        assert!(
+            names.contains(required),
+            "required catalog tool {required} missing"
+        );
+    }
+}
+
+#[test]
+fn catalog_json_bytes_are_deterministic() {
+    let first = catalog().to_json_bytes();
+    let second = build_catalog().unwrap().to_json_bytes();
+    assert_eq!(first, second);
+    // Tools are sorted by name.
+    let names = catalog().names();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted);
+}
+
+#[test]
+fn catalog_schemas_are_self_contained_objects_without_refs() {
+    for tool in &catalog().tools {
+        assert_eq!(
+            tool.input_schema.get("type").and_then(Value::as_str),
+            Some("object"),
+            "{} input schema must be object",
+            tool.name
+        );
+        assert!(
+            !contains_ref(&tool.input_schema),
+            "{} input schema still contains $ref",
+            tool.name
+        );
+        if let Some(output) = &tool.output_schema {
+            assert!(
+                !contains_ref(output),
+                "{} output schema still contains $ref",
+                tool.name
+            );
+        }
+        assert!(
+            !tool.name.is_empty() && !tool.description.is_empty(),
+            "tool metadata incomplete"
+        );
+    }
+}
+
+#[test]
+fn catalog_route_scopes_match_server_classification() {
+    let route_access: std::collections::BTreeMap<(&str, &str), RouteAccess> = classified_routes()
+        .iter()
+        .map(|route| ((route.method, route.path), route.access))
+        .collect();
+    for tool in &catalog().tools {
+        let key = (tool.execution.method, tool.execution.path_template);
+        let access = route_access
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| panic!("missing classification for {}", tool.name));
+        let expected = ToolAccess::from_route(access).expect("mappable access");
+        assert_eq!(tool.access, expected, "scope mismatch for {}", tool.name);
+    }
+}
+
+#[test]
+fn every_non_excluded_openapi_operation_is_catalogued() {
+    let doc = openapi::parse_openapi().unwrap();
+    let ops = openapi::iter_operations(&doc).unwrap();
+    let names: BTreeSet<&str> = catalog()
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    let mut missing = Vec::new();
+    for op in ops {
+        if EXCLUDED_OPERATION_IDS.contains(&op.operation_id.as_str()) {
+            continue;
+        }
+        if !names.contains(op.operation_id.as_str()) {
+            missing.push(op.operation_id);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "OpenAPI operations missing from catalog: {missing:?}"
+    );
+}
+
+#[test]
+fn catalog_has_no_duplicate_names_or_operation_ids() {
+    let mut names = BTreeSet::new();
+    let mut ops = BTreeSet::new();
+    for tool in &catalog().tools {
+        assert!(
+            names.insert(tool.name.clone()),
+            "duplicate name {}",
+            tool.name
+        );
+        assert!(
+            ops.insert(tool.execution.operation_id),
+            "duplicate operation {}",
+            tool.execution.operation_id
+        );
+    }
+}
+
+#[test]
+fn download_and_restore_wrappers_expose_path_fields() {
+    let export = catalog().get("export_tasks").unwrap();
+    assert!(
+        export
+            .input_schema
+            .pointer("/properties/output_path")
+            .is_some()
+    );
+    let restore = catalog().get("restore_backup").unwrap();
+    assert!(
+        restore
+            .input_schema
+            .pointer("/properties/input_path")
+            .is_some()
+    );
+    assert!(
+        restore
+            .input_schema
+            .pointer("/properties/confirm")
+            .is_some()
+    );
+}
+
+fn contains_ref(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("$ref") {
+                return true;
+            }
+            map.values().any(contains_ref)
+        }
+        Value::Array(items) => items.iter().any(contains_ref),
+        _ => false,
+    }
+}
+
+#[test]
+fn catalog_count_is_stable_snapshot() {
+    // 98 OpenAPI ops − 10 excluded (health, 2 SSE, 7 delivery) = 88.
+    let catalog = catalog();
+    assert_eq!(
+        catalog.tools.len(),
+        88,
+        "unexpected catalog size {}; names={:?}",
+        catalog.tools.len(),
+        catalog.names()
+    );
+    let _ = ToolCatalog {
+        version: catalog.version,
+        tools: catalog.tools.clone(),
+    };
+}

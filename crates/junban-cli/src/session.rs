@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use junban_server::LocalApiOwner;
-use reqwest::{Client, StatusCode, redirect::Policy};
-use serde::Deserialize;
+use reqwest::{Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 
 use crate::discovery::{
@@ -13,6 +12,7 @@ use crate::discovery::{
     metadata_address_is_loopback, read_runtime_hint, validate_explicit_server,
 };
 use crate::error::CliError;
+use crate::executor::map_error_envelope;
 
 /// How the session attached to an owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -164,6 +164,24 @@ impl Session {
         self.instance_id.as_deref()
     }
 
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub(crate) fn bearer_str(&self) -> Result<&str, CliError> {
+        self.bearer.as_deref().ok_or_else(|| {
+            CliError::auth(
+                "authorization_unavailable",
+                "session has no bearer credential",
+            )
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_authorization_attempted(&mut self) {
+        self.authorization_send_attempted = true;
+    }
+
     /// Perform an unauthenticated GET (used by status health).
     pub async fn get_json_public<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         let url = join_url(&self.base_url, path);
@@ -290,15 +308,10 @@ impl Session {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<Vec<u8>, CliError> {
-        let bearer = self.bearer.as_deref().ok_or_else(|| {
-            CliError::auth(
-                "authorization_unavailable",
-                "session has no bearer credential",
-            )
-        })?;
+        let bearer = self.bearer_str()?.to_owned();
         #[cfg(test)]
         {
-            self.authorization_send_attempted = true;
+            self.mark_authorization_attempted();
         }
         let url = join_url(&self.base_url, path);
         let mut builder = self
@@ -306,7 +319,9 @@ impl Session {
             .request(method.clone(), &url)
             .header("Host", host_header_for(&self.base_url)?)
             .header("Authorization", format!("Bearer {bearer}"));
-        if method != reqwest::Method::GET && method != reqwest::Method::DELETE {
+        // Credential admin and similar operator routes do not require Idempotency-Key.
+        // Catalog mutations go through RequestPlan, which sets the header from OpenAPI.
+        if method != reqwest::Method::GET && method != reqwest::Method::DELETE && body.is_some() {
             builder = builder.header("Idempotency-Key", uuid::Uuid::now_v7().to_string());
         }
         if let Some(body) = body {
@@ -445,66 +460,5 @@ fn map_transport_error(error: reqwest::Error, authorization_attached: bool) -> C
         CliError::runtime("http_connect_failed", "HTTP connect failed")
     } else {
         CliError::runtime("http_transport_failed", "HTTP transport failed")
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct ServerErrorEnvelope {
-    error: ServerErrorBody,
-}
-
-#[derive(Debug, Deserialize)]
-struct ServerErrorBody {
-    code: String,
-    message: String,
-}
-
-fn map_error_envelope(status: StatusCode, bytes: &[u8], method: &str, path: &str) -> CliError {
-    if let Ok(envelope) = serde_json::from_slice::<ServerErrorEnvelope>(bytes) {
-        // Never include raw response bytes in messages (may echo secrets in rare cases).
-        let code = envelope.error.code;
-        let message = envelope.error.message;
-        return match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                CliError::auth(leak_stable_code(&code), message)
-            }
-            StatusCode::CONFLICT => CliError::runtime(leak_stable_code(&code), message),
-            StatusCode::UNPROCESSABLE_ENTITY | StatusCode::BAD_REQUEST => {
-                CliError::usage(leak_stable_code(&code), message)
-            }
-            _ => CliError::runtime(leak_stable_code(&code), message),
-        };
-    }
-    match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => CliError::auth(
-            "authentication_failed",
-            format!("{method} {path} was rejected with status {status}"),
-        ),
-        _ => CliError::runtime(
-            "http_status",
-            format!("{method} {path} failed with status {status}"),
-        ),
-    }
-}
-
-/// Map server codes into &'static str without allocating unbounded dynamic codes.
-fn leak_stable_code(code: &str) -> &'static str {
-    match code {
-        "authentication_required" => "authentication_required",
-        "auth_rate_limited" => "auth_rate_limited",
-        "operator_required" => "operator_required",
-        "insufficient_scope" => "insufficient_scope",
-        "credential_conflict" => "credential_conflict",
-        "credential_bound_exceeded" => "credential_bound_exceeded",
-        "credential_persist_failed" => "credential_persist_failed",
-        "validation_error" => "validation_error",
-        "invalid_json" => "invalid_json",
-        "body_too_large" => "body_too_large",
-        "not_found" => "not_found",
-        "conflict" => "conflict",
-        other => {
-            // Bounded fallback: leak a short static-ish code for rare server codes.
-            Box::leak(other.to_owned().into_boxed_str())
-        }
     }
 }

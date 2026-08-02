@@ -215,6 +215,11 @@ pub fn emit_revoke(mode: OutputMode, id: &str) -> Result<(), CliError> {
 }
 
 fn write_token_file_exclusive(path: &Path, token: &str) -> Result<(), CliError> {
+    write_token_file_exclusive_pub(path, token)
+}
+
+/// Write a one-time secret to an exclusive owner-private path (shared with token rotation).
+pub(crate) fn write_token_file_exclusive_pub(path: &Path, token: &str) -> Result<(), CliError> {
     write_token_file_exclusive_with(path, token, junban_storage::protect_file_owner_only)
 }
 

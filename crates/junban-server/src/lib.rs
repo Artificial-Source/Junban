@@ -49,7 +49,7 @@ use utoipa::{
 };
 use uuid::Uuid;
 
-use crate::authz::{AuthorizationDecision, Principal, RouteAccess, authorize, classify_request};
+use crate::authz::{AuthorizationDecision, Principal, authorize, classify_request};
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
@@ -78,7 +78,9 @@ use crate::routes::{
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
-pub use crate::authz::{AutomationScope, Principal as RequestPrincipal, classified_routes};
+pub use crate::authz::{
+    AutomationScope, ClassifiedRoute, Principal as RequestPrincipal, RouteAccess, classified_routes,
+};
 pub use crate::credentials::{
     AUTOMATION_CREDENTIALS_FILE, AUTOMATION_TOKEN_PREFIX, AutomationCredentialMetadata,
     AutomationCredentialStore, MAX_AUTOMATION_CREDENTIALS, mint_automation_token,

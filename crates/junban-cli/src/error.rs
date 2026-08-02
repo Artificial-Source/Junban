@@ -3,6 +3,7 @@
 use std::io;
 
 use serde::Serialize;
+use serde_json::Value;
 use thiserror::Error;
 
 use junban_server::LocalApiOwnerError;
@@ -18,13 +19,37 @@ pub const EXIT_AUTH: i32 = 4;
 #[derive(Debug, Error)]
 pub enum CliError {
     #[error("{message}")]
-    Usage { code: &'static str, message: String },
+    Usage {
+        code: &'static str,
+        message: String,
+        request_id: Option<String>,
+        retryable: Option<bool>,
+        details: Option<Value>,
+    },
     #[error("{message}")]
-    Runtime { code: &'static str, message: String },
+    Runtime {
+        code: &'static str,
+        message: String,
+        request_id: Option<String>,
+        retryable: Option<bool>,
+        details: Option<Value>,
+    },
     #[error("{message}")]
-    Busy { code: &'static str, message: String },
+    Busy {
+        code: &'static str,
+        message: String,
+        request_id: Option<String>,
+        retryable: Option<bool>,
+        details: Option<Value>,
+    },
     #[error("{message}")]
-    Auth { code: &'static str, message: String },
+    Auth {
+        code: &'static str,
+        message: String,
+        request_id: Option<String>,
+        retryable: Option<bool>,
+        details: Option<Value>,
+    },
 }
 
 impl CliError {
@@ -49,10 +74,43 @@ impl CliError {
     }
 
     #[must_use]
+    pub fn request_id(&self) -> Option<&str> {
+        match self {
+            Self::Usage { request_id, .. }
+            | Self::Runtime { request_id, .. }
+            | Self::Busy { request_id, .. }
+            | Self::Auth { request_id, .. } => request_id.as_deref(),
+        }
+    }
+
+    #[must_use]
+    pub fn retryable(&self) -> Option<bool> {
+        match self {
+            Self::Usage { retryable, .. }
+            | Self::Runtime { retryable, .. }
+            | Self::Busy { retryable, .. }
+            | Self::Auth { retryable, .. } => *retryable,
+        }
+    }
+
+    #[must_use]
+    pub fn details(&self) -> Option<&Value> {
+        match self {
+            Self::Usage { details, .. }
+            | Self::Runtime { details, .. }
+            | Self::Busy { details, .. }
+            | Self::Auth { details, .. } => details.as_ref(),
+        }
+    }
+
+    #[must_use]
     pub fn usage(code: &'static str, message: impl Into<String>) -> Self {
         Self::Usage {
             code,
             message: message.into(),
+            request_id: None,
+            retryable: Some(false),
+            details: None,
         }
     }
 
@@ -61,6 +119,9 @@ impl CliError {
         Self::Runtime {
             code,
             message: message.into(),
+            request_id: None,
+            retryable: None,
+            details: None,
         }
     }
 
@@ -69,6 +130,9 @@ impl CliError {
         Self::Busy {
             code,
             message: message.into(),
+            request_id: None,
+            retryable: Some(true),
+            details: None,
         }
     }
 
@@ -77,7 +141,50 @@ impl CliError {
         Self::Auth {
             code,
             message: message.into(),
+            request_id: None,
+            retryable: Some(false),
+            details: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_server_fields(
+        mut self,
+        request_id: Option<String>,
+        retryable: Option<bool>,
+        details: Option<Value>,
+    ) -> Self {
+        match &mut self {
+            Self::Usage {
+                request_id: slot_id,
+                retryable: slot_retry,
+                details: slot_details,
+                ..
+            }
+            | Self::Runtime {
+                request_id: slot_id,
+                retryable: slot_retry,
+                details: slot_details,
+                ..
+            }
+            | Self::Busy {
+                request_id: slot_id,
+                retryable: slot_retry,
+                details: slot_details,
+                ..
+            }
+            | Self::Auth {
+                request_id: slot_id,
+                retryable: slot_retry,
+                details: slot_details,
+                ..
+            } => {
+                *slot_id = request_id;
+                *slot_retry = retryable;
+                *slot_details = details;
+            }
+        }
+        self
     }
 
     #[must_use]
@@ -86,6 +193,9 @@ impl CliError {
             error: ErrorBodyJson {
                 code: self.code().to_owned(),
                 message: self.to_string(),
+                request_id: self.request_id().map(str::to_owned),
+                retryable: self.retryable(),
+                details: self.details().cloned(),
             },
         }
     }
@@ -123,4 +233,10 @@ pub struct ErrorJson {
 pub struct ErrorBodyJson {
     pub code: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
 }

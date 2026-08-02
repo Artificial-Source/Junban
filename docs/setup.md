@@ -91,19 +91,32 @@ cargo run --locked -p junban-server -- \
 
 The default listener is `127.0.0.1:4219`. `--bind` changes the listener and repeatable `--host` values add exact raw Host header values (include the port when clients send one). The default private profile directory is OS-appropriate: `$XDG_DATA_HOME/junban` or `$HOME/.local/share/junban` on Linux/BSD, `$HOME/Library/Application Support/Junban` on macOS, and `%LOCALAPPDATA%/Junban` on Windows. When the required environment data is unavailable the server falls back to `./data`. `--data-dir` overrides the default. The server creates a private bearer token at `<profile>/access-token` and private versioned discovery metadata at `<profile>/runtime.json` (`version`, `address`, `pid`, `instance_id` only). Do not paste the token into query strings or logs. To open the browser shell, use one nonempty `#access_token=<token>` fragment; the client stores it in `sessionStorage` and immediately removes it from the URL. API clients can send `Authorization: Bearer <token>` directly. Graceful shutdown accepts Ctrl-C on every platform and also SIGTERM on Unix, then removes runtime metadata and releases the profile lock.
 
-### CLI and MCP (Phase 5 Wave 0)
+### CLI and MCP (Phase 5)
 
-Release binaries `junban` and `junban-mcp` share the server profile path defaults. `junban status` discovers a verified local owner or starts a temporary API-only owner for the command lifetime; `junban --json status` emits exactly one JSON value on stdout. Explicit `--server` requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`, rejects URL userinfo/fragments and non-HTTPS non-loopback targets, and never follows redirects.
+Release binaries `junban` and `junban-mcp` share the server profile path defaults. Full CLI usage is documented in [`cli.md`](cli.md).
 
-Operator credential management (Wave 1):
+```bash
+cargo build --release -p junban-cli -p junban-mcp
+junban status
+junban --json tools list
+junban task add "First task" --due-date 2030-01-15
+junban --json task list --view today
+junban data backup --output ./profile.junban-backup
+```
+
+`junban` discovers a verified local owner or starts a temporary API-only owner for the command lifetime. `--json` emits exactly one JSON value on stdout. Explicit `--server` requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`, rejects URL userinfo/fragments and non-HTTPS non-loopback targets, and never follows redirects.
+
+Operator credential management:
 
 ```bash
 junban auth create --name agent --scope read --scope write --write-token ./agent.token
 junban auth list
-junban auth revoke <credential-id>
+junban auth revoke <credential-id> --confirm revoke
 ```
 
-`auth create` generates the credential id and high-entropy token locally, writes the token to the private `--write-token` path first (never overwrites), then registers the hash with the server. Success output includes metadata and the file path but never the raw token. On server failure the just-created file is removed. Automatic local discovery may use the profile operator token; explicit `--server` always uses the credential-file contract. `junban-mcp` is a persistent stdio server over the same session; stdout is MCP frames only. Wave 0 still exposes a temporary `junban_status` tool/resource only.
+`auth create` generates the credential id and high-entropy token locally, writes the token to the private `--write-token` path first (never overwrites), then registers the hash with the server. Success output includes metadata and the file path but never the raw token. Destructive operator commands require an explicit `--confirm` value. Automatic local discovery may use the profile operator token; explicit `--server` always uses the credential-file contract.
+
+`junban-mcp` is a persistent stdio server over the same session/catalog; Wave 3 completes MCP tools/resources/prompts. Stdout is MCP frames only.
 
 Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
 

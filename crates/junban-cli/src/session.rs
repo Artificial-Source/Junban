@@ -26,6 +26,13 @@ pub enum SessionMode {
     Explicit,
 }
 
+/// Whether a failed exact POST is known to have stopped before registration.
+pub(crate) enum ExactPostFailure {
+    Local(CliError),
+    Rejected(CliError),
+    Ambiguous,
+}
+
 /// Shared CLI/MCP session. Holds at most one temporary owner.
 pub struct Session {
     client: Client,
@@ -206,6 +213,67 @@ impl Session {
             .await?;
         serde_json::from_slice(&bytes)
             .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
+    }
+
+    /// Authenticated JSON POST whose serialized bytes and operation id are caller-owned.
+    ///
+    /// Credential creation uses this to replay one exact request after an ambiguous
+    /// transport, body, decode, or response-validation outcome.
+    pub(crate) async fn post_json_authenticated_exact<T: DeserializeOwned>(
+        &mut self,
+        path: &str,
+        body: &[u8],
+        operation_id: &str,
+    ) -> Result<T, ExactPostFailure> {
+        let bearer = self.bearer.as_deref().ok_or_else(|| {
+            ExactPostFailure::Local(CliError::auth(
+                "authorization_unavailable",
+                "session has no bearer credential",
+            ))
+        })?;
+        let url = join_url(&self.base_url, path);
+        let host = host_header_for(&self.base_url).map_err(ExactPostFailure::Local)?;
+        let request = self
+            .client
+            .post(&url)
+            .header("Host", host)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Idempotency-Key", operation_id)
+            .header("Content-Type", "application/json")
+            .body(body.to_vec())
+            .build()
+            .map_err(|error| {
+                ExactPostFailure::Local(CliError::runtime(
+                    "http_request_build_failed",
+                    error.to_string(),
+                ))
+            })?;
+        #[cfg(test)]
+        {
+            self.authorization_send_attempted = true;
+        }
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(|_| ExactPostFailure::Ambiguous)?;
+        if response.status().is_redirection() {
+            return Err(ExactPostFailure::Ambiguous);
+        }
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| ExactPostFailure::Ambiguous)?;
+        if status.is_server_error() {
+            return Err(ExactPostFailure::Ambiguous);
+        }
+        if !status.is_success() {
+            return Err(ExactPostFailure::Rejected(map_error_envelope(
+                status, &bytes, "POST", path,
+            )));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| ExactPostFailure::Ambiguous)
     }
 
     /// Authenticated DELETE with empty body.

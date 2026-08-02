@@ -714,7 +714,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [x] Phase 4 settings, portability, backup/recovery, hosted operations, performance, dogfood and specialist acceptance; all `P4-DB`, `P4-SEC`, `P4-UI`, and dogfood findings are closed.
 - [x] Phase 5 context, ownership, credential, catalog, MCP lifecycle, conformance and performance plan approved; `P5-PLAN-001` and `P5-PLAN-002` are closed.
 - [x] Phase 5 Wave 0 dependency/ownership spike: `junban-cli`/`junban-mcp` crates, exact-pinned `rmcp 3.1.0` stdio features, versioned instance-matched runtime metadata, API-only `LocalApiOwner`, `junban status`, temporary MCP status probe, and focused regressions (see `evidence/phase-5-context-map.md`).
-- [x] Phase 5 Wave 1 principal scopes: private hashed automation credentials, centralized pre-body route authorization, operator CLI `auth create|list|revoke`, OpenAPI/TS contract update, and `phase-5-review-ledger.md` security gate entry (`P5-SEC-000` open for specialist review).
+- [x] Phase 5 Wave 1 principal scopes: private hashed automation credentials, centralized pre-body route authorization, operator CLI `auth create|list|revoke`, OpenAPI/TS contract update, and completed security gate; `P5-SEC-001`–`P5-SEC-004` are fixed with focused ambiguity, parent-permission, Windows-ACL, and durable-replacement regressions in `phase-5-review-ledger.md`.
 - [ ] Phase 5 Waves 2–4 implementation and phase closure.
 - [ ] Phase 6 implementation.
 - [ ] Phase 7 implementation.
@@ -750,6 +750,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - `P3-FINAL-010` — **fixed**. Calendar planning controls now await authoritative task mutations and keep the selected task on failure instead of reporting success and clearing selection optimistically.
 - Phase 3 final review — **approved after fixes**. All reminder/storage findings and `P3-FINAL-001`–`P3-FINAL-016` are closed with focused regressions. The final closure hardened recurring reversal sidecars, reminder and recurring-timeblock timezone edits, immutable cancellation transitions, v3 undo-snapshot migration, and bounded migration memory; focused database re-review found no remaining material issue. Full ledger: `evidence/phase-3-review-ledger.md`.
 - Phase 4 final review — **approved after fixes**. Database `P4-DB-001`–`P4-DB-010` plus `P4-DB-R1`, security `P4-SEC-001`–`P4-SEC-003`, UI `P4-UI-001`–`P4-UI-006` plus `P4-UI-R1`, and dogfood `P4-UI-DOG-001` are closed with focused regressions. Database, security, and UI gates found no remaining material issue; full ledger: `evidence/phase-4-review-ledger.md`.
+- Phase 5 Wave 1 security review — **approved after fixes**. `P5-SEC-001`–`P5-SEC-004` close ambiguous credential creation, output-parent metadata mutation, Windows token DACL, and Windows write-through replacement findings with focused regressions. Full ledger: `evidence/phase-5-review-ledger.md`.
 
 ## Decision log
 

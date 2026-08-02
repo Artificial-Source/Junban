@@ -82,7 +82,7 @@ pub use crate::authz::{AutomationScope, Principal as RequestPrincipal, classifie
 pub use crate::credentials::{
     AUTOMATION_CREDENTIALS_FILE, AUTOMATION_TOKEN_PREFIX, AutomationCredentialMetadata,
     AutomationCredentialStore, MAX_AUTOMATION_CREDENTIALS, mint_automation_token,
-    parse_automation_token, validate_create_token,
+    parse_automation_token, validate_create_token, validate_credential_label, validate_scope_list,
 };
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::maintenance::MaintenanceGate;

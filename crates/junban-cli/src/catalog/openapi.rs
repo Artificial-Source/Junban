@@ -182,14 +182,14 @@ fn success_response_schema(op_obj: &Map<String, Value>) -> Option<Value> {
         if code == "204" {
             return None;
         }
-        if let Some(schema) = response
-            .pointer("/content/application/json/schema")
-            .cloned()
-        {
-            return Some(schema);
-        }
-        // Binary download responses have description only.
-        return None;
+        // Media types are object keys, not JSON Pointer path segments (`/` in
+        // `application/json` would otherwise be interpreted as a separator).
+        return response
+            .get("content")
+            .and_then(Value::as_object)
+            .and_then(|content| content.get("application/json"))
+            .and_then(|media| media.get("schema"))
+            .cloned();
     }
     None
 }
@@ -330,11 +330,75 @@ fn merge_body_schema(
 pub fn build_output_schema(
     doc: &Value,
     operation: &OpenApiOperation,
-) -> Result<Option<Value>, String> {
-    let Some(schema) = &operation.success_schema else {
-        return Ok(None);
-    };
-    Ok(Some(resolve_schema(doc, schema, &mut Vec::new())?))
+    response_mode: super::ResponseMode,
+    wrapper: Option<WrapperKind>,
+) -> Result<Value, String> {
+    use super::ResponseMode;
+
+    if matches!(response_mode, ResponseMode::Download) {
+        return Ok(json!({
+            "type": "object",
+            "properties": {
+                "bytes_written": { "type": "integer", "format": "uint64", "minimum": 0 },
+                "output_path": { "type": "string" }
+            },
+            "required": ["bytes_written", "output_path"],
+            "additionalProperties": false
+        }));
+    }
+    if matches!(response_mode, ResponseMode::Empty) {
+        return Ok(json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        }));
+    }
+
+    let schema = operation.success_schema.as_ref().ok_or_else(|| {
+        format!(
+            "{}: JSON success response is missing a schema",
+            operation.operation_id
+        )
+    })?;
+    let mut resolved = resolve_schema(doc, schema, &mut Vec::new())?;
+    if matches!(wrapper, Some(WrapperKind::RotateToken)) {
+        let object = resolved.as_object_mut().ok_or_else(|| {
+            format!(
+                "{}: rotation output must be an object",
+                operation.operation_id
+            )
+        })?;
+        let properties = object
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| {
+                format!(
+                    "{}: rotation output object is missing properties",
+                    operation.operation_id
+                )
+            })?;
+        if properties.remove("token").is_none() {
+            return Err(format!(
+                "{}: rotation wire response is missing token",
+                operation.operation_id
+            ));
+        }
+        properties.insert("token_path".to_owned(), json!({ "type": "string" }));
+        if let Some(required) = object.get_mut("required").and_then(Value::as_array_mut) {
+            required.retain(|field| field.as_str() != Some("token"));
+            if !required
+                .iter()
+                .any(|field| field.as_str() == Some("token_path"))
+            {
+                required.push(Value::String("token_path".to_owned()));
+            }
+            required.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+        } else {
+            object.insert("required".to_owned(), json!(["token_path"]));
+        }
+        object.insert("additionalProperties".to_owned(), Value::Bool(false));
+    }
+    Ok(resolved)
 }
 
 /// Resolve `$ref` and compose allOf into a self-contained schema value.

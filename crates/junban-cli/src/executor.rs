@@ -1,13 +1,14 @@
 //! Bounded HTTP request plans for catalog and operator commands.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use junban_server::MAX_BACKUP_BODY_BYTES;
 use reqwest::{Body, Method, StatusCode, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -52,7 +53,7 @@ pub enum PlannedResponse {
 
 #[derive(Debug, Clone)]
 pub enum PostSuccessAction {
-    /// Write `token` field from JSON response to a private exclusive path.
+    /// Durably finalize `token` from the response at a resumable reserved path.
     WriteRotatedToken { path: PathBuf },
 }
 
@@ -62,6 +63,22 @@ pub struct ExecutionResult {
     pub value: Value,
     pub status: u16,
     pub operation_id: Option<String>,
+}
+
+const TOKEN_ROTATION_PENDING_VERSION: u8 = 1;
+const TOKEN_ROTATION_PENDING_SUFFIX: &str = ".junban-token-rotation.pending.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingTokenRotation {
+    version: u8,
+    operation_id: String,
+}
+
+#[derive(Debug)]
+enum RotationPreparation {
+    Dispatch,
+    AlreadyFinalized(ExecutionResult),
 }
 
 /// Build a request plan from a catalog tool and JSON object input.
@@ -248,6 +265,7 @@ fn tool_confirm_value(tool: &ToolDefinition) -> Option<&'static str> {
                 Some("delete")
             }
         }
+        Some(WrapperKind::BulkTasks) => Some("delete"),
         _ => None,
     }
 }
@@ -281,15 +299,38 @@ impl Session {
     }
 
     /// Execute a bounded request plan with at most one safe reconciliation retry.
-    pub async fn execute_plan(&mut self, plan: RequestPlan) -> Result<ExecutionResult, CliError> {
+    pub async fn execute_plan(
+        &mut self,
+        mut plan: RequestPlan,
+    ) -> Result<ExecutionResult, CliError> {
+        if matches!(
+            plan.post_success,
+            Some(PostSuccessAction::WriteRotatedToken { .. })
+        ) {
+            match prepare_token_rotation(&mut plan)? {
+                RotationPreparation::Dispatch => {}
+                RotationPreparation::AlreadyFinalized(result) => return Ok(result),
+            }
+        }
+
         let attempts = if plan.never_retry { 1 } else { 2 };
         let mut last_ambiguous = None;
         for attempt in 0..attempts {
             match self.execute_plan_once(&plan).await {
                 Ok(result) => return Ok(result),
-                Err(PlanFailure::Rejected(error) | PlanFailure::Local(error)) => return Err(error),
+                Err(PlanFailure::Rejected(error)) => {
+                    cleanup_rejected_rotation(&plan);
+                    return Err(error);
+                }
+                Err(PlanFailure::Local(error)) => return Err(error),
                 Err(PlanFailure::Ambiguous(error)) => {
                     if attempt + 1 >= attempts {
+                        if plan.never_retry {
+                            return Err(restore_outcome_unknown());
+                        }
+                        if plan.post_success.is_some() {
+                            return Err(token_rotation_outcome_unknown());
+                        }
                         return Err(error);
                     }
                     last_ambiguous = Some(error);
@@ -350,7 +391,7 @@ impl Session {
 
         let response = builder.send().await.map_err(|error| {
             let mapped = map_transport_error(error);
-            if plan.never_retry || plan.operation_id.is_none() {
+            if plan.operation_id.is_none() {
                 PlanFailure::Local(mapped)
             } else {
                 PlanFailure::Ambiguous(mapped)
@@ -438,32 +479,14 @@ impl Session {
                     ))
                 })?;
                 if let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success {
-                    let token = value.get("token").and_then(Value::as_str).ok_or_else(|| {
-                        PlanFailure::Ambiguous(CliError::runtime(
-                            "token_rotation_response_invalid",
-                            "rotation response did not include a token field",
-                        ))
-                    })?;
-                    crate::auth::write_token_file_exclusive_pub(path, token).map_err(|error| {
-                        PlanFailure::Local(CliError::runtime(
-                            "token_rotation_write_failed",
-                            format!(
-                                "token rotated but could not write {}: {}",
-                                path.display(),
-                                error
-                            ),
-                        ))
-                    })?;
-                    let mut safe = value.clone();
-                    if let Some(obj) = safe.as_object_mut() {
-                        obj.remove("token");
-                        obj.insert(
-                            "token_path".to_owned(),
-                            Value::String(path.display().to_string()),
-                        );
-                    }
+                    let token = value
+                        .get("token")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
+                    finalize_token_rotation(path, token)
+                        .map_err(|_| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
                     return Ok(ExecutionResult {
-                        value: safe,
+                        value: json!({ "token_path": path.display().to_string() }),
                         status: status.as_u16(),
                         operation_id: plan.operation_id.clone(),
                     });
@@ -476,6 +499,186 @@ impl Session {
             }
         }
     }
+}
+
+fn token_rotation_pending_path(path: &Path) -> Result<PathBuf, CliError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| {
+            CliError::usage(
+                "invalid_input_field",
+                "write_token must name a destination file",
+            )
+        })?
+        .to_os_string();
+    name.push(TOKEN_ROTATION_PENDING_SUFFIX);
+    Ok(parent.join(name))
+}
+
+fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation, CliError> {
+    let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success else {
+        return Ok(RotationPreparation::Dispatch);
+    };
+    crate::auth::prepare_private_output_parent(path)?;
+    let pending_path = token_rotation_pending_path(path)?;
+
+    match fs::read(&pending_path) {
+        Ok(bytes) => {
+            let pending: PendingTokenRotation = serde_json::from_slice(&bytes).map_err(|_| {
+                CliError::runtime(
+                    "token_rotation_state_invalid",
+                    "token rotation pending state is invalid; inspect the destination and pending file before retrying",
+                )
+            })?;
+            if pending.version != TOKEN_ROTATION_PENDING_VERSION
+                || Uuid::parse_str(&pending.operation_id).is_err()
+            {
+                return Err(CliError::runtime(
+                    "token_rotation_state_invalid",
+                    "token rotation pending state has an unsupported version or operation id",
+                ));
+            }
+            let metadata = fs::symlink_metadata(path).map_err(|_| {
+                CliError::runtime(
+                    "token_rotation_state_invalid",
+                    "token rotation destination is missing while pending state exists",
+                )
+            })?;
+            if !metadata.file_type().is_file() {
+                return Err(CliError::runtime(
+                    "token_rotation_state_invalid",
+                    "token rotation destination is not a regular reserved file",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    return Err(CliError::runtime(
+                        "token_rotation_state_invalid",
+                        "token rotation destination is not owner-private",
+                    ));
+                }
+            }
+            plan.operation_id = Some(pending.operation_id.clone());
+            if metadata.len() > 0 {
+                junban_storage::remove_private_file_durable(&pending_path)
+                    .map_err(|_| token_rotation_outcome_unknown())?;
+                return Ok(RotationPreparation::AlreadyFinalized(ExecutionResult {
+                    value: json!({ "token_path": path.display().to_string() }),
+                    status: StatusCode::OK.as_u16(),
+                    operation_id: Some(pending.operation_id),
+                }));
+            }
+            Ok(RotationPreparation::Dispatch)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(path).is_ok() {
+                return Err(CliError::usage(
+                    "token_path_exists",
+                    "refusing to rotate into an existing destination without matching pending state",
+                ));
+            }
+            let operation_id = plan.operation_id.clone().ok_or_else(|| {
+                CliError::runtime(
+                    "catalog_operation_id_missing",
+                    "token rotation requires an operation id",
+                )
+            })?;
+            let reserved = junban_storage::create_owner_private_file(path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    CliError::usage(
+                        "token_path_exists",
+                        "refusing to rotate into an existing destination",
+                    )
+                } else {
+                    CliError::runtime(
+                        "token_rotation_reserve_failed",
+                        "could not reserve an owner-private token destination",
+                    )
+                }
+            })?;
+            if reserved.sync_all().is_err() {
+                drop(reserved);
+                let _ = fs::remove_file(path);
+                return Err(CliError::runtime(
+                    "token_rotation_reserve_failed",
+                    "could not sync the reserved token destination",
+                ));
+            }
+            drop(reserved);
+            let pending = PendingTokenRotation {
+                version: TOKEN_ROTATION_PENDING_VERSION,
+                operation_id,
+            };
+            let mut bytes = serde_json::to_vec(&pending).map_err(|_| {
+                CliError::runtime(
+                    "token_rotation_state_failed",
+                    "could not encode token rotation pending state",
+                )
+            })?;
+            bytes.push(b'\n');
+            if junban_storage::atomic_publish_private_bytes(&pending_path, &bytes, false).is_err() {
+                let _ = junban_storage::remove_private_file_durable(path);
+                return Err(CliError::runtime(
+                    "token_rotation_state_failed",
+                    "could not durably persist token rotation pending state",
+                ));
+            }
+            Ok(RotationPreparation::Dispatch)
+        }
+        Err(_) => Err(CliError::runtime(
+            "token_rotation_state_invalid",
+            "could not read token rotation pending state",
+        )),
+    }
+}
+
+fn finalize_token_rotation(path: &Path, token: &str) -> std::io::Result<()> {
+    finalize_token_rotation_with(path, token, |destination, contents| {
+        junban_storage::atomic_publish_private_bytes(destination, contents, true)
+    })
+}
+
+fn finalize_token_rotation_with(
+    path: &Path,
+    token: &str,
+    publish: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut contents = token.as_bytes().to_vec();
+    contents.push(b'\n');
+    publish(path, &contents)?;
+    junban_storage::remove_private_file_durable(
+        &token_rotation_pending_path(path)
+            .map_err(|error| std::io::Error::other(error.to_string()))?,
+    )
+}
+
+fn cleanup_rejected_rotation(plan: &RequestPlan) {
+    let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success else {
+        return;
+    };
+    if fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0) {
+        let _ = fs::remove_file(path);
+    }
+    if let Ok(pending) = token_rotation_pending_path(path) {
+        let _ = junban_storage::remove_private_file_durable(&pending);
+    }
+}
+
+fn token_rotation_outcome_unknown() -> CliError {
+    CliError::runtime(
+        "token_rotation_outcome_unknown",
+        "token rotation outcome is unknown; the reserved destination and pending state were retained. Rerun the same command with the same destination to resume",
+    )
+}
+
+fn restore_outcome_unknown() -> CliError {
+    CliError::runtime(
+        "restore_outcome_unknown",
+        "restore outcome is unknown; do not retry automatically. Restart Junban, then check maintenance/recovery status before deciding whether to restore again",
+    )
 }
 
 enum PlanFailure {
@@ -507,95 +710,59 @@ async fn stream_download(
     if path.exists() && !overwrite {
         return Err(CliError::usage(
             "output_exists",
-            format!(
-                "refusing to overwrite existing path {} (pass overwrite=true)",
-                path.display()
-            ),
+            "refusing to overwrite an existing output path (pass overwrite=true)",
         ));
     }
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        tokio::fs::create_dir_all(parent).await.map_err(|error| {
+        tokio::fs::create_dir_all(parent).await.map_err(|_| {
             CliError::runtime(
                 "output_parent_failed",
-                format!("could not create parent for {}: {error}", path.display()),
+                "could not create the output parent directory",
             )
         })?;
     }
 
-    let temp_path = owner_private_temp_path(path);
+    // The std helper opens with 0600 on Unix and WRITE_DAC + a protected
+    // owner-only DACL on Windows before any response bytes are consumed.
+    let (file, temp_path) = junban_storage::create_private_artifact_temp(path).map_err(|_| {
+        CliError::runtime(
+            "output_temp_failed",
+            "could not create an owner-private temporary download",
+        )
+    })?;
     let cleanup = TempPath(temp_path.clone());
-    let mut file = tokio::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp_path)
-        .await
-        .map_err(|error| {
-            CliError::runtime(
-                "output_temp_failed",
-                format!(
-                    "could not create temporary download {}: {error}",
-                    temp_path.display()
-                ),
-            )
-        })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&temp_path, std::fs::Permissions::from_mode(0o600))
-            .await
-            .map_err(|error| {
-                CliError::runtime(
-                    "output_temp_chmod_failed",
-                    format!("could not protect temporary download: {error}"),
-                )
-            })?;
-    }
+    let mut file = tokio::fs::File::from_std(file);
 
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| {
-            CliError::runtime(
-                "download_stream_failed",
-                format!("download failed: {error}"),
-            )
-        })?;
-        file.write_all(&chunk).await.map_err(|error| {
-            CliError::runtime(
-                "download_write_failed",
-                format!("could not write download: {error}"),
-            )
-        })?;
+        let chunk = chunk
+            .map_err(|_| CliError::runtime("download_stream_failed", "download stream failed"))?;
+        file.write_all(&chunk)
+            .await
+            .map_err(|_| CliError::runtime("download_write_failed", "could not write download"))?;
     }
-    file.flush().await.map_err(|error| {
-        CliError::runtime(
-            "download_flush_failed",
-            format!("could not flush download: {error}"),
-        )
-    })?;
-    file.sync_all().await.map_err(|error| {
-        CliError::runtime(
-            "download_sync_failed",
-            format!("could not sync download: {error}"),
-        )
-    })?;
+    file.flush()
+        .await
+        .map_err(|_| CliError::runtime("download_flush_failed", "could not flush download"))?;
+    file.sync_all()
+        .await
+        .map_err(|_| CliError::runtime("download_sync_failed", "could not sync download"))?;
     drop(file);
 
-    if overwrite && path.exists() {
-        tokio::fs::remove_file(path).await.map_err(|error| {
-            CliError::runtime(
-                "output_replace_failed",
-                format!("could not replace {}: {error}", path.display()),
+    junban_storage::publish_private_artifact(&temp_path, path, overwrite).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists && !overwrite {
+            CliError::usage(
+                "output_exists",
+                "output path appeared before publication; existing bytes were preserved",
             )
-        })?;
-    }
-    tokio::fs::rename(&temp_path, path).await.map_err(|error| {
-        CliError::runtime(
-            "output_finalize_failed",
-            format!("could not finalize {}: {error}", path.display()),
-        )
+        } else {
+            CliError::runtime(
+                "output_finalize_failed",
+                "could not atomically finalize the download; existing bytes were preserved",
+            )
+        }
     })?;
     cleanup.defuse();
     Ok(())
@@ -613,20 +780,6 @@ impl Drop for TempPath {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
-}
-
-fn owner_private_temp_path(final_path: &Path) -> PathBuf {
-    let parent = final_path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = final_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("download");
-    parent.join(format!(
-        ".junban-{}-{}-{}.part",
-        std::process::id(),
-        Uuid::now_v7(),
-        file_name
-    ))
 }
 
 fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<String, CliError> {
@@ -842,5 +995,140 @@ mod tests {
         let id = uuid::Uuid::now_v7().to_string();
         let err = plan_tool_call(tool, json!({ "task_id": id })).unwrap_err();
         assert_eq!(err.code(), "confirmation_required");
+    }
+
+    #[test]
+    fn bulk_delete_conditionally_requires_and_strips_confirmation() {
+        let tool = catalog().get("bulk_tasks").unwrap();
+        let id = Uuid::now_v7().to_string();
+        let missing = plan_tool_call(
+            tool,
+            json!({ "task_ids": [&id], "action": { "type": "delete" } }),
+        )
+        .unwrap_err();
+        assert_eq!(missing.code(), "confirmation_required");
+        let wrong = plan_tool_call(
+            tool,
+            json!({
+                "task_ids": [&id],
+                "action": { "type": "delete" },
+                "confirm": "yes"
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(wrong.code(), "confirmation_required");
+
+        let plan = plan_tool_call(
+            tool,
+            json!({
+                "task_ids": [&id],
+                "action": { "type": "delete" },
+                "confirm": "delete"
+            }),
+        )
+        .unwrap();
+        let RequestBody::Json(bytes) = plan.body else {
+            panic!("bulk requires JSON body")
+        };
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body.get("confirm").is_none());
+
+        let irrelevant = plan_tool_call(
+            tool,
+            json!({
+                "task_ids": [&id],
+                "action": { "type": "complete" },
+                "confirm": "delete"
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(irrelevant.code(), "unexpected_input_field");
+        plan_tool_call(
+            tool,
+            json!({ "task_ids": [&id], "action": { "type": "complete" } }),
+        )
+        .unwrap();
+    }
+
+    fn rotation_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "junban-rotation-unit-{label}-{}-{}",
+            std::process::id(),
+            Uuid::now_v7()
+        ))
+    }
+
+    fn rotation_plan(path: &Path) -> RequestPlan {
+        plan_tool_call(
+            catalog().get("rotate_token").unwrap(),
+            json!({
+                "write_token": path.display().to_string(),
+                "confirm": "rotate-token"
+            }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn token_rotation_reservation_resumes_exact_operation_and_rejects_unrelated_target() {
+        let path = rotation_path("resume");
+        let mut first = rotation_plan(&path);
+        assert!(matches!(
+            prepare_token_rotation(&mut first).unwrap(),
+            RotationPreparation::Dispatch
+        ));
+        let operation_id = first.operation_id.clone().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+
+        let mut resumed = rotation_plan(&path);
+        assert!(matches!(
+            prepare_token_rotation(&mut resumed).unwrap(),
+            RotationPreparation::Dispatch
+        ));
+        assert_eq!(resumed.operation_id.as_deref(), Some(operation_id.as_str()));
+
+        fs::remove_file(token_rotation_pending_path(&path).unwrap()).unwrap();
+        let error = prepare_token_rotation(&mut rotation_plan(&path)).unwrap_err();
+        assert_eq!(error.code(), "token_path_exists");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn token_rotation_write_failure_retains_strict_resumable_state() {
+        let path = rotation_path("write-failure");
+        let mut plan = rotation_plan(&path);
+        prepare_token_rotation(&mut plan).unwrap();
+        let operation_id = plan.operation_id.clone();
+        let error = finalize_token_rotation_with(&path, "not-logged-token", |_, _| {
+            Err(std::io::Error::other("injected token write failure"))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        assert!(token_rotation_pending_path(&path).unwrap().is_file());
+
+        let mut resumed = rotation_plan(&path);
+        prepare_token_rotation(&mut resumed).unwrap();
+        assert_eq!(resumed.operation_id, operation_id);
+        cleanup_rejected_rotation(&resumed);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn token_rotation_corrupt_or_unknown_state_fails_closed() {
+        let path = rotation_path("corrupt");
+        let mut plan = rotation_plan(&path);
+        prepare_token_rotation(&mut plan).unwrap();
+        let pending = token_rotation_pending_path(&path).unwrap();
+        fs::write(
+            &pending,
+            br#"{"version":2,"operation_id":"bad","extra":true}"#,
+        )
+        .unwrap();
+        let error = prepare_token_rotation(&mut rotation_plan(&path)).unwrap_err();
+        assert_eq!(error.code(), "token_rotation_state_invalid");
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        fs::remove_file(pending).unwrap();
+        fs::remove_file(path).unwrap();
     }
 }

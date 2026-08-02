@@ -2,14 +2,17 @@
 
 use std::{
     fs,
+    net::TcpListener as StdTcpListener,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use junban_server::{LocalApiOwner, TOKEN_FILE};
 use junban_storage::ProfileOwner;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn unique_temp(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -64,6 +67,69 @@ fn run_json(profile: &Path, args: &[&str]) -> (i32, Value, String) {
     (code, value, stderr)
 }
 
+async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut request = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    let header_end = loop {
+        let read = socket.read(&mut buffer).await.unwrap();
+        assert!(read > 0, "connection closed before headers");
+        request.extend_from_slice(&buffer[..read]);
+        if let Some(index) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+            break index + 4;
+        }
+    };
+    let headers = String::from_utf8_lossy(&request[..header_end]);
+    let content_len = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().unwrap())
+        })
+        .unwrap_or(0);
+    while request.len() < header_end + content_len {
+        let read = socket.read(&mut buffer).await.unwrap();
+        assert!(read > 0, "connection closed before body");
+        request.extend_from_slice(&buffer[..read]);
+    }
+    request
+}
+
+async fn write_json_response(socket: &mut tokio::net::TcpStream, body: &str) {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
+}
+
+async fn accept_health(listener: &tokio::net::TcpListener) {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let request = read_http_request(&mut socket).await;
+    assert!(String::from_utf8_lossy(&request).starts_with("GET /api/v1/health "));
+    assert!(!String::from_utf8_lossy(&request).contains("Authorization:"));
+    write_json_response(&mut socket, r#"{"status":"ok","instance_id":"fake"}"#).await;
+}
+
+fn explicit_command(server: &str, credential: &Path) -> Command {
+    let mut command = junban();
+    command.args([
+        "--json",
+        "--server",
+        server,
+        "--credential-file",
+        credential.to_str().unwrap(),
+    ]);
+    command
+}
+
+fn fake_listener() -> (StdTcpListener, String) {
+    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    (listener, server)
+}
+
 fn extract_task_id(created: &Value, profile: &Path) -> String {
     let candidates = [
         created.pointer("/event/entity_id").and_then(Value::as_str),
@@ -100,7 +166,7 @@ fn tools_list_json_is_versioned_and_deterministic() {
     assert_eq!(code_a, 0);
     assert_eq!(code_b, 0);
     assert_eq!(value_a["version"], 1);
-    assert_eq!(value_a["tools"].as_array().unwrap().len(), 88);
+    assert_eq!(value_a["tools"].as_array().unwrap().len(), 87);
     assert_eq!(value_a, value_b);
     fs::remove_dir_all(root).unwrap();
 }
@@ -176,6 +242,43 @@ fn task_project_tag_export_backup_round_trip_on_temporary_owner() {
     let (code, _, _) = run_json(
         &profile,
         &["task", "delete", &task_id, "--confirm", "delete"],
+    );
+    assert_eq!(code, 0);
+
+    let (code, created, _) = run_json(&profile, &["task", "add", "Bulk generic"]);
+    assert_eq!(code, 0);
+    let generic_id = extract_task_id(&created, &profile);
+    let missing = format!(r#"{{"task_ids":["{generic_id}"],"action":{{"type":"delete"}}}}"#);
+    let (code, error, _) = run_json(
+        &profile,
+        &["tool", "call", "bulk_tasks", "--input", &missing],
+    );
+    assert_ne!(code, 0);
+    assert_eq!(error["error"]["code"], "confirmation_required");
+    let confirmed = format!(
+        r#"{{"task_ids":["{generic_id}"],"action":{{"type":"delete"}},"confirm":"delete"}}"#
+    );
+    let (code, _, _) = run_json(
+        &profile,
+        &["tool", "call", "bulk_tasks", "--input", &confirmed],
+    );
+    assert_eq!(code, 0);
+
+    let (code, created, _) = run_json(&profile, &["task", "add", "Bulk human"]);
+    assert_eq!(code, 0);
+    let human_id = extract_task_id(&created, &profile);
+    let (code, _, _) = run_json(
+        &profile,
+        &[
+            "task",
+            "bulk",
+            "--action",
+            "delete",
+            "--id",
+            &human_id,
+            "--confirm",
+            "delete",
+        ],
     );
     assert_eq!(code, 0);
 
@@ -281,6 +384,40 @@ fn at_file_input_works_for_tool_call() {
 }
 
 #[test]
+fn json_intent_turns_clap_failures_into_one_redacted_json_error() {
+    let cases: &[&[&str]] = &[
+        &["--json", "unknown-command", "inline-secret-value"],
+        &["unknown-command", "--json"],
+        &["task", "list", "--limit", "not-a-number", "--json"],
+        &["status", "--data-dir", "--json"],
+    ];
+    for args in cases {
+        let output = junban()
+            .args(*args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "args={args:?}");
+        assert!(output.stderr.is_empty(), "args={args:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "args={args:?}");
+        let value: Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(value["error"]["code"], "argument_parse_failed");
+        assert!(!stdout.contains("inline-secret-value"));
+        assert!(!stdout.contains("not-a-number"));
+    }
+
+    let help = junban().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:"));
+    let human_error = junban().arg("unknown-command").output().unwrap();
+    assert!(!human_error.status.success());
+    assert!(human_error.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&human_error.stderr).contains("Usage:"));
+}
+
+#[test]
 fn restore_requires_confirm_and_never_prints_binary() {
     let root = unique_temp("restore-confirm");
     let profile = root.join("profile");
@@ -293,5 +430,196 @@ fn restore_requires_confirm_and_never_prints_binary() {
     );
     assert_ne!(code, 0);
     assert_eq!(err["error"]["code"], "confirmation_required");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rotation_existing_target_fails_before_authorized_request() {
+    let root = unique_temp("rotation-existing");
+    fs::create_dir_all(&root).unwrap();
+    let credential = root.join("operator.token");
+    fs::write(&credential, "previous-bearer\n").unwrap();
+    let destination = root.join("rotated.token");
+    fs::write(&destination, b"unrelated").unwrap();
+    let (listener, server) = fake_listener();
+    let server_thread = thread::spawn(move || {
+        runtime().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            accept_health(&listener).await;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                    .await
+                    .is_err(),
+                "an authorized rotation request was sent"
+            );
+        });
+    });
+
+    let output = explicit_command(&server, &credential)
+        .args([
+            "server",
+            "rotate-token",
+            "--write-token",
+            destination.to_str().unwrap(),
+            "--confirm",
+            "rotate-token",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "token_path_exists");
+    assert_eq!(fs::read(&destination).unwrap(), b"unrelated");
+    server_thread.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
+    let root = unique_temp("rotation-resume");
+    fs::create_dir_all(&root).unwrap();
+    let credential = root.join("operator.token");
+    fs::write(&credential, "previous-bearer\n").unwrap();
+    let destination = root.join("rotated.token");
+    let (listener, server) = fake_listener();
+    let server_thread = thread::spawn(move || {
+        runtime().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let mut keys = Vec::new();
+            for _ in 0..2 {
+                if keys.is_empty() {
+                    accept_health(&listener).await;
+                }
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut socket).await;
+                let text = String::from_utf8_lossy(&request);
+                assert!(text.starts_with("POST /api/v1/auth/rotate "));
+                assert!(text.contains("Authorization: Bearer previous-bearer"));
+                let key = text
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("idempotency-key")
+                            .then(|| value.trim().to_owned())
+                    })
+                    .unwrap();
+                keys.push(key);
+                // Commit is modeled by remembering the receipt, then dropping both
+                // response attempts from the first CLI process.
+                drop(socket);
+            }
+            accept_health(&listener).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            let text = String::from_utf8_lossy(&request);
+            let key = text
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("idempotency-key")
+                        .then(|| value.trim().to_owned())
+                })
+                .unwrap();
+            assert_eq!(keys, vec![key.clone(), key]);
+            write_json_response(&mut socket, r#"{"token":"exact-receipt-token"}"#).await;
+        });
+    });
+
+    let generic_input = format!(
+        r#"{{"write_token":"{}","confirm":"rotate-token"}}"#,
+        destination.display()
+    );
+    let first = explicit_command(&server, &credential)
+        .args(["tool", "call", "rotate_token", "--input", &generic_input])
+        .output()
+        .unwrap();
+    assert!(!first.status.success());
+    let first_json: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(
+        first_json["error"]["code"],
+        "token_rotation_outcome_unknown"
+    );
+    assert_eq!(fs::metadata(&destination).unwrap().len(), 0);
+
+    let second = explicit_command(&server, &credential)
+        .args([
+            "server",
+            "rotate-token",
+            "--write-token",
+            destination.to_str().unwrap(),
+            "--confirm",
+            "rotate-token",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        second.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let result: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(result["token_path"], destination.to_str().unwrap());
+    assert!(result.get("token").is_none());
+    assert_eq!(
+        fs::read_to_string(&destination).unwrap(),
+        "exact-receipt-token\n"
+    );
+    assert!(
+        !root
+            .join("rotated.token.junban-token-rotation.pending.json")
+            .exists()
+    );
+    server_thread.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn restore_body_drop_is_one_request_and_reports_outcome_unknown() {
+    let root = unique_temp("restore-unknown");
+    fs::create_dir_all(&root).unwrap();
+    let credential = root.join("operator.token");
+    fs::write(&credential, "operator-bearer\n").unwrap();
+    let backup = root.join("input.junban-backup");
+    fs::write(&backup, b"fake-but-nonempty-upload").unwrap();
+    let (listener, server) = fake_listener();
+    let server_thread = thread::spawn(move || {
+        runtime().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            accept_health(&listener).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            let text = String::from_utf8_lossy(&request);
+            assert!(text.starts_with("POST /api/v1/restore "));
+            assert!(text.ends_with("fake-but-nonempty-upload"));
+            drop(socket);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                    .await
+                    .is_err(),
+                "restore was retried"
+            );
+        });
+    });
+
+    let output = explicit_command(&server, &credential)
+        .args([
+            "data",
+            "restore",
+            "--input",
+            backup.to_str().unwrap(),
+            "--confirm",
+            "restore",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "restore_outcome_unknown");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(message.contains("Restart Junban"));
+    assert!(message.contains("maintenance/recovery status"));
+    server_thread.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }

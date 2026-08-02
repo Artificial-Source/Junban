@@ -44,6 +44,9 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "settle_reminder_delivered",
     "settle_reminder_failed",
     "mark_owner_lost_reminders",
+    // Raw automation secrets are accepted only by the reviewed `auth create
+    // --write-token` ambiguity protocol, never by generic tool input.
+    "create_automation_credential",
 ];
 
 /// HTTP timeout class for a catalog entry.
@@ -84,6 +87,7 @@ pub enum ToolAccess {
     Read,
     Write,
     Data,
+    #[serde(rename = "operator")]
     OperatorOnly,
 }
 
@@ -151,6 +155,8 @@ pub enum WrapperKind {
     RotateToken,
     /// Requires confirmation value only (clear diagnostics, deletes via ergonomic path).
     ConfirmOnly,
+    /// Requires confirmation only when the nested bulk action is delete.
+    BulkTasks,
 }
 
 /// Typed execution mapping for one catalog entry.
@@ -175,8 +181,7 @@ pub struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<Value>,
+    pub output_schema: Value,
     pub access: ToolAccess,
     pub kind: ToolKind,
     pub timeout_class: TimeoutClass,
@@ -291,7 +296,8 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
             ));
         }
 
-        let output_schema = openapi::build_output_schema(&doc, operation)?;
+        let output_schema =
+            openapi::build_output_schema(&doc, operation, meta.response_mode, meta.wrapper)?;
 
         if !seen_names.insert(operation_id.clone()) {
             return Err(format!("duplicate catalog tool name '{operation_id}'"));
@@ -391,7 +397,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
     use ResponseMode::{Download, Empty, Json as JsonResp};
     use TimeoutClass::{Mutation, ShortRead, StagedData};
     use ToolKind::{Mutation as Mut, Read};
-    use WrapperKind::{ConfirmOnly, DownloadPath, RestoreUpload, RotateToken};
+    use WrapperKind::{BulkTasks, ConfirmOnly, DownloadPath, RestoreUpload, RotateToken};
 
     let read = |description: &'static str| InventoryMeta {
         description,
@@ -461,7 +467,18 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             false,
         ),
         "reorder_tasks" => mutation("Reorder tasks within a scope", false, false),
-        "bulk_tasks" => mutation("Apply one bulk action to many tasks", true, false),
+        "bulk_tasks" => InventoryMeta {
+            description: "Apply one bulk action to many tasks",
+            kind: Mut,
+            timeout_class: Mutation,
+            destructive: true,
+            idempotent: false,
+            body_mode: JsonBody,
+            response_mode: JsonResp,
+            wrapper: Some(BulkTasks),
+            never_retry: false,
+            confirm_value: Some("delete"),
+        },
         "undo_operation" => {
             mutation_no_body("Undo a prior mutation by source operation ID", false, false)
         }
@@ -562,9 +579,18 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         "list_task_activity" => read("List activity for a task"),
 
         // Capture / parsing
-        "parse_quick_entry" => mutation("Parse natural-language quick entry text", false, true),
-        "parse_filter" => mutation("Parse a filter expression", false, true),
-        "parse_text_import" => mutation("Parse freeform text import drafts", false, true),
+        "parse_quick_entry" => InventoryMeta {
+            body_mode: JsonBody,
+            ..read("Parse natural-language quick entry text")
+        },
+        "parse_filter" => InventoryMeta {
+            body_mode: JsonBody,
+            ..read("Parse a filter expression")
+        },
+        "parse_text_import" => InventoryMeta {
+            body_mode: JsonBody,
+            ..read("Parse freeform text import drafts")
+        },
 
         // Reminders (user-facing only)
         "list_task_reminders" => read("List reminders for a task"),
@@ -637,7 +663,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         // Data plane
         "preview_import" => InventoryMeta {
             description: "Preview a JSON, CSV, or Markdown import without writing",
-            kind: Mut,
+            kind: Read,
             timeout_class: StagedData,
             destructive: false,
             idempotent: true,
@@ -661,10 +687,10 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         },
         "export_tasks" => InventoryMeta {
             description: "Export tasks as JSON, CSV, or Markdown to a local file",
-            kind: Read,
+            kind: Mut,
             timeout_class: StagedData,
-            destructive: false,
-            idempotent: true,
+            destructive: true,
+            idempotent: false,
             body_mode: NoBody,
             response_mode: Download,
             wrapper: Some(DownloadPath),
@@ -673,10 +699,10 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         },
         "create_backup" => InventoryMeta {
             description: "Create a complete .junban-backup artifact at a local path",
-            kind: Read,
+            kind: Mut,
             timeout_class: StagedData,
-            destructive: false,
-            idempotent: true,
+            destructive: true,
+            idempotent: false,
             body_mode: NoBody,
             response_mode: Download,
             wrapper: Some(DownloadPath),

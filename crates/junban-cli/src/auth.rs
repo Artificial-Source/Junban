@@ -232,7 +232,7 @@ fn write_token_file_exclusive_with(
     use std::fs::OpenOptions;
     use std::io::Write;
 
-    prepare_token_parent(path)?;
+    prepare_private_output_parent(path)?;
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -301,7 +301,7 @@ fn write_token_file_exclusive_with(
     Ok(())
 }
 
-fn prepare_token_parent(path: &Path) -> Result<(), CliError> {
+pub(crate) fn prepare_private_output_parent(path: &Path) -> Result<(), CliError> {
     let Some(parent) = path.parent().filter(|path| !path.as_os_str().is_empty()) else {
         return Ok(());
     };

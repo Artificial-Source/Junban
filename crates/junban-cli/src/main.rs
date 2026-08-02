@@ -1,9 +1,10 @@
 //! `junban` binary — discovery, catalog tools, and ergonomic commands.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 use junban_cli::auth::{
     create_credential, emit_create, emit_list, emit_revoke, list_credentials, parse_expires_at,
     parse_scope, revoke_credential,
@@ -425,13 +426,45 @@ fn confirm_is(value: &Option<String>, expected: &str) -> bool {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let args = Args::parse();
+    let raw: Vec<_> = std::env::args_os().collect();
+    let json_intent = raw.iter().skip(1).any(|arg| arg == OsStr::new("--json"));
+    let args = match Args::try_parse_from(&raw) {
+        Ok(args) => args,
+        Err(_error) if json_intent => {
+            let parse_error = CliError::usage(
+                "argument_parse_failed",
+                "command-line arguments are invalid; use --help for supported syntax",
+            );
+            if let Err(write_error) = output::write_json_error(&parse_error) {
+                output::write_stderr(&write_error.to_string());
+                return exit_code(write_error.exit_code());
+            }
+            return exit_code(parse_error.exit_code());
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            let _ = error.print();
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            let code = error.exit_code();
+            let _ = error.print();
+            return exit_code(code);
+        }
+    };
     let mode = if args.json {
         OutputMode::Json
     } else {
         OutputMode::Human
     };
-    let code = run(mode, args).await;
+    exit_code(run(mode, args).await)
+}
+
+fn exit_code(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 

@@ -103,13 +103,16 @@ fn catalog_schemas_are_self_contained_objects_without_refs() {
             "{} input schema still contains $ref",
             tool.name
         );
-        if let Some(output) = &tool.output_schema {
-            assert!(
-                !contains_ref(output),
-                "{} output schema still contains $ref",
-                tool.name
-            );
-        }
+        assert!(
+            !contains_ref(&tool.output_schema),
+            "{} output schema still contains $ref",
+            tool.name
+        );
+        assert!(
+            tool.output_schema.is_object(),
+            "{} output schema is missing",
+            tool.name
+        );
         assert!(
             !tool.name.is_empty() && !tool.description.is_empty(),
             "tool metadata incomplete"
@@ -215,11 +218,11 @@ fn contains_ref(value: &Value) -> bool {
 
 #[test]
 fn catalog_count_is_stable_snapshot() {
-    // 98 OpenAPI ops − 10 excluded (health, 2 SSE, 7 delivery) = 88.
+    // 98 OpenAPI ops − 11 excluded (health, 2 SSE, 7 delivery, raw credential create) = 87.
     let catalog = catalog();
     assert_eq!(
         catalog.tools.len(),
-        88,
+        87,
         "unexpected catalog size {}; names={:?}",
         catalog.tools.len(),
         catalog.names()
@@ -228,4 +231,120 @@ fn catalog_count_is_stable_snapshot() {
         version: catalog.version,
         tools: catalog.tools.clone(),
     };
+}
+
+#[test]
+fn output_schemas_match_actual_wrapped_results() {
+    let task = catalog().get("get_task").unwrap();
+    assert!(
+        task.output_schema.pointer("/properties/title").is_some(),
+        "representative DTO schema must be resolved"
+    );
+
+    for name in ["export_tasks", "create_backup"] {
+        let schema = &catalog().get(name).unwrap().output_schema;
+        assert_eq!(
+            openapi::object_property_names(schema),
+            ["bytes_written", "output_path"]
+        );
+        assert_eq!(schema["additionalProperties"], false);
+    }
+
+    let rotation = &catalog().get("rotate_token").unwrap().output_schema;
+    assert!(rotation.pointer("/properties/token").is_none());
+    assert!(rotation.pointer("/properties/token_path").is_some());
+    assert_eq!(rotation["additionalProperties"], false);
+
+    for name in ["revoke_automation_credential", "clear_diagnostics"] {
+        let schema = &catalog().get(name).unwrap().output_schema;
+        assert_eq!(
+            schema,
+            &serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            })
+        );
+    }
+}
+
+#[test]
+fn raw_credential_create_is_exactly_excluded_and_inputs_have_no_raw_secret_fields() {
+    assert!(EXCLUDED_OPERATION_IDS.contains(&"create_automation_credential"));
+    assert!(catalog().get("create_automation_credential").is_none());
+    assert!(catalog().get("list_automation_credentials").is_some());
+    assert!(catalog().get("revoke_automation_credential").is_some());
+
+    fn inspect(value: &Value, path: &mut Vec<String>, violations: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(properties) = map.get("properties").and_then(Value::as_object) {
+                    for name in properties.keys() {
+                        if matches!(name.as_str(), "token" | "secret" | "bearer" | "password") {
+                            violations.push(format!("{}.{name}", path.join(".")));
+                        }
+                    }
+                }
+                for (name, child) in map {
+                    path.push(name.clone());
+                    inspect(child, path, violations);
+                    path.pop();
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    inspect(child, path, violations);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut violations = Vec::new();
+    for tool in &catalog().tools {
+        inspect(
+            &tool.input_schema,
+            &mut vec![tool.name.clone()],
+            &mut violations,
+        );
+    }
+    assert!(violations.is_empty(), "raw secret inputs: {violations:?}");
+}
+
+#[test]
+fn pure_posts_and_local_downloads_have_exact_safety_metadata() {
+    for name in [
+        "parse_quick_entry",
+        "parse_filter",
+        "parse_text_import",
+        "preview_import",
+    ] {
+        let tool = catalog().get(name).unwrap();
+        assert_eq!(tool.kind, super::ToolKind::Read, "{name}");
+        assert!(tool.safety.read_only, "{name}");
+        assert!(tool.safety.idempotent, "{name}");
+        assert!(!tool.safety.destructive, "{name}");
+    }
+    for name in ["export_tasks", "create_backup"] {
+        let tool = catalog().get(name).unwrap();
+        assert_eq!(tool.kind, super::ToolKind::Mutation, "{name}");
+        assert!(!tool.safety.read_only, "{name}");
+        assert!(!tool.safety.idempotent, "{name}");
+        assert!(tool.safety.destructive, "{name}");
+        assert_eq!(tool.execution.method, "GET");
+        assert_eq!(tool.access, ToolAccess::Data);
+    }
+}
+
+#[test]
+fn operator_label_serializes_and_filters_exactly() {
+    let tool = catalog().get("rotate_token").unwrap();
+    assert_eq!(serde_json::to_value(tool).unwrap()["access"], "operator");
+    let filtered = catalog().filter_scope(Some("operator"));
+    assert!(!filtered.is_empty());
+    assert!(
+        filtered
+            .iter()
+            .all(|tool| serde_json::to_value(tool).unwrap()["access"] == "operator")
+    );
 }

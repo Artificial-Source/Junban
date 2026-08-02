@@ -1,5 +1,6 @@
 //! MCP prompts that assemble instructions plus live read-tool context.
 
+use junban_cli::catalog::wrappers::validate_civil_date as validate_catalog_civil_date;
 use junban_cli::{CliError, PrincipalCapabilities, Session};
 use rmcp::model::{Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::{Map, Value, json};
@@ -35,30 +36,20 @@ impl PromptKind {
         }
     }
 
-    #[must_use]
-    pub fn requires_write(self) -> bool {
-        matches!(self, Self::TriageInbox)
-    }
-
+    /// All prompts are read-only context assemblers; none require write.
     #[must_use]
     pub fn is_authorized(self, capabilities: &PrincipalCapabilities) -> bool {
-        if !capabilities.has_read() {
-            return false;
-        }
-        if self.requires_write() && !capabilities.has_write() {
-            return false;
-        }
-        true
+        capabilities.has_read()
     }
 
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
             Self::PlanMyDay => {
-                "Bounded plan for the selected day using current Today/planning context. Read-only."
+                "Bounded plan for the selected day using planning context and due tasks. Read-only."
             }
             Self::TriageInbox => {
-                "Triage the inbox with suggested next actions. Requires read and write scopes; does not mutate by itself."
+                "Triage the inbox with suggested next actions. Read-only; does not mutate data."
             }
             Self::WeeklyReview => "Weekly review using planning/stats context. Read-only.",
         }
@@ -137,7 +128,7 @@ pub fn parse_prompt_arguments(
     let date = match arguments.get("date") {
         None | Some(Value::Null) => None,
         Some(Value::String(raw)) => {
-            validate_civil_date(raw)?;
+            validate_prompt_civil_date(raw)?;
             Some(raw.clone())
         }
         Some(_) => {
@@ -163,33 +154,14 @@ pub fn parse_prompt_arguments(
     })
 }
 
-fn validate_civil_date(raw: &str) -> Result<(), CliError> {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return Err(CliError::usage(
+fn validate_prompt_civil_date(raw: &str) -> Result<(), CliError> {
+    // Reuse catalog/jiff civil-date parsing so impossible dates (e.g. 2030-02-31) reject.
+    validate_catalog_civil_date(raw, "date").map_err(|_| {
+        CliError::usage(
             "invalid_prompt_argument",
-            "date must be YYYY-MM-DD",
-        ));
-    }
-    let year: i32 = std::str::from_utf8(&bytes[0..4])
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| CliError::usage("invalid_prompt_argument", "date must be YYYY-MM-DD"))?;
-    let month: u8 = std::str::from_utf8(&bytes[5..7])
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| CliError::usage("invalid_prompt_argument", "date must be YYYY-MM-DD"))?;
-    let day: u8 = std::str::from_utf8(&bytes[8..10])
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| CliError::usage("invalid_prompt_argument", "date must be YYYY-MM-DD"))?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1970..=2100).contains(&year) {
-        return Err(CliError::usage(
-            "invalid_prompt_argument",
-            "date must be a valid civil date",
-        ));
-    }
-    Ok(())
+            "date must be a valid civil date in YYYY-MM-DD form",
+        )
+    })
 }
 
 fn parse_bounded_number(value: &Value, field: &str, min: u32, max: u32) -> Result<u32, CliError> {
@@ -231,6 +203,40 @@ fn parse_bounded_number(value: &Value, field: &str, min: u32, max: u32) -> Resul
     Ok(number)
 }
 
+/// Build the list_tasks query for plan-my-day (unit-tested).
+#[must_use]
+pub fn plan_my_day_task_query(date: Option<&str>) -> Value {
+    match date {
+        Some(date) => json!({ "due_on": date }),
+        None => json!({ "view": "today" }),
+    }
+}
+
+/// Extract stats `from`/`to` from a planning_weekly response (unit-tested).
+pub fn stats_range_from_weekly(weekly: &Value) -> Result<(String, String), CliError> {
+    let week_start = weekly
+        .get("week_start")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            CliError::runtime(
+                "prompt_context_invalid",
+                "planning_weekly response missing week_start",
+            )
+        })?;
+    let week_end = weekly
+        .get("week_end")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            CliError::runtime(
+                "prompt_context_invalid",
+                "planning_weekly response missing week_end",
+            )
+        })?;
+    validate_prompt_civil_date(week_start)?;
+    validate_prompt_civil_date(week_end)?;
+    Ok((week_start.to_owned(), week_end.to_owned()))
+}
+
 pub async fn build_prompt(
     session: &mut Session,
     kind: PromptKind,
@@ -249,21 +255,13 @@ pub async fn build_prompt(
                 .call_tool("planning_daily", Value::Object(daily_input))
                 .await?
                 .value;
-            let mut today_input = Map::new();
-            today_input.insert("view".into(), json!("today"));
-            if let Some(date) = &args.date {
-                // list_tasks uses due filters / view; date is for planning primarily.
-                let _ = date;
-            }
-            let today = session
-                .call_tool("list_tasks", Value::Object(today_input))
-                .await?
-                .value;
+            let task_query = plan_my_day_task_query(args.date.as_deref());
+            let day_tasks = session.call_tool("list_tasks", task_query).await?.value;
             json!({
                 "date": args.date,
                 "capacity_minutes": args.capacity,
                 "planning_daily": daily,
-                "today_tasks": today,
+                "day_tasks": day_tasks,
             })
         }
         PromptKind::TriageInbox => {
@@ -289,10 +287,14 @@ pub async fn build_prompt(
                 weekly_input.insert("date".into(), json!(date));
             }
             let weekly = session
-                .call_tool("planning_weekly", Value::Object(weekly_input.clone()))
+                .call_tool("planning_weekly", Value::Object(weekly_input))
                 .await?
                 .value;
-            let stats = session.call_tool("stats", json!({})).await?.value;
+            let (from, to) = stats_range_from_weekly(&weekly)?;
+            let stats = session
+                .call_tool("stats", json!({ "from": from, "to": to }))
+                .await?
+                .value;
             json!({
                 "date": args.date,
                 "planning_weekly": weekly,
@@ -349,6 +351,11 @@ mod tests {
         let err = parse_prompt_arguments(PromptKind::WeeklyReview, Some(&bad_date)).unwrap_err();
         assert_eq!(err.code(), "invalid_prompt_argument");
 
+        let mut impossible = Map::new();
+        impossible.insert("date".into(), json!("2030-02-31"));
+        let err = parse_prompt_arguments(PromptKind::PlanMyDay, Some(&impossible)).unwrap_err();
+        assert_eq!(err.code(), "invalid_prompt_argument");
+
         let mut bad_limit = Map::new();
         bad_limit.insert("limit".into(), json!(0));
         let err = parse_prompt_arguments(PromptKind::TriageInbox, Some(&bad_limit)).unwrap_err();
@@ -356,20 +363,41 @@ mod tests {
     }
 
     #[test]
-    fn triage_requires_write() {
+    fn all_prompts_require_only_read() {
         let read_only = PrincipalCapabilities {
             kind: junban_server::PrincipalKindDto::Automation,
             scopes: vec![junban_server::AutomationScope::Read],
         };
         assert!(PromptKind::PlanMyDay.is_authorized(&read_only));
-        assert!(!PromptKind::TriageInbox.is_authorized(&read_only));
-        let read_write = PrincipalCapabilities {
+        assert!(PromptKind::TriageInbox.is_authorized(&read_only));
+        assert!(PromptKind::WeeklyReview.is_authorized(&read_only));
+
+        let write_only = PrincipalCapabilities {
             kind: junban_server::PrincipalKindDto::Automation,
-            scopes: vec![
-                junban_server::AutomationScope::Read,
-                junban_server::AutomationScope::Write,
-            ],
+            scopes: vec![junban_server::AutomationScope::Write],
         };
-        assert!(PromptKind::TriageInbox.is_authorized(&read_write));
+        assert!(!PromptKind::TriageInbox.is_authorized(&write_only));
+        assert!(!PromptKind::PlanMyDay.is_authorized(&write_only));
+    }
+
+    #[test]
+    fn plan_my_day_query_uses_selected_due_on_or_today_view() {
+        assert_eq!(
+            plan_my_day_task_query(Some("2030-01-15")),
+            json!({ "due_on": "2030-01-15" })
+        );
+        assert_eq!(plan_my_day_task_query(None), json!({ "view": "today" }));
+    }
+
+    #[test]
+    fn weekly_stats_range_uses_planning_week_bounds() {
+        let weekly = json!({
+            "week_start": "2030-01-13",
+            "week_end": "2030-01-19",
+            "suggestions": []
+        });
+        let (from, to) = stats_range_from_weekly(&weekly).unwrap();
+        assert_eq!(from, "2030-01-13");
+        assert_eq!(to, "2030-01-19");
     }
 }

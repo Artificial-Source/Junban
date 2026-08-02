@@ -24,7 +24,7 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 1. Prefer resources: `junban://today`, `junban://projects`, `junban://tags`, `junban://settings`, `junban://profile`, `junban://sync`.
 2. Exact IDs: `junban://tasks/{task_id}`, `junban://projects/{project_id}`.
 3. Use read tools when filters/cursors are needed (`list_tasks`, `get_catalog`, planning tools).
-4. Prompts `plan-my-day` and `weekly-review` need `read`; `triage-inbox` needs `read`+`write`. Prompts do not mutate.
+4. Prompts `plan-my-day`, `triage-inbox`, and `weekly-review` need `read` only. Prompts assemble context and never mutate.
 
 ## Write path
 

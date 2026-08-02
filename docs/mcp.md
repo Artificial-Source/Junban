@@ -70,7 +70,7 @@ On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MC
 | --- | --- | --- |
 | Operator (local discovery/temporary owner) | All non-operator catalog tools | Operator-only recovery/security tools never appear in MCP |
 | Automation `read` | Read tools only | Resources and read prompts available |
-| Automation `write` | Write tools only | No resources; `triage-inbox` still needs read+write |
+| Automation `write` | Write tools only | No resources or prompts (prompts need `read`) |
 | Automation `data` | Data tools only | Export/backup style tools |
 | Revoked / invalid | Fail closed | Next list/call fails; no stale authorization |
 
@@ -103,25 +103,25 @@ URI forms are strict: exact path, UUID ids where required, no query/fragment/tra
 | Prompt | Required scopes | Optional args |
 | --- | --- | --- |
 | `plan-my-day` | `read` | `date` (`YYYY-MM-DD`), `capacity` (1–1440 minutes) |
-| `triage-inbox` | `read` + `write` | `limit` (1–100) |
+| `triage-inbox` | `read` | `limit` (1–100) |
 | `weekly-review` | `read` | `date` (`YYYY-MM-DD`) |
 
-Prompts return bounded instructions plus live JSON context gathered through shared read tools. They never mutate data themselves. Unknown arguments are rejected.
+Prompts return bounded instructions plus live JSON context gathered through shared read tools. They never mutate data themselves. Civil dates are validated as real calendar days. `plan-my-day` lists tasks due on the selected date (or Today when omitted). `weekly-review` stats use the `week_start`/`week_end` returned by planning. Unknown arguments are rejected.
 
 ## Tools
 
 MCP exposes every shared catalog tool the live principal may use, excluding operator-only entries. Input/output JSON Schemas match the catalog exactly. Safety annotations set `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false`.
 
-`tools/call` enforces a 2 MiB argument ceiling after JSON decode, delegates to `Session::call_tool`, and returns structured JSON success. Destructive catalog tools still require their catalog `confirm` field where applicable.
+`tools/call` enforces a 2 MiB argument ceiling after JSON decode and a 2 MiB serialized success-result ceiling before constructing the MCP tool result. Oversized results become structured `result_too_large` tool errors. Calls delegate to `Session::call_tool` and return structured JSON success. Destructive catalog tools still require their catalog `confirm` field where applicable.
 
-For staged data tools (`export_tasks`, `create_backup`, `preview_import`, `apply_import`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only.
+For genuinely disk-staged data tools (`export_tasks`, `create_backup`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only. Import preview/apply are bounded in-memory operations and do not emit staged progress.
 
 ## Lifecycle and secrecy
 
 - Stdout: MCP JSON-RPC frames only. Never print tokens, bearer headers, or human diagnostics there.
 - Stderr: tracing/diagnostics only.
 - EOF on stdin, SIGINT, and SIGTERM cancel the service, shut down the shared session/temporary owner, release the profile lock, and remove or leave safely recoverable runtime metadata.
-- Request cancellation selects on the MCP cancellation token so dropped calls do not retain session locks or staged temporary files.
+- Request cancellation selects on the MCP cancellation token so the local wait and session lock are released promptly. Once an HTTP request has already been admitted server-side, server idempotency and cleanup remain authoritative; client cancellation does not guarantee removal of server-staged files mid-flight.
 
 ## Related docs
 

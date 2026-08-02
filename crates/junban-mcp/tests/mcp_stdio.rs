@@ -180,43 +180,65 @@ fn create_scoped_credential(profile: &Path, scopes: &[&str], token_path: &Path) 
         let owner = LocalApiOwner::start(profile.to_path_buf())
             .await
             .expect("start owner for credential create");
-        let base_url = owner.base_url();
-        let host = base_url.trim_start_matches("http://");
-        let id = Uuid::now_v7();
-        let token = mint_automation_token(&id);
-        let body = json!({
-            "id": id.to_string(),
-            "label": "mcp-agent",
-            "scopes": scopes,
-            "token": token,
-        });
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-        let response = client
-            .post(format!("{base_url}/api/v1/auth/credentials"))
-            .header("Host", host)
-            .header(
-                "Authorization",
-                format!("Bearer {}", operator_token(profile)),
-            )
-            .header("Idempotency-Key", Uuid::now_v7().to_string())
-            .header("Content-Type", "application/json")
-            .json(&body)
-            .send()
-            .await
-            .expect("create credential");
-        assert!(
-            response.status().is_success(),
-            "create credential failed: {}",
-            response.status()
-        );
-        fs::write(token_path, format!("{token}\n")).unwrap();
-        // Never print the token; tests only keep it on disk for MCP --credential-file.
+        let id = create_scoped_credential_at(&owner.base_url(), profile, scopes, token_path).await;
         owner.shutdown().await;
-        id.to_string()
+        id
     })
+}
+
+async fn create_scoped_credential_at(
+    base_url: &str,
+    profile: &Path,
+    scopes: &[&str],
+    token_path: &Path,
+) -> String {
+    let host = base_url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let id = Uuid::now_v7();
+    let token = mint_automation_token(&id);
+    let body = json!({
+        "id": id.to_string(),
+        "label": "mcp-agent",
+        "scopes": scopes,
+        "token": token,
+    });
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = client
+        .post(format!("{base_url}/api/v1/auth/credentials"))
+        .header("Host", host)
+        .header(
+            "Authorization",
+            format!("Bearer {}", operator_token(profile)),
+        )
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .expect("create credential");
+    assert!(
+        response.status().is_success(),
+        "create credential failed: {}",
+        response.status()
+    );
+    // Never print the token; tests only keep it on disk for MCP --credential-file.
+    fs::write(token_path, format!("{token}\n")).unwrap();
+    id.to_string()
+}
+
+fn create_scoped_credential_on_url(
+    base_url: &str,
+    profile: &Path,
+    scopes: &[&str],
+    token_path: &Path,
+) -> String {
+    runtime().block_on(create_scoped_credential_at(
+        base_url, profile, scopes, token_path,
+    ))
 }
 
 fn revoke_credential(profile: &Path, base_url: &str, credential_id: &str) {
@@ -502,6 +524,14 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
         }),
     );
     assert!(plan["result"]["messages"].is_array(), "{plan}");
+    let plan_text = plan["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .or_else(|| plan["result"]["messages"][0]["content"].as_str())
+        .unwrap_or_default();
+    assert!(
+        plan_text.contains("2030-01-15") && plan_text.contains("day_tasks"),
+        "selected date must appear in plan-my-day backing context: {plan_text}"
+    );
 
     let bad_prompt_args = rpc(
         &mut stdin,
@@ -516,11 +546,48 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
     );
     assert!(bad_prompt_args.get("error").is_some(), "{bad_prompt_args}");
 
-    let tool_error = rpc(
+    let impossible_date = rpc(
         &mut stdin,
         &mut reader,
         deadline,
         13,
+        "prompts/get",
+        json!({
+            "name": "plan-my-day",
+            "arguments": {"date": "2030-02-31"}
+        }),
+    );
+    assert!(
+        impossible_date.get("error").is_some(),
+        "invalid calendar date must reject: {impossible_date}"
+    );
+
+    let weekly = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        14,
+        "prompts/get",
+        json!({
+            "name": "weekly-review",
+            "arguments": {"date": "2030-01-15"}
+        }),
+    );
+    assert!(weekly["result"]["messages"].is_array(), "{weekly}");
+    let weekly_text = weekly["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .or_else(|| weekly["result"]["messages"][0]["content"].as_str())
+        .unwrap_or_default();
+    assert!(
+        weekly_text.contains("week_start") && weekly_text.contains("week_end"),
+        "weekly-review context must include planning week bounds: {weekly_text}"
+    );
+
+    let tool_error = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        15,
         "tools/call",
         json!({
             "name": "create_task",
@@ -597,7 +664,8 @@ fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
         .filter_map(|prompt| prompt["name"].as_str().map(str::to_owned))
         .collect();
     assert!(read_prompt_names.contains(&"plan-my-day".to_owned()));
-    assert!(!read_prompt_names.contains(&"triage-inbox".to_owned()));
+    assert!(read_prompt_names.contains(&"triage-inbox".to_owned()));
+    assert!(read_prompt_names.contains(&"weekly-review".to_owned()));
 
     let (mut write_child, mut write_stdin, mut write_reader) =
         spawn_mcp_explicit(&profile, &base_url, &write_token_path);
@@ -652,13 +720,137 @@ fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
         0
     );
 
+    // Data-only credential: export/backup tools, no read/write tools/resources/prompts.
+    let data_token_path = root.join("data.token");
+    let _data_id =
+        create_scoped_credential_on_url(&base_url, &profile, &["data"], &data_token_path);
+    let (mut data_child, mut data_stdin, mut data_reader) =
+        spawn_mcp_explicit(&profile, &base_url, &data_token_path);
+    let _ = initialize(&mut data_stdin, &mut data_reader, deadline);
+    let data_tools = rpc(
+        &mut data_stdin,
+        &mut data_reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    let data_names = tool_names(&data_tools);
+    assert!(
+        data_names.contains(&"export_tasks".to_owned()),
+        "{data_names:?}"
+    );
+    assert!(
+        data_names.contains(&"create_backup".to_owned()),
+        "{data_names:?}"
+    );
+    assert!(
+        !data_names.contains(&"list_tasks".to_owned()),
+        "{data_names:?}"
+    );
+    assert!(
+        !data_names.contains(&"create_task".to_owned()),
+        "{data_names:?}"
+    );
+    assert_no_operator_tools(&data_names);
+    let data_resources = rpc(
+        &mut data_stdin,
+        &mut data_reader,
+        deadline,
+        3,
+        "resources/list",
+        json!({}),
+    );
+    assert_eq!(
+        data_resources["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let data_prompts = rpc(
+        &mut data_stdin,
+        &mut data_reader,
+        deadline,
+        4,
+        "prompts/list",
+        json!({}),
+    );
+    assert_eq!(
+        data_prompts["result"]["prompts"].as_array().unwrap().len(),
+        0
+    );
+
     drop(read_stdin);
     drop(write_stdin);
+    drop(data_stdin);
     drop(holder_stdin);
     let _ = read_child.wait();
     let _ = write_child.wait();
+    let _ = data_child.wait();
     let _ = holder_child.kill();
     let _ = holder_child.wait();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn staged_backup_emits_start_and_completion_progress() {
+    let root = unique_temp("progress");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let backup_path = root.join("profile.junban-backup");
+
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let _ = initialize(&mut stdin, &mut reader, deadline);
+
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": {
+                "name": "create_backup",
+                "arguments": {
+                    "output_path": backup_path.to_str().unwrap()
+                },
+                "_meta": {"progressToken": "backup-progress"}
+            }
+        }),
+    );
+
+    let mut saw_start = false;
+    let mut saw_complete = false;
+    let mut saw_result = false;
+    while Instant::now() < deadline && !(saw_result && saw_start && saw_complete) {
+        let frame = read_rpc_line(&mut reader, deadline);
+        if frame.get("id") == Some(&json!(40)) {
+            assert_eq!(frame["result"]["isError"], false, "{frame}");
+            assert!(frame["result"]["structuredContent"].is_object());
+            saw_result = true;
+            continue;
+        }
+        if frame.get("method") == Some(&json!("notifications/progress")) {
+            let params = &frame["params"];
+            assert_eq!(params["progressToken"], "backup-progress");
+            let progress = params["progress"].as_f64().unwrap_or(-1.0);
+            if (progress - 0.0).abs() < f64::EPSILON {
+                saw_start = true;
+            }
+            if (progress - 1.0).abs() < f64::EPSILON {
+                saw_complete = true;
+            }
+        }
+    }
+    assert!(saw_start, "missing start progress notification");
+    assert!(saw_complete, "missing completion progress notification");
+    assert!(saw_result, "missing create_backup result");
+    assert!(backup_path.exists(), "backup artifact missing");
+
+    drop(stdin);
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "mcp exit {status}");
     fs::remove_dir_all(root).unwrap();
 }
 

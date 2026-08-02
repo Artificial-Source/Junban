@@ -10,13 +10,14 @@ use tokio_util::sync::CancellationToken;
 
 /// MCP argument ceiling (stricter than the generic CLI 8 MiB bound).
 pub const MAX_MCP_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
+/// MCP success-result ceiling for serialized tool JSON.
+pub const MAX_MCP_RESULT_BYTES: usize = 2 * 1024 * 1024;
 
-/// Staged data tools that may emit start/completion progress notifications.
+/// Disk-staged long operations that may emit start/completion progress notifications.
+///
+/// Imports are bounded in-memory requests and must not claim staged progress.
 pub fn is_staged_data_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "export_tasks" | "create_backup" | "preview_import" | "apply_import"
-    )
+    matches!(name, "export_tasks" | "create_backup")
 }
 
 #[must_use]
@@ -80,6 +81,22 @@ pub fn decode_arguments(arguments: Option<&Map<String, Value>>) -> Result<Value,
     Ok(value)
 }
 
+/// Reject oversized success payloads before constructing an MCP tool result.
+pub fn ensure_result_within_bound(value: &Value) -> Result<(), CliError> {
+    let encoded = serde_json::to_vec(value)
+        .map_err(|error| CliError::runtime("result_encode_failed", error.to_string()))?;
+    if encoded.len() > MAX_MCP_RESULT_BYTES {
+        return Err(CliError::runtime(
+            "result_too_large",
+            format!(
+                "tool result exceeds {MAX_MCP_RESULT_BYTES} bytes (got {})",
+                encoded.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
     let payload = serde_json::to_value(error.to_json()).unwrap_or_else(|_| {
         serde_json::json!({
@@ -93,7 +110,10 @@ pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
 }
 
 pub fn success_result(value: Value) -> CallToolResult {
-    CallToolResult::structured(value)
+    match ensure_result_within_bound(&value) {
+        Ok(()) => CallToolResult::structured(value),
+        Err(error) => cli_error_to_tool_result(&error),
+    }
 }
 
 /// Run a catalog tool while honoring request cancellation.
@@ -175,6 +195,26 @@ mod tests {
         );
         assert!(!write_tools.iter().any(|tool| tool.name == "list_tasks"));
         assert!(write_tools.iter().any(|tool| tool.name == "create_task"));
+
+        let data_tools = authorized_tools(&caps(&[AutomationScope::Data]));
+        assert!(data_tools.iter().any(|tool| tool.name == "export_tasks"));
+        assert!(data_tools.iter().any(|tool| tool.name == "create_backup"));
+        assert!(!data_tools.iter().any(|tool| tool.name == "list_tasks"));
+        assert!(!data_tools.iter().any(|tool| tool.name == "create_task"));
+        assert!(
+            data_tools
+                .iter()
+                .all(|tool| tool.access == ToolAccess::Data)
+        );
+    }
+
+    #[test]
+    fn staged_progress_is_limited_to_disk_exports_and_backups() {
+        assert!(is_staged_data_tool("export_tasks"));
+        assert!(is_staged_data_tool("create_backup"));
+        assert!(!is_staged_data_tool("preview_import"));
+        assert!(!is_staged_data_tool("apply_import"));
+        assert!(!is_staged_data_tool("create_task"));
     }
 
     #[test]
@@ -204,5 +244,25 @@ mod tests {
         map.insert("title".into(), json!(oversized));
         let error = decode_arguments(Some(&map)).unwrap_err();
         assert_eq!(error.code(), "arguments_too_large");
+    }
+
+    #[test]
+    fn result_bound_rejects_oversized_success_payload() {
+        let oversized = json!({ "blob": "x".repeat(MAX_MCP_RESULT_BYTES + 1) });
+        let error = ensure_result_within_bound(&oversized).unwrap_err();
+        assert_eq!(error.code(), "result_too_large");
+        let result = success_result(oversized);
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            result.structured_content.unwrap()["error"]["code"],
+            "result_too_large"
+        );
+    }
+
+    #[test]
+    fn result_bound_accepts_small_payload() {
+        ensure_result_within_bound(&json!({"ok": true})).unwrap();
+        let result = success_result(json!({"ok": true}));
+        assert_eq!(result.is_error, Some(false));
     }
 }

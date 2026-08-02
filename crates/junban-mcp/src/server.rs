@@ -417,6 +417,9 @@ mod tests {
         assert!(operator_count > 0);
         // Smoke: staged data classification stays narrow.
         assert!(is_staged_data_tool("create_backup"));
+        assert!(is_staged_data_tool("export_tasks"));
+        assert!(!is_staged_data_tool("preview_import"));
+        assert!(!is_staged_data_tool("apply_import"));
         assert!(!is_staged_data_tool("create_task"));
         let _ = json!({});
     }

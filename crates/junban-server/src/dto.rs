@@ -219,6 +219,7 @@ pub struct TaskDto {
     pub id: String,
     pub title: String,
     pub description: String,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
@@ -300,6 +301,7 @@ pub struct CreateTaskRequest {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(default)]
     pub priority: Option<u8>,
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
@@ -368,7 +370,7 @@ pub struct PatchTaskRequest {
     pub description: Option<String>,
     /// `null` clears priority; omit leaves unchanged.
     #[serde(default, deserialize_with = "double_option::deserialize")]
-    #[schema(nullable = true)]
+    #[schema(minimum = 1, maximum = 4, nullable = true)]
     pub priority: Option<Option<u8>>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
     #[schema(value_type = Option<Option<String>>, format = Date, nullable = true)]
@@ -614,6 +616,7 @@ pub enum BulkActionDto {
     },
     Priority {
         #[serde(default)]
+        #[schema(minimum = 1, maximum = 4)]
         priority: Option<u8>,
     },
 }
@@ -785,6 +788,7 @@ pub struct TemplateDto {
     pub name: String,
     pub title: String,
     pub description: String,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     pub tag_names: Vec<String>,
@@ -1029,6 +1033,7 @@ pub struct CreateTemplateRequest {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(default)]
     pub priority: Option<u8>,
     #[serde(default)]
@@ -1077,7 +1082,7 @@ pub struct PatchTemplateRequest {
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
-    #[schema(nullable = true)]
+    #[schema(minimum = 1, maximum = 4, nullable = true)]
     pub priority: Option<Option<u8>>,
     #[serde(default)]
     pub tag_names: Option<Vec<String>>,
@@ -2111,6 +2116,7 @@ pub struct QuickEntryDto {
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Date>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2164,6 +2170,7 @@ pub struct TaskFilterDto {
     pub statuses: Vec<TaskStatusDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
@@ -2409,6 +2416,8 @@ pub struct ReleaseReminderLeaseRequest {
 #[serde(deny_unknown_fields)]
 pub struct ClaimRemindersRequest {
     pub fence_term: String,
+    /// Claim batch size in `1..=100`. Defaults to 20 when omitted.
+    #[schema(minimum = 1, maximum = 100)]
     #[serde(default)]
     pub limit: Option<u32>,
     #[serde(default)]
@@ -2445,6 +2454,8 @@ pub struct SettleReminderFailedRequest {
 #[serde(deny_unknown_fields)]
 pub struct MarkOwnerLostRemindersRequest {
     pub fence_term: String,
+    /// Batch size in `1..=100`. Defaults to 20 when omitted.
+    #[schema(minimum = 1, maximum = 100)]
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -3252,6 +3263,7 @@ impl From<DateTimeSettings> for DateTimeSettingsDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskDefaultsDto {
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_priority: Option<u8>,
     pub default_view: TaskViewPresetDto,
@@ -3588,6 +3600,7 @@ pub struct ImportDraftDto {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1439,7 +1439,10 @@ export interface components {
       /** Format: int64 */
       claim_secs?: number | null;
       fence_term: string;
-      /** Format: int32 */
+      /**
+       * Format: int32
+       * @description Claim batch size in `1..=100`. Defaults to 20 when omitted.
+       */
       limit?: number | null;
     };
     ClaimRemindersResponse: {
@@ -1789,7 +1792,10 @@ export interface components {
     };
     MarkOwnerLostRemindersRequest: {
       fence_term: string;
-      /** Format: int32 */
+      /**
+       * Format: int32
+       * @description Batch size in `1..=100`. Defaults to 20 when omitted.
+       */
       limit?: number | null;
     };
     MarkOwnerLostRemindersResponse: {
@@ -3040,11 +3046,11 @@ export interface operations {
   };
   calendar_tasks: {
     parameters: {
-      query?: {
+      query: {
         /** @description Inclusive civil start date (`YYYY-MM-DD`). Required. */
-        from?: string;
+        from: string;
         /** @description Inclusive civil end date (`YYYY-MM-DD`). Required. */
-        to?: string;
+        to: string;
         /** @description Optional exact project filter. */
         project_id?: string;
       };
@@ -3879,7 +3885,7 @@ export interface operations {
       query?: {
         /** @description Civil date (`YYYY-MM-DD`). Defaults to server-local today. */
         date?: string;
-        /** @description Daily capacity in whole minutes. Defaults to 480. */
+        /** @description Daily capacity in whole minutes (`60..=1440`). Defaults to 480. */
         capacity_minutes?: number;
       };
       header?: never;
@@ -4163,7 +4169,7 @@ export interface operations {
       query?: {
         /** @description Civil date (`YYYY-MM-DD`). Defaults to server-local today. */
         date?: string;
-        /** @description Daily capacity in whole minutes. Defaults to 480. */
+        /** @description Daily capacity in whole minutes (`60..=1440`). Defaults to 480. */
         capacity_minutes?: number;
       };
       header?: never;
@@ -4211,7 +4217,7 @@ export interface operations {
       query?: {
         /** @description Civil date (`YYYY-MM-DD`). Defaults to server-local today. */
         date?: string;
-        /** @description Daily capacity in whole minutes. Defaults to 480. */
+        /** @description Daily capacity in whole minutes (`60..=1440`). Defaults to 480. */
         capacity_minutes?: number;
       };
       header?: never;
@@ -5733,11 +5739,11 @@ export interface operations {
   };
   stats: {
     parameters: {
-      query?: {
+      query: {
         /** @description Inclusive civil start date (`YYYY-MM-DD`). Required. */
-        from?: string;
+        from: string;
         /** @description Inclusive civil end date (`YYYY-MM-DD`). Required. */
-        to?: string;
+        to: string;
       };
       header?: never;
       path?: never;
@@ -6056,14 +6062,19 @@ export interface operations {
         tag_id?: string;
         /** @description Comma-separated tag IDs. Tasks must include every listed tag (AND). */
         tag_ids?: string;
+        /** @description Task priority P1 (highest) through P4 (lowest). */
         priority?: number;
+        /** @description Civil due date filter (`YYYY-MM-DD`). */
         due_on?: string;
+        /** @description Inclusive upper bound on due date (`YYYY-MM-DD`). */
         due_before?: string;
+        /** @description Inclusive lower bound on due date (`YYYY-MM-DD`). */
         due_after?: string;
         someday?: boolean;
         overdue?: boolean;
         sort?: components["schemas"]["TaskSortDto"];
         cursor?: string;
+        /** @description Page size in `1..=100`. Defaults to 100 when omitted. */
         limit?: number;
       };
       header?: never;
@@ -6537,6 +6548,7 @@ export interface operations {
       query?: {
         after_revision?: number;
         after_sequence?: number;
+        /** @description Page size in `1..=100`. Defaults to 50 when omitted. */
         limit?: number;
       };
       header?: never;

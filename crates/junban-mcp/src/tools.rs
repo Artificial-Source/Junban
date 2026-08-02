@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use junban_cli::{CliError, PrincipalCapabilities, Session, ToolAccess, ToolDefinition, catalog};
+use junban_cli::{
+    CliError, ExecutionResult, PrincipalCapabilities, RequestPlan, Session, ToolAccess,
+    ToolDefinition, catalog, plan_tool_call,
+};
 use junban_server::AutomationScope;
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value};
@@ -10,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 /// MCP argument ceiling (stricter than the generic CLI 8 MiB bound).
 pub const MAX_MCP_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
-/// MCP success-result ceiling for serialized tool JSON.
+/// MCP success-result ceiling for the complete serialized `CallToolResult` wire body.
 pub const MAX_MCP_RESULT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Disk-staged long operations that may emit start/completion progress notifications.
@@ -81,9 +84,21 @@ pub fn decode_arguments(arguments: Option<&Map<String, Value>>) -> Result<Value,
     Ok(value)
 }
 
-/// Reject oversized success payloads before constructing an MCP tool result.
-pub fn ensure_result_within_bound(value: &Value) -> Result<(), CliError> {
-    let encoded = serde_json::to_vec(value)
+/// Plan a catalog tool call after local wrapper/path validation.
+///
+/// Planning is pure and must run before staged progress so invalid inputs never
+/// emit a start notification. The returned plan already owns any mutation
+/// operation id, so callers must execute it once without re-planning.
+pub fn plan_authorized_tool(name: &str, input: Value) -> Result<RequestPlan, CliError> {
+    let tool = catalog()
+        .get(name)
+        .ok_or_else(|| CliError::usage("unknown_tool", format!("unknown tool '{name}'")))?;
+    plan_tool_call(tool, input)
+}
+
+/// Reject oversized complete MCP tool-result wire bodies.
+pub fn ensure_call_tool_result_within_bound(result: &CallToolResult) -> Result<(), CliError> {
+    let encoded = serde_json::to_vec(result)
         .map_err(|error| CliError::runtime("result_encode_failed", error.to_string()))?;
     if encoded.len() > MAX_MCP_RESULT_BYTES {
         return Err(CliError::runtime(
@@ -106,29 +121,51 @@ pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
             }
         })
     });
-    CallToolResult::structured_error(payload)
+    // Errors are intentionally small; still fail closed if encoding ever balloons.
+    let result = CallToolResult::structured_error(payload);
+    match ensure_call_tool_result_within_bound(&result) {
+        Ok(()) => result,
+        Err(bound_error) => {
+            let fallback = serde_json::json!({
+                "error": {
+                    "code": bound_error.code(),
+                    "message": bound_error.to_string(),
+                }
+            });
+            CallToolResult::structured_error(fallback)
+        }
+    }
 }
 
 pub fn success_result(value: Value) -> CallToolResult {
-    match ensure_result_within_bound(&value) {
-        Ok(()) => CallToolResult::structured(value),
+    let result = CallToolResult::structured(value);
+    match ensure_call_tool_result_within_bound(&result) {
+        Ok(()) => result,
         Err(error) => cli_error_to_tool_result(&error),
     }
 }
 
-/// Run a catalog tool while honoring request cancellation.
-pub async fn call_authorized_tool(
+fn execution_to_tool_result(result: Result<ExecutionResult, CliError>) -> CallToolResult {
+    match result {
+        Ok(execution) => success_result(execution.value),
+        Err(error) => cli_error_to_tool_result(&error),
+    }
+}
+
+/// Execute a pre-validated plan while honoring request cancellation.
+///
+/// Cancellation drops the in-flight future. If a mutation HTTP request was already
+/// admitted server-side, the outcome is unknown to the client; server idempotency
+/// remains authoritative.
+pub async fn execute_authorized_plan(
     session: &mut Session,
-    name: &str,
-    input: Value,
+    plan: RequestPlan,
     cancel: &CancellationToken,
 ) -> Result<CallToolResult, CallOutcome> {
     tokio::select! {
+        biased;
         () = cancel.cancelled() => Err(CallOutcome::Cancelled),
-        result = session.call_tool(name, input) => match result {
-            Ok(execution) => Ok(success_result(execution.value)),
-            Err(error) => Ok(cli_error_to_tool_result(&error)),
-        }
+        result = session.execute_plan(plan) => Ok(execution_to_tool_result(result)),
     }
 }
 
@@ -247,22 +284,118 @@ mod tests {
     }
 
     #[test]
-    fn result_bound_rejects_oversized_success_payload() {
-        let oversized = json!({ "blob": "x".repeat(MAX_MCP_RESULT_BYTES + 1) });
-        let error = ensure_result_within_bound(&oversized).unwrap_err();
+    fn complete_call_tool_result_bound_rejects_duplicated_near_limit_payload() {
+        // Logical Value under 2 MiB can still serialize above the ceiling once
+        // structuredContent is duplicated into text content.
+        let logical_target = (MAX_MCP_RESULT_BYTES * 11) / 20; // ~1.1 MiB
+        let oversized = json!({ "blob": "x".repeat(logical_target) });
+        let logical_len = serde_json::to_vec(&oversized).unwrap().len();
+        assert!(
+            logical_len < MAX_MCP_RESULT_BYTES,
+            "logical payload should be under the ceiling: {logical_len}"
+        );
+
+        let built = CallToolResult::structured(oversized.clone());
+        let wire_len = serde_json::to_vec(&built).unwrap().len();
+        assert!(
+            wire_len > MAX_MCP_RESULT_BYTES,
+            "duplicated structured result should exceed ceiling: {wire_len}"
+        );
+        let error = ensure_call_tool_result_within_bound(&built).unwrap_err();
         assert_eq!(error.code(), "result_too_large");
+
         let result = success_result(oversized);
         assert_eq!(result.is_error, Some(true));
         assert_eq!(
-            result.structured_content.unwrap()["error"]["code"],
+            result.structured_content.as_ref().unwrap()["error"]["code"],
             "result_too_large"
+        );
+        let error_wire = serde_json::to_vec(&result).unwrap().len();
+        assert!(
+            error_wire <= MAX_MCP_RESULT_BYTES,
+            "result_too_large error must itself fit: {error_wire}"
         );
     }
 
     #[test]
+    fn complete_call_tool_result_bound_accepts_near_boundary_success() {
+        // Binary search a payload whose complete CallToolResult is just under 2 MiB.
+        let mut lo = 0usize;
+        let mut hi = MAX_MCP_RESULT_BYTES;
+        let mut best = None;
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let value = json!({ "blob": "x".repeat(mid) });
+            let result = CallToolResult::structured(value);
+            let len = serde_json::to_vec(&result).unwrap().len();
+            if len <= MAX_MCP_RESULT_BYTES {
+                best = Some((mid, result, len));
+                lo = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let (size, raw, wire_len) = best.expect("should find a near-boundary success payload");
+        assert!(
+            wire_len <= MAX_MCP_RESULT_BYTES,
+            "near-boundary wire length {wire_len}"
+        );
+        assert!(
+            MAX_MCP_RESULT_BYTES - wire_len < 256 * 1024,
+            "expected near-boundary sample, got slack {} for payload {size}",
+            MAX_MCP_RESULT_BYTES - wire_len
+        );
+        ensure_call_tool_result_within_bound(&raw).unwrap();
+        let accepted = success_result(json!({ "blob": "x".repeat(size) }));
+        assert_eq!(accepted.is_error, Some(false));
+        let accepted_len = serde_json::to_vec(&accepted).unwrap().len();
+        assert!(accepted_len <= MAX_MCP_RESULT_BYTES);
+    }
+
+    #[test]
     fn result_bound_accepts_small_payload() {
-        ensure_result_within_bound(&json!({"ok": true})).unwrap();
         let result = success_result(json!({"ok": true}));
         assert_eq!(result.is_error, Some(false));
+        ensure_call_tool_result_within_bound(&result).unwrap();
+    }
+
+    #[test]
+    fn invalid_staged_tool_plan_fails_before_dispatch() {
+        let error = plan_authorized_tool("create_backup", json!({})).unwrap_err();
+        assert_eq!(error.code(), "missing_input_field");
+        let export_error =
+            plan_authorized_tool("export_tasks", json!({"format": "json"})).unwrap_err();
+        assert_eq!(export_error.code(), "missing_input_field");
+    }
+
+    #[test]
+    fn mcp_tools_list_schemas_preserve_required_range_and_date_constraints() {
+        for name in ["list_tasks", "calendar_tasks", "stats"] {
+            let tool = catalog().get(name).expect(name);
+            let mcp = to_mcp_tool(tool).expect("mcp tool");
+            let input = mcp.input_schema.as_ref();
+            if name == "list_tasks" {
+                assert_eq!(input["properties"]["priority"]["minimum"], 1);
+                assert_eq!(input["properties"]["priority"]["maximum"], 4);
+                assert_eq!(input["properties"]["limit"]["minimum"], 1);
+                assert_eq!(input["properties"]["limit"]["maximum"], 100);
+                for field in ["due_on", "due_before", "due_after"] {
+                    assert_eq!(input["properties"][field]["format"], "date", "{field}");
+                }
+            } else {
+                let required = input["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                assert!(required.contains(&"from"), "{name}: {required:?}");
+                assert!(required.contains(&"to"), "{name}: {required:?}");
+                assert_eq!(input["properties"]["from"]["format"], "date");
+                assert_eq!(input["properties"]["to"]["format"], "date");
+            }
+        }
     }
 }

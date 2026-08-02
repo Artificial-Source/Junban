@@ -352,3 +352,121 @@ fn operator_label_serializes_and_filters_exactly() {
             .all(|tool| serde_json::to_value(tool).unwrap()["access"] == "operator")
     );
 }
+
+/// P5-API-013: OpenAPI, shared catalog, and MCP tools/list schemas agree on required
+/// range/date constraints for list_tasks, calendar_tasks, and stats.
+#[test]
+fn openapi_catalog_required_range_and_date_constraints_agree() {
+    let doc = openapi::parse_openapi().unwrap();
+
+    let list_tasks = openapi_operation(&doc, "list_tasks");
+    let priority = openapi_query_schema(list_tasks, "priority");
+    assert_eq!(priority["minimum"], 1, "{priority}");
+    assert_eq!(priority["maximum"], 4, "{priority}");
+    let limit = openapi_query_schema(list_tasks, "limit");
+    assert_eq!(limit["minimum"], 1, "{limit}");
+    assert_eq!(limit["maximum"], 100, "{limit}");
+    for date_field in ["due_on", "due_before", "due_after"] {
+        let schema = openapi_query_schema(list_tasks, date_field);
+        assert_eq!(schema["format"], "date", "{date_field}: {schema}");
+    }
+
+    for op_name in ["calendar_tasks", "stats"] {
+        let operation = openapi_operation(&doc, op_name);
+        for field in ["from", "to"] {
+            let param = openapi_query_param(operation, field);
+            assert_eq!(param["required"], true, "{op_name}.{field}: {param}");
+            assert_eq!(
+                param["schema"]["format"], "date",
+                "{op_name}.{field}: {param}"
+            );
+        }
+    }
+
+    // Shared catalog embeds the same constraints into tool input schemas.
+    let catalog_list = &catalog().get("list_tasks").unwrap().input_schema;
+    assert_eq!(catalog_list["properties"]["priority"]["minimum"], 1);
+    assert_eq!(catalog_list["properties"]["priority"]["maximum"], 4);
+    assert_eq!(catalog_list["properties"]["limit"]["minimum"], 1);
+    assert_eq!(catalog_list["properties"]["limit"]["maximum"], 100);
+    for date_field in ["due_on", "due_before", "due_after"] {
+        assert_eq!(
+            catalog_list["properties"][date_field]["format"], "date",
+            "catalog list_tasks.{date_field}"
+        );
+    }
+
+    for name in ["calendar_tasks", "stats"] {
+        let schema = &catalog().get(name).unwrap().input_schema;
+        let required = schema["required"]
+            .as_array()
+            .expect("required array")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<BTreeSet<_>>();
+        assert!(
+            required.contains("from") && required.contains("to"),
+            "{name} required={required:?}"
+        );
+        assert_eq!(schema["properties"]["from"]["format"], "date");
+        assert_eq!(schema["properties"]["to"]["format"], "date");
+    }
+
+    // MCP tools/list reuses catalog schemas byte-for-byte on these fields.
+    for name in ["list_tasks", "calendar_tasks", "stats"] {
+        let tool = catalog().get(name).unwrap();
+        let input = tool.input_schema.as_object().expect("object input schema");
+        if name == "list_tasks" {
+            assert_eq!(input["properties"]["priority"]["minimum"], 1);
+            assert_eq!(input["properties"]["priority"]["maximum"], 4);
+            assert_eq!(input["properties"]["limit"]["minimum"], 1);
+            assert_eq!(input["properties"]["limit"]["maximum"], 100);
+        } else {
+            let required = input["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<BTreeSet<_>>();
+            assert!(required.contains("from") && required.contains("to"));
+            assert_eq!(input["properties"]["from"]["format"], "date");
+            assert_eq!(input["properties"]["to"]["format"], "date");
+        }
+    }
+}
+
+fn openapi_operation<'a>(doc: &'a Value, operation_id: &str) -> &'a Value {
+    let paths = doc.get("paths").and_then(Value::as_object).expect("paths");
+    for path_item in paths.values() {
+        let Some(path_obj) = path_item.as_object() else {
+            continue;
+        };
+        for operation in path_obj.values() {
+            if operation.get("operationId").and_then(Value::as_str) == Some(operation_id) {
+                return operation;
+            }
+        }
+    }
+    panic!("missing OpenAPI operation {operation_id}");
+}
+
+fn openapi_query_param<'a>(operation: &'a Value, name: &str) -> &'a Value {
+    let params = operation
+        .get("parameters")
+        .and_then(Value::as_array)
+        .expect("parameters");
+    for param in params {
+        if param.get("name").and_then(Value::as_str) == Some(name)
+            && param.get("in").and_then(Value::as_str) == Some("query")
+        {
+            return param;
+        }
+    }
+    panic!("missing query parameter {name}");
+}
+
+fn openapi_query_schema<'a>(operation: &'a Value, name: &str) -> &'a Value {
+    openapi_query_param(operation, name)
+        .get("schema")
+        .expect("parameter schema")
+}

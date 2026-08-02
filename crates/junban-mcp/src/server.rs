@@ -23,9 +23,8 @@ use tracing::warn;
 use crate::prompts::{self, PromptKind};
 use crate::resources::{self, ResourceUriError};
 use crate::tools::{
-    CallOutcome, authorized_tools, cli_error_to_tool_result, decode_arguments,
-    execute_authorized_plan, is_staged_data_tool, plan_authorized_tool, to_mcp_tool,
-    tool_is_authorized,
+    CallOutcome, cli_error_to_tool_result, decode_arguments, execute_authorized_plan,
+    is_staged_data_tool, list_authorized_mcp_tools, plan_authorized_tool, tool_is_authorized,
 };
 
 /// Optional test seam that holds principal discovery until released.
@@ -210,13 +209,10 @@ impl ServerHandler for JunbanMcpServer {
             }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
-        let mut tools = Vec::new();
-        for tool in authorized_tools(&capabilities) {
-            tools.push(
-                to_mcp_tool(tool).map_err(|message| McpError::internal_error(message, None))?,
-            );
-        }
-        Ok(ListToolsResult::with_all_items(tools))
+        // Live principal scopes only; tool bodies/schemas come from the static cache.
+        Ok(ListToolsResult::with_all_items(list_authorized_mcp_tools(
+            &capabilities,
+        )))
     }
 
     async fn call_tool(

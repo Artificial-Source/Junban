@@ -13,7 +13,7 @@ This repository contains a ground-up implementation with:
 
 ## Status
 
-Phases 1–4 deliver the hosted Rust server through backup/restore. Phase 5 Wave 2 adds the native `junban` CLI with a discoverable 88-tool automation catalog, ergonomic task/project/tag/reminder/planning/data commands, and operator controls over the one HTTP owner path. MCP completion, AI/voice, plugins, and desktop packaging remain later work. There is no packaged product release yet. See [`docs/cli.md`](docs/cli.md).
+Phases 1–4 deliver the hosted Rust server through backup/restore. Phase 5 Wave 2 adds the native `junban` CLI with a discoverable 87-tool automation catalog, ergonomic task/project/tag/reminder/planning/data commands, and operator controls over the one HTTP owner path. MCP completion, AI/voice, plugins, and desktop packaging remain later work. There is no packaged product release yet. See [`docs/cli.md`](docs/cli.md).
 
 The optimized Phase 2 server measured 6.89 MiB median / 7.17 MiB maximum warm cgroup memory in the frozen five-sample workload, versus 179.25 MiB for the retired implementation on the same host. The 10,000-task scale run remained below the 24 MiB warm / 32 MiB peak budget. See the [performance evidence](docs/performance.md) and follow the [live ExecPlan](goals/rust-rewrite/execplan.md) for exact scope and progress.
 

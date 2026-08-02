@@ -261,18 +261,19 @@ Date: 2026-08-01 · Base: `f1a8654` · Branch: `phase-5-cli-mcp`
 
 Date: 2026-08-01 · Base: `dae4090` · Branch: `phase-5-cli-mcp`
 
-| Decision      | Frozen choice                                                                                                                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Catalog       | Version `1`, **88** tools bound to OpenAPI operation IDs; schemas resolved self-contained from `openapi/junban-v1.json`; excluded health, SSE events, and reminder delivery control plane                         |
-| Executor      | One `RequestPlan` HTTP backend: method/path/query/JSON/file body, timeout classes, one mutation operation UUID with at most one safe retry, never auto-retry restore, download atomic finalize, redirect disabled |
-| Generic CLI   | `junban tools list [--scope]` and `junban tool call <name> --input <JSON\|@file> [--output]`                                                                                                                      |
-| Ergonomic CLI | `task`, `project`, `tag`, `reminder`, `plan`, `data`, retained `status`/`auth`, operator `server hosts\|rotate-token\|diagnostics\|maintenance\|recovery`                                                         |
-| Docs          | Canonical `docs/cli.md` plus setup/architecture/README/execplan links                                                                                                                                             |
+| Decision      | Frozen choice                                                                                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog       | Version `1`, **87** tools bound to OpenAPI operation IDs; self-contained input/result schemas from `openapi/junban-v1.json`; excluded health, SSE, reminder delivery control plane, and unsafe raw credential creation |
+| Executor      | One `RequestPlan` HTTP backend: method/path/query/JSON/file body, timeout classes, exact operation UUID retry, resumable token rotation, never-auto-retried restore, private atomic downloads, redirects disabled      |
+| Generic CLI   | `junban tools list [--scope]` and `junban tool call <name> --input <JSON\|@file> [--output]`                                                                                                                           |
+| Ergonomic CLI | `task`, `project`, `tag`, `reminder`, `plan`, `data`, retained `status`/`auth`, operator `server hosts\|rotate-token\|diagnostics\|maintenance\|recovery`                                                              |
+| Docs          | Canonical `docs/cli.md` plus setup/architecture/README/execplan links                                                                                                                                                  |
 
 - Implement discovery, HTTP session, idempotency, streaming upload/download, timeout classes, and stable error mapping. **Done.**
 - Build the complete typed catalog and generic list/call commands. **Done.**
 - Add ergonomic human commands for the named Phase 5 domains and strict JSON mode. **Done.**
 - Prove token secrecy, stdout purity, stale/runtime races, and remote/local parity. **Done** via catalog/executor unit tests and CLI process tests on temporary-owner and discovered-owner profiles.
+- Close the Wave 2 API-contract audit. **Done after fixes:** `P5-API-001`–`P5-API-011` add actual result schemas, durable token-rotation resumption, secret-safe catalog exclusions, conditional bulk confirmation, truthful side-effect annotations, private crash-durable downloads, strict JSON parser errors, read-only pure POST metadata, restore outcome guidance, and one operator label.
 
 ### Wave 3 — MCP, resources, prompts, and skill
 

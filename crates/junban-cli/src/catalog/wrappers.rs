@@ -111,6 +111,35 @@ pub fn apply_wrapper_to_schema(
             )?;
             push_required_field(obj, WRAPPER_CONFIRM)?;
         }
+        WrapperKind::BulkTasks => {
+            insert_prop(
+                obj,
+                WRAPPER_CONFIRM,
+                json!({
+                    "type": "string",
+                    "description": "Required and must equal \"delete\" only when action.type is delete."
+                }),
+            )?;
+            obj.insert(
+                "allOf".to_owned(),
+                json!([{
+                    "if": {
+                        "properties": {
+                            "action": {
+                                "type": "object",
+                                "properties": { "type": { "const": "delete" } },
+                                "required": ["type"]
+                            }
+                        },
+                        "required": ["action"]
+                    },
+                    "then": {
+                        "properties": { "confirm": { "const": "delete" } },
+                        "required": ["confirm"]
+                    }
+                }]),
+            );
+        }
     }
     if let Some(required) = obj.get_mut("required").and_then(Value::as_array_mut) {
         required.sort_by(|left, right| {
@@ -213,6 +242,25 @@ pub fn validate_wrapper_input(
         WrapperKind::ConfirmOnly => {
             fields.confirm = take_optional_string_field(input, WRAPPER_CONFIRM)?;
             expect_confirm(fields.confirm.as_deref(), confirm_value)?;
+        }
+        WrapperKind::BulkTasks => {
+            fields.confirm = take_optional_string_field(input, WRAPPER_CONFIRM)?;
+            let action = input
+                .get("action")
+                .and_then(Value::as_object)
+                .and_then(|action| action.get("type"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    CliError::usage("invalid_input_field", "bulk action.type must be a string")
+                })?;
+            if action == "delete" {
+                expect_confirm(fields.confirm.as_deref(), confirm_value.or(Some("delete")))?;
+            } else if fields.confirm.is_some() {
+                return Err(CliError::usage(
+                    "unexpected_input_field",
+                    "confirm is valid only for bulk delete",
+                ));
+            }
         }
     }
     Ok(fields)

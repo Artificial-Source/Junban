@@ -43,7 +43,9 @@ junban tool call export_tasks --input '{"format":"json"}' --output ./tasks.json
 { "version": 1, "tools": [/* deterministic order by name */] }
 ```
 
-Each tool has a stable OpenAPI operation-id name, description, self-contained input JSON Schema, optional output schema, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. The catalog currently exposes **88** operations covering tasks, organization, parsing, user reminders, planning/motivation, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery lease/claim/settle and SSE streams are intentionally excluded.
+Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. The catalog currently exposes **87** operations covering tasks, organization, parsing, user reminders, planning/motivation, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery lease/claim/settle, SSE streams, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow.
+
+Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 
 ## Ergonomic commands
 
@@ -107,7 +109,7 @@ Non-interactive only. No browser or native prompts.
 | rotate operator token        | `--confirm rotate-token` |
 | revoke automation credential | `--confirm revoke`       |
 
-Generic `tool call` uses the same `confirm` field inside JSON input when the catalog marks the tool destructive.
+Generic `tool call` uses the same `confirm` field inside JSON input when the catalog marks the tool destructive. Bulk task calls require `confirm:"delete"` only when `action.type` is `delete`; the confirmation field is removed before the HTTP request.
 
 ## Credentials
 
@@ -123,19 +125,23 @@ Creation writes the one-time secret only to `--write-token` (owner-private, neve
 junban --server https://junban.example --credential-file ./agent.token --json task list
 ```
 
-## Operator restore and restart
+## Operator rotation, restore, and restart
 
-`data restore` is operator-only, never auto-retried, and returns `restart_required: true` on success. After restore, restart the owning server/process before normal traffic.
+`server rotate-token` reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same `--write-token` path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
+
+`data restore` is operator-only, never auto-retried, and returns `restart_required: true` on success. If it returns `restore_outcome_unknown`, do not repeat it blindly: restart Junban and inspect maintenance/recovery status first. After a successful restore, restart the owning server/process before normal traffic.
 
 ## Troubleshooting
 
-| Symptom                      | Likely cause                                                              |
-| ---------------------------- | ------------------------------------------------------------------------- |
-| `profile_busy`               | Another process holds the profile lock without reachable runtime metadata |
-| `server_cleartext_forbidden` | Non-loopback `--server` used `http://`                                    |
-| `credential_file_required`   | Explicit `--server` without credential file                               |
-| `confirmation_required`      | Missing destructive `--confirm` value                                     |
-| `output_exists`              | Download path exists; pass `--overwrite` / `overwrite=true`               |
-| `redirect_rejected`          | Target issued a redirect; bearer is never followed                        |
+| Symptom                          | Likely cause                                                              |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `profile_busy`                   | Another process holds the profile lock without reachable runtime metadata |
+| `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                    |
+| `credential_file_required`       | Explicit `--server` without credential file                               |
+| `confirmation_required`          | Missing destructive `--confirm` value                                     |
+| `output_exists`                  | Download path exists; pass `--overwrite` / `overwrite=true`               |
+| `redirect_rejected`              | Target issued a redirect; bearer is never followed                        |
+| `token_rotation_outcome_unknown` | Rerun rotation with the same output path to replay its durable receipt    |
+| `restore_outcome_unknown`        | Restart and inspect maintenance/recovery status before any retry          |
 
 See also [`architecture.md`](architecture.md), [`security.md`](security.md), and [`setup.md`](setup.md).

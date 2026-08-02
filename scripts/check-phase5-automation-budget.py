@@ -18,6 +18,11 @@ CLI:
   --self-check           validate frozen knobs/budgets and exit
   --build                cargo build --locked --release the three packages
   --skip-memory          developer mode: skip cgroup memory (non-authoritative)
+  --accept-explained-owner-delta durable-sqlite-state-growth
+                         optional root-cause decision: may resolve only the
+                         owner post-workload delta gate after idle-host
+                         controls and objective predicates; never waives
+                         absolute 24/32 ceilings or other gates
 """
 
 from __future__ import annotations
@@ -66,6 +71,15 @@ WARM_MEMORY_CEILING_MIB = 24.0
 PEAK_MEMORY_CEILING_MIB = 32.0
 OWNER_DELTA_PCT = 0.15
 OWNER_DELTA_FLOOR_MIB = 1.0
+# Explicit root-cause decision identity for >threshold owner delta adjudication.
+# May resolve only the owner-delta gate; never absolute/process/latency/other.
+OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH = "durable-sqlite-state-growth"
+OWNER_DELTA_DECISIONS = frozenset({OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH})
+# Conservative composition bounds for durable-sqlite-state-growth disposition.
+OWNER_DELTA_ANON_GROWTH_BOUND_MIB = 0.75
+OWNER_DELTA_COMPOSITION_SLACK_MIB = 0.25
+OWNER_DELTA_COMPOSITION_COVERAGE_RATIO = 0.70
+OWNER_DELTA_IDLE_CONTROL_SAMPLES = 2
 
 # --quick harness-only reductions (never acceptance evidence)
 QUICK_ACTIVE_OWNER_CLI_SAMPLES = 3
@@ -335,6 +349,49 @@ def read_cgroup_memory(unit: str) -> dict[str, int]:
     return {"current_bytes": current, "peak_bytes": peak}
 
 
+def read_cgroup_memory_stat(unit: str) -> dict[str, int]:
+    """Parse raw cgroup v2 memory.stat key/value pairs (bytes)."""
+    cg = cgroup_path(unit)
+    path = cg / "memory.stat"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise BenchError(f"cgroup memory.stat unavailable for {unit}: {error}") from error
+    stats: dict[str, int] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        key, raw = parts
+        try:
+            stats[key] = int(raw)
+        except ValueError as error:
+            raise BenchError(f"invalid memory.stat line for {unit}: {line!r}") from error
+    if "anon" not in stats or "file" not in stats:
+        raise BenchError(f"memory.stat missing anon/file for {unit}")
+    return stats
+
+
+def memory_stat_summary(stat: dict[str, int] | None) -> dict[str, Any] | None:
+    """Sanitized composition view plus raw stat map for evidence."""
+    if not stat:
+        return None
+    return {
+        "anon_bytes": int(stat.get("anon", 0)),
+        "file_bytes": int(stat.get("file", 0)),
+        "anon_mib": mib(stat.get("anon", 0)),
+        "file_mib": mib(stat.get("file", 0)),
+        "inactive_file_bytes": int(stat.get("inactive_file", 0)),
+        "active_file_bytes": int(stat.get("active_file", 0)),
+        "inactive_anon_bytes": int(stat.get("inactive_anon", 0)),
+        "active_anon_bytes": int(stat.get("active_anon", 0)),
+        "raw": {k: int(v) for k, v in sorted(stat.items())},
+    }
+
+
 def proc_field(pid: int, name: str) -> str:
     if name == "cmdline":
         return (
@@ -418,6 +475,7 @@ def memory_snapshot(
     label: str,
     *,
     measure_memory: bool,
+    include_memory_stat: bool = False,
 ) -> dict[str, Any]:
     proc = assert_single_named_process(unit, binary_name)
     snap: dict[str, Any] = {
@@ -437,6 +495,8 @@ def memory_snapshot(
                 "cgroup_peak_mib": mib(cg["peak_bytes"]),
             }
         )
+        if include_memory_stat:
+            snap["memory_stat"] = memory_stat_summary(read_cgroup_memory_stat(unit))
     else:
         snap["memory_skipped"] = True
     return snap
@@ -502,6 +562,409 @@ def sqlite_size_bytes(profile_dir: Path) -> dict[str, int]:
             parts[name] = size
             parts["total_bytes"] += size
     return parts
+
+
+def owner_delta_allowed_mib(baseline_current_mib: float) -> float:
+    """Frozen raw threshold: larger of 15% of baseline or 1 MiB."""
+    return max(OWNER_DELTA_FLOOR_MIB, OWNER_DELTA_PCT * float(baseline_current_mib))
+
+
+def evaluate_owner_delta_raw(
+    before_current_mib: float,
+    after_current_mib: float,
+) -> dict[str, Any]:
+    before = round(float(before_current_mib), 4)
+    after = round(float(after_current_mib), 4)
+    signed = round(after - before, 4)
+    delta = round(abs(signed), 4)
+    allowed = round(owner_delta_allowed_mib(before), 4)
+    return {
+        "before_current_mib": before,
+        "after_current_mib": after,
+        "owner_delta_mib": delta,
+        "owner_delta_signed_mib": signed,
+        "owner_delta_allowed_mib": allowed,
+        "owner_delta_threshold_rule": "max(1 MiB, 15% of baseline current)",
+        "owner_delta_raw_passed": delta <= allowed + 1e-9,
+    }
+
+
+def _sqlite_durable_bytes(sizes: dict[str, Any] | None) -> int:
+    if not sizes:
+        return 0
+    db = int(sizes.get(DATABASE_FILE, 0) or 0)
+    wal = int(sizes.get(f"{DATABASE_FILE}-wal", 0) or 0)
+    return db + wal
+
+
+def evaluate_durable_sqlite_state_growth_sample(
+    *,
+    delta_raw: dict[str, Any],
+    memory_stat_before: dict[str, Any] | None,
+    memory_stat_after: dict[str, Any] | None,
+    sqlite_before: dict[str, Any] | None,
+    sqlite_after: dict[str, Any] | None,
+    owner_absolute_ok: bool,
+    process_ok: bool,
+    no_node_ok: bool,
+) -> dict[str, Any]:
+    """Objective predicates for one failing workload owner-delta sample.
+
+    Fail closed when evidence is missing or contradictory. Does not consider
+    idle controls (evaluated separately) and cannot waive absolute ceilings.
+    """
+    predicates: dict[str, Any] = {
+        "owner_absolute_ceilings_passed": bool(owner_absolute_ok),
+        "process_ok": bool(process_ok),
+        "no_node_ok": bool(no_node_ok),
+        "memory_stat_before_present": memory_stat_before is not None,
+        "memory_stat_after_present": memory_stat_after is not None,
+        "sqlite_before_present": sqlite_before is not None,
+        "sqlite_after_present": sqlite_after is not None,
+    }
+    if not (
+        predicates["memory_stat_before_present"]
+        and predicates["memory_stat_after_present"]
+        and predicates["sqlite_before_present"]
+        and predicates["sqlite_after_present"]
+    ):
+        predicates.update(
+            {
+                "durable_db_wal_grew": False,
+                "file_cache_grew": False,
+                "anon_growth_bounded": False,
+                "composition_covers_delta": False,
+                "sample_explained": False,
+            }
+        )
+        return {
+            "predicates": predicates,
+            "passed": False,
+            "reason": "missing_memory_stat_or_sqlite_evidence",
+            "composition": None,
+        }
+
+    before_stat = memory_stat_before or {}
+    after_stat = memory_stat_after or {}
+    # Accept either summary shape ({anon_bytes,...}) or raw map ({anon,...}).
+    def _bytes(stat: dict[str, Any], summary_key: str, raw_key: str) -> int:
+        if summary_key in stat:
+            return int(stat[summary_key] or 0)
+        if raw_key in stat:
+            return int(stat[raw_key] or 0)
+        raw = stat.get("raw") or {}
+        if isinstance(raw, dict) and raw_key in raw:
+            return int(raw[raw_key] or 0)
+        return 0
+
+    file_before = _bytes(before_stat, "file_bytes", "file")
+    file_after = _bytes(after_stat, "file_bytes", "file")
+    anon_before = _bytes(before_stat, "anon_bytes", "anon")
+    anon_after = _bytes(after_stat, "anon_bytes", "anon")
+    file_delta_mib = mib(file_after - file_before)
+    anon_delta_mib = mib(anon_after - anon_before)
+    durable_before = _sqlite_durable_bytes(sqlite_before)
+    durable_after = _sqlite_durable_bytes(sqlite_after)
+    wal_before = int((sqlite_before or {}).get(f"{DATABASE_FILE}-wal", 0) or 0)
+    wal_after = int((sqlite_after or {}).get(f"{DATABASE_FILE}-wal", 0) or 0)
+    db_before = int((sqlite_before or {}).get(DATABASE_FILE, 0) or 0)
+    db_after = int((sqlite_after or {}).get(DATABASE_FILE, 0) or 0)
+    durable_grew = durable_after > durable_before or wal_after > wal_before or db_after > db_before
+    file_grew = file_delta_mib > 0.0
+    anon_bounded = anon_delta_mib <= OWNER_DELTA_ANON_GROWTH_BOUND_MIB + 1e-9
+    explained_mib = max(0.0, file_delta_mib) + max(0.0, anon_delta_mib)
+    delta_mib = float(delta_raw["owner_delta_mib"])
+    composition_covers = (
+        explained_mib + OWNER_DELTA_COMPOSITION_SLACK_MIB + 1e-9 >= delta_mib
+        or explained_mib + 1e-9 >= OWNER_DELTA_COMPOSITION_COVERAGE_RATIO * delta_mib
+    )
+    predicates.update(
+        {
+            "durable_db_wal_grew": durable_grew,
+            "file_cache_grew": file_grew,
+            "anon_growth_bounded": anon_bounded,
+            "composition_covers_delta": composition_covers,
+        }
+    )
+    sample_ok = (
+        predicates["owner_absolute_ceilings_passed"]
+        and predicates["process_ok"]
+        and predicates["no_node_ok"]
+        and durable_grew
+        and file_grew
+        and anon_bounded
+        and composition_covers
+    )
+    predicates["sample_explained"] = sample_ok
+    composition = {
+        "file_before_bytes": file_before,
+        "file_after_bytes": file_after,
+        "file_delta_mib": file_delta_mib,
+        "anon_before_bytes": anon_before,
+        "anon_after_bytes": anon_after,
+        "anon_delta_mib": anon_delta_mib,
+        "explained_mib": explained_mib,
+        "owner_delta_mib": delta_mib,
+        "sqlite_before_durable_bytes": durable_before,
+        "sqlite_after_durable_bytes": durable_after,
+        "sqlite_db_before_bytes": db_before,
+        "sqlite_db_after_bytes": db_after,
+        "sqlite_wal_before_bytes": wal_before,
+        "sqlite_wal_after_bytes": wal_after,
+        "anon_growth_bound_mib": OWNER_DELTA_ANON_GROWTH_BOUND_MIB,
+        "composition_slack_mib": OWNER_DELTA_COMPOSITION_SLACK_MIB,
+        "composition_coverage_ratio": OWNER_DELTA_COMPOSITION_COVERAGE_RATIO,
+    }
+    reason = "explained_durable_sqlite_state_growth" if sample_ok else "sample_predicates_failed"
+    return {
+        "predicates": predicates,
+        "passed": sample_ok,
+        "reason": reason,
+        "composition": composition,
+    }
+
+
+def evaluate_idle_owner_control_sample(control: dict[str, Any]) -> dict[str, Any]:
+    """Idle-host control must not show continuing growth beyond the frozen threshold.
+
+    Decreases (reclaim) are allowed: the protocol root-cause path looks for
+    unexplained growth without client workload, not absolute |delta| noise.
+    The abs-based raw threshold is still recorded on the control for evidence.
+    """
+    raw = dict(control.get("owner_delta") or {})
+    absolute_ok = bool(control.get("owner_absolute_ok", False))
+    process_ok = bool(control.get("process_ok", False))
+    no_node_ok = bool(control.get("no_node_ok", False))
+    cleanup_ok = bool(control.get("cleanup_ok", False))
+    signed = float(raw.get("owner_delta_signed_mib") or 0.0)
+    allowed = float(raw.get("owner_delta_allowed_mib") or OWNER_DELTA_FLOOR_MIB)
+    growth = round(max(0.0, signed), 4)
+    growth_ok = growth <= allowed + 1e-9
+    raw["owner_delta_growth_mib"] = growth
+    raw["owner_delta_growth_within_threshold"] = growth_ok
+    predicates = {
+        "owner_absolute_ceilings_passed": absolute_ok,
+        "process_ok": process_ok,
+        "no_node_ok": no_node_ok,
+        "cleanup_ok": cleanup_ok,
+        "idle_growth_within_threshold": growth_ok,
+    }
+    passed = all(predicates.values())
+    return {
+        "predicates": predicates,
+        "passed": passed,
+        "owner_delta": raw,
+        "reason": "idle_control_flat" if passed else "idle_control_failed",
+    }
+
+
+def evaluate_owner_delta_disposition(
+    *,
+    decision: str | None,
+    authoritative: bool,
+    measure_memory: bool,
+    raw_series: list[dict[str, Any]],
+    idle_controls: list[dict[str, Any]] | None,
+    owner_absolute_all_ok: bool,
+    process_no_node_cleanup_ok: bool,
+) -> dict[str, Any]:
+    """Fail-closed disposition for the owner-delta gate only.
+
+    Preserves raw series; never rewrites samples. Quick/skip-memory cannot
+    produce an accepting disposition even if a decision identity is supplied.
+    """
+    raw_passed = all(bool(s.get("owner_delta_raw_passed", False)) for s in raw_series) if raw_series else True
+    max_delta = max((float(s["owner_delta_mib"]) for s in raw_series), default=None)
+    result: dict[str, Any] = {
+        "decision": decision,
+        "decision_allowed": decision in OWNER_DELTA_DECISIONS if decision else False,
+        "authoritative": bool(authoritative),
+        "measure_memory": bool(measure_memory),
+        "owner_delta_raw_passed": raw_passed,
+        "max_owner_delta_mib": max_delta,
+        "raw_series": raw_series,
+        "idle_controls": idle_controls or [],
+        "idle_control_evaluations": [],
+        "failing_sample_evaluations": [],
+        "predicates": {},
+        "owner_delta_effective_passed": raw_passed if measure_memory else True,
+        "disposition_applied": False,
+        "disposition_passed": False,
+        "warning": None,
+        "reason": "raw_owner_delta_passed" if raw_passed else "raw_owner_delta_failed_no_decision",
+    }
+    if not measure_memory:
+        result["reason"] = "memory_not_measured_non_authoritative"
+        result["owner_delta_effective_passed"] = True
+        result["predicates"] = {
+            "non_authoritative_cannot_accept": True,
+            "raw_passed_or_skipped": True,
+        }
+        return result
+    if raw_passed:
+        result["predicates"] = {
+            "raw_owner_delta_passed": True,
+            "owner_absolute_ceilings_passed": bool(owner_absolute_all_ok),
+            "process_no_node_cleanup_ok": bool(process_no_node_cleanup_ok),
+        }
+        # Absolute/process failures are separate gates; raw delta itself passed.
+        result["owner_delta_effective_passed"] = True
+        return result
+    if not decision:
+        result["predicates"] = {
+            "raw_owner_delta_passed": False,
+            "explicit_decision_present": False,
+        }
+        result["owner_delta_effective_passed"] = False
+        result["reason"] = "raw_owner_delta_failed_no_decision"
+        return result
+    if decision not in OWNER_DELTA_DECISIONS:
+        result["predicates"] = {
+            "raw_owner_delta_passed": False,
+            "explicit_decision_present": True,
+            "decision_recognized": False,
+        }
+        result["owner_delta_effective_passed"] = False
+        result["reason"] = f"unrecognized_decision:{decision}"
+        return result
+    if not authoritative:
+        # Decision path may still record evidence, but cannot accept.
+        result["predicates"] = {
+            "raw_owner_delta_passed": False,
+            "explicit_decision_present": True,
+            "authoritative": False,
+            "non_authoritative_cannot_accept": True,
+        }
+        result["owner_delta_effective_passed"] = False
+        result["disposition_applied"] = True
+        result["disposition_passed"] = False
+        result["reason"] = "decision_ignored_non_authoritative"
+        result["warning"] = (
+            "owner-delta decision requested on non-authoritative run; "
+            "effective gate remains failed and accepted stays false"
+        )
+        return result
+
+    # Decision path: require idle controls + per-growth-outlier sample evidence.
+    result["disposition_applied"] = True
+    # Raw abs failures are preserved. This decision explains positive growth above
+    # threshold via durable SQLite/file-cache evidence; pure decreases do not
+    # require that explanation (they are not state-growth regressions).
+    growth_outliers: list[dict[str, Any]] = []
+    sample_evals: list[dict[str, Any]] = []
+    for sample in raw_series:
+        signed = float(sample.get("owner_delta_signed_mib") or 0.0)
+        allowed = float(sample.get("owner_delta_allowed_mib") or OWNER_DELTA_FLOOR_MIB)
+        growth = round(max(0.0, signed), 4)
+        raw_failed = not bool(sample.get("owner_delta_raw_passed", False))
+        needs_growth_explanation = growth > allowed + 1e-9
+        if not raw_failed:
+            continue
+        if not needs_growth_explanation:
+            sample_evals.append(
+                {
+                    "source": sample.get("source"),
+                    "index": sample.get("index"),
+                    "passed": True,
+                    "reason": "raw_failed_on_decrease_only_not_growth_regression",
+                    "owner_delta_growth_mib": growth,
+                    "owner_delta_allowed_mib": allowed,
+                    "predicates": {
+                        "raw_failed": True,
+                        "positive_growth_exceeds_threshold": False,
+                        "growth_within_threshold": True,
+                    },
+                    "composition": None,
+                }
+            )
+            continue
+        growth_outliers.append(sample)
+        sample_evals.append(
+            {
+                "source": sample.get("source"),
+                "index": sample.get("index"),
+                "owner_delta_growth_mib": growth,
+                **evaluate_durable_sqlite_state_growth_sample(
+                    delta_raw=sample,
+                    memory_stat_before=sample.get("memory_stat_before"),
+                    memory_stat_after=sample.get("memory_stat_after"),
+                    sqlite_before=sample.get("sqlite_before"),
+                    sqlite_after=sample.get("sqlite_after"),
+                    owner_absolute_ok=bool(sample.get("owner_absolute_ok", False)),
+                    process_ok=bool(sample.get("process_ok", True)),
+                    no_node_ok=bool(sample.get("no_node_ok", True)),
+                ),
+            }
+        )
+    result["failing_sample_evaluations"] = sample_evals
+    result["growth_outlier_count"] = len(growth_outliers)
+
+    controls = idle_controls or []
+    idle_evals = [evaluate_idle_owner_control_sample(c) for c in controls]
+    result["idle_control_evaluations"] = idle_evals
+
+    # Require at least one growth outlier when raw failed via growth; if raw only
+    # failed on decreases, growth_outliers may be empty and still OK.
+    samples_explained = all(e.get("passed") for e in sample_evals) if sample_evals else False
+    if not sample_evals:
+        # Raw reported failure but no per-sample raw_failed entries — fail closed.
+        samples_explained = False
+    idle_all_ok = (
+        len(idle_evals) >= OWNER_DELTA_IDLE_CONTROL_SAMPLES
+        and all(e.get("passed") for e in idle_evals)
+    )
+    # Second (and later) idle sample must not show continuing unexplained growth.
+    second_idle_flat = len(idle_evals) >= 2 and all(e.get("passed") for e in idle_evals[1:])
+    # Decision cannot waive absolute / process / cleanup failures.
+    predicates = {
+        "raw_owner_delta_passed": False,
+        "explicit_decision_present": True,
+        "decision_recognized": True,
+        "decision_identity": decision,
+        "authoritative": True,
+        "owner_absolute_ceilings_passed": bool(owner_absolute_all_ok),
+        "process_no_node_cleanup_ok": bool(process_no_node_cleanup_ok),
+        "idle_controls_recorded": len(controls) >= OWNER_DELTA_IDLE_CONTROL_SAMPLES,
+        "idle_controls_flat": idle_all_ok,
+        "second_idle_sample_flat": second_idle_flat,
+        "every_failing_sample_explained": samples_explained,
+        "growth_outliers_present_or_decrease_only": bool(growth_outliers)
+        or any(
+            e.get("reason") == "raw_failed_on_decrease_only_not_growth_regression"
+            for e in sample_evals
+        ),
+        "decision_resolves_only_owner_delta_gate": True,
+        "cannot_waive_absolute_ceilings": True,
+    }
+    result["predicates"] = predicates
+    blocking_keys = (
+        "owner_absolute_ceilings_passed",
+        "process_no_node_cleanup_ok",
+        "idle_controls_recorded",
+        "idle_controls_flat",
+        "second_idle_sample_flat",
+        "every_failing_sample_explained",
+        "growth_outliers_present_or_decrease_only",
+    )
+    disposition_ok = all(bool(predicates[k]) for k in blocking_keys)
+    result["disposition_passed"] = disposition_ok
+    result["owner_delta_effective_passed"] = disposition_ok
+    if disposition_ok:
+        result["reason"] = "raw_failed_explained_durable_sqlite_state_growth"
+        result["warning"] = (
+            "WARNING: owner_delta raw threshold FAILED but explicit decision "
+            f"{decision!r} disposition PASSED after idle-host controls and "
+            "objective durable SQLite state/file-cache predicates. Absolute "
+            "24/32 MiB ceilings and all other gates remain mandatory."
+        )
+    else:
+        failed = [k for k in blocking_keys if not predicates.get(k)]
+        result["reason"] = "disposition_predicates_failed:" + ",".join(failed)
+        result["warning"] = (
+            "owner_delta raw threshold FAILED and explained disposition did not "
+            f"pass (failed predicates: {', '.join(failed) or 'unknown'})"
+        )
+    return result
 
 
 def try_acquire_profile_lock(profile_dir: Path) -> bool:
@@ -1367,16 +1830,24 @@ def section_a_active_owner_cli(
         if measure_memory:
             time.sleep(SETTLE_SECONDS)
         before = (
-            memory_snapshot(f"{unit}.service", "junban-server", "before_cli_series", measure_memory=measure_memory)
+            memory_snapshot(
+                f"{unit}.service",
+                "junban-server",
+                "before_cli_series",
+                measure_memory=measure_memory,
+                include_memory_stat=True,
+            )
             if measure_memory
             else {"label": "before_cli_series", "memory_skipped": True, "process_count": 1, "no_node": True}
         )
+        sqlite_before = sqlite_size_bytes(profile)
         if measure_memory:
             assert_single_named_process(f"{unit}.service", "junban-server")
 
         latencies: list[float] = []
         byte_counts: list[int] = []
         exit_codes: list[int] = []
+        workload_t0 = time.monotonic()
         for i in range(n):
             # Active-owner CLI is latency-measured outside the server cgroup.
             # Protocol A does not place the client in its own cgroup.
@@ -1407,17 +1878,33 @@ def section_a_active_owner_cli(
             latencies.append(ms)
             byte_counts.append(len(stdout.encode("utf-8")))
             exit_codes.append(code)
+        workload_wall_seconds = max(0.0, time.monotonic() - workload_t0)
 
         if measure_memory:
             time.sleep(SETTLE_SECONDS)
         after = (
-            memory_snapshot(f"{unit}.service", "junban-server", "after_cli_series", measure_memory=measure_memory)
+            memory_snapshot(
+                f"{unit}.service",
+                "junban-server",
+                "after_cli_series",
+                measure_memory=measure_memory,
+                include_memory_stat=True,
+            )
             if measure_memory
             else {"label": "after_cli_series", "memory_skipped": True, "process_count": 1, "no_node": True}
         )
+        sqlite_after = sqlite_size_bytes(profile)
         summary = latency_summary(latencies)
         owner_ok = True
-        owner_delta_ok = True
+        owner_delta_raw = {
+            "owner_delta_mib": 0.0,
+            "owner_delta_allowed_mib": OWNER_DELTA_FLOOR_MIB,
+            "owner_delta_raw_passed": True,
+            "owner_delta_signed_mib": 0.0,
+            "before_current_mib": None,
+            "after_current_mib": None,
+            "owner_delta_threshold_rule": "max(1 MiB, 15% of baseline current)",
+        }
         if measure_memory:
             owner_ok = (
                 after["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
@@ -1425,9 +1912,12 @@ def section_a_active_owner_cli(
                 and before["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
                 and before["cgroup_peak_mib"] <= PEAK_MEMORY_CEILING_MIB
             )
-            delta = abs(after["cgroup_current_mib"] - before["cgroup_current_mib"])
-            allowed = max(OWNER_DELTA_FLOOR_MIB, OWNER_DELTA_PCT * before["cgroup_current_mib"])
-            owner_delta_ok = delta <= allowed + 1e-9
+            owner_delta_raw = evaluate_owner_delta_raw(
+                before["cgroup_current_mib"],
+                after["cgroup_current_mib"],
+            )
+        # Sample-level owner_delta_ok remains the raw measurement boolean.
+        owner_delta_ok = bool(owner_delta_raw["owner_delta_raw_passed"])
         return {
             "startup_to_health_ms": startup_ms,
             "instance_id_matched": True,
@@ -1439,10 +1929,19 @@ def section_a_active_owner_cli(
             "exit_codes": exit_codes,
             "server_before": before,
             "server_after": after,
-            "sqlite": sqlite_size_bytes(profile),
+            "sqlite_before": sqlite_before,
+            "sqlite_after": sqlite_after,
+            "sqlite": sqlite_after,
+            "workload_wall_seconds": workload_wall_seconds,
+            "owner_delta": owner_delta_raw,
+            "owner_delta_mib": owner_delta_raw.get("owner_delta_mib"),
+            "owner_delta_allowed_mib": owner_delta_raw.get("owner_delta_allowed_mib"),
+            "owner_delta_raw_passed": owner_delta_ok,
             "client_took_lock": False,
             "budget_cli_p95_ok": summary["p95_ms"] <= ACTIVE_OWNER_CLI_P95_MS,
             "budget_owner_memory_ok": owner_ok,
+            # Raw-only at section level; effective gate is resolved in build_report.
+            "budget_owner_delta_raw_ok": owner_delta_ok,
             "budget_owner_delta_ok": owner_delta_ok,
             "no_node": True,
             "secrets_clean": True,
@@ -1574,10 +2073,13 @@ def section_c_mcp_operations(
                     "junban-server",
                     "owner_before_mcp",
                     measure_memory=measure_memory,
+                    include_memory_stat=True,
                 )
                 if measure_memory
                 else {"memory_skipped": True, "no_node": True, "process_count": 1}
             )
+            sqlite_before = sqlite_size_bytes(profile)
+            workload_t0 = time.monotonic()
 
             session = start_mcp(
                 mcp_unit,
@@ -1696,6 +2198,7 @@ def section_c_mcp_operations(
             if str(runtime.get("instance_id")) != instance_id:
                 raise BenchError("server instance_id changed unexpectedly")
 
+            workload_wall_seconds = max(0.0, time.monotonic() - workload_t0)
             if measure_memory:
                 time.sleep(SETTLE_SECONDS)
             owner_after = (
@@ -1704,14 +2207,25 @@ def section_c_mcp_operations(
                     "junban-server",
                     "owner_after_mcp",
                     measure_memory=measure_memory,
+                    include_memory_stat=True,
                 )
                 if measure_memory
                 else {"memory_skipped": True, "no_node": True, "process_count": 1}
             )
+            sqlite_after = sqlite_size_bytes(profile)
 
             owner_mem_ok = True
             owner_delta_ok = True
             mcp_mem_ok = True
+            owner_delta_raw = {
+                "owner_delta_mib": 0.0,
+                "owner_delta_allowed_mib": OWNER_DELTA_FLOOR_MIB,
+                "owner_delta_raw_passed": True,
+                "owner_delta_signed_mib": 0.0,
+                "before_current_mib": None,
+                "after_current_mib": None,
+                "owner_delta_threshold_rule": "max(1 MiB, 15% of baseline current)",
+            }
             if measure_memory:
                 owner_mem_ok = (
                     owner_before["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
@@ -1719,12 +2233,11 @@ def section_c_mcp_operations(
                     and owner_after["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
                     and owner_after["cgroup_peak_mib"] <= PEAK_MEMORY_CEILING_MIB
                 )
-                delta = abs(owner_after["cgroup_current_mib"] - owner_before["cgroup_current_mib"])
-                allowed = max(
-                    OWNER_DELTA_FLOOR_MIB,
-                    OWNER_DELTA_PCT * owner_before["cgroup_current_mib"],
+                owner_delta_raw = evaluate_owner_delta_raw(
+                    owner_before["cgroup_current_mib"],
+                    owner_after["cgroup_current_mib"],
                 )
-                owner_delta_ok = delta <= allowed + 1e-9
+                owner_delta_ok = bool(owner_delta_raw["owner_delta_raw_passed"])
                 mcp_mem_ok = (
                     mcp_idle["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
                     and mcp_idle["cgroup_peak_mib"] <= PEAK_MEMORY_CEILING_MIB
@@ -1749,12 +2262,19 @@ def section_c_mcp_operations(
                     "mcp_idle": mcp_idle,
                     "owner_before": owner_before,
                     "owner_after": owner_after,
+                    "sqlite_before": sqlite_before,
+                    "sqlite_after": sqlite_after,
+                    "workload_wall_seconds": workload_wall_seconds,
+                    "owner_delta": owner_delta_raw,
+                    "owner_delta_mib": owner_delta_raw.get("owner_delta_mib"),
+                    "owner_delta_allowed_mib": owner_delta_raw.get("owner_delta_allowed_mib"),
+                    "owner_delta_raw_passed": owner_delta_ok,
                     "owner_memory_ok": owner_mem_ok,
                     "owner_delta_ok": owner_delta_ok,
                     "mcp_memory_ok": mcp_mem_ok,
                     "server_retained_ownership": True,
                     "mcp_exit_code": exit_code,
-                    "sqlite": sqlite_size_bytes(profile),
+                    "sqlite": sqlite_after,
                     "stderr_clean": True,
                 }
             )
@@ -1791,7 +2311,13 @@ def section_c_mcp_operations(
         "budget_zero_errors_ok": protocol_errors == 0 and tool_errors == 0,
         "budget_mcp_memory_ok": all(d.get("mcp_memory_ok", True) for d in sample_reports),
         "budget_owner_memory_ok": all(d.get("owner_memory_ok", True) for d in sample_reports),
-        "budget_owner_delta_ok": all(d.get("owner_delta_ok", True) for d in sample_reports),
+        "budget_owner_delta_raw_ok": all(
+            d.get("owner_delta_raw_passed", d.get("owner_delta_ok", True)) for d in sample_reports
+        ),
+        # Raw-only until disposition; build_report may elevate via explicit decision.
+        "budget_owner_delta_ok": all(
+            d.get("owner_delta_raw_passed", d.get("owner_delta_ok", True)) for d in sample_reports
+        ),
         "no_node": True,
         "secrets_clean": True,
     }
@@ -2474,6 +3000,161 @@ def _max_owner_delta_mib(section_a: dict[str, Any], section_c: dict[str, Any]) -
     return max(deltas) if deltas else None
 
 
+def collect_owner_delta_raw_series(
+    section_a: dict[str, Any],
+    section_c: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Flatten A/C owner settled-current deltas with evidence for adjudication."""
+    series: list[dict[str, Any]] = []
+    before = section_a.get("server_before") or {}
+    after = section_a.get("server_after") or {}
+    if "cgroup_current_mib" in before and "cgroup_current_mib" in after:
+        raw = dict(section_a.get("owner_delta") or evaluate_owner_delta_raw(
+            float(before["cgroup_current_mib"]),
+            float(after["cgroup_current_mib"]),
+        ))
+        series.append(
+            {
+                "source": "active_owner_cli",
+                "index": 0,
+                **raw,
+                "owner_absolute_ok": bool(section_a.get("budget_owner_memory_ok", True)),
+                "process_ok": int(before.get("process_count", 1) or 1) == 1
+                and int(after.get("process_count", 1) or 1) == 1,
+                "no_node_ok": bool(before.get("no_node", True)) and bool(after.get("no_node", True)),
+                "memory_stat_before": before.get("memory_stat"),
+                "memory_stat_after": after.get("memory_stat"),
+                "sqlite_before": section_a.get("sqlite_before") or section_a.get("sqlite"),
+                "sqlite_after": section_a.get("sqlite_after") or section_a.get("sqlite"),
+                "workload_wall_seconds": float(section_a.get("workload_wall_seconds") or 0.0),
+                "before_peak_mib": before.get("cgroup_peak_mib"),
+                "after_peak_mib": after.get("cgroup_peak_mib"),
+            }
+        )
+    for detail in section_c.get("detail") or []:
+        b = detail.get("owner_before") or {}
+        a = detail.get("owner_after") or {}
+        if "cgroup_current_mib" not in b or "cgroup_current_mib" not in a:
+            continue
+        raw = dict(detail.get("owner_delta") or evaluate_owner_delta_raw(
+            float(b["cgroup_current_mib"]),
+            float(a["cgroup_current_mib"]),
+        ))
+        series.append(
+            {
+                "source": "mcp_operations",
+                "index": detail.get("index"),
+                **raw,
+                "owner_absolute_ok": bool(detail.get("owner_memory_ok", True)),
+                "process_ok": int(b.get("process_count", 1) or 1) == 1
+                and int(a.get("process_count", 1) or 1) == 1,
+                "no_node_ok": bool(b.get("no_node", True)) and bool(a.get("no_node", True)),
+                "memory_stat_before": b.get("memory_stat"),
+                "memory_stat_after": a.get("memory_stat"),
+                "sqlite_before": detail.get("sqlite_before"),
+                "sqlite_after": detail.get("sqlite_after") or detail.get("sqlite"),
+                "workload_wall_seconds": float(detail.get("workload_wall_seconds") or 0.0),
+                "before_peak_mib": b.get("cgroup_peak_mib"),
+                "after_peak_mib": a.get("cgroup_peak_mib"),
+            }
+        )
+    return series
+
+
+def run_idle_host_owner_controls(
+    *,
+    run_id: str,
+    repo_root: Path,
+    server: Path,
+    web_dir: Path,
+    work_root: Path,
+    hold_seconds: float,
+    samples: int = OWNER_DELTA_IDLE_CONTROL_SAMPLES,
+) -> list[dict[str, Any]]:
+    """Fresh external-owner idle controls: settle/hold/settle, no client workload."""
+    hold = max(float(hold_seconds), SETTLE_SECONDS)
+    controls: list[dict[str, Any]] = []
+    for i in range(samples):
+        profile = work_root / f"idle-ctrl-{i:02d}"
+        token = generate_operator_token()
+        prepare_profile(profile, token)
+        unit = f"junban-p5idle-{run_id}-{i:02d}"
+        bare_proc: subprocess.Popen[str] | None = None
+        report: dict[str, Any] = {
+            "index": i,
+            "hold_seconds": hold,
+            "settle_seconds": SETTLE_SECONDS,
+            "client_workload": False,
+        }
+        try:
+            _base_url, _host, _instance_id, startup_ms, bare_proc = start_server(
+                unit,
+                server,
+                profile,
+                web_dir,
+                repo_root,
+                measure_memory=True,
+            )
+            report["startup_to_health_ms"] = startup_ms
+            time.sleep(SETTLE_SECONDS)
+            before = memory_snapshot(
+                f"{unit}.service",
+                "junban-server",
+                f"idle_control_{i:02d}_before",
+                measure_memory=True,
+                include_memory_stat=True,
+            )
+            sqlite_before = sqlite_size_bytes(profile)
+            time.sleep(hold)
+            time.sleep(SETTLE_SECONDS)
+            after = memory_snapshot(
+                f"{unit}.service",
+                "junban-server",
+                f"idle_control_{i:02d}_after",
+                measure_memory=True,
+                include_memory_stat=True,
+            )
+            sqlite_after = sqlite_size_bytes(profile)
+            owner_delta = evaluate_owner_delta_raw(
+                before["cgroup_current_mib"],
+                after["cgroup_current_mib"],
+            )
+            absolute_ok = (
+                before["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
+                and before["cgroup_peak_mib"] <= PEAK_MEMORY_CEILING_MIB
+                and after["cgroup_current_mib"] <= WARM_MEMORY_CEILING_MIB
+                and after["cgroup_peak_mib"] <= PEAK_MEMORY_CEILING_MIB
+            )
+            process_ok = before.get("process_count") == 1 and after.get("process_count") == 1
+            no_node_ok = bool(before.get("no_node")) and bool(after.get("no_node"))
+            report.update(
+                {
+                    "before": before,
+                    "after": after,
+                    "sqlite_before": sqlite_before,
+                    "sqlite_after": sqlite_after,
+                    "owner_delta": owner_delta,
+                    "owner_absolute_ok": absolute_ok,
+                    "process_ok": process_ok,
+                    "no_node_ok": no_node_ok,
+                    "no_node": no_node_ok,
+                }
+            )
+        finally:
+            stop_server(unit, profile, bare_proc=bare_proc)
+            cleanup_ok = False
+            try:
+                wait_runtime_gone(profile, timeout=5.0)
+                wait_lock_free(profile, timeout=5.0)
+                cleanup_ok = not (profile / RUNTIME_FILE).exists() and try_acquire_profile_lock(profile)
+            except BenchError:
+                cleanup_ok = False
+            report["cleanup_ok"] = cleanup_ok
+            shutil.rmtree(profile, ignore_errors=True)
+        controls.append(report)
+    return controls
+
+
 def build_report(
     *,
     protocol: dict[str, Any],
@@ -2482,6 +3163,7 @@ def build_report(
     sections: dict[str, Any],
     run_id: str,
     argv: list[str],
+    owner_delta_disposition: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     a = sections["active_owner_cli"]
     b = sections["no_owner_cli"]
@@ -2554,12 +3236,29 @@ def build_report(
         "owner_delta": {
             "rule": "post-workload settled current within max(15% of baseline, 1 MiB)",
             "max_observed_delta_mib": _max_owner_delta_mib(a, c),
-            "passed": (
-                bool(a.get("budget_owner_delta_ok", True))
-                and bool(c.get("budget_owner_delta_ok", True))
+            "threshold_pct": OWNER_DELTA_PCT,
+            "threshold_floor_mib": OWNER_DELTA_FLOOR_MIB,
+            "owner_delta_raw_passed": (
+                bool(a.get("budget_owner_delta_raw_ok", a.get("budget_owner_delta_ok", True)))
+                and bool(c.get("budget_owner_delta_raw_ok", c.get("budget_owner_delta_ok", True)))
             )
             if measure_memory
             else None,
+            # Effective gate may be elevated only by explicit explained disposition.
+            "passed": (
+                bool((owner_delta_disposition or {}).get("owner_delta_effective_passed"))
+                if owner_delta_disposition is not None
+                else (
+                    bool(a.get("budget_owner_delta_raw_ok", a.get("budget_owner_delta_ok", True)))
+                    and bool(c.get("budget_owner_delta_raw_ok", c.get("budget_owner_delta_ok", True)))
+                )
+            )
+            if measure_memory
+            else None,
+            "decision": (owner_delta_disposition or {}).get("decision"),
+            "disposition_applied": bool((owner_delta_disposition or {}).get("disposition_applied")),
+            "disposition_passed": bool((owner_delta_disposition or {}).get("disposition_passed")),
+            "disposition_reason": (owner_delta_disposition or {}).get("reason"),
             "skipped": not measure_memory,
         },
         "lifecycle_all": {
@@ -2605,6 +3304,9 @@ def build_report(
         "local_owner_mcp_max_current_mib": d.get("local_owner_max_current_mib"),
         "local_owner_mcp_max_peak_mib": d.get("local_owner_max_peak_mib"),
         "lifecycle_ok": e["all_ok"],
+        "owner_delta_raw_passed": budgets["owner_delta"].get("owner_delta_raw_passed"),
+        "owner_delta_effective_passed": budgets["owner_delta"].get("passed"),
+        "owner_delta_decision": budgets["owner_delta"].get("decision"),
         "budget_passed": budget_passed,
         "accepted": accepted and budget_passed,
     }
@@ -2616,6 +3318,7 @@ def build_report(
         "binaries": binaries,
         "command": {"argv": [Path(__file__).name, *argv]},
         "sections": sections,
+        "owner_delta_disposition": owner_delta_disposition,
         "budgets": budgets,
         "summary": summary,
         "accepted": bool(summary["accepted"]),
@@ -2661,6 +3364,27 @@ def print_summary(report: dict[str, Any]) -> None:
         )
     else:
         lines.append("memory: skipped (non-authoritative)")
+    od = b.get("owner_delta") or {}
+    if od.get("skipped"):
+        lines.append("owner-delta: skipped (non-authoritative)")
+    else:
+        raw_flag = "PASS" if od.get("owner_delta_raw_passed") else "FAIL"
+        eff_flag = "PASS" if od.get("passed") else "FAIL"
+        lines.append(
+            f"owner-delta raw={raw_flag} effective={eff_flag} "
+            f"max_delta_mib={od.get('max_observed_delta_mib')} "
+            f"decision={od.get('decision')!r}"
+        )
+        if od.get("disposition_applied") and od.get("disposition_passed") and not od.get(
+            "owner_delta_raw_passed"
+        ):
+            lines.append(
+                "WARNING: owner_delta raw FAILED but explained disposition PASSED; "
+                "absolute 24/32 MiB ceilings and all other gates remain mandatory."
+            )
+        warning = (report.get("owner_delta_disposition") or {}).get("warning")
+        if warning:
+            lines.append(str(warning))
     lines.append(f"lifecycle={'PASS' if s['lifecycle_ok'] else 'FAIL'}")
     lines.append(f"accepted={report['accepted']}")
     print("\n".join(lines), file=sys.stderr)
@@ -2686,6 +3410,10 @@ def self_check() -> None:
     assert WARM_MEMORY_CEILING_MIB == 24.0
     assert PEAK_MEMORY_CEILING_MIB == 32.0
     assert SETTLE_SECONDS == 2.0
+    assert OWNER_DELTA_PCT == 0.15
+    assert OWNER_DELTA_FLOOR_MIB == 1.0
+    assert OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH == "durable-sqlite-state-growth"
+    assert OWNER_DELTA_IDLE_CONTROL_SAMPLES == 2
     # Percentile smoke
     assert abs(percentile([0.0, 100.0], 95) - 95.0) < 1e-9
     assert abs(percentile([10.0], 95) - 10.0) < 1e-9
@@ -2724,6 +3452,240 @@ def self_check() -> None:
     assert "hostname" not in host_metadata_sanitized(Path(__file__).resolve().parent.parent)
     # Default evidence path relative
     assert not DEFAULT_EVIDENCE.is_absolute()
+
+    # ── Owner-delta adjudication predicates (synthetic, no processes) ──
+    raw_fail = evaluate_owner_delta_raw(4.0, 5.2)  # 1.2 MiB > 1.0 floor
+    assert raw_fail["owner_delta_raw_passed"] is False
+    assert abs(raw_fail["owner_delta_mib"] - 1.2) < 1e-9
+    assert abs(raw_fail["owner_delta_allowed_mib"] - 1.0) < 1e-9
+    raw_pass = evaluate_owner_delta_raw(10.0, 10.5)  # 0.5 < max(1.0, 1.5)
+    assert raw_pass["owner_delta_raw_passed"] is True
+
+    def _series_failing(**overrides: Any) -> list[dict[str, Any]]:
+        base = {
+            "source": "mcp_operations",
+            "index": 0,
+            **raw_fail,
+            "owner_absolute_ok": True,
+            "process_ok": True,
+            "no_node_ok": True,
+            "memory_stat_before": {"anon_bytes": 2_000_000, "file_bytes": 1_000_000},
+            "memory_stat_after": {
+                "anon_bytes": 2_000_000 + int(0.4 * 1_048_576),
+                "file_bytes": 1_000_000 + int(1.0 * 1_048_576),
+            },
+            "sqlite_before": {DATABASE_FILE: 100_000, f"{DATABASE_FILE}-wal": 0},
+            "sqlite_after": {DATABASE_FILE: 120_000, f"{DATABASE_FILE}-wal": 900_000},
+        }
+        base.update(overrides)
+        return [base]
+
+    def _flat_idle(delta_mib: float = 0.05) -> dict[str, Any]:
+        before = 4.0
+        after = before + delta_mib
+        return {
+            "owner_delta": evaluate_owner_delta_raw(before, after),
+            "owner_absolute_ok": True,
+            "process_ok": True,
+            "no_node_ok": True,
+            "cleanup_ok": True,
+        }
+
+    # 1) No decision → effective fails when raw fails.
+    no_decision = evaluate_owner_delta_disposition(
+        decision=None,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(),
+        idle_controls=None,
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert no_decision["owner_delta_raw_passed"] is False
+    assert no_decision["owner_delta_effective_passed"] is False
+    assert no_decision["disposition_applied"] is False
+    assert no_decision["reason"] == "raw_owner_delta_failed_no_decision"
+
+    # 2) Decision cannot waive absolute ceiling failure.
+    abs_fail = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(owner_absolute_ok=False),
+        idle_controls=[_flat_idle(), _flat_idle()],
+        owner_absolute_all_ok=False,
+        process_no_node_cleanup_ok=True,
+    )
+    assert abs_fail["disposition_applied"] is True
+    assert abs_fail["disposition_passed"] is False
+    assert abs_fail["owner_delta_effective_passed"] is False
+    assert abs_fail["predicates"]["owner_absolute_ceilings_passed"] is False
+    assert abs_fail["predicates"]["cannot_waive_absolute_ceilings"] is True
+
+    # 3) Flat idle requirement: growing idle control blocks disposition.
+    # Decreases larger than the abs threshold are still flat (no growth).
+    idle_decrease = _flat_idle(-1.25)
+    assert float(idle_decrease["owner_delta"]["owner_delta_mib"]) > 1.0
+    assert evaluate_idle_owner_control_sample(idle_decrease)["passed"] is True
+    growing_idle = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(),
+        idle_controls=[_flat_idle(0.05), _flat_idle(1.5)],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert growing_idle["disposition_passed"] is False
+    assert growing_idle["predicates"]["idle_controls_flat"] is False
+    assert growing_idle["owner_delta_effective_passed"] is False
+    # Idle reclaim/decrease must not block disposition on its own.
+    idle_reclaim_ok = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(),
+        idle_controls=[_flat_idle(-1.25), _flat_idle(-0.5)],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert idle_reclaim_ok["predicates"]["idle_controls_flat"] is True
+    assert idle_reclaim_ok["disposition_passed"] is True
+
+    # 4) File/state evidence requirement: missing sqlite/stat fails closed.
+    missing_evidence = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(
+            memory_stat_before=None,
+            memory_stat_after=None,
+            sqlite_before=None,
+            sqlite_after=None,
+        ),
+        idle_controls=[_flat_idle(), _flat_idle()],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert missing_evidence["disposition_passed"] is False
+    assert missing_evidence["predicates"]["every_failing_sample_explained"] is False
+
+    no_durable_growth = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(
+            sqlite_before={DATABASE_FILE: 100_000, f"{DATABASE_FILE}-wal": 50_000},
+            sqlite_after={DATABASE_FILE: 100_000, f"{DATABASE_FILE}-wal": 50_000},
+        ),
+        idle_controls=[_flat_idle(), _flat_idle()],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert no_durable_growth["disposition_passed"] is False
+
+    # 5) Valid explained disposition passes effective gate only.
+    explained = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=True,
+        measure_memory=True,
+        raw_series=_series_failing(),
+        idle_controls=[_flat_idle(0.02), _flat_idle(0.03)],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert explained["owner_delta_raw_passed"] is False
+    assert explained["disposition_applied"] is True
+    assert explained["disposition_passed"] is True
+    assert explained["owner_delta_effective_passed"] is True
+    assert explained["decision"] == OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH
+    assert explained["warning"] and "raw" in explained["warning"].lower()
+    # Raw series preserved verbatim on the disposition object.
+    assert explained["raw_series"][0]["owner_delta_raw_passed"] is False
+
+    # Quick / skip-memory cannot auto-accept via decision.
+    quick_disp = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=False,
+        measure_memory=True,
+        raw_series=_series_failing(),
+        idle_controls=[_flat_idle(), _flat_idle()],
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert quick_disp["owner_delta_effective_passed"] is False
+    assert quick_disp["reason"] == "decision_ignored_non_authoritative"
+
+    skip_mem = evaluate_owner_delta_disposition(
+        decision=OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH,
+        authoritative=False,
+        measure_memory=False,
+        raw_series=[],
+        idle_controls=None,
+        owner_absolute_all_ok=True,
+        process_no_node_cleanup_ok=True,
+    )
+    assert skip_mem["reason"] == "memory_not_measured_non_authoritative"
+    # build_report must keep accepted false for non-authoritative even if budgets pass.
+    dummy_sections = {
+        "active_owner_cli": {
+            "latency": {"p95_ms": 1.0, "p50_ms": 1.0},
+            "budget_cli_p95_ok": True,
+            "budget_owner_memory_ok": True,
+            "budget_owner_delta_ok": True,
+            "budget_owner_delta_raw_ok": True,
+            "no_node": True,
+            "secrets_clean": True,
+            "server_before": {},
+            "server_after": {},
+        },
+        "no_owner_cli": {
+            "latency": {"p95_ms": 1.0, "p50_ms": 1.0},
+            "budget_cli_p95_ok": True,
+            "cleanup_ok": True,
+            "no_node": True,
+            "secrets_clean": True,
+        },
+        "mcp_operations": {
+            "create_latency": {"p95_ms": 1.0, "p50_ms": 1.0},
+            "get_latency": {"p95_ms": 1.0, "p50_ms": 1.0},
+            "protocol_errors": 0,
+            "tool_errors": 0,
+            "budget_create_p95_ok": True,
+            "budget_get_p95_ok": True,
+            "budget_zero_errors_ok": True,
+            "budget_mcp_memory_ok": True,
+            "budget_owner_memory_ok": True,
+            "budget_owner_delta_ok": True,
+            "budget_owner_delta_raw_ok": True,
+            "detail": [],
+            "no_node": True,
+            "secrets_clean": True,
+        },
+        "mcp_idle": {
+            "attached_max_current_mib": 1.0,
+            "attached_max_peak_mib": 1.0,
+            "local_owner_max_current_mib": 1.0,
+            "local_owner_max_peak_mib": 1.0,
+            "budget_attached_warm_ok": True,
+            "budget_local_owner_warm_ok": True,
+            "cleanup_ok": True,
+            "no_node": True,
+            "secrets_clean": True,
+        },
+        "lifecycle": {"all_ok": True, "no_node": True, "secrets_clean": True},
+    }
+    non_auth_report = build_report(
+        protocol=protocol_config(quick=True, skip_memory=False, measure_memory=True),
+        host={},
+        binaries={},
+        sections=dummy_sections,
+        run_id="selfcheck",
+        argv=["--quick"],
+        owner_delta_disposition=explained,
+    )
+    assert non_auth_report["accepted"] is False
+    assert non_auth_report["protocol"]["authoritative"] is False
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
@@ -2825,6 +3787,20 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-memory",
         action="store_true",
         help="Developer mode: skip cgroup memory accounting (marks non-authoritative)",
+    )
+    parser.add_argument(
+        "--accept-explained-owner-delta",
+        choices=sorted(OWNER_DELTA_DECISIONS),
+        default=None,
+        metavar="DECISION",
+        help=(
+            "Explicit root-cause decision for post-workload owner settled-current "
+            "delta above the frozen raw threshold. Currently only "
+            f"{OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH!r}. Runs idle-host "
+            "controls and objective predicates; may resolve only the owner-delta "
+            "gate and never waives absolute 24/32 MiB ceilings or other budgets. "
+            "Non-authoritative (--quick/--skip-memory) runs cannot accept."
+        ),
     )
     args = parser.parse_args(argv)
     repo_root = Path(__file__).resolve().parent.parent
@@ -2953,6 +3929,77 @@ def main(argv: list[str] | None = None) -> int:
                 f"  lifecycle_ok={sections['lifecycle']['all_ok']}",
                 file=sys.stderr,
             )
+
+            # Owner-delta adjudication (optional explicit decision only).
+            decision = args.accept_explained_owner_delta
+            raw_series = (
+                collect_owner_delta_raw_series(
+                    sections["active_owner_cli"],
+                    sections["mcp_operations"],
+                )
+                if measure_memory
+                else []
+            )
+            raw_owner_delta_ok = all(
+                bool(s.get("owner_delta_raw_passed", False)) for s in raw_series
+            ) if raw_series else True
+            idle_controls: list[dict[str, Any]] | None = None
+            need_idle = (
+                measure_memory
+                and (not raw_owner_delta_ok)
+                and decision == OWNER_DELTA_DECISION_DURABLE_SQLITE_STATE_GROWTH
+                and bool(protocol["authoritative"])
+            )
+            if need_idle:
+                hold = max(
+                    (float(s.get("workload_wall_seconds") or 0.0) for s in raw_series),
+                    default=SETTLE_SECONDS,
+                )
+                # Comparable settle/duration: at least the longest observed workload window.
+                hold = max(hold, SETTLE_SECONDS)
+                print(
+                    f"owner-delta raw FAILED; running {OWNER_DELTA_IDLE_CONTROL_SAMPLES} "
+                    f"idle-host control(s) hold={hold:.2f}s for decision {decision!r}…",
+                    file=sys.stderr,
+                )
+                idle_controls = run_idle_host_owner_controls(
+                    run_id=run_id,
+                    repo_root=repo_root,
+                    server=server,
+                    web_dir=web_dir,
+                    work_root=work_root,
+                    hold_seconds=hold,
+                    samples=OWNER_DELTA_IDLE_CONTROL_SAMPLES,
+                )
+            owner_absolute_all_ok = bool(
+                sections["active_owner_cli"].get("budget_owner_memory_ok", True)
+            ) and bool(sections["mcp_operations"].get("budget_owner_memory_ok", True))
+            process_no_node_cleanup_ok = all(
+                bool(sections[k].get("no_node", True))
+                for k in (
+                    "active_owner_cli",
+                    "no_owner_cli",
+                    "mcp_operations",
+                    "mcp_idle",
+                    "lifecycle",
+                )
+            ) and bool(sections["no_owner_cli"].get("cleanup_ok", True)) and bool(
+                sections["mcp_idle"].get("cleanup_ok", True)
+            ) and bool(sections["lifecycle"].get("all_ok", True))
+            owner_delta_disposition = evaluate_owner_delta_disposition(
+                decision=decision,
+                authoritative=bool(protocol["authoritative"]),
+                measure_memory=measure_memory,
+                raw_series=raw_series,
+                idle_controls=idle_controls,
+                owner_absolute_all_ok=owner_absolute_all_ok,
+                process_no_node_cleanup_ok=process_no_node_cleanup_ok,
+            )
+            sections["owner_delta_raw_series"] = raw_series
+            if idle_controls is not None:
+                sections["owner_delta_idle_controls"] = idle_controls
+            if owner_delta_disposition.get("warning"):
+                print(owner_delta_disposition["warning"], file=sys.stderr)
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
 
@@ -2961,6 +4008,8 @@ def main(argv: list[str] | None = None) -> int:
             "cli": binary_metadata(cli, repo_root),
             "mcp": binary_metadata(mcp_bin, repo_root),
         }
+        # owner_delta_disposition is assigned inside try; guard if sections aborted early.
+        disposition_for_report = locals().get("owner_delta_disposition")
         report = build_report(
             protocol=protocol,
             host=host,
@@ -2968,6 +4017,7 @@ def main(argv: list[str] | None = None) -> int:
             sections=sections,
             run_id=run_id,
             argv=list(sys.argv[1:] if argv is None else argv),
+            owner_delta_disposition=disposition_for_report,
         )
         text = json.dumps(report, indent=2, sort_keys=True) + "\n"
         print_summary(report)

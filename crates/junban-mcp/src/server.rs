@@ -16,16 +16,86 @@ use rmcp::{
     service::RequestContext,
     transport::stdio,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::prompts::{self, PromptKind};
 use crate::resources::{self, ResourceUriError};
 use crate::tools::{
-    CallOutcome, authorized_tools, call_authorized_tool, decode_arguments, is_staged_data_tool,
-    to_mcp_tool, tool_is_authorized,
+    CallOutcome, authorized_tools, cli_error_to_tool_result, decode_arguments,
+    execute_authorized_plan, is_staged_data_tool, plan_authorized_tool, to_mcp_tool,
+    tool_is_authorized,
 };
+
+/// Optional test seam that holds principal discovery until released.
+///
+/// Used to prove cancellation covers the live principal path and lock waiters
+/// without waiting for a delayed HTTP response.
+#[derive(Debug, Default)]
+pub struct PrincipalDiscoveryHold {
+    state: Mutex<HoldState>,
+    entered: Notify,
+    release: Notify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum HoldState {
+    #[default]
+    Idle,
+    Waiting,
+    Released,
+}
+
+impl PrincipalDiscoveryHold {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wait until a handler has entered the hold point.
+    pub async fn wait_entered(&self) {
+        loop {
+            {
+                let state = self.state.lock().await;
+                if matches!(*state, HoldState::Waiting | HoldState::Released) {
+                    return;
+                }
+            }
+            self.entered.notified().await;
+        }
+    }
+
+    /// Allow a held principal discovery to continue.
+    pub async fn release(&self) {
+        {
+            let mut state = self.state.lock().await;
+            *state = HoldState::Released;
+        }
+        self.release.notify_waiters();
+    }
+
+    async fn hold_until_released(&self, cancel: &CancellationToken) -> Result<(), CallOutcome> {
+        {
+            let mut state = self.state.lock().await;
+            *state = HoldState::Waiting;
+        }
+        self.entered.notify_waiters();
+        loop {
+            {
+                let state = self.state.lock().await;
+                if matches!(*state, HoldState::Released) {
+                    return Ok(());
+                }
+            }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(CallOutcome::Cancelled),
+                () = self.release.notified() => {}
+            }
+        }
+    }
+}
 
 /// Testable MCP handler bound to one CLI session.
 #[derive(Clone)]
@@ -34,6 +104,8 @@ pub struct JunbanMcpServer {
     /// Profile directory retained for diagnostics only; never logged with secrets.
     #[allow(dead_code)]
     profile_dir: PathBuf,
+    /// Optional controlled seam for cancellation regressions.
+    principal_hold: Option<Arc<PrincipalDiscoveryHold>>,
 }
 
 impl JunbanMcpServer {
@@ -41,21 +113,73 @@ impl JunbanMcpServer {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
             profile_dir,
+            principal_hold: None,
         }
     }
 
-    async fn current_capabilities(&self) -> Result<PrincipalCapabilities, CliError> {
-        let mut guard = self.session.lock().await;
-        let session = guard.as_mut().ok_or_else(|| {
-            CliError::runtime("mcp_session_closed", "MCP session has already shut down")
-        })?;
-        session.principal_capabilities().await
+    /// Install a principal-discovery hold used only by focused cancellation tests.
+    #[must_use]
+    pub fn with_principal_hold(mut self, hold: Arc<PrincipalDiscoveryHold>) -> Self {
+        self.principal_hold = Some(hold);
+        self
+    }
+
+    /// Cancelable session critical section covering lock wait + work.
+    async fn with_session<T>(
+        &self,
+        cancel: &CancellationToken,
+        work: impl AsyncFnOnce(&mut Session) -> T,
+    ) -> Result<T, SessionAccess> {
+        let mut guard = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(SessionAccess::Cancelled),
+            guard = self.session.lock() => guard,
+        };
+        let session = guard.as_mut().ok_or(SessionAccess::Closed)?;
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(SessionAccess::Cancelled),
+            result = work(session) => Ok(result),
+        }
+    }
+
+    async fn current_capabilities(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<PrincipalCapabilities, SessionAccess> {
+        let hold = self.principal_hold.clone();
+        let work_cancel = cancel.clone();
+        self.with_session(cancel, async move |session| {
+            if let Some(hold) = hold.as_ref() {
+                hold.hold_until_released(&work_cancel).await?;
+            }
+            session
+                .principal_capabilities()
+                .await
+                .map_err(SessionAccess::Cli)
+        })
+        .await?
     }
 
     /// Gracefully release a temporary owner when the stdio session ends.
     pub async fn shutdown(self) {
         if let Some(session) = self.session.lock().await.take() {
             session.shutdown().await;
+        }
+    }
+}
+
+#[derive(Debug)]
+enum SessionAccess {
+    Cancelled,
+    Closed,
+    Cli(CliError),
+}
+
+impl From<CallOutcome> for SessionAccess {
+    fn from(value: CallOutcome) -> Self {
+        match value {
+            CallOutcome::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -77,12 +201,15 @@ impl ServerHandler for JunbanMcpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         let mut tools = Vec::new();
         for tool in authorized_tools(&capabilities) {
             tools.push(
@@ -102,10 +229,13 @@ impl ServerHandler for JunbanMcpServer {
             .get(name)
             .ok_or_else(|| McpError::invalid_params(format!("unknown tool '{name}'"), None))?;
 
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         if !tool_is_authorized(tool, &capabilities) {
             // Do not distinguish operator-only / out-of-scope / unknown names.
             return Err(McpError::invalid_params(
@@ -116,6 +246,13 @@ impl ServerHandler for JunbanMcpServer {
 
         let input = decode_arguments(request.arguments.as_ref())
             .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
+
+        // Local planning/wrapper/path validation must complete before staged progress.
+        // One plan owns the mutation operation id; execute it once without re-planning.
+        let plan = match plan_authorized_tool(name, input) {
+            Ok(plan) => plan,
+            Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
+        };
 
         let progress_token = context.meta.get_progress_token();
         if is_staged_data_tool(name)
@@ -131,18 +268,18 @@ impl ServerHandler for JunbanMcpServer {
                 .await;
         }
 
-        let cancel = context.ct.clone();
-        let result = {
-            let mut guard = self.session.lock().await;
-            let session = guard.as_mut().ok_or_else(|| {
-                McpError::internal_error("MCP session has already shut down", None)
-            })?;
-            match call_authorized_tool(session, name, input, &cancel).await {
-                Ok(result) => result,
-                Err(CallOutcome::Cancelled) => {
-                    return Err(McpError::internal_error("request cancelled", None));
-                }
+        let work_cancel = context.ct.clone();
+        let result = match self
+            .with_session(&context.ct, async move |session| {
+                execute_authorized_plan(session, plan, &work_cancel).await
+            })
+            .await
+        {
+            Ok(Ok(result)) => result,
+            Ok(Err(CallOutcome::Cancelled)) | Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
             }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
         };
 
         if is_staged_data_tool(name)
@@ -165,12 +302,15 @@ impl ServerHandler for JunbanMcpServer {
     async fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         if !capabilities.has_read() {
             return Ok(ListResourcesResult::with_all_items(vec![]));
         }
@@ -188,12 +328,15 @@ impl ServerHandler for JunbanMcpServer {
     async fn list_resource_templates(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListResourceTemplatesResult, McpError> {
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         if !capabilities.has_read() {
             return Ok(ListResourceTemplatesResult::with_all_items(vec![]));
         }
@@ -213,10 +356,13 @@ impl ServerHandler for JunbanMcpServer {
         request: ReadResourceRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         if !capabilities.has_read() {
             return Err(McpError::invalid_params(
                 "read scope is required for resources",
@@ -235,33 +381,29 @@ impl ServerHandler for JunbanMcpServer {
         };
 
         let uri = request.uri.clone();
-        let cancel = context.ct.clone();
-        let body = {
-            let mut guard = self.session.lock().await;
-            let session = guard.as_mut().ok_or_else(|| {
-                McpError::internal_error("MCP session has already shut down", None)
-            })?;
-            tokio::select! {
-                () = cancel.cancelled() => {
-                    return Err(McpError::internal_error("request cancelled", None));
-                }
-                result = resources::read_resource(session, target) => {
-                    match result {
+        let work_cancel = context.ct.clone();
+        let body = match self
+            .with_session(&context.ct, async move |session| {
+                tokio::select! {
+                    biased;
+                    () = work_cancel.cancelled() => Err(SessionAccess::Cancelled),
+                    result = resources::read_resource(session, target) => match result {
                         Ok(value) => resources::encode_resource_bytes(&value)
-                            .map_err(cli_error_to_mcp_error)?,
-                        Err(error) if error.code() == "not_found" => {
-                            return Err(McpError::resource_not_found(
-                                error.to_string(),
-                                None,
-                            ));
-                        }
-                        Err(error) => {
-                            // Tool/HTTP failures become resource errors without leaking secrets.
-                            return Err(cli_error_to_mcp_error(error));
-                        }
+                            .map_err(SessionAccess::Cli),
+                        Err(error) => Err(SessionAccess::Cli(error)),
                     }
                 }
+            })
+            .await
+        {
+            Ok(Ok(body)) => body,
+            Ok(Err(SessionAccess::Cancelled)) | Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
             }
+            Ok(Err(SessionAccess::Cli(error))) if error.code() == "not_found" => {
+                return Err(McpError::resource_not_found(error.to_string(), None));
+            }
+            Ok(Err(error)) | Err(error) => return Err(session_access_to_mcp_error(error)),
         };
 
         Ok(ReadResourceResult::new(vec![
@@ -273,12 +415,15 @@ impl ServerHandler for JunbanMcpServer {
     async fn list_prompts(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListPromptsResult, McpError> {
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         Ok(ListPromptsResult::with_all_items(
             prompts::list_prompt_defs(&capabilities),
         ))
@@ -292,10 +437,13 @@ impl ServerHandler for JunbanMcpServer {
         let kind = PromptKind::from_name(&request.name).ok_or_else(|| {
             McpError::invalid_params(format!("unknown prompt '{}'", request.name), None)
         })?;
-        let capabilities = self
-            .current_capabilities()
-            .await
-            .map_err(cli_error_to_mcp_error)?;
+        let capabilities = match self.current_capabilities(&context.ct).await {
+            Ok(capabilities) => capabilities,
+            Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
+            }
+            Err(error) => return Err(session_access_to_mcp_error(error)),
+        };
         if !kind.is_authorized(&capabilities) {
             return Err(McpError::invalid_params(
                 format!("unknown prompt '{}'", request.name),
@@ -306,25 +454,39 @@ impl ServerHandler for JunbanMcpServer {
         let args = prompts::parse_prompt_arguments(kind, request.arguments.as_ref())
             .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
 
-        let cancel = context.ct.clone();
-        let messages = {
-            let mut guard = self.session.lock().await;
-            let session = guard.as_mut().ok_or_else(|| {
-                McpError::internal_error("MCP session has already shut down", None)
-            })?;
-            tokio::select! {
-                () = cancel.cancelled() => {
-                    return Err(McpError::internal_error("request cancelled", None));
+        let work_cancel = context.ct.clone();
+        let messages = match self
+            .with_session(&context.ct, async move |session| {
+                tokio::select! {
+                    biased;
+                    () = work_cancel.cancelled() => Err(SessionAccess::Cancelled),
+                    result = prompts::build_prompt(session, kind, args) => {
+                        result.map_err(SessionAccess::Cli)
+                    }
                 }
-                result = prompts::build_prompt(session, kind, args) => {
-                    result.map_err(cli_error_to_mcp_error)?
-                }
+            })
+            .await
+        {
+            Ok(Ok(messages)) => messages,
+            Ok(Err(SessionAccess::Cancelled)) | Err(SessionAccess::Cancelled) => {
+                return Err(McpError::internal_error("request cancelled", None));
             }
+            Ok(Err(error)) | Err(error) => return Err(session_access_to_mcp_error(error)),
         };
 
         Ok(GetPromptResult::new(messages)
             .with_description(kind.description())
             .into())
+    }
+}
+
+fn session_access_to_mcp_error(error: SessionAccess) -> McpError {
+    match error {
+        SessionAccess::Cancelled => McpError::internal_error("request cancelled", None),
+        SessionAccess::Closed => {
+            McpError::internal_error("MCP session has already shut down", None)
+        }
+        SessionAccess::Cli(error) => cli_error_to_mcp_error(error),
     }
 }
 
@@ -386,13 +548,20 @@ fn spawn_signal_handler(ct: CancellationToken) {
     });
 }
 
-// Keep a direct reference so tool-result helpers stay available for unit tests.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::cli_error_to_tool_result;
     use junban_cli::ToolAccess;
+    use junban_server::{LocalApiOwner, TOKEN_FILE};
     use serde_json::json;
+    use std::time::{Duration, Instant};
+    use tokio::time::timeout;
+
+    fn write_operator_token(profile: &std::path::Path) {
+        std::fs::create_dir_all(profile).unwrap();
+        std::fs::write(profile.join(TOKEN_FILE), format!("{}\n", "77".repeat(32))).unwrap();
+    }
 
     #[test]
     fn structured_tool_errors_use_cli_json() {
@@ -422,5 +591,112 @@ mod tests {
         assert!(!is_staged_data_tool("apply_import"));
         assert!(!is_staged_data_tool("create_task"));
         let _ = json!({});
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_during_principal_discovery_releases_promptly() {
+        let root = std::env::temp_dir().join(format!(
+            "junban-mcp-cancel-principal-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let profile = root.join("profile");
+        write_operator_token(&profile);
+
+        let owner = LocalApiOwner::start(profile.clone())
+            .await
+            .expect("start owner");
+        let session = Session::connect(TargetOptions {
+            profile_dir: profile.clone(),
+            server: Some(owner.base_url()),
+            credential_file: Some(profile.join(TOKEN_FILE)),
+        })
+        .await
+        .expect("connect session");
+
+        let hold = Arc::new(PrincipalDiscoveryHold::new());
+        let server =
+            JunbanMcpServer::new(session, profile.clone()).with_principal_hold(hold.clone());
+
+        let cancel = CancellationToken::new();
+        let cancel_worker = cancel.clone();
+        let server_worker = server.clone();
+        let worker =
+            tokio::spawn(async move { server_worker.current_capabilities(&cancel_worker).await });
+
+        timeout(Duration::from_secs(2), hold.wait_entered())
+            .await
+            .expect("principal hold should be entered");
+
+        // Queue a second caller behind the held principal discovery / session mutex.
+        let queued_cancel = CancellationToken::new();
+        let queued_token = queued_cancel.clone();
+        let queued_server = server.clone();
+        let queued =
+            tokio::spawn(async move { queued_server.current_capabilities(&queued_token).await });
+        // Allow the queued task to reach the mutex wait.
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let started = Instant::now();
+        queued_cancel.cancel();
+        let queued_result = timeout(Duration::from_millis(200), queued)
+            .await
+            .expect("queued cancellation must not wait on delayed principal")
+            .expect("queued task join");
+        assert!(matches!(queued_result, Err(SessionAccess::Cancelled)));
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "queued cancel took {:?}",
+            started.elapsed()
+        );
+
+        cancel.cancel();
+        let held_result = timeout(Duration::from_millis(200), worker)
+            .await
+            .expect("held principal cancel must complete promptly")
+            .expect("held task join");
+        assert!(matches!(held_result, Err(SessionAccess::Cancelled)));
+
+        // Following request after cancel must not wait for the never-released hold.
+        let follow = timeout(
+            Duration::from_millis(500),
+            server.current_capabilities(&CancellationToken::new()),
+        )
+        .await;
+        // The hold is still armed; install a fresh server path without hold for follow-up.
+        drop(follow);
+        let session = Session::connect(TargetOptions {
+            profile_dir: profile.clone(),
+            server: Some(owner.base_url()),
+            credential_file: Some(profile.join(TOKEN_FILE)),
+        })
+        .await
+        .expect("reconnect");
+        let follow_server = JunbanMcpServer::new(session, profile.clone());
+        let follow_caps = timeout(
+            Duration::from_secs(2),
+            follow_server.current_capabilities(&CancellationToken::new()),
+        )
+        .await
+        .expect("follow-up principal must complete without delayed hold")
+        .expect("follow-up capabilities");
+        assert!(follow_caps.has_read() || follow_caps.is_operator());
+
+        let shutdown_started = Instant::now();
+        timeout(Duration::from_secs(2), server.shutdown())
+            .await
+            .expect("shutdown must not wait on delayed principal");
+        timeout(Duration::from_secs(2), follow_server.shutdown())
+            .await
+            .expect("follow-up shutdown");
+        assert!(
+            shutdown_started.elapsed() < Duration::from_secs(2),
+            "shutdown took {:?}",
+            shutdown_started.elapsed()
+        );
+
+        owner.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
     }
 }

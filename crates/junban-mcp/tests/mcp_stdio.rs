@@ -854,6 +854,84 @@ fn staged_backup_emits_start_and_completion_progress() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// P5-API-015: invalid staged tools must not emit start progress after local validation fails.
+#[test]
+fn invalid_staged_tools_emit_zero_progress_frames() {
+    let root = unique_temp("progress-invalid");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let _ = initialize(&mut stdin, &mut reader, deadline);
+
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {
+                "name": "create_backup",
+                "arguments": {},
+                "_meta": {"progressToken": "backup-invalid"}
+            }
+        }),
+    );
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {
+                "name": "export_tasks",
+                "arguments": {"format": "json"},
+                "_meta": {"progressToken": "export-invalid"}
+            }
+        }),
+    );
+
+    let mut saw_backup = false;
+    let mut saw_export = false;
+    let mut progress_frames = 0usize;
+    while Instant::now() < deadline && !(saw_backup && saw_export) {
+        let frame = read_rpc_line(&mut reader, deadline);
+        if frame.get("method") == Some(&json!("notifications/progress")) {
+            progress_frames += 1;
+            continue;
+        }
+        if frame.get("id") == Some(&json!(41)) {
+            assert_eq!(frame["result"]["isError"], true, "{frame}");
+            assert_eq!(
+                frame["result"]["structuredContent"]["error"]["code"], "missing_input_field",
+                "{frame}"
+            );
+            saw_backup = true;
+            continue;
+        }
+        if frame.get("id") == Some(&json!(42)) {
+            assert_eq!(frame["result"]["isError"], true, "{frame}");
+            assert_eq!(
+                frame["result"]["structuredContent"]["error"]["code"], "missing_input_field",
+                "{frame}"
+            );
+            saw_export = true;
+        }
+    }
+    assert!(saw_backup, "missing invalid create_backup result");
+    assert!(saw_export, "missing invalid export_tasks result");
+    assert_eq!(
+        progress_frames, 0,
+        "invalid staged tools must emit zero progress frames"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "mcp exit {status}");
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn revocation_fail_closes_live_session() {
     let root = unique_temp("revoke");

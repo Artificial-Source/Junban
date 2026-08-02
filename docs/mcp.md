@@ -112,16 +112,16 @@ Prompts return bounded instructions plus live JSON context gathered through shar
 
 MCP exposes every shared catalog tool the live principal may use, excluding operator-only entries. Input/output JSON Schemas match the catalog exactly. Safety annotations set `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false`.
 
-`tools/call` enforces a 2 MiB argument ceiling after JSON decode and a 2 MiB serialized success-result ceiling before constructing the MCP tool result. Oversized results become structured `result_too_large` tool errors. Calls delegate to `Session::call_tool` and return structured JSON success. Destructive catalog tools still require their catalog `confirm` field where applicable.
+`tools/call` enforces a 2 MiB argument ceiling after JSON decode and a 2 MiB ceiling on the complete serialized `CallToolResult` wire body (structured content plus duplicated text content). Oversized success payloads become small structured `result_too_large` tool errors. Local catalog planning validates wrapper/path fields once, then execution uses that single plan so mutation operation IDs are not regenerated. Destructive catalog tools still require their catalog `confirm` field where applicable.
 
-For genuinely disk-staged data tools (`export_tasks`, `create_backup`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only. Import preview/apply are bounded in-memory operations and do not emit staged progress.
+For genuinely disk-staged data tools (`export_tasks`, `create_backup`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only after local planning/wrapper validation succeeds and immediately before disk-staged dispatch. Invalid staged inputs therefore produce zero progress frames. Import preview/apply are bounded in-memory operations and do not emit staged progress.
 
 ## Lifecycle and secrecy
 
 - Stdout: MCP JSON-RPC frames only. Never print tokens, bearer headers, or human diagnostics there.
 - Stderr: tracing/diagnostics only.
 - EOF on stdin, SIGINT, and SIGTERM cancel the service, shut down the shared session/temporary owner, release the profile lock, and remove or leave safely recoverable runtime metadata.
-- Request cancellation selects on the MCP cancellation token so the local wait and session lock are released promptly. Once an HTTP request has already been admitted server-side, server idempotency and cleanup remain authoritative; client cancellation does not guarantee removal of server-staged files mid-flight.
+- Request cancellation covers live principal discovery, session-mutex acquisition, and tool/resource/prompt execution so a cancelled request cannot block following calls, EOF/signal shutdown, or owner lock release. Once an HTTP mutation has already been admitted server-side, the client treats the outcome as unknown; server idempotency and cleanup remain authoritative and cancellation does not guarantee removal of server-staged files mid-flight.
 
 ## Related docs
 

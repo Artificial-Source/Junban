@@ -308,14 +308,24 @@ pub struct ListTasksQuery {
     pub tag_id: Option<String>,
     /// Comma-separated tag IDs. Tasks must include every listed tag (AND).
     pub tag_ids: Option<String>,
+    /// Task priority P1 (highest) through P4 (lowest).
+    #[param(minimum = 1, maximum = 4)]
     pub priority: Option<u8>,
+    /// Civil due date filter (`YYYY-MM-DD`).
+    #[param(value_type = Option<String>, format = Date)]
     pub due_on: Option<String>,
+    /// Inclusive upper bound on due date (`YYYY-MM-DD`).
+    #[param(value_type = Option<String>, format = Date)]
     pub due_before: Option<String>,
+    /// Inclusive lower bound on due date (`YYYY-MM-DD`).
+    #[param(value_type = Option<String>, format = Date)]
     pub due_after: Option<String>,
     pub someday: Option<bool>,
     pub overdue: Option<bool>,
     pub sort: Option<TaskSortDto>,
     pub cursor: Option<String>,
+    /// Page size in `1..=100`. Defaults to 100 when omitted.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
 }
 
@@ -1405,6 +1415,8 @@ pub struct RelationKindQuery {
 pub struct ActivityQuery {
     pub after_revision: Option<u64>,
     pub after_sequence: Option<u32>,
+    /// Page size in `1..=100`. Defaults to 50 when omitted.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
 }
 
@@ -2081,8 +2093,10 @@ pub async fn reminder_events(
 #[into_params(parameter_in = Query)]
 pub struct ListTimeBlocksQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Defaults to `from`.
+    #[param(value_type = Option<String>, format = Date)]
     pub to: Option<String>,
 }
 
@@ -2090,6 +2104,7 @@ pub struct ListTimeBlocksQuery {
 #[into_params(parameter_in = Query)]
 pub struct ListTimeSlotsQuery {
     /// Civil date filter (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
     /// Optional project filter. Use `-` for unscoped slots.
     pub project_id: Option<String>,
@@ -2668,8 +2683,10 @@ pub async fn remove_time_slot_task(
 #[into_params(parameter_in = Query)]
 pub struct CalendarTasksQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub to: Option<String>,
     /// Optional exact project filter.
     pub project_id: Option<String>,
@@ -2679,8 +2696,10 @@ pub struct CalendarTasksQuery {
 #[into_params(parameter_in = Query)]
 pub struct PlanningDateQuery {
     /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
-    /// Daily capacity in whole minutes. Defaults to 480.
+    /// Daily capacity in whole minutes (`60..=1440`). Defaults to 480.
+    #[param(minimum = 60, maximum = 1440)]
     pub capacity_minutes: Option<u32>,
 }
 
@@ -2688,6 +2707,7 @@ pub struct PlanningDateQuery {
 #[into_params(parameter_in = Query)]
 pub struct WeeklyReviewQuery {
     /// Civil date inside the current week (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
     /// Week start: `sunday` (default) or `monday`.
     pub week_start: Option<String>,
@@ -2697,8 +2717,10 @@ pub struct WeeklyReviewQuery {
 #[into_params(parameter_in = Query)]
 pub struct StatsQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub to: Option<String>,
 }
 
@@ -2706,6 +2728,7 @@ pub struct StatsQuery {
 #[into_params(parameter_in = Query)]
 pub struct MotivationDateQuery {
     /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
 }
 

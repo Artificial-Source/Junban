@@ -481,18 +481,20 @@
             "name": "from",
             "in": "query",
             "description": "Inclusive civil start date (`YYYY-MM-DD`). Required.",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "to",
             "in": "query",
             "description": "Inclusive civil end date (`YYYY-MM-DD`). Required.",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -1427,7 +1429,8 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -1491,7 +1494,8 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -1555,7 +1559,8 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -1619,18 +1624,20 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "capacity_minutes",
             "in": "query",
-            "description": "Daily capacity in whole minutes. Defaults to 480.",
+            "description": "Daily capacity in whole minutes (`60..=1440`). Defaults to 480.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 1440,
+              "minimum": 60
             }
           }
         ],
@@ -2016,18 +2023,20 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "capacity_minutes",
             "in": "query",
-            "description": "Daily capacity in whole minutes. Defaults to 480.",
+            "description": "Daily capacity in whole minutes (`60..=1440`). Defaults to 480.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 1440,
+              "minimum": 60
             }
           }
         ],
@@ -2091,18 +2100,20 @@
             "description": "Civil date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "capacity_minutes",
             "in": "query",
-            "description": "Daily capacity in whole minutes. Defaults to 480.",
+            "description": "Daily capacity in whole minutes (`60..=1440`). Defaults to 480.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 1440,
+              "minimum": 60
             }
           }
         ],
@@ -2166,7 +2177,8 @@
             "description": "Civil date inside the current week (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -4173,18 +4185,20 @@
             "name": "from",
             "in": "query",
             "description": "Inclusive civil start date (`YYYY-MM-DD`). Required.",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "to",
             "in": "query",
             "description": "Inclusive civil end date (`YYYY-MM-DD`). Required.",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -4684,35 +4698,43 @@
           {
             "name": "priority",
             "in": "query",
+            "description": "Task priority P1 (highest) through P4 (lowest).",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 4,
+              "minimum": 1
             }
           },
           {
             "name": "due_on",
             "in": "query",
+            "description": "Civil due date filter (`YYYY-MM-DD`).",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "due_before",
             "in": "query",
+            "description": "Inclusive upper bound on due date (`YYYY-MM-DD`).",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
             "name": "due_after",
             "in": "query",
+            "description": "Inclusive lower bound on due date (`YYYY-MM-DD`).",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -4750,11 +4772,13 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Page size in `1..=100`. Defaults to 100 when omitted.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 100,
+              "minimum": 1
             }
           }
         ],
@@ -5450,11 +5474,13 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Page size in `1..=100`. Defaults to 50 when omitted.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 100,
+              "minimum": 1
             }
           }
         ],
@@ -7305,7 +7331,8 @@
             "description": "Inclusive civil start date (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -7314,7 +7341,8 @@
             "description": "Inclusive civil end date (`YYYY-MM-DD`). Defaults to `from`.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -8117,7 +8145,8 @@
             "description": "Civil date filter (`YYYY-MM-DD`). Defaults to server-local today.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -9253,7 +9282,8 @@
               "priority": {
                 "type": ["integer", "null"],
                 "format": "int32",
-                "minimum": 0
+                "maximum": 4,
+                "minimum": 1
               },
               "type": {
                 "type": "string",
@@ -9402,7 +9432,9 @@
           "limit": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "description": "Claim batch size in `1..=100`. Defaults to 20 when omitted.",
+            "maximum": 100,
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -9746,7 +9778,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],
@@ -9791,7 +9824,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],
@@ -10345,7 +10379,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_name": {
             "type": ["string", "null"]
@@ -10435,7 +10470,9 @@
           "limit": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "description": "Batch size in `1..=100`. Defaults to 20 when omitted.",
+            "maximum": 100,
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -10972,7 +11009,8 @@
             "type": ["integer", "null"],
             "format": "int32",
             "description": "`null` clears priority; omit leaves unchanged.",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],
@@ -11016,7 +11054,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],
@@ -11255,7 +11294,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_name": {
             "type": ["string", "null"]
@@ -12065,7 +12105,8 @@
           "default_priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "default_view": {
             "$ref": "#/components/schemas/TaskViewPresetDto"
@@ -12143,7 +12184,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],
@@ -12213,7 +12255,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_name": {
             "type": ["string", "null"]
@@ -12337,7 +12380,8 @@
           "priority": {
             "type": ["integer", "null"],
             "format": "int32",
-            "minimum": 0
+            "maximum": 4,
+            "minimum": 1
           },
           "project_id": {
             "type": ["string", "null"],

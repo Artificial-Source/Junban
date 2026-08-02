@@ -5,4 +5,4 @@ pub mod resources;
 pub mod server;
 pub mod tools;
 
-pub use server::{JunbanMcpServer, serve_stdio};
+pub use server::{JunbanMcpServer, PrincipalDiscoveryHold, serve_stdio};

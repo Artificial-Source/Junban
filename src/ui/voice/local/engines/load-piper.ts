@@ -13,9 +13,11 @@ import { ensureVerifiedPackage, openVerifiedFile } from "../verify-fetch.ts";
 export const PIPER_PACKAGE_ID = "piper-en_US-ljspeech-medium";
 export const PIPER_VOICE_ID = "en_US-ljspeech-medium";
 
-/** Must match the patched package HF_BASE + PATH_MAP filename keys. */
-const PIPER_OPFS_URL_ROOT =
-  "https://huggingface.co/rhasspy/piper-voices/resolve/junban-blocked/en/en_US/ljspeech/medium";
+/**
+ * Must match the patched package HF_BASE + PATH_MAP filename keys.
+ * Same-origin synthetic root — never a network fallback target.
+ */
+const PIPER_OPFS_URL_ROOT = "/__junban_verified_piper__/en/en_US/ljspeech/medium";
 
 export type PiperLoadOptions = {
   signal?: AbortSignal;
@@ -92,7 +94,7 @@ export async function importPiperPackage(): Promise<typeof import("@mintplex-lab
   return import("@mintplex-labs/piper-tts-web");
 }
 
-/** Expose the OPFS URL root for tests that assert the blocked revision path. */
+/** Expose the OPFS URL root for tests that assert the synthetic key path. */
 export function piperOpfsUrlRootForTests(): string {
   return PIPER_OPFS_URL_ROOT;
 }

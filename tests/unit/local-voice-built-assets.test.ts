@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const distDir = path.join(root, "dist");
 
-const FORBIDDEN = ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "resolve/main", "onnxruntime-node"];
+const FORBIDDEN = [
+  "cdn.jsdelivr.net",
+  "cdnjs.cloudflare.com",
+  "resolve/main",
+  "resolve/junban-blocked",
+  "onnxruntime-node",
+];
 
 const ENGINE_MARKERS = [
   "@huggingface/transformers",

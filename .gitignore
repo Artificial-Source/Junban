@@ -10,6 +10,8 @@
 /test-results/
 /tests/e2e/visual.spec.ts-snapshots/
 /tests/e2e/visual-phase-2.spec.ts-snapshots/
+/.tmp/
+/dist-voice-probe/
 *.tsbuildinfo
 
 # Tauri and platform builds

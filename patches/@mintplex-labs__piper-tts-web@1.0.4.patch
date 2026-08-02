@@ -1,5 +1,5 @@
 diff --git a/dist/fixtures.d.ts b/dist/fixtures.d.ts
-index 7024276715bea11d2b3cc84f4c358be55ca554bb..dc648adc2c928b573a6a74f8e10a3927dd6204d3 100644
+index 7024276715bea11d2b3cc84f4c358be55ca554bb..bfb6c3e83275f8a43bdf23f27584e397b06736ab 100644
 --- a/dist/fixtures.d.ts
 +++ b/dist/fixtures.d.ts
 @@ -3,15 +3,15 @@ import { VoiceId } from './types';
@@ -7,7 +7,7 @@ index 7024276715bea11d2b3cc84f4c358be55ca554bb..dc648adc2c928b573a6a74f8e10a3927
   * Location of the ml models
   */
 -export declare const HF_BASE = "https://huggingface.co/diffusionstudio/piper-voices/resolve/main";
-+export declare const HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/junban-blocked";
++export declare const HF_BASE = "/__junban_verified_piper__";
  /**
   * Inference runtime libary base path
   */
@@ -22,7 +22,7 @@ index 7024276715bea11d2b3cc84f4c358be55ca554bb..dc648adc2c928b573a6a74f8e10a3927
   * Path to ml models on huggingface
   */
 diff --git a/dist/piper-tts-web.js b/dist/piper-tts-web.js
-index 32767f4efba2b4c0c97f847902ebe7ab23406912..ca3173fb33719f29bafd12925d8df72dd317a479 100644
+index 32767f4efba2b4c0c97f847902ebe7ab23406912..cbffedfa866f8f11c1e27645eadf2dfb192aeb82 100644
 --- a/dist/piper-tts-web.js
 +++ b/dist/piper-tts-web.js
 @@ -9,9 +9,11 @@ var __privateGet = (obj, member, getter) => (__accessCheck(obj, member, "read fr
@@ -34,13 +34,32 @@ index 32767f4efba2b4c0c97f847902ebe7ab23406912..ca3173fb33719f29bafd12925d8df72d
 -const WASM_BASE = "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize";
 +// Junban patch: package CDN defaults and mutable upstream model roots are removed.
 +// Callers must supply same-origin wasmPaths and pre-seed OPFS via the verified fetch path.
-+const HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/junban-blocked";
++const HF_BASE = "/__junban_verified_piper__";
 +const ONNX_BASE = "";
 +const WASM_BASE = "";
  const PATH_MAP = {
    "ar_JO-kareem-low": "ar/ar_JO/kareem/low/ar_JO-kareem-low.onnx",
    "ar_JO-kareem-medium": "ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx",
-@@ -233,9 +235,9 @@ function pcm2wav(buffer, numChannels, sampleRate) {
+@@ -140,7 +142,7 @@ const PATH_MAP = {
+   "it_IT-paola-medium": "it/it_IT/paola/medium/it_IT-paola-medium.onnx"
+ };
+ async function writeBlob(url, blob) {
+-  if (!url.match("https://huggingface.co")) return;
++  if (!String(url).includes("/__junban_verified_piper__/") && !url.match("https://huggingface.co")) return;
+   try {
+     const root = await navigator.storage.getDirectory();
+     const dir = await root.getDirectoryHandle("piper", {
+@@ -167,7 +169,8 @@ async function removeBlob(url) {
+   }
+ }
+ async function readBlob(url) {
+-  if (!url.match("https://huggingface.co")) return;
++  // Junban: OPFS keys are same-origin synthetic paths (or legacy HF-shaped keys).
++  if (!String(url).includes("/__junban_verified_piper__/") && !url.match("https://huggingface.co")) return;
+   try {
+     const root = await navigator.storage.getDirectory();
+     const dir = await root.getDirectoryHandle("piper", {
+@@ -233,9 +236,9 @@ function pcm2wav(buffer, numChannels, sampleRate) {
    return view.buffer;
  }
  const DEFAULT_WASM_PATHS = {
@@ -53,7 +72,7 @@ index 32767f4efba2b4c0c97f847902ebe7ab23406912..ca3173fb33719f29bafd12925d8df72d
  };
  const _TtsSession = class _TtsSession {
    constructor({
-@@ -366,20 +368,19 @@ async function predict(config, callback) {
+@@ -366,20 +369,19 @@ async function predict(config, callback) {
    });
    return session.predict(config.text);
  }
@@ -83,7 +102,7 @@ index 32767f4efba2b4c0c97f847902ebe7ab23406912..ca3173fb33719f29bafd12925d8df72d
  }
  async function remove(voiceId) {
    const path = PATH_MAP[voiceId];
-@@ -410,15 +411,8 @@ async function flush() {
+@@ -410,15 +412,8 @@ async function flush() {
    }
  }
  async function voices() {

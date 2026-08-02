@@ -6,8 +6,7 @@ import { getLocalVoicePackage } from "../../src/ui/voice/local/manifest.ts";
 
 const PIPER_PACKAGE_ID = "piper-en_US-ljspeech-medium";
 const PIPER_VOICE_ID = "en_US-ljspeech-medium";
-const PIPER_OPFS_URL_ROOT =
-  "https://huggingface.co/rhasspy/piper-voices/resolve/junban-blocked/en/en_US/ljspeech/medium";
+const PIPER_OPFS_URL_ROOT = "/__junban_verified_piper__/en/en_US/ljspeech/medium";
 
 /**
  * The patched piper package stores/reads OPFS entries by the final path segment
@@ -18,14 +17,24 @@ describe("piper OPFS key alignment", () => {
     const pkg = getLocalVoicePackage(PIPER_PACKAGE_ID);
     expect(pkg.id).toBe(PIPER_PACKAGE_ID);
 
-    const piperPkgPath = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../node_modules/@mintplex-labs/piper-tts-web/dist/piper-tts-web.js",
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+    const piperPkgPath = path.join(
+      root,
+      "node_modules/@mintplex-labs/piper-tts-web/dist/piper-tts-web.js",
     );
     const source = readFileSync(piperPkgPath, "utf8");
     expect(source).toContain('const path = url.split("/").at(-1)');
-    expect(source).toContain("resolve/junban-blocked");
+    expect(source).toContain("/__junban_verified_piper__");
+    expect(source).not.toContain("resolve/junban-blocked");
     expect(source).not.toContain("cdn.jsdelivr.net");
+    expect(source).not.toContain("resolve/main");
+
+    const loaderSource = readFileSync(
+      path.join(root, "src/ui/voice/local/engines/load-piper.ts"),
+      "utf8",
+    );
+    expect(loaderSource).toContain(PIPER_OPFS_URL_ROOT);
+    expect(loaderSource).not.toContain("junban-blocked");
 
     const pathMapMatch = source.match(new RegExp(`"${PIPER_VOICE_ID}"\\s*:\\s*"([^"]+)"`));
     expect(pathMapMatch?.[1]).toBe("en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx");

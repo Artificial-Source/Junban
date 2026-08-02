@@ -264,6 +264,83 @@ export async function* streamVerifiedFile(
   }
 }
 
+/**
+ * Under the download lock, before recheck/download: remove crash-left partials
+ * for this path, markerless finals, and orphan markers whose final is absent.
+ * A valid marker+final pair is left untouched for hash re-verification.
+ */
+export async function sweepStaleArtifactsForPath(
+  packageId: string,
+  filePath: string,
+): Promise<void> {
+  let dir: DirHandle;
+  try {
+    dir = await packageDir(packageId, false);
+  } catch {
+    return;
+  }
+
+  const final = finalName(filePath);
+  const marker = markerName(filePath);
+  const partialPrefix = `${encodePath(filePath)}.`;
+  const iterable = dir as DirHandle & {
+    values?: () => AsyncIterableIterator<FileSystemHandle>;
+  };
+
+  if (typeof iterable.values !== "function") {
+    // Without directory listing we can only probe the known final/marker names.
+    let hasFinal = false;
+    let hasMarker = false;
+    try {
+      await dir.getFileHandle(final, { create: false });
+      hasFinal = true;
+    } catch {
+      // absent
+    }
+    try {
+      await dir.getFileHandle(marker, { create: false });
+      hasMarker = true;
+    } catch {
+      // absent
+    }
+    if (hasFinal && !hasMarker) await removeIfExists(dir, final);
+    if (hasMarker && !hasFinal) await removeIfExists(dir, marker);
+    return;
+  }
+
+  let hasFinal = false;
+  let hasMarker = false;
+  const toRemove: string[] = [];
+
+  for await (const entry of iterable.values()) {
+    if (entry.kind !== "file") continue;
+    const name = entry.name;
+    if (name === final) {
+      hasFinal = true;
+      continue;
+    }
+    if (name === marker) {
+      hasMarker = true;
+      continue;
+    }
+    if (name.startsWith(partialPrefix) && name.endsWith(".partial")) {
+      toRemove.push(name);
+    }
+  }
+
+  if (hasFinal && !hasMarker) {
+    toRemove.push(final);
+  }
+  if (hasMarker && !hasFinal) {
+    toRemove.push(marker);
+  }
+  // Valid marker + final pairs are intentionally retained.
+
+  for (const name of toRemove) {
+    await removeIfExists(dir, name);
+  }
+}
+
 export async function deleteVerifiedFile(packageId: string, filePath: string): Promise<void> {
   try {
     const dir = await packageDir(packageId, false);
@@ -303,4 +380,14 @@ export async function clearPackageStore(packageId: string): Promise<void> {
 /** Test helper: expose path encoding. */
 export function opfsFinalNameForTests(filePath: string): string {
   return finalName(filePath);
+}
+
+/** Test helper: expose marker naming. */
+export function opfsMarkerNameForTests(filePath: string): string {
+  return markerName(filePath);
+}
+
+/** Test helper: expose partial naming. */
+export function opfsPartialNameForTests(filePath: string, nonce: string): string {
+  return partialName(filePath, nonce);
 }

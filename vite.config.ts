@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
 
@@ -27,8 +27,34 @@ const transformersOrtWasm = path.join(
 );
 const transformersWeb = path.join(transformersPackageRoot, "dist", "transformers.web.js");
 
+/**
+ * Resolve Junban ORT asset aliases even when importers append `?url` and even
+ * inside worker bundling (Rolldown may not strip queries before alias match).
+ */
+function junbanAssetAliasPlugin(): Plugin {
+  const table: Record<string, string> = {
+    "@junban/ort-vad-wasm": ortVadWasm,
+    "@junban/ort-vad-wasm-dir": ortVadWasmDir,
+    "@junban/ort-transformers-wasm": transformersOrtWasm,
+    "@huggingface/transformers": transformersWeb,
+  };
+  return {
+    name: "junban-asset-alias",
+    enforce: "pre",
+    resolveId(id) {
+      const qIndex = id.indexOf("?");
+      const bare = qIndex === -1 ? id : id.slice(0, qIndex);
+      const query = qIndex === -1 ? "" : id.slice(qIndex);
+      const target = table[bare];
+      if (!target) return null;
+      // Keep `?url` (and friends) so Vite's asset pipeline still runs.
+      return target + query;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [junbanAssetAliasPlugin(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@junban/ort-vad-wasm": ortVadWasm,
@@ -40,6 +66,8 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+    // Worker bundles use a separate plugin pipeline; re-apply the alias fix.
+    plugins: () => [junbanAssetAliasPlugin()],
   },
   build: {
     // Enables scripts/check-local-voice-assets.mjs to walk the static import graph.

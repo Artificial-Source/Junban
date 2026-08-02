@@ -5,7 +5,10 @@
 
 import { getLocalVoicePackage } from "../manifest.ts";
 import { loadKokoroRuntimeAssets } from "../same-origin-assets.ts";
-import { createVerifiedTransformersCache } from "../verified-model-cache.ts";
+import {
+  createVerifiedTransformersCache,
+  kokoroVerifiedVoiceCacheUrl,
+} from "../verified-model-cache.ts";
 import { ensureVerifiedFile, ensureVerifiedPackage, streamVerifiedFile } from "../verify-fetch.ts";
 
 export const KOKORO_PACKAGE_ID = "kokoro-82m-v1-q8";
@@ -52,7 +55,7 @@ export async function loadKokoroEngine(
       offset += chunk.byteLength;
     }
     const cache = await caches.open("kokoro-voices");
-    const patchedVoiceUrl = `https://huggingface.co/${pkg.repo}/resolve/junban-blocked/voices/af_heart.bin`;
+    const patchedVoiceUrl = kokoroVerifiedVoiceCacheUrl("voices/af_heart.bin");
     await cache.put(
       new Request(patchedVoiceUrl, { credentials: "omit" }),
       new Response(body, {

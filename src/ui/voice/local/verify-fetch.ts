@@ -22,6 +22,7 @@ import {
   openVerifiedFile,
   readVerifiedMarker,
   streamVerifiedFile,
+  sweepStaleArtifactsForPath,
   type PartialWriteSession,
 } from "./opfs-store.ts";
 import { validateFinalDeliveryUrl, validateManifestUrl } from "./redirect-policy.ts";
@@ -133,6 +134,16 @@ async function ensureVerifiedFileUnlocked(
     throw new LocalVoiceVerifyError("path", `Unknown file ${filePath} in package ${packageId}`);
   }
   assertEntryUrl(entry, pkg);
+
+  // Held under the origin-wide download lock: clear crash-left junk before
+  // recheck so concurrent waiters never race a half-written object.
+  try {
+    await sweepStaleArtifactsForPath(packageId, entry.path);
+  } catch (error) {
+    throw new LocalVoiceVerifyError("store", `Failed sweeping stale artifacts for ${entry.path}`, {
+      cause: error,
+    });
+  }
 
   const preferStore = options.preferStore !== false;
   if (preferStore) {

@@ -10,45 +10,59 @@ import { getLocalVoicePackage, LOCAL_VOICE_MANIFEST } from "./manifest.ts";
 import { openVerifiedFile } from "./opfs-store.ts";
 import type { LocalVoiceManifest, LocalVoicePackage } from "./types.ts";
 
+/** Same-origin Cache API key prefix used by the patched kokoro-js voice loader. */
+export const KOKORO_VERIFIED_VOICE_CACHE_PREFIX = "/__junban_verified_kokoro__/";
+
 export type VerifiedCacheLookup = {
   packageId: string;
   filePath: string;
 };
 
+/** Build the synthetic same-origin cache URL for a Kokoro voice file path. */
+export function kokoroVerifiedVoiceCacheUrl(filePath: string): string {
+  const normalized = filePath.replace(/^\/+/, "");
+  return `${KOKORO_VERIFIED_VOICE_CACHE_PREFIX}${normalized}`;
+}
+
+function pathnameOf(requestUrl: string): string | null {
+  try {
+    // Relative synthetic keys resolve against a dummy base.
+    return new URL(requestUrl, "https://junban.local").pathname;
+  } catch {
+    return null;
+  }
+}
+
+function matchKokoroVoicePath(pkg: LocalVoicePackage, requestUrl: string): string | null {
+  if (pkg.engine !== "kokoro") return null;
+  const pathname = pathnameOf(requestUrl);
+  if (!pathname || !pathname.startsWith(KOKORO_VERIFIED_VOICE_CACHE_PREFIX)) {
+    return null;
+  }
+  const rest = pathname.slice(KOKORO_VERIFIED_VOICE_CACHE_PREFIX.length);
+  if (pkg.files.some((file) => file.path === rest)) return rest;
+  return null;
+}
+
 /**
  * Map a request URL to a verified package file when the URL matches a
- * committed manifest entry (or the Junban-blocked voice style seed URL).
+ * committed manifest entry (or the Junban verified Kokoro voice cache key).
  */
 export function matchManifestUrl(
   requestUrl: string,
   manifest: LocalVoiceManifest = LOCAL_VOICE_MANIFEST,
 ): VerifiedCacheLookup | null {
-  let url: URL;
-  try {
-    url = new URL(requestUrl);
-  } catch {
-    return null;
-  }
   for (const pkg of manifest.packages) {
     for (const file of pkg.files) {
       if (file.url === requestUrl) {
         return { packageId: pkg.id, filePath: file.path };
       }
-      // Allow same repo/revision/path even if the request used a CDN final URL
-      // that no longer equals the manifest URL — only exact manifest URLs are
-      // served here; engines must request via the pinned manifest URL.
     }
-    // Kokoro voice seed after package patch:
-    if (pkg.engine === "kokoro") {
-      const voicePrefix = `https://huggingface.co/${pkg.repo}/resolve/junban-blocked/`;
-      if (requestUrl.startsWith(voicePrefix)) {
-        const rest = requestUrl.slice(voicePrefix.length);
-        const hit = pkg.files.find((file) => file.path === rest);
-        if (hit) return { packageId: pkg.id, filePath: hit.path };
-      }
+    const kokoroPath = matchKokoroVoicePath(pkg, requestUrl);
+    if (kokoroPath) {
+      return { packageId: pkg.id, filePath: kokoroPath };
     }
   }
-  void url;
   return null;
 }
 
@@ -95,12 +109,5 @@ function matchPackageFileUrl(pkg: LocalVoicePackage, url: string): string | null
   for (const file of pkg.files) {
     if (file.url === url) return file.path;
   }
-  if (pkg.engine === "kokoro") {
-    const voicePrefix = `https://huggingface.co/${pkg.repo}/resolve/junban-blocked/`;
-    if (url.startsWith(voicePrefix)) {
-      const rest = url.slice(voicePrefix.length);
-      if (pkg.files.some((file) => file.path === rest)) return rest;
-    }
-  }
-  return null;
+  return matchKokoroVoicePath(pkg, url);
 }

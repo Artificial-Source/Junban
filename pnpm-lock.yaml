@@ -14,10 +14,10 @@ patchedDependencies:
     hash: 0904bbe842ff639209afc78f1a484170027f627c978ad61853f9e17b994612fe
     path: patches/@huggingface__transformers@3.8.1.patch
   '@mintplex-labs/piper-tts-web@1.0.4':
-    hash: a95b14a086a1f70a18a2da920a1032f2833e7bae81aad54711e195fad2696367
+    hash: 1c77bae8640809d93e9d0774ccefb52627929e74050390c2325f0a1b5704bbf7
     path: patches/@mintplex-labs__piper-tts-web@1.0.4.patch
   kokoro-js@1.2.1:
-    hash: 019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0
+    hash: 4eb760066bf949be7e34360034bf4ab7f659159795b22cc28e14f9a40c9e2615
     path: patches/kokoro-js@1.2.1.patch
 
 importers:
@@ -32,13 +32,13 @@ importers:
         version: 3.8.1(patch_hash=0904bbe842ff639209afc78f1a484170027f627c978ad61853f9e17b994612fe)(@types/node@24.13.3)
       '@mintplex-labs/piper-tts-web':
         specifier: 1.0.4
-        version: 1.0.4(patch_hash=a95b14a086a1f70a18a2da920a1032f2833e7bae81aad54711e195fad2696367)(onnxruntime-web@1.27.0)
+        version: 1.0.4(patch_hash=1c77bae8640809d93e9d0774ccefb52627929e74050390c2325f0a1b5704bbf7)(onnxruntime-web@1.27.0)
       '@ricky0123/vad-web':
         specifier: 0.0.30
         version: 0.0.30
       kokoro-js:
         specifier: 1.2.1
-        version: 1.2.1(patch_hash=019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0)(@types/node@24.13.3)
+        version: 1.2.1(patch_hash=4eb760066bf949be7e34360034bf4ab7f659159795b22cc28e14f9a40c9e2615)(@types/node@24.13.3)
       lucide-react:
         specifier: ^0.548.0
         version: 0.548.0(react@19.2.8)
@@ -2104,7 +2104,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@mintplex-labs/piper-tts-web@1.0.4(patch_hash=a95b14a086a1f70a18a2da920a1032f2833e7bae81aad54711e195fad2696367)(onnxruntime-web@1.27.0)':
+  '@mintplex-labs/piper-tts-web@1.0.4(patch_hash=1c77bae8640809d93e9d0774ccefb52627929e74050390c2325f0a1b5704bbf7)(onnxruntime-web@1.27.0)':
     dependencies:
       onnxruntime-web: 1.27.0
 
@@ -2701,7 +2701,7 @@ snapshots:
 
   json-stringify-safe@5.0.1: {}
 
-  kokoro-js@1.2.1(patch_hash=019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0)(@types/node@24.13.3):
+  kokoro-js@1.2.1(patch_hash=4eb760066bf949be7e34360034bf4ab7f659159795b22cc28e14f9a40c9e2615)(@types/node@24.13.3):
     dependencies:
       '@huggingface/transformers': 3.8.1(patch_hash=0904bbe842ff639209afc78f1a484170027f627c978ad61853f9e17b994612fe)(@types/node@24.13.3)
       phonemizer: 1.2.1

@@ -5,6 +5,7 @@ mod diagnostics;
 mod dto;
 mod error;
 mod maintenance;
+mod owner_runtime;
 mod reminder_wake;
 mod routes;
 mod sse;
@@ -36,6 +37,7 @@ use junban_storage::{
     save_allowed_hosts, write_private_file,
 };
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tower_http::services::{ServeDir, ServeFile};
@@ -74,6 +76,10 @@ use crate::sse::{AppService, SseConnectionPermit};
 
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::maintenance::MaintenanceGate;
+pub use crate::owner_runtime::{
+    DataDirPlatform, LocalApiOwner, LocalApiOwnerError, default_profile_dir,
+    resolve_default_profile_dir,
+};
 pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE};
 
 /// Phase 2 HTTP body ceiling (matches frozen transport plan).
@@ -91,6 +97,8 @@ const AUTH_WINDOW: Duration = Duration::from_secs(30);
 pub const TOKEN_FILE: &str = "access-token";
 pub const TOKEN_ROTATION_RECEIPT_FILE: &str = "access-token-rotation-receipt.json";
 pub const RUNTIME_FILE: &str = "runtime.json";
+/// Strict version for private `runtime.json` discovery records.
+pub const RUNTIME_METADATA_VERSION: u32 = 1;
 const TOKEN_ROTATION_RECEIPT_VERSION: u8 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -188,6 +196,7 @@ pub struct RecoveryState {
     auth_limiter: Arc<AuthLimiter>,
     restore_active: Arc<AtomicBool>,
     restore_complete: Arc<AtomicBool>,
+    instance_id: Arc<str>,
 }
 
 impl RecoveryState {
@@ -205,7 +214,14 @@ impl RecoveryState {
             auth_limiter: Arc::new(AuthLimiter::new()),
             restore_active: Arc::new(AtomicBool::new(false)),
             restore_complete: Arc::new(AtomicBool::new(false)),
+            instance_id: Arc::from(generate_instance_id()),
         })
+    }
+
+    /// Random per-process instance id shared with runtime metadata and health.
+    #[must_use]
+    pub fn instance_id(&self) -> &str {
+        self.instance_id.as_ref()
     }
 
     fn authenticate(&self, headers: &HeaderMap) -> bool {
@@ -286,6 +302,8 @@ pub struct ServerState {
     pub(crate) active_forwarders: Arc<AtomicUsize>,
     reminder_coordinator: Arc<Mutex<Option<RunningReminderCoordinator>>>,
     reminder_coordinator_stopped: Arc<AtomicBool>,
+    /// Random per-process instance id shared with runtime metadata and health.
+    instance_id: Arc<str>,
 }
 
 struct RunningReminderCoordinator {
@@ -360,7 +378,14 @@ impl ServerState {
             active_forwarders: Arc::new(AtomicUsize::new(0)),
             reminder_coordinator: Arc::new(Mutex::new(None)),
             reminder_coordinator_stopped: Arc::new(AtomicBool::new(false)),
+            instance_id: Arc::from(generate_instance_id()),
         })
+    }
+
+    /// Random per-process instance id shared with runtime metadata and health.
+    #[must_use]
+    pub fn instance_id(&self) -> &str {
+        self.instance_id.as_ref()
     }
 
     /// Process-wide maintenance / recovery barrier.
@@ -665,12 +690,8 @@ impl AuthLimiter {
     }
 }
 
-/// Builds the reusable API + static UI router.
-pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
-    let web_dir = web_dir.into();
-    let index = web_dir.join("index.html");
-    let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
-
+/// API routes shared by hosted and API-only runtimes (no static asset fallback).
+fn api_route_table() -> Router<ServerState> {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/profile", get(get_profile))
@@ -853,7 +874,10 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
         )
         .route("/api", get(api_not_found))
         .route("/api/{*path}", get(api_not_found).fallback(api_not_found))
-        .fallback_service(static_files)
+}
+
+fn finish_api_router(router: Router<ServerState>, state: ServerState) -> Router {
+    router
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -865,6 +889,19 @@ pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
             maintenance_guard,
         ))
         .with_state(state)
+}
+
+/// Builds the reusable API + static UI router.
+pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
+    let web_dir = web_dir.into();
+    let index = web_dir.join("index.html");
+    let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
+    finish_api_router(api_route_table().fallback_service(static_files), state)
+}
+
+/// API-only router for in-process temporary owners (no frontend assets).
+pub fn api_only_router(state: ServerState) -> Router {
+    finish_api_router(api_route_table().fallback(api_not_found), state)
 }
 
 /// Minimal lock-retaining router used when storage cannot open a normal service.
@@ -1589,6 +1626,12 @@ pub fn generate_access_token() -> String {
     token
 }
 
+/// Generate a random per-process instance id for runtime discovery matching.
+#[must_use]
+pub fn generate_instance_id() -> String {
+    Uuid::new_v4().to_string()
+}
+
 /// Atomically replace the operator-facing private access-token file.
 pub fn write_token_atomic(profile_dir: &Path, token: &str) -> io::Result<()> {
     atomic_replace_private_file(
@@ -1660,10 +1703,58 @@ pub fn load_or_create_token(profile_dir: &Path) -> io::Result<String> {
     Ok(token)
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Private discovery record published by an active owner. Not authoritative and never secret-bearing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeMetadata {
+    pub version: u32,
     pub address: SocketAddr,
     pub pid: u32,
+    pub instance_id: String,
+}
+
+/// Strict decode failure for private runtime metadata.
+#[derive(Debug, Error)]
+pub enum RuntimeMetadataError {
+    #[error("runtime metadata is not valid JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported runtime metadata version {found} (expected {RUNTIME_METADATA_VERSION})")]
+    UnsupportedVersion { found: u32 },
+    #[error("runtime metadata instance_id must be non-empty")]
+    EmptyInstanceId,
+}
+
+impl RuntimeMetadata {
+    /// Parse and validate a versioned runtime metadata record.
+    pub fn parse(data: &[u8]) -> Result<Self, RuntimeMetadataError> {
+        let metadata: Self = serde_json::from_slice(data)?;
+        metadata.validate()?;
+        Ok(metadata)
+    }
+
+    fn validate(&self) -> Result<(), RuntimeMetadataError> {
+        if self.version != RUNTIME_METADATA_VERSION {
+            return Err(RuntimeMetadataError::UnsupportedVersion {
+                found: self.version,
+            });
+        }
+        if self.instance_id.is_empty() {
+            return Err(RuntimeMetadataError::EmptyInstanceId);
+        }
+        Ok(())
+    }
+}
+
+/// Read and strictly parse `runtime.json` when present.
+pub fn read_runtime_metadata(
+    profile_dir: &Path,
+) -> io::Result<Option<Result<RuntimeMetadata, RuntimeMetadataError>>> {
+    let path = profile_dir.join(RUNTIME_FILE);
+    match fs::read(&path) {
+        Ok(data) => Ok(Some(RuntimeMetadata::parse(&data))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub struct RuntimeMetadataFile {
@@ -1671,11 +1762,19 @@ pub struct RuntimeMetadataFile {
 }
 
 impl RuntimeMetadataFile {
-    pub fn create(profile_dir: &Path, address: SocketAddr) -> io::Result<Self> {
+    pub fn create(profile_dir: &Path, address: SocketAddr, instance_id: &str) -> io::Result<Self> {
+        if instance_id.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime metadata instance_id must be non-empty",
+            ));
+        }
         let path = profile_dir.join(RUNTIME_FILE);
         let metadata = RuntimeMetadata {
+            version: RUNTIME_METADATA_VERSION,
             address,
             pid: std::process::id(),
+            instance_id: instance_id.to_owned(),
         };
         let mut json = serde_json::to_vec_pretty(&metadata).map_err(io::Error::other)?;
         json.push(b'\n');

@@ -9921,8 +9921,12 @@
       },
       "HealthResponse": {
         "type": "object",
-        "required": ["status"],
+        "required": ["status", "instance_id"],
         "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Random per-process id mirrored from private runtime metadata."
+          },
           "status": {
             "type": "string"
           }

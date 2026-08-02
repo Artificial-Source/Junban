@@ -1975,17 +1975,56 @@ fn runtime_metadata_is_private_contains_no_token_and_is_removed() {
     let context = TestContext::new();
     let profile = context.directory.join("profile");
     let address: SocketAddr = "127.0.0.1:4123".parse().unwrap();
-    let runtime = RuntimeMetadataFile::create(&profile, address).unwrap();
+    let instance_id = context.state.instance_id().to_owned();
+    let runtime = RuntimeMetadataFile::create(&profile, address, &instance_id).unwrap();
     let text = fs::read_to_string(profile.join(RUNTIME_FILE)).unwrap();
     assert!(!text.contains(TOKEN));
-    assert_eq!(
-        serde_json::from_str::<RuntimeMetadata>(&text)
-            .unwrap()
-            .address,
-        address
-    );
+    let parsed = RuntimeMetadata::parse(text.as_bytes()).unwrap();
+    assert_eq!(parsed.address, address);
+    assert_eq!(parsed.instance_id, instance_id);
+    assert_eq!(parsed.version, RUNTIME_METADATA_VERSION);
     drop(runtime);
     assert!(!profile.join(RUNTIME_FILE).exists());
+}
+
+#[test]
+fn runtime_metadata_parse_rejects_unknown_version_and_fields() {
+    let err = RuntimeMetadata::parse(
+        br#"{"version":99,"address":"127.0.0.1:1","pid":1,"instance_id":"abc"}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        RuntimeMetadataError::UnsupportedVersion { found: 99 }
+    ));
+
+    let err = RuntimeMetadata::parse(
+        br#"{"version":1,"address":"127.0.0.1:1","pid":1,"instance_id":"abc","extra":true}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, RuntimeMetadataError::Json(_)));
+
+    let err = RuntimeMetadata::parse(
+        br#"{"version":1,"address":"127.0.0.1:1","pid":1,"instance_id":""}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, RuntimeMetadataError::EmptyInstanceId));
+}
+
+#[tokio::test]
+async fn health_includes_instance_id_matching_state() {
+    let context = TestContext::new();
+    let response = context
+        .request(
+            request(Method::GET, "/api/v1/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["instance_id"], context.state.instance_id());
 }
 
 #[test]

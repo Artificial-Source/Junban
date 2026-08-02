@@ -21,7 +21,10 @@ struct Args {
     credential_file: Option<PathBuf>,
 }
 
-#[tokio::main]
+// Single-threaded runtime: MCP stdio handling is session-serialized, and the
+// multi-thread allocator retained large freed schema arenas after tools/list.
+// Server/CLI binaries keep their existing runtime flavor.
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     // Diagnostics only on stderr — stdout is reserved for MCP frames.
     tracing_subscriber::fmt()

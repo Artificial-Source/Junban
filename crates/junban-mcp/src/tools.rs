@@ -1,6 +1,6 @@
 //! Authorized MCP tool listing and call helpers over the shared catalog.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use junban_cli::{
     CliError, ExecutionResult, PrincipalCapabilities, RequestPlan, Session, ToolAccess,
@@ -16,6 +16,44 @@ pub const MAX_MCP_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 /// MCP success-result ceiling for the complete serialized `CallToolResult` wire body.
 pub const MAX_MCP_RESULT_BYTES: usize = 2 * 1024 * 1024;
 
+/// One static MCP tool body derived from the shared catalog.
+///
+/// Schemas are owned once behind `Arc`. Authorization is intentionally **not**
+/// stored here — every list/call still consults the live principal scopes.
+#[derive(Debug, Clone)]
+struct CachedMcpTool {
+    access: ToolAccess,
+    tool: Tool,
+}
+
+/// Process-wide MCP tool bodies in deterministic catalog order.
+///
+/// Built once so `tools/list` only scope-filters and cheap-clones Arc-backed
+/// `Tool` values instead of deep-cloning every JSON schema on each request.
+fn cached_mcp_tools() -> &'static [CachedMcpTool] {
+    static CACHE: OnceLock<Vec<CachedMcpTool>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            catalog()
+                .tools
+                .iter()
+                .map(|definition| {
+                    let tool = build_mcp_tool(definition).unwrap_or_else(|message| {
+                        panic!(
+                            "static MCP tool cache failed for '{}': {message}",
+                            definition.name
+                        )
+                    });
+                    CachedMcpTool {
+                        access: definition.access,
+                        tool,
+                    }
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
 /// Disk-staged long operations that may emit start/completion progress notifications.
 ///
 /// Imports are bounded in-memory requests and must not claim staged progress.
@@ -24,13 +62,18 @@ pub fn is_staged_data_tool(name: &str) -> bool {
 }
 
 #[must_use]
-pub fn tool_is_authorized(tool: &ToolDefinition, capabilities: &PrincipalCapabilities) -> bool {
-    match tool.access {
+pub fn access_is_authorized(access: ToolAccess, capabilities: &PrincipalCapabilities) -> bool {
+    match access {
         ToolAccess::OperatorOnly => false,
         ToolAccess::Read => capabilities.has_scope(AutomationScope::Read),
         ToolAccess::Write => capabilities.has_scope(AutomationScope::Write),
         ToolAccess::Data => capabilities.has_scope(AutomationScope::Data),
     }
+}
+
+#[must_use]
+pub fn tool_is_authorized(tool: &ToolDefinition, capabilities: &PrincipalCapabilities) -> bool {
+    access_is_authorized(tool.access, capabilities)
 }
 
 #[must_use]
@@ -42,14 +85,37 @@ pub fn authorized_tools(capabilities: &PrincipalCapabilities) -> Vec<&'static To
         .collect()
 }
 
+/// Authorized MCP tools for `tools/list`.
+///
+/// Uses the static cache so repeated lists reuse the same schema `Arc`s and only
+/// perform live scope filtering plus cheap `Tool` clones. Catalog order is kept.
+#[must_use]
+pub fn list_authorized_mcp_tools(capabilities: &PrincipalCapabilities) -> Vec<Tool> {
+    cached_mcp_tools()
+        .iter()
+        .filter(|entry| access_is_authorized(entry.access, capabilities))
+        .map(|entry| entry.tool.clone())
+        .collect()
+}
+
+/// Clone the cached MCP `Tool` for a catalog definition (Arc schema identity).
 pub fn to_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
+    cached_mcp_tools()
+        .iter()
+        .find(|entry| entry.tool.name.as_ref() == tool.name)
+        .map(|entry| entry.tool.clone())
+        .ok_or_else(|| format!("tool '{}' missing from static MCP tool cache", tool.name))
+}
+
+/// Build one MCP tool body, deep-cloning schemas into Arc-backed maps once.
+fn build_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
     let input = schema_object(&tool.input_schema)
         .ok_or_else(|| format!("tool '{}' input schema is not an object", tool.name))?;
     let output = schema_object(&tool.output_schema)
         .ok_or_else(|| format!("tool '{}' output schema is not an object", tool.name))?;
     Ok(
-        Tool::new(tool.name.clone(), tool.description.clone(), Arc::new(input))
-            .with_raw_output_schema(Arc::new(output))
+        Tool::new(tool.name.clone(), tool.description.clone(), input)
+            .with_raw_output_schema(output)
             .with_annotations(ToolAnnotations::from_raw(
                 None,
                 Some(tool.safety.read_only),
@@ -60,8 +126,8 @@ pub fn to_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
     )
 }
 
-fn schema_object(value: &Value) -> Option<JsonObject> {
-    value.as_object().cloned()
+fn schema_object(value: &Value) -> Option<Arc<JsonObject>> {
+    value.as_object().map(|object| Arc::new(object.clone()))
 }
 
 /// Decode and bound MCP tool arguments after JSON-RPC parse.
@@ -272,6 +338,140 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.idempotent_hint, Some(false));
         assert_eq!(annotations.open_world_hint, Some(false));
+    }
+
+    #[test]
+    fn cached_mcp_tool_schemas_reuse_arc_identity() {
+        let tool = catalog().get("create_task").expect("create_task");
+        let first = to_mcp_tool(tool).expect("first");
+        let second = to_mcp_tool(tool).expect("second");
+        assert!(
+            Arc::ptr_eq(&first.input_schema, &second.input_schema),
+            "repeated to_mcp_tool must reuse the cached input schema Arc"
+        );
+        assert!(
+            Arc::ptr_eq(
+                first.output_schema.as_ref().unwrap(),
+                second.output_schema.as_ref().unwrap()
+            ),
+            "repeated to_mcp_tool must reuse the cached output schema Arc"
+        );
+
+        // list_authorized_mcp_tools must clone the same Arc-backed bodies.
+        let listed = list_authorized_mcp_tools(&caps(&[
+            AutomationScope::Read,
+            AutomationScope::Write,
+            AutomationScope::Data,
+        ]));
+        let listed_create = listed
+            .iter()
+            .find(|entry| entry.name.as_ref() == "create_task")
+            .expect("create_task in authorized list");
+        assert!(Arc::ptr_eq(
+            &first.input_schema,
+            &listed_create.input_schema
+        ));
+        assert!(Arc::ptr_eq(
+            first.output_schema.as_ref().unwrap(),
+            listed_create.output_schema.as_ref().unwrap()
+        ));
+
+        // A second full list still shares schema identity with the first clone.
+        let listed_again = list_authorized_mcp_tools(&caps(&[
+            AutomationScope::Read,
+            AutomationScope::Write,
+            AutomationScope::Data,
+        ]));
+        let again_create = listed_again
+            .iter()
+            .find(|entry| entry.name.as_ref() == "create_task")
+            .expect("create_task again");
+        assert!(Arc::ptr_eq(
+            &listed_create.input_schema,
+            &again_create.input_schema
+        ));
+        assert!(Arc::ptr_eq(
+            listed_create.output_schema.as_ref().unwrap(),
+            again_create.output_schema.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn list_authorized_mcp_tools_preserves_catalog_order_and_live_scopes() {
+        let read_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Read]));
+        assert!(!read_only.is_empty());
+        assert!(read_only.iter().all(|tool| {
+            let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
+            def.access == ToolAccess::Read
+        }));
+
+        // Exact catalog relative order among authorized tools.
+        let expected_names: Vec<&str> = authorized_tools(&caps(&[AutomationScope::Read]))
+            .into_iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        let listed_names: Vec<&str> = read_only.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(listed_names, expected_names);
+
+        let write_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        assert!(
+            write_only
+                .iter()
+                .any(|tool| tool.name.as_ref() == "create_task")
+        );
+        assert!(
+            !write_only
+                .iter()
+                .any(|tool| tool.name.as_ref() == "list_tasks")
+        );
+
+        let data_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Data]));
+        assert!(
+            data_only
+                .iter()
+                .any(|tool| tool.name.as_ref() == "export_tasks")
+        );
+        assert!(
+            !data_only
+                .iter()
+                .any(|tool| tool.name.as_ref() == "create_task")
+        );
+
+        // Operator-only catalog entries never appear regardless of scopes.
+        let full = list_authorized_mcp_tools(&caps(&[
+            AutomationScope::Read,
+            AutomationScope::Write,
+            AutomationScope::Data,
+        ]));
+        for tool in &full {
+            let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
+            assert_ne!(def.access, ToolAccess::OperatorOnly);
+        }
+        assert_eq!(
+            full.len(),
+            authorized_tools(&caps(&[
+                AutomationScope::Read,
+                AutomationScope::Write,
+                AutomationScope::Data,
+            ]))
+            .len()
+        );
+
+        // Cache covers every catalog entry exactly once in catalog order.
+        let cache = cached_mcp_tools();
+        assert_eq!(cache.len(), catalog().tools.len());
+        for (cached, definition) in cache.iter().zip(catalog().tools.iter()) {
+            assert_eq!(cached.tool.name.as_ref(), definition.name);
+            assert_eq!(cached.access, definition.access);
+            assert_eq!(
+                cached.tool.input_schema.as_ref(),
+                definition.input_schema.as_object().unwrap()
+            );
+            assert_eq!(
+                cached.tool.output_schema.as_ref().unwrap().as_ref(),
+                definition.output_schema.as_object().unwrap()
+            );
+        }
     }
 
     #[test]

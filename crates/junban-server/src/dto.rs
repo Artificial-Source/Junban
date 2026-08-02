@@ -2010,6 +2010,27 @@ pub struct TokenRotationResponse {
 /// Issuable automation scope values.
 pub use crate::authz::AutomationScope as AutomationScopeDto;
 
+/// Authenticated principal kind (never includes ids, tokens, or secrets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(rename_all = "snake_case")]
+pub enum PrincipalKindDto {
+    Operator,
+    Automation,
+}
+
+/// Capability snapshot for the active bearer.
+///
+/// Operator always reports the full routine scope set (`read`, `write`, `data`).
+/// Automation reports only the exact issued scopes. Identifiers and secrets are
+/// intentionally omitted so CLI/MCP clients can filter tools without learning
+/// credential identity material.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrincipalResponse {
+    pub kind: PrincipalKindDto,
+    pub scopes: Vec<AutomationScopeDto>,
+}
+
 /// Public automation credential metadata (never includes secrets or hashes).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AutomationCredentialDto {

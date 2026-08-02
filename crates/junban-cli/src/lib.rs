@@ -12,10 +12,10 @@ pub mod output;
 pub mod session;
 pub mod status;
 
-pub use catalog::{ToolCatalog, ToolDefinition, catalog};
+pub use catalog::{ToolAccess, ToolCatalog, ToolDefinition, catalog};
 pub use discovery::TargetOptions;
 pub use error::CliError;
 pub use executor::{ExecutionResult, RequestPlan, plan_tool_call};
 pub use output::OutputMode;
-pub use session::{Session, SessionMode};
+pub use session::{PrincipalCapabilities, Session, SessionMode};
 pub use status::{StatusReport, collect_status, emit_status};

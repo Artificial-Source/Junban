@@ -1,22 +1,22 @@
-//! MCP stdio initialize/list/call/resource/EOF framing tests.
+//! Real stdio MCP protocol tests for Wave 3 tools/resources/prompts lifecycle.
 
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    path::PathBuf,
-    process::{Command, Stdio},
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use junban_mcp::{STATUS_RESOURCE_URI, STATUS_TOOL_NAME};
+use junban_server::{LocalApiOwner, TOKEN_FILE, mint_automation_token};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-const TOKEN_FILE: &str = "access-token";
 const LOCK_FILE: &str = "profile.lock";
 
 fn unique_temp(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "junban-mcp-bin-{label}-{}-{}",
+        "junban-mcp-wave3-{label}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -25,9 +25,61 @@ fn unique_temp(label: &str) -> PathBuf {
     ))
 }
 
-fn write_token(profile: &std::path::Path) {
+fn write_operator_token(profile: &Path) {
     fs::create_dir_all(profile).unwrap();
     fs::write(profile.join(TOKEN_FILE), format!("{}\n", "77".repeat(32))).unwrap();
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .unwrap()
+}
+
+fn operator_token(profile: &Path) -> String {
+    fs::read_to_string(profile.join(TOKEN_FILE))
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+fn spawn_mcp_local(profile: &Path) -> (Child, ChildStdin, BufReader<ChildStdout>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
+        .args(["--data-dir", profile.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn junban-mcp");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    (child, stdin, BufReader::new(stdout))
+}
+
+fn spawn_mcp_explicit(
+    profile: &Path,
+    base_url: &str,
+    credential_file: &Path,
+) -> (Child, ChildStdin, BufReader<ChildStdout>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
+        .args([
+            "--data-dir",
+            profile.to_str().unwrap(),
+            "--server",
+            base_url,
+            "--credential-file",
+            credential_file.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn explicit junban-mcp");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    (child, stdin, BufReader::new(stdout))
 }
 
 fn read_rpc_line(reader: &mut impl BufRead, deadline: Instant) -> Value {
@@ -44,6 +96,18 @@ fn read_rpc_line(reader: &mut impl BufRead, deadline: Instant) -> Value {
                 if trimmed.is_empty() {
                     continue;
                 }
+                assert!(
+                    !trimmed.contains("Bearer "),
+                    "stdout must not contain bearer material: {trimmed}"
+                );
+                assert!(
+                    !trimmed.contains(&"77".repeat(32)),
+                    "stdout must not contain operator token"
+                );
+                assert!(
+                    !trimmed.contains("jba_"),
+                    "stdout must not contain automation token material"
+                );
                 return serde_json::from_str(trimmed).unwrap_or_else(|error| {
                     panic!("invalid MCP JSON line {trimmed:?}: {error}");
                 });
@@ -56,151 +120,688 @@ fn read_rpc_line(reader: &mut impl BufRead, deadline: Instant) -> Value {
     }
 }
 
-#[test]
-fn initialize_list_call_resource_and_eof_release_lock() {
-    let root = unique_temp("stdio");
-    let profile = root.join("profile");
-    write_token(&profile);
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
-        .args(["--data-dir", profile.to_str().unwrap()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn junban-mcp");
-
-    let mut stdin = child.stdin.take().expect("stdin");
-    let stdout = child.stdout.take().expect("stdout");
-    let mut reader = BufReader::new(stdout);
-    let deadline = Instant::now() + Duration::from_secs(10);
-
-    let init = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": {"name": "junban-wave0-test", "version": "0.0.0"}
-        }
-    });
-    writeln!(stdin, "{init}").unwrap();
+fn write_rpc(stdin: &mut impl Write, value: &Value) {
+    writeln!(stdin, "{value}").unwrap();
     stdin.flush().unwrap();
-    let init_response = read_rpc_line(&mut reader, deadline);
-    assert_eq!(init_response["id"], 1);
-    assert!(init_response.get("result").is_some(), "{init_response}");
-
-    let initialized = json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/initialized"
-    });
-    writeln!(stdin, "{initialized}").unwrap();
-    stdin.flush().unwrap();
-
-    let list_tools = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/list",
-        "params": {}
-    });
-    writeln!(stdin, "{list_tools}").unwrap();
-    stdin.flush().unwrap();
-    let tools = read_rpc_line(&mut reader, deadline);
-    let tool_names: Vec<String> = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_owned())
-        .collect();
-    assert!(tool_names.iter().any(|name| name == STATUS_TOOL_NAME));
-
-    let call = json!({
-        "jsonrpc": "2.0",
-        "id": 3,
-        "method": "tools/call",
-        "params": {"name": STATUS_TOOL_NAME, "arguments": {}}
-    });
-    writeln!(stdin, "{call}").unwrap();
-    stdin.flush().unwrap();
-    let call_response = read_rpc_line(&mut reader, deadline);
-    assert_eq!(call_response["id"], 3);
-    assert!(call_response["result"]["content"].is_array());
-
-    let list_resources = json!({
-        "jsonrpc": "2.0",
-        "id": 4,
-        "method": "resources/list",
-        "params": {}
-    });
-    writeln!(stdin, "{list_resources}").unwrap();
-    stdin.flush().unwrap();
-    let resources = read_rpc_line(&mut reader, deadline);
-    let uris: Vec<String> = resources["result"]["resources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|resource| resource["uri"].as_str().unwrap().to_owned())
-        .collect();
-    assert!(uris.iter().any(|uri| uri == STATUS_RESOURCE_URI));
-
-    let read = json!({
-        "jsonrpc": "2.0",
-        "id": 5,
-        "method": "resources/read",
-        "params": {"uri": STATUS_RESOURCE_URI}
-    });
-    writeln!(stdin, "{read}").unwrap();
-    stdin.flush().unwrap();
-    let read_response = read_rpc_line(&mut reader, deadline);
-    assert_eq!(read_response["id"], 5);
-    assert!(read_response["result"]["contents"].is_array());
-
-    // EOF on stdin must terminate the server and release the temporary owner.
-    drop(stdin);
-    let status = child.wait().expect("wait junban-mcp");
-    assert!(status.success(), "mcp exit status {status}");
-
-    // After EOF shutdown the exclusive lock file must be free for a new owner process.
-    assert_lock_acquirable(&profile);
-    fs::remove_dir_all(root).unwrap();
 }
 
-fn assert_lock_acquirable(profile: &std::path::Path) {
-    use std::fs::OpenOptions;
-    #[cfg(unix)]
-    {
-        use fs4::FileExt;
-        use std::os::unix::fs::OpenOptionsExt;
-        let lock_path = profile.join(LOCK_FILE);
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .mode(0o600)
-            .open(&lock_path)
-            .expect("open lock");
-        FileExt::try_lock(&file).expect("lock released after MCP exit");
-        let _ = FileExt::unlock(&file);
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = profile;
-        // Non-Unix process tests cover release via runtime metadata removal.
+fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Instant) -> Value {
+    write_rpc(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "junban-wave3-test", "version": "0.0.0"}
+            }
+        }),
+    );
+    let init = read_rpc_line(reader, deadline);
+    assert_eq!(init["id"], 1);
+    assert!(init.get("result").is_some(), "{init}");
+    write_rpc(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+    );
+    init
+}
+
+fn rpc(
+    stdin: &mut impl Write,
+    reader: &mut impl BufRead,
+    deadline: Instant,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Value {
+    write_rpc(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        }),
+    );
+    let response = read_rpc_line(reader, deadline);
+    assert_eq!(response["id"], id, "{response}");
+    response
+}
+
+fn create_scoped_credential(profile: &Path, scopes: &[&str], token_path: &Path) -> String {
+    let rt = runtime();
+    rt.block_on(async {
+        let owner = LocalApiOwner::start(profile.to_path_buf())
+            .await
+            .expect("start owner for credential create");
+        let base_url = owner.base_url();
+        let host = base_url.trim_start_matches("http://");
+        let id = Uuid::now_v7();
+        let token = mint_automation_token(&id);
+        let body = json!({
+            "id": id.to_string(),
+            "label": "mcp-agent",
+            "scopes": scopes,
+            "token": token,
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let response = client
+            .post(format!("{base_url}/api/v1/auth/credentials"))
+            .header("Host", host)
+            .header(
+                "Authorization",
+                format!("Bearer {}", operator_token(profile)),
+            )
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .expect("create credential");
         assert!(
-            !profile.join("runtime.json").exists(),
-            "runtime metadata must be removed on EOF"
+            response.status().is_success(),
+            "create credential failed: {}",
+            response.status()
+        );
+        fs::write(token_path, format!("{token}\n")).unwrap();
+        // Never print the token; tests only keep it on disk for MCP --credential-file.
+        owner.shutdown().await;
+        id.to_string()
+    })
+}
+
+fn revoke_credential(profile: &Path, base_url: &str, credential_id: &str) {
+    let rt = runtime();
+    rt.block_on(async {
+        let host = base_url.trim_start_matches("http://");
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let response = client
+            .delete(format!(
+                "{base_url}/api/v1/auth/credentials/{credential_id}"
+            ))
+            .header("Host", host)
+            .header(
+                "Authorization",
+                format!("Bearer {}", operator_token(profile)),
+            )
+            .send()
+            .await
+            .expect("revoke credential");
+        assert!(
+            response.status().is_success(),
+            "revoke failed: {}",
+            response.status()
+        );
+    });
+}
+
+fn wait_for_runtime(profile: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Ok(raw) = fs::read_to_string(profile.join("runtime.json"))
+            && let Ok(runtime) = serde_json::from_str::<Value>(&raw)
+            && let Some(address) = runtime["address"].as_str()
+        {
+            return format!("http://{address}");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("runtime.json not published");
+}
+
+fn drain_stdout(mut reader: BufReader<ChildStdout>) {
+    std::thread::spawn(move || {
+        let mut sink = String::new();
+        let _ = reader.read_to_string(&mut sink);
+    });
+}
+
+fn tool_names(response: &Value) -> Vec<String> {
+    response["result"]["tools"]
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn assert_no_operator_tools(names: &[String]) {
+    for forbidden in [
+        "rotate_token",
+        "restore_backup",
+        "list_automation_credentials",
+        "revoke_automation_credential",
+        "get_diagnostics",
+        "clear_diagnostics",
+        "get_allowed_hosts",
+        "put_allowed_hosts",
+        "get_maintenance_status",
+        "get_recovery_status",
+        "junban_status",
+        "get_principal",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == forbidden),
+            "operator/internal tool leaked: {forbidden}; names={names:?}"
         );
     }
 }
 
+fn extract_task_id(call: &Value) -> String {
+    let created = &call["result"]["structuredContent"];
+    let candidates = [
+        created.pointer("/event/primary/id").and_then(Value::as_str),
+        created
+            .pointer("/event/snapshot/task/id")
+            .and_then(Value::as_str),
+        created.pointer("/event/entity_id").and_then(Value::as_str),
+        created.pointer("/task/id").and_then(Value::as_str),
+        created
+            .pointer("/event/affected/task_ids/0")
+            .and_then(Value::as_str),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if uuid::Uuid::parse_str(candidate).is_ok() {
+            return candidate.to_owned();
+        }
+    }
+    panic!("missing task id in {call}");
+}
+
+#[test]
+fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
+    let root = unique_temp("full");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let init = initialize(&mut stdin, &mut reader, deadline);
+    let caps = &init["result"]["capabilities"];
+    assert!(caps.get("tools").is_some(), "{init}");
+    assert!(caps.get("resources").is_some(), "{init}");
+    assert!(caps.get("prompts").is_some(), "{init}");
+
+    let tools = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    let names = tool_names(&tools);
+    assert!(names.contains(&"list_tasks".to_owned()), "{names:?}");
+    assert!(names.contains(&"create_task".to_owned()), "{names:?}");
+    assert!(names.contains(&"create_backup".to_owned()), "{names:?}");
+    assert_no_operator_tools(&names);
+
+    let create_task = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "create_task")
+        .unwrap();
+    assert!(create_task.get("inputSchema").is_some());
+    assert!(create_task.get("outputSchema").is_some());
+    assert_eq!(create_task["annotations"]["openWorldHint"], false);
+    assert_eq!(create_task["annotations"]["readOnlyHint"], false);
+
+    let call = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        3,
+        "tools/call",
+        json!({
+            "name": "create_task",
+            "arguments": {"title": "Wave 3 MCP task"}
+        }),
+    );
+    assert_eq!(call["result"]["isError"], false, "{call}");
+    assert!(call["result"]["structuredContent"].is_object());
+    let task_id = extract_task_id(&call);
+
+    let unknown = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        4,
+        "tools/call",
+        json!({
+            "name": "rotate_token",
+            "arguments": {"write_token": "/tmp/x", "confirm": "rotate-token"}
+        }),
+    );
+    assert!(unknown.get("error").is_some(), "{unknown}");
+    assert_eq!(unknown["error"]["code"], -32602);
+
+    let resources = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        5,
+        "resources/list",
+        json!({}),
+    );
+    let uris: Vec<_> = resources["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|resource| resource["uri"].as_str().map(str::to_owned))
+        .collect();
+    for expected in [
+        "junban://profile",
+        "junban://sync",
+        "junban://today",
+        "junban://projects",
+        "junban://tags",
+        "junban://settings",
+    ] {
+        assert!(uris.iter().any(|uri| uri == expected), "{uris:?}");
+    }
+    assert!(!uris.iter().any(|uri| uri == "junban://status"));
+
+    let templates = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        6,
+        "resources/templates/list",
+        json!({}),
+    );
+    let template_uris: Vec<_> = templates["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["uriTemplate"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        template_uris
+            .iter()
+            .any(|uri| uri == "junban://tasks/{task_id}")
+    );
+    assert!(
+        template_uris
+            .iter()
+            .any(|uri| uri == "junban://projects/{project_id}")
+    );
+
+    let read_profile = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        7,
+        "resources/read",
+        json!({"uri": "junban://profile"}),
+    );
+    assert!(
+        read_profile["result"]["contents"].is_array(),
+        "{read_profile}"
+    );
+
+    let read_task = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        8,
+        "resources/read",
+        json!({"uri": format!("junban://tasks/{task_id}")}),
+    );
+    assert!(read_task["result"]["contents"].is_array(), "{read_task}");
+
+    let bad_uri = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        9,
+        "resources/read",
+        json!({"uri": "junban://profile?x=1"}),
+    );
+    assert!(bad_uri.get("error").is_some(), "{bad_uri}");
+
+    let prompts = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        10,
+        "prompts/list",
+        json!({}),
+    );
+    let prompt_names: Vec<_> = prompts["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|prompt| prompt["name"].as_str().map(str::to_owned))
+        .collect();
+    for expected in ["plan-my-day", "triage-inbox", "weekly-review"] {
+        assert!(prompt_names.iter().any(|name| name == expected));
+    }
+
+    let plan = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        11,
+        "prompts/get",
+        json!({
+            "name": "plan-my-day",
+            "arguments": {"date": "2030-01-15"}
+        }),
+    );
+    assert!(plan["result"]["messages"].is_array(), "{plan}");
+
+    let bad_prompt_args = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        12,
+        "prompts/get",
+        json!({
+            "name": "plan-my-day",
+            "arguments": {"nope": "1"}
+        }),
+    );
+    assert!(bad_prompt_args.get("error").is_some(), "{bad_prompt_args}");
+
+    let tool_error = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        13,
+        "tools/call",
+        json!({
+            "name": "create_task",
+            "arguments": {}
+        }),
+    );
+    assert_eq!(tool_error["result"]["isError"], true, "{tool_error}");
+    assert!(tool_error["result"]["structuredContent"]["error"].is_object());
+
+    drop(stdin);
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "mcp exit {status}");
+    assert_lock_acquirable(&profile);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
+    let root = unique_temp("scopes");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+
+    let read_token_path = root.join("read.token");
+    let write_token_path = root.join("write.token");
+    let _read_id = create_scoped_credential(&profile, &["read"], &read_token_path);
+    let _write_id = create_scoped_credential(&profile, &["write"], &write_token_path);
+
+    let (mut holder_child, holder_stdin, holder_reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    // Initialize holder so the temporary owner stays warm.
+    let mut holder_stdin = holder_stdin;
+    let mut holder_reader = holder_reader;
+    let _ = initialize(&mut holder_stdin, &mut holder_reader, deadline);
+    drain_stdout(holder_reader);
+    let base_url = wait_for_runtime(&profile);
+
+    let (mut read_child, mut read_stdin, mut read_reader) =
+        spawn_mcp_explicit(&profile, &base_url, &read_token_path);
+    let _ = initialize(&mut read_stdin, &mut read_reader, deadline);
+    let read_tools = rpc(
+        &mut read_stdin,
+        &mut read_reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    let read_names = tool_names(&read_tools);
+    assert!(
+        read_names.contains(&"list_tasks".to_owned()),
+        "{read_names:?}"
+    );
+    assert!(
+        !read_names.contains(&"create_task".to_owned()),
+        "{read_names:?}"
+    );
+    assert!(
+        !read_names.contains(&"create_backup".to_owned()),
+        "{read_names:?}"
+    );
+    assert_no_operator_tools(&read_names);
+    let read_prompts = rpc(
+        &mut read_stdin,
+        &mut read_reader,
+        deadline,
+        3,
+        "prompts/list",
+        json!({}),
+    );
+    let read_prompt_names: Vec<_> = read_prompts["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|prompt| prompt["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(read_prompt_names.contains(&"plan-my-day".to_owned()));
+    assert!(!read_prompt_names.contains(&"triage-inbox".to_owned()));
+
+    let (mut write_child, mut write_stdin, mut write_reader) =
+        spawn_mcp_explicit(&profile, &base_url, &write_token_path);
+    let _ = initialize(&mut write_stdin, &mut write_reader, deadline);
+    let write_tools = rpc(
+        &mut write_stdin,
+        &mut write_reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    let write_names = tool_names(&write_tools);
+    assert!(
+        write_names.contains(&"create_task".to_owned()),
+        "{write_names:?}"
+    );
+    assert!(
+        !write_names.contains(&"list_tasks".to_owned()),
+        "{write_names:?}"
+    );
+    assert!(
+        !write_names.contains(&"create_backup".to_owned()),
+        "{write_names:?}"
+    );
+    assert_no_operator_tools(&write_names);
+    let write_resources = rpc(
+        &mut write_stdin,
+        &mut write_reader,
+        deadline,
+        3,
+        "resources/list",
+        json!({}),
+    );
+    assert_eq!(
+        write_resources["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let write_prompts = rpc(
+        &mut write_stdin,
+        &mut write_reader,
+        deadline,
+        4,
+        "prompts/list",
+        json!({}),
+    );
+    assert_eq!(
+        write_prompts["result"]["prompts"].as_array().unwrap().len(),
+        0
+    );
+
+    drop(read_stdin);
+    drop(write_stdin);
+    drop(holder_stdin);
+    let _ = read_child.wait();
+    let _ = write_child.wait();
+    let _ = holder_child.kill();
+    let _ = holder_child.wait();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn revocation_fail_closes_live_session() {
+    let root = unique_temp("revoke");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let token_path = root.join("agent.token");
+    let credential_id = create_scoped_credential(&profile, &["read", "write"], &token_path);
+
+    let (mut holder_child, mut holder_stdin, mut holder_reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let _ = initialize(&mut holder_stdin, &mut holder_reader, deadline);
+    drain_stdout(holder_reader);
+    let base_url = wait_for_runtime(&profile);
+
+    let (mut child, mut stdin, mut reader) = spawn_mcp_explicit(&profile, &base_url, &token_path);
+    let _ = initialize(&mut stdin, &mut reader, deadline);
+    let listed = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    assert!(!tool_names(&listed).is_empty());
+
+    revoke_credential(&profile, &base_url, &credential_id);
+
+    let after = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        3,
+        "tools/list",
+        json!({}),
+    );
+    let failed = after.get("error").is_some()
+        || after["result"]["tools"]
+            .as_array()
+            .map(|tools| tools.is_empty())
+            .unwrap_or(true);
+    assert!(failed, "expected fail-closed list after revoke: {after}");
+
+    let call = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        4,
+        "tools/call",
+        json!({"name": "list_tasks", "arguments": {}}),
+    );
+    let call_failed = call.get("error").is_some()
+        || call["result"]["isError"] == true
+        || call["result"]["structuredContent"]["error"].is_object();
+    assert!(
+        call_failed,
+        "expected fail-closed call after revoke: {call}"
+    );
+
+    drop(stdin);
+    drop(holder_stdin);
+    let _ = child.wait();
+    let _ = holder_child.kill();
+    let _ = holder_child.wait();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancellation_keeps_stdout_protocol_only() {
+    let root = unique_temp("cancel");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let _ = initialize(&mut stdin, &mut reader, deadline);
+
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "list_tasks",
+                "arguments": {},
+                "_meta": {"progressToken": "cancel-test"}
+            }
+        }),
+    );
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 99, "reason": "test"}
+        }),
+    );
+
+    // Follow with a fresh request so we can bound the wait without blocking forever
+    // if the cancelled call suppresses its response.
+    write_rpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 100,
+            "method": "tools/list",
+            "params": {}
+        }),
+    );
+
+    let mut saw_list = false;
+    let drain_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < drain_deadline && !saw_list {
+        let value = read_rpc_line(&mut reader, drain_deadline);
+        assert_eq!(value["jsonrpc"], "2.0");
+        assert!(!value.to_string().contains(&"77".repeat(32)));
+        assert!(!value.to_string().contains("Bearer "));
+        if value["id"] == 100 {
+            saw_list = true;
+            assert!(
+                value.get("result").is_some() || value.get("error").is_some(),
+                "{value}"
+            );
+        }
+    }
+    assert!(saw_list, "expected tools/list response after cancellation");
+
+    drop(stdin);
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "mcp exit {status}");
+    assert_lock_acquirable(&profile);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
-fn abrupt_termination_releases_owner_lock() {
-    let root = unique_temp("kill");
+fn sigterm_releases_owner_lock() {
+    let root = unique_temp("sigterm");
     let profile = root.join("profile");
-    write_token(&profile);
+    write_operator_token(&profile);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
         .args(["--data-dir", profile.to_str().unwrap()])
@@ -208,33 +809,49 @@ fn abrupt_termination_releases_owner_lock() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn junban-mcp");
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let _ = wait_for_runtime(&profile);
 
-    // Keep stdin open so the stdio server stays alive after temporary-owner startup.
-    let stdin = child.stdin.take().expect("stdin");
-    // Give the process time to acquire the temporary owner.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if profile.join("runtime.json").exists() {
+    let pid = child.id();
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    drop(stdin);
+    let _ = child.wait();
+
+    let reopen_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if try_lock_once(&profile) {
             break;
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            let stderr = {
-                let mut err = child.stderr.take();
-                let mut buf = String::new();
-                if let Some(ref mut err) = err {
-                    let _ = std::io::Read::read_to_string(err, &mut buf);
-                }
-                buf
-            };
-            panic!("mcp exited early with {status}; stderr={stderr}");
-        }
+        assert!(
+            Instant::now() < reopen_deadline,
+            "lock not released after SIGTERM"
+        );
         std::thread::sleep(Duration::from_millis(25));
     }
-    assert!(
-        profile.join("runtime.json").exists(),
-        "mcp did not publish runtime metadata"
-    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn abrupt_kill_releases_owner_lock() {
+    let root = unique_temp("kill");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
+        .args(["--data-dir", profile.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let _ = wait_for_runtime(&profile);
 
     let pid = child.id();
     let kill_status = Command::new("kill")
@@ -245,7 +862,6 @@ fn abrupt_termination_releases_owner_lock() {
     drop(stdin);
     let _ = child.wait();
 
-    // OS releases the flock after process death even without graceful Drop.
     let reopen_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if try_lock_once(&profile) {
@@ -260,8 +876,22 @@ fn abrupt_termination_releases_owner_lock() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn assert_lock_acquirable(profile: &Path) {
+    #[cfg(unix)]
+    {
+        assert!(try_lock_once(profile), "lock should be free");
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(
+            !profile.join("runtime.json").exists(),
+            "runtime metadata must be removed on EOF"
+        );
+    }
+}
+
 #[cfg(unix)]
-fn try_lock_once(profile: &std::path::Path) -> bool {
+fn try_lock_once(profile: &Path) -> bool {
     use fs4::FileExt;
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;

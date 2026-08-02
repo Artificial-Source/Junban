@@ -38,6 +38,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`architecture.md`](architecture.md): workspace boundaries and runtime ownership
 - [`security.md`](security.md): standing security posture and supply-chain policy
 - [`cli.md`](cli.md): native CLI setup, catalog, commands, JSON contract, and credentials
+- [`mcp.md`](mcp.md): native MCP stdio server, scopes, resources, prompts, and lifecycle
 - [`accessibility.md`](accessibility.md): accessibility contract for UI phases
 - [`performance.md`](performance.md): memory/performance measurement rules
 - [`setup.md`](setup.md): developer toolchain and commands

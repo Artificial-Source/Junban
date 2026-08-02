@@ -6,6 +6,8 @@ use junban_server::LocalApiOwner;
 use reqwest::{Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 
+use junban_server::{AutomationScope, PrincipalKindDto, PrincipalResponse};
+
 use crate::discovery::{
     ExplicitTarget, HEALTH_PROBE_TIMEOUT, HealthPayload, OWNER_RETRY_ATTEMPTS, OWNER_RETRY_DELAY,
     RuntimeHint, TargetOptions, load_credential_file, load_operator_token,
@@ -13,6 +15,40 @@ use crate::discovery::{
 };
 use crate::error::CliError;
 use crate::executor::map_error_envelope;
+
+/// Live principal capabilities from the server authority (never from local credential metadata).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PrincipalCapabilities {
+    pub kind: PrincipalKindDto,
+    pub scopes: Vec<AutomationScope>,
+}
+
+impl PrincipalCapabilities {
+    #[must_use]
+    pub fn is_operator(&self) -> bool {
+        matches!(self.kind, PrincipalKindDto::Operator)
+    }
+
+    #[must_use]
+    pub fn has_scope(&self, scope: AutomationScope) -> bool {
+        self.scopes.contains(&scope)
+    }
+
+    #[must_use]
+    pub fn has_read(&self) -> bool {
+        self.has_scope(AutomationScope::Read)
+    }
+
+    #[must_use]
+    pub fn has_write(&self) -> bool {
+        self.has_scope(AutomationScope::Write)
+    }
+
+    #[must_use]
+    pub fn has_data(&self) -> bool {
+        self.has_scope(AutomationScope::Data)
+    }
+}
 
 /// How the session attached to an owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -218,6 +254,19 @@ impl Session {
             .await?;
         serde_json::from_slice(&bytes)
             .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
+    }
+
+    /// Fetch live principal kind and exact scope names from server authority.
+    ///
+    /// MCP and CLI must not trust local credential-file metadata for filtering.
+    pub async fn principal_capabilities(&mut self) -> Result<PrincipalCapabilities, CliError> {
+        let response: PrincipalResponse = self
+            .get_json_authenticated("/api/v1/auth/principal")
+            .await?;
+        Ok(PrincipalCapabilities {
+            kind: response.kind,
+            scopes: response.scopes,
+        })
     }
 
     /// Authenticated JSON POST with a fresh operation id (safe to retry with the same id).

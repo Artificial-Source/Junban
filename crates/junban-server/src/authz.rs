@@ -82,6 +82,8 @@ impl Principal {
 pub enum RouteAccess {
     /// Unauthenticated (health, recovery status reads that are intentionally open).
     Public,
+    /// Any valid operator or automation bearer, regardless of issued scopes.
+    Authenticated,
     /// Operator bearer only.
     OperatorOnly,
     /// Automation may proceed with the named scope; operator always may.
@@ -113,6 +115,12 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             method: "GET",
             path: "/api/v1/recovery/status",
             access: RouteAccess::Public,
+        },
+        // Any authenticated principal may discover its own kind and scope names.
+        ClassifiedRoute {
+            method: "GET",
+            path: "/api/v1/auth/principal",
+            access: RouteAccess::Authenticated,
         },
         // Operator-only hosted security / recovery / control plane
         ClassifiedRoute {
@@ -633,6 +641,8 @@ pub fn classify_request(method: &Method, path: &str) -> RouteAccess {
 pub fn authorize(principal: &Principal, access: RouteAccess) -> AuthorizationDecision {
     match access {
         RouteAccess::Public => AuthorizationDecision::Allow,
+        // Caller already resolved a valid principal; scopes are intentionally ignored.
+        RouteAccess::Authenticated => AuthorizationDecision::Allow,
         RouteAccess::OperatorOnly => {
             if principal.is_operator() {
                 AuthorizationDecision::Allow
@@ -710,6 +720,22 @@ mod tests {
         assert!(matches!(
             authorize(&read_only, RouteAccess::Scope(AutomationScope::Read)),
             AuthorizationDecision::Allow
+        ));
+        assert!(matches!(
+            authorize(&read_only, RouteAccess::Authenticated),
+            AuthorizationDecision::Allow
+        ));
+        let write_only = Principal::Automation {
+            id: "y".into(),
+            scopes: BTreeSet::from([AutomationScope::Write]),
+        };
+        assert!(matches!(
+            authorize(&write_only, RouteAccess::Authenticated),
+            AuthorizationDecision::Allow
+        ));
+        assert!(matches!(
+            authorize(&write_only, RouteAccess::Scope(AutomationScope::Read)),
+            AuthorizationDecision::DenyScope(AutomationScope::Read)
         ));
     }
 

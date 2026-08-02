@@ -231,6 +231,49 @@
         ]
       }
     },
+    "/api/v1/auth/principal": {
+      "get": {
+        "tags": ["routes"],
+        "operationId": "get_principal",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/rotate": {
       "post": {
         "tags": ["routes"],
@@ -11096,6 +11139,27 @@
           }
         },
         "additionalProperties": false
+      },
+      "PrincipalKindDto": {
+        "type": "string",
+        "description": "Authenticated principal kind (never includes ids, tokens, or secrets).",
+        "enum": ["operator", "automation"]
+      },
+      "PrincipalResponse": {
+        "type": "object",
+        "description": "Capability snapshot for the active bearer.\n\nOperator always reports the full routine scope set (`read`, `write`, `data`).\nAutomation reports only the exact issued scopes. Identifiers and secrets are\nintentionally omitted so CLI/MCP clients can filter tools without learning\ncredential identity material.",
+        "required": ["kind", "scopes"],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PrincipalKindDto"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationScope"
+            }
+          }
+        }
       },
       "ProfileResponse": {
         "type": "object",

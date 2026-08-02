@@ -61,20 +61,20 @@ use crate::routes::{
     create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
     delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
     dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog, get_diagnostics,
-    get_maintenance_status, get_profile, get_recovery_status, get_settings, get_sync_state,
-    get_task, get_temporal_settings, health, list_automation_credentials, list_comments,
-    list_relations, list_task_activity, list_task_reminders, list_tasks, list_time_blocks,
-    list_time_slots, mark_owner_lost_reminders, motivation_dopamine_menu, motivation_eat_the_frog,
-    motivation_task_jar, move_task, move_time_block, nudges, parse_filter_route,
-    parse_quick_entry_route, parse_text_import_route, patch_comment, patch_project,
-    patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task, patch_template,
-    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly,
-    preview_import, preview_replan_time_blocks, put_allowed_hosts, recovery_api_unavailable,
-    release_reminder_lease, reminder_events, remove_relation, remove_time_slot_task,
-    renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks, replan_time_blocks,
-    reschedule_reminder, resize_time_block, restore_backup, revoke_automation_credential,
-    rotate_token, settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task,
-    undo_operation,
+    get_maintenance_status, get_principal, get_profile, get_recovery_status, get_settings,
+    get_sync_state, get_task, get_temporal_settings, health, list_automation_credentials,
+    list_comments, list_relations, list_task_activity, list_task_reminders, list_tasks,
+    list_time_blocks, list_time_slots, mark_owner_lost_reminders, motivation_dopamine_menu,
+    motivation_eat_the_frog, motivation_task_jar, move_task, move_time_block, nudges,
+    parse_filter_route, parse_quick_entry_route, parse_text_import_route, patch_comment,
+    patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task,
+    patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
+    planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
+    recovery_api_unavailable, release_reminder_lease, reminder_events, remove_relation,
+    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
+    replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
+    restore_backup, revoke_automation_credential, rotate_token, settle_reminder_delivered,
+    settle_reminder_failed, stats, uncomplete_task, undo_operation,
 };
 use crate::sse::{AppService, SseConnectionPermit};
 
@@ -87,6 +87,7 @@ pub use crate::credentials::{
     parse_automation_token, validate_create_token, validate_credential_label, validate_scope_list,
 };
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
+pub use crate::dto::{PrincipalKindDto, PrincipalResponse};
 pub use crate::maintenance::MaintenanceGate;
 pub use crate::owner_runtime::{
     DataDirPlatform, LocalApiOwner, LocalApiOwnerError, default_profile_dir,
@@ -711,6 +712,7 @@ impl AuthLimiter {
 fn api_route_table() -> Router<ServerState> {
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/auth/principal", get(get_principal))
         .route("/api/v1/profile", get(get_profile))
         .route("/api/v1/sync-state", get(get_sync_state))
         .route("/api/v1/tasks", get(list_tasks).post(create_task))
@@ -1535,6 +1537,7 @@ impl Modify for SecurityAddon {
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu,
+        routes::get_principal,
         routes::rotate_token,
         routes::list_automation_credentials,
         routes::create_automation_credential,
@@ -1553,6 +1556,8 @@ impl Modify for SecurityAddon {
         dto::ProfileResponse,
         dto::SyncStateResponse,
         dto::TokenRotationResponse,
+        dto::PrincipalKindDto,
+        dto::PrincipalResponse,
         dto::AutomationScopeDto,
         dto::AutomationCredentialDto,
         dto::AutomationCredentialListResponse,

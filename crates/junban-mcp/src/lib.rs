@@ -1,5 +1,8 @@
 //! Junban MCP library — persistent stdio adapter over `junban-cli` session foundations.
 
+pub mod prompts;
+pub mod resources;
 pub mod server;
+pub mod tools;
 
-pub use server::{JunbanMcpServer, STATUS_RESOURCE_URI, STATUS_TOOL_NAME, serve_stdio};
+pub use server::{JunbanMcpServer, serve_stdio};

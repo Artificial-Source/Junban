@@ -34,9 +34,20 @@ pub fn write_json_error(error: &CliError) -> Result<(), CliError> {
 
 /// Write a human-readable line to stdout.
 pub fn write_human_line(line: &str) -> Result<(), CliError> {
+    write_human_text(line)
+}
+
+/// Write multi-line human text to stdout with a single trailing newline.
+pub fn write_human_text(text: &str) -> Result<(), CliError> {
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{line}")
+    stdout
+        .write_all(text.as_bytes())
         .map_err(|error| CliError::runtime("stdout_write_failed", error.to_string()))?;
+    if !text.ends_with('\n') {
+        stdout
+            .write_all(b"\n")
+            .map_err(|error| CliError::runtime("stdout_write_failed", error.to_string()))?;
+    }
     stdout
         .flush()
         .map_err(|error| CliError::runtime("stdout_flush_failed", error.to_string()))?;

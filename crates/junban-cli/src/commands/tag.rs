@@ -2,13 +2,17 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::commands::{call_and_emit, insert_opt_str, require_confirm, validate_uuid_arg};
+use crate::commands::{
+    call_and_emit, call_and_emit_view, insert_opt_str, require_confirm, validate_uuid_arg,
+};
 use crate::error::CliError;
 use crate::output::OutputMode;
+use crate::render::HumanView;
 use crate::session::Session;
 
 pub async fn list(session: &mut Session, mode: OutputMode) -> Result<(), CliError> {
-    call_and_emit(session, mode, "get_catalog", json!({})).await
+    // Tags live in the organization catalog snapshot; human mode shows tags only.
+    call_and_emit_view(session, mode, "get_catalog", json!({}), HumanView::Tags).await
 }
 
 pub async fn add(

@@ -14,38 +14,42 @@ use serde_json::{Map, Value, json};
 use crate::catalog::wrappers;
 use crate::error::CliError;
 use crate::output::{self, OutputMode};
+use crate::render::{self, HumanView};
 use crate::session::Session;
 
-/// Emit a catalog/tool JSON value for the selected output mode.
-pub fn emit_value(
-    mode: OutputMode,
-    value: &Value,
-    human: impl FnOnce(&Value) -> Result<(), CliError>,
-) -> Result<(), CliError> {
+/// Emit a catalog/tool JSON value for the selected output mode and human view.
+pub fn emit_value_view(mode: OutputMode, value: &Value, view: HumanView) -> Result<(), CliError> {
     match mode {
         OutputMode::Json => output::write_json_success(value),
-        OutputMode::Human => human(value),
+        OutputMode::Human => render::emit_human(value, view),
     }
 }
 
-/// Default human renderer: compact pretty JSON on stdout (stable enough for humans).
+/// Machine-oriented default used by generic `tool call`.
 pub fn emit_value_default(mode: OutputMode, value: &Value) -> Result<(), CliError> {
-    emit_value(mode, value, |value| {
-        let rendered = serde_json::to_string_pretty(value)
-            .map_err(|error| CliError::runtime("json_encode_failed", error.to_string()))?;
-        output::write_human_line(&rendered)
-    })
+    emit_value_view(mode, value, HumanView::PrettyJson)
 }
 
-/// Call a catalog tool and emit its result.
+/// Call a catalog tool and emit a concise human or strict JSON result.
 pub async fn call_and_emit(
     session: &mut Session,
     mode: OutputMode,
     name: &str,
     input: Value,
 ) -> Result<(), CliError> {
+    call_and_emit_view(session, mode, name, input, HumanView::Auto).await
+}
+
+/// Call a catalog tool with an explicit human-view hint.
+pub async fn call_and_emit_view(
+    session: &mut Session,
+    mode: OutputMode,
+    name: &str,
+    input: Value,
+    view: HumanView,
+) -> Result<(), CliError> {
     let result = session.call_tool(name, input).await?;
-    emit_value_default(mode, &result.value)
+    emit_value_view(mode, &result.value, view)
 }
 
 pub fn require_confirm(flag: bool, expected: &str) -> Result<(), CliError> {

@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use crate::commands::{call_and_emit, emit_value_default, require_confirm};
+use crate::commands::{call_and_emit, emit_value_view, require_confirm};
 use crate::error::CliError;
 use crate::output::OutputMode;
+use crate::render::HumanView;
 use crate::session::Session;
 
 pub async fn export(
@@ -112,8 +113,8 @@ pub async fn restore(
             }),
         )
         .await?;
-    // Preserve restart-required semantics in both modes.
-    emit_value_default(mode, &result.value)
+    // Preserve restart-required semantics; human mode stays concise.
+    emit_value_view(mode, &result.value, HumanView::Auto)
 }
 
 fn read_transfer_file(path: &std::path::Path) -> Result<String, CliError> {

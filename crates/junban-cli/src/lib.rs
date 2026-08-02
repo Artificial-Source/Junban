@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod error;
 pub mod executor;
 pub mod output;
+pub mod render;
 pub mod session;
 pub mod status;
 

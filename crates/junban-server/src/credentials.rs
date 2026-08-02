@@ -168,6 +168,14 @@ impl AutomationCredentialStore {
 
     /// Revoke by id. Missing ids succeed (idempotent). Persist first, then memory.
     pub fn revoke(&self, id: &str) -> Result<(), CredentialStoreError> {
+        self.revoke_with(id, persist_credentials)
+    }
+
+    fn revoke_with(
+        &self,
+        id: &str,
+        persist: impl FnOnce(&Path, &BTreeMap<String, StoredAutomationCredential>) -> io::Result<()>,
+    ) -> Result<(), CredentialStoreError> {
         let mut guard = self
             .credentials
             .write()
@@ -177,7 +185,7 @@ impl AutomationCredentialStore {
         }
         let mut next = guard.clone();
         next.remove(id);
-        persist_credentials(&self.path, &next)?;
+        persist(&self.path, &next)?;
         *guard = next;
         Ok(())
     }
@@ -612,6 +620,33 @@ mod tests {
         fs::remove_dir(&path).unwrap();
         // Prior durable content was removed when we deleted the file; recreate empty store check
         // by writing the first credential again through a fresh load after cleanup.
+        fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn revoke_replace_failure_keeps_credential_in_memory() {
+        let profile = temp_profile();
+        fs::create_dir_all(&profile).unwrap();
+        let store = AutomationCredentialStore::load(&profile).unwrap();
+        let id = Uuid::now_v7();
+        let (_, mut record) = sample_record(id, "keep", &[AutomationScope::Read]);
+        record.scopes = vec![AutomationScope::Read];
+        store.create(record).unwrap();
+
+        let error = store
+            .revoke_with(&id.to_string(), |_, _| {
+                Err(io::Error::other(
+                    "injected replacement/write-through failure",
+                ))
+            })
+            .unwrap_err();
+        assert!(matches!(error, CredentialStoreError::Io(_)));
+        assert_eq!(store.len_for_test(), 1);
+        assert_eq!(store.list_metadata()[0].id, id.to_string());
+        let reloaded = AutomationCredentialStore::load(&profile).unwrap();
+        assert_eq!(reloaded.len_for_test(), 1);
+        assert_eq!(reloaded.list_metadata()[0].id, id.to_string());
+
         fs::remove_dir_all(profile).unwrap();
     }
 

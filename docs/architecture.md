@@ -23,17 +23,17 @@ Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `j
 
 ## Crate boundaries
 
-| Crate                | Responsibility                                                                |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `junban-domain`      | Pure task entities, UUID IDs, title validation, civil dates and UTC instants  |
-| `junban-storage`     | SQLite schema/migrations, profile lock, receipts, activity and durable events |
-| `junban-app`         | Framework-free task use cases and application-owned repository/event ports    |
+| Crate                | Responsibility                                                                                                               |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `junban-domain`      | Pure task entities, UUID IDs, title validation, civil dates and UTC instants                                                 |
+| `junban-storage`     | SQLite schema/migrations, profile lock, receipts, activity and durable events                                                |
+| `junban-app`         | Framework-free task use cases and application-owned repository/event ports                                                   |
 | `junban-server`      | Axum composition, HTTP DTO/OpenAPI authority, principal/scope auth, static serving, SSE, and reusable API-only owner runtime |
-| `junban-cli`         | Native CLI session/discovery foundations and human/JSON commands              |
-| `junban-mcp`         | Native MCP stdio adapter over the CLI session (Wave 0 status probe only)      |
-| `junban-ai`          | Optional provider clients and orchestration                                   |
-| `junban-plugin-sdk`  | WIT contract and package types                                                |
-| `junban-plugin-host` | Optional Wasmtime runtime after a measured spike                              |
+| `junban-cli`         | Native CLI session/discovery foundations and human/JSON commands                                                             |
+| `junban-mcp`         | Native MCP stdio adapter over the CLI session (Wave 0 status probe only)                                                     |
+| `junban-ai`          | Optional provider clients and orchestration                                                                                  |
+| `junban-plugin-sdk`  | WIT contract and package types                                                                                               |
+| `junban-plugin-host` | Optional Wasmtime runtime after a measured spike                                                                             |
 
 Rules:
 

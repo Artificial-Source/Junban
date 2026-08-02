@@ -199,26 +199,26 @@ AI inference, provider operations, chat memory, semantic similarity, duration pr
 
 Date: 2026-08-01 · Base: `9a05996` · Branch: `phase-5-cli-mcp`
 
-| Decision | Frozen choice |
-| -------- | ------------- |
-| Crates | `crates/junban-cli` (lib + `junban`) and `crates/junban-mcp` (lib + `junban-mcp`); no generic shared crate |
-| MCP SDK | `rmcp = "=3.1.0"`, `default-features = false`, features `server`, `macros`, `transport-io` only |
-| HTTP client | `reqwest 0.12.28`, `default-features = false`, features `json` + `rustls-tls-native-roots`; `redirect::Policy::none()`; no proxy |
-| Licenses | `deny.toml` allows `ISC` and `OpenSSL` for the rustls/ring graph |
-| Runtime metadata | versioned private record `{version:1,address,pid,instance_id}` with `deny_unknown_fields`; `/api/v1/health` returns the same `instance_id` |
-| Owner fallback | `junban_server::LocalApiOwner` — `ProfileOwner` first, bind `127.0.0.1:0`, normal `ServerState`/API routes/reminders, metadata after readiness, no static assets |
-| Wave 0 surface | `junban status` / `junban --json status`; MCP temporary `junban_status` tool + `junban://status` resource |
+| Decision         | Frozen choice                                                                                                                                                    |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crates           | `crates/junban-cli` (lib + `junban`) and `crates/junban-mcp` (lib + `junban-mcp`); no generic shared crate                                                       |
+| MCP SDK          | `rmcp = "=3.1.0"`, `default-features = false`, features `server`, `macros`, `transport-io` only                                                                  |
+| HTTP client      | `reqwest 0.12.28`, `default-features = false`, features `json` + `rustls-tls-native-roots`; `redirect::Policy::none()`; no proxy                                 |
+| Licenses         | `deny.toml` allows `ISC` and `OpenSSL` for the rustls/ring graph                                                                                                 |
+| Runtime metadata | versioned private record `{version:1,address,pid,instance_id}` with `deny_unknown_fields`; `/api/v1/health` returns the same `instance_id`                       |
+| Owner fallback   | `junban_server::LocalApiOwner` — `ProfileOwner` first, bind `127.0.0.1:0`, normal `ServerState`/API routes/reminders, metadata after readiness, no static assets |
+| Wave 0 surface   | `junban status` / `junban --json status`; MCP temporary `junban_status` tool + `junban://status` resource                                                        |
 
 Initial release measurements on this host (not a frozen budget; Wave 4 records the accepted harness):
 
-| Artifact / sample | Result |
-| ----------------- | ------ |
-| `target/release/junban-server` | 10.24 MiB |
-| `target/release/junban` | 11.87 MiB |
-| `target/release/junban-mcp` | 13.44 MiB |
-| no-owner `junban --json status` (5 fresh profiles) | 169–202 ms wall |
-| discovered-owner `junban --json status` (3 samples) | 11–92 ms wall |
-| toolchain | rustc 1.93.0 |
+| Artifact / sample                                   | Result          |
+| --------------------------------------------------- | --------------- |
+| `target/release/junban-server`                      | 10.24 MiB       |
+| `target/release/junban`                             | 11.87 MiB       |
+| `target/release/junban-mcp`                         | 13.44 MiB       |
+| no-owner `junban --json status` (5 fresh profiles)  | 169–202 ms wall |
+| discovered-owner `junban --json status` (3 samples) | 11–92 ms wall   |
+| toolchain                                           | rustc 1.93.0    |
 
 Commands used:
 
@@ -240,15 +240,15 @@ Focused regressions cover strict metadata decode, instance-mismatch (no Authoriz
 
 Date: 2026-08-01 · Base: `f1a8654` · Branch: `phase-5-cli-mcp`
 
-| Decision | Frozen choice |
-| -------- | ------------- |
+| Decision        | Frozen choice                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Credential file | Private strict `automation-credentials.json` beside security artifacts; max **32** credentials; SHA-256 of full bearer; `subtle` CT compare |
-| Token format | `jba_<uuid>_<64-hex>`; client-secret-generated create; response/list never include secret/hash |
-| Scopes | Exact `read`, `write`, `data`; none implies another; unknown scopes/fields/versions fail closed |
-| Authorization | Central `authz::classified_routes` + middleware principal resolution **before** body limit and maintenance |
-| Operator-only | rotate, hosts, credential admin, restore, diagnostics, reminder delivery control plane; unknown routes default operator-only |
-| CLI | `junban auth create|list|revoke` with `--write-token`, global `--json`, explicit credential-file contract |
-| Security gate | `goals/rust-rewrite/evidence/phase-5-review-ledger.md` opened with `P5-SEC-000` |
+| Token format    | `jba_<uuid>_<64-hex>`; client-secret-generated create; response/list never include secret/hash                                              |
+| Scopes          | Exact `read`, `write`, `data`; none implies another; unknown scopes/fields/versions fail closed                                             |
+| Authorization   | Central `authz::classified_routes` + middleware principal resolution **before** body limit and maintenance                                  |
+| Operator-only   | rotate, hosts, credential admin, restore, diagnostics, reminder delivery control plane; unknown routes default operator-only                |
+| CLI             | `junban auth create                                                                                                                         | list | revoke`with`--write-token`, global `--json`, explicit credential-file contract |
+| Security gate   | `goals/rust-rewrite/evidence/phase-5-review-ledger.md` opened with `P5-SEC-000`                                                             |
 
 - Add strict atomic automation credential persistence and operator-only create/list/revoke routes. **Done.**
 - Change auth to resolve a principal and enforce route scopes before request bodies or maintenance. **Done.**

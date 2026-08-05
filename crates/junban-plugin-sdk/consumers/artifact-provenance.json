@@ -6,15 +6,15 @@
     "toolchain": "rustc 1.93.0",
     "target": "wasm32-wasip2",
     "witBindgen": "0.51.0",
-    "sizeBytes": 130430,
-    "sha256": "7b14a85ec91105cafd174e0cd65e3e2064512deefe1ba7fa981ece5683e24d62"
+    "sizeBytes": 131989,
+    "sha256": "e1338dd667f127fd9dc4427fcc0e232933efef56f115f491fa15fe46201eabb2"
   },
   "typescript": {
     "jco": "1.26.1",
     "componentizeJs": "0.22.0",
     "wasi": "--disable all",
     "byteReproducible": false,
-    "sizeBytes": 15315737,
-    "sha256": "95c6dc4b94af838453d2236b47c270b5e8ceaa2b36eb31729610a1d9777ab5ca"
+    "sizeBytes": 15315909,
+    "sha256": "a3251e281e2e26956738b16aa00b0c6c98af0a1934a3b39965882d8c19b78c9a"
   }
 }

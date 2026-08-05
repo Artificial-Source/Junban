@@ -14,6 +14,7 @@ struct Component;
 
 static ACTIVATION_COUNT: AtomicI64 = AtomicI64::new(0);
 const CALIBRATION_WORKING_SET_BYTES: usize = 48 * 1024 * 1024;
+const HOSTILE_CANONICAL_LIFT_STRING_BYTES: usize = 56 * 1024 * 1024;
 
 fn no_effect() -> PluginOutcome {
     PluginOutcome { effect: None }
@@ -64,6 +65,25 @@ fn calibration_working_set_barrier() {
     }
     let _ = junban::plugin::host_settings::get_settings();
     std::hint::black_box(bytes);
+}
+
+fn hostile_canonical_lift_host_call() {
+    let query = TaskQuery {
+        task_id: None,
+        project_id: None,
+        section_id: None,
+        parent_id: None,
+        tag_ids: Vec::new(),
+        statuses: Vec::new(),
+        priorities: Vec::new(),
+        due_from: None,
+        due_before: None,
+        search: Some("\0".repeat(HOSTILE_CANONICAL_LIFT_STRING_BYTES)),
+        cursor: None,
+        limit: 1,
+    };
+    let _ = junban::plugin::host_tasks::query_tasks(&query);
+    std::hint::black_box(query);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -237,6 +257,10 @@ impl Guest for Component {
             "memory-grow" => exhaust_memory_growth(),
             "memory-calibration-barrier" => {
                 calibration_working_set_barrier();
+                return Ok(no_effect());
+            }
+            "canonical-lift-host-call" => {
+                hostile_canonical_lift_host_call();
                 return Ok(no_effect());
             }
             "host-resources" => exhaust_host_resources(),

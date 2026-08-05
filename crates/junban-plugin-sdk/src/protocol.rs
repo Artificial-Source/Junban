@@ -18,14 +18,16 @@ use crate::{
     util::{decode_hex_32, hex, is_canonical_id, sha256},
 };
 
-pub const HOST_PROTOCOL_VERSION: u16 = 1;
+pub const HOST_PROTOCOL_VERSION: u16 = 2;
 pub const HOST_FRAME_BYTES_MAX: usize = 256 * 1024;
 pub const HOST_COMPONENT_BODY_BYTES_MAX: usize = crate::package::COMPONENT_BYTES_MAX;
 pub const HOST_REQUEST_BODY_BYTES_MAX: usize = 256 * 1024;
 pub const HOST_OUTCOME_BODY_BYTES_MAX: usize = 256 * 1024;
 pub const HOST_CALLBACK_BODY_BYTES_MAX: usize = 4 * 1024 * 1024;
 pub const HOST_CALLBACK_ID_MAX: u32 = 1_048_576;
-pub const HOST_PROTOCOL_NAME: &str = "junban-plugin-host-v1";
+pub const HOST_PROTOCOL_NAME: &str = "junban-plugin-host-v2";
+pub const PLUGIN_HOST_RUNTIME_PROFILE_ARG: &str = "--runtime-profile";
+pub const PLUGIN_HOST_PROCESS_MEMORY_ARG: &str = "--process-memory-bytes";
 
 pub const RUST_LINEAR_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
 pub const TYPESCRIPT_LINEAR_MEMORY_BYTES: u64 = 128 * 1024 * 1024;
@@ -48,6 +50,174 @@ pub const COMPILE_TIMEOUT_MS: u32 = 10_000;
 pub const COMMAND_TIMEOUT_MS: u32 = 1_000;
 pub const EVENT_RENDER_TIMEOUT_MS: u32 = 250;
 pub const HTTP_TIMEOUT_MS: u32 = 5_000;
+
+const MIB: u64 = 1024 * 1024;
+
+/// Operating-system authority used for the plugin-host process memory cap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProcessMemoryPlatform {
+    Linux,
+    Macos,
+    Windows,
+}
+
+/// One platform/profile process-memory limit entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessMemoryLimit {
+    pub platform: ProcessMemoryPlatform,
+    pub profile: RuntimeProfile,
+    /// Zero only for a deliberately unavailable platform/profile authority.
+    pub bytes: u64,
+    pub available: bool,
+    /// True only when the value is backed by platform calibration evidence.
+    pub evidence_backed: bool,
+}
+
+/// The one process-memory limit table. Linux and Windows candidates are backed
+/// by the completed calibration artifacts but are not cross-platform acceptance.
+/// macOS is deliberately unavailable: its `ps` virtual-size authority produced
+/// an impractical ~519-GiB minimum and requires a corrected authority.
+pub const PROCESS_MEMORY_LIMITS: [ProcessMemoryLimit; 6] = [
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Linux,
+        profile: RuntimeProfile::Rust,
+        bytes: 448 * MIB,
+        available: true,
+        evidence_backed: true,
+    },
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Linux,
+        profile: RuntimeProfile::Typescript,
+        bytes: 1056 * MIB,
+        available: true,
+        evidence_backed: true,
+    },
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Macos,
+        profile: RuntimeProfile::Rust,
+        bytes: 0,
+        available: false,
+        evidence_backed: false,
+    },
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Macos,
+        profile: RuntimeProfile::Typescript,
+        bytes: 0,
+        available: false,
+        evidence_backed: false,
+    },
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Windows,
+        profile: RuntimeProfile::Rust,
+        bytes: 80 * MIB,
+        available: true,
+        evidence_backed: true,
+    },
+    ProcessMemoryLimit {
+        platform: ProcessMemoryPlatform::Windows,
+        profile: RuntimeProfile::Typescript,
+        bytes: 560 * MIB,
+        available: true,
+        evidence_backed: true,
+    },
+];
+
+#[cfg(target_os = "linux")]
+pub const CURRENT_PROCESS_MEMORY_PLATFORM: ProcessMemoryPlatform = ProcessMemoryPlatform::Linux;
+#[cfg(target_os = "macos")]
+pub const CURRENT_PROCESS_MEMORY_PLATFORM: ProcessMemoryPlatform = ProcessMemoryPlatform::Macos;
+#[cfg(target_os = "windows")]
+pub const CURRENT_PROCESS_MEMORY_PLATFORM: ProcessMemoryPlatform = ProcessMemoryPlatform::Windows;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+compile_error!("the plugin host process-memory authority supports Linux, macOS, and Windows");
+
+#[must_use]
+pub const fn process_memory_limit_for(
+    platform: ProcessMemoryPlatform,
+    profile: RuntimeProfile,
+) -> ProcessMemoryLimit {
+    match (platform, profile) {
+        (ProcessMemoryPlatform::Linux, RuntimeProfile::Rust) => PROCESS_MEMORY_LIMITS[0],
+        (ProcessMemoryPlatform::Linux, RuntimeProfile::Typescript) => PROCESS_MEMORY_LIMITS[1],
+        (ProcessMemoryPlatform::Macos, RuntimeProfile::Rust) => PROCESS_MEMORY_LIMITS[2],
+        (ProcessMemoryPlatform::Macos, RuntimeProfile::Typescript) => PROCESS_MEMORY_LIMITS[3],
+        (ProcessMemoryPlatform::Windows, RuntimeProfile::Rust) => PROCESS_MEMORY_LIMITS[4],
+        (ProcessMemoryPlatform::Windows, RuntimeProfile::Typescript) => PROCESS_MEMORY_LIMITS[5],
+    }
+}
+
+#[must_use]
+pub const fn process_memory_bytes_for(
+    platform: ProcessMemoryPlatform,
+    profile: RuntimeProfile,
+) -> Option<u64> {
+    let limit = process_memory_limit_for(platform, profile);
+    if limit.available {
+        Some(limit.bytes)
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub const fn current_process_memory_bytes(profile: RuntimeProfile) -> Option<u64> {
+    process_memory_bytes_for(CURRENT_PROCESS_MEMORY_PLATFORM, profile)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PluginHostBootstrap {
+    pub runtime_profile: RuntimeProfile,
+    pub process_memory_bytes: u64,
+}
+
+/// Build the only accepted product bootstrap argument sequence.
+pub fn plugin_host_bootstrap_args(profile: RuntimeProfile) -> Result<[String; 4]> {
+    let process_memory_bytes = current_process_memory_bytes(profile).ok_or(SdkError::Protocol {
+        field: "plugin_host_process_memory_authority",
+    })?;
+    Ok([
+        PLUGIN_HOST_RUNTIME_PROFILE_ARG.into(),
+        profile.as_str().into(),
+        PLUGIN_HOST_PROCESS_MEMORY_ARG.into(),
+        process_memory_bytes.to_string(),
+    ])
+}
+
+/// Parse and validate the exact plugin-host bootstrap argument sequence.
+pub fn parse_plugin_host_bootstrap_args(
+    arguments: &[std::ffi::OsString],
+) -> Result<PluginHostBootstrap> {
+    let [profile_flag, profile_value, memory_flag, memory_value] = arguments else {
+        return Err(SdkError::Protocol {
+            field: "plugin_host_bootstrap",
+        });
+    };
+    let profile = match profile_value.to_str() {
+        Some("rust") => RuntimeProfile::Rust,
+        Some("typescript") => RuntimeProfile::Typescript,
+        _ => {
+            return Err(SdkError::Protocol {
+                field: "plugin_host_bootstrap",
+            });
+        }
+    };
+    let expected = plugin_host_bootstrap_args(profile)?;
+    if profile_flag != std::ffi::OsStr::new(&expected[0])
+        || profile_value != std::ffi::OsStr::new(&expected[1])
+        || memory_flag != std::ffi::OsStr::new(&expected[2])
+        || memory_value != std::ffi::OsStr::new(&expected[3])
+    {
+        return Err(SdkError::Protocol {
+            field: "plugin_host_bootstrap",
+        });
+    }
+    Ok(PluginHostBootstrap {
+        runtime_profile: profile,
+        process_memory_bytes: current_process_memory_bytes(profile).ok_or(SdkError::Protocol {
+            field: "plugin_host_process_memory_authority",
+        })?,
+    })
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +307,7 @@ pub enum CapabilityReplyKind {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeLimits {
+    pub process_memory_bytes: u64,
     pub linear_memory_bytes: u64,
     pub guest_stack_bytes: u64,
     pub table_elements: u32,
@@ -161,6 +332,10 @@ impl RuntimeLimits {
     #[must_use]
     pub const fn for_profile(profile: RuntimeProfile) -> Self {
         Self {
+            process_memory_bytes: match current_process_memory_bytes(profile) {
+                Some(bytes) => bytes,
+                None => 0,
+            },
             linear_memory_bytes: match profile {
                 RuntimeProfile::Rust => RUST_LINEAR_MEMORY_BYTES,
                 RuntimeProfile::Typescript => TYPESCRIPT_LINEAR_MEMORY_BYTES,
@@ -233,6 +408,8 @@ pub enum ParentFrame {
         protocol_name: String,
         protocol_version: u16,
         host_session_id: String,
+        runtime_profile: RuntimeProfile,
+        limits: RuntimeLimits,
     },
     Load {
         fence: AuthorityFence,
@@ -278,6 +455,8 @@ pub enum ChildFrame {
         protocol_name: String,
         protocol_version: u16,
         host_session_id: String,
+        runtime_profile: RuntimeProfile,
+        limits: RuntimeLimits,
     },
     Loaded {
         fence: AuthorityFence,
@@ -675,10 +854,13 @@ pub fn validate_parent_frame(frame: &ParentFrame) -> Result<()> {
             protocol_name,
             protocol_version,
             host_session_id,
+            runtime_profile,
+            limits,
         } => {
             validate_protocol_name(protocol_name)?;
             validate_version(*protocol_version)?;
-            validate_uuid(host_session_id, "host_session_id")
+            validate_uuid(host_session_id, "host_session_id")?;
+            limits.validate(*runtime_profile)
         }
         ParentFrame::Load {
             fence,
@@ -765,10 +947,13 @@ pub fn validate_child_frame(frame: &ChildFrame) -> Result<()> {
             protocol_name,
             protocol_version,
             host_session_id,
+            runtime_profile,
+            limits,
         } => {
             validate_protocol_name(protocol_name)?;
             validate_version(*protocol_version)?;
-            validate_uuid(host_session_id, "host_session_id")
+            validate_uuid(host_session_id, "host_session_id")?;
+            limits.validate(*runtime_profile)
         }
         ChildFrame::Loaded {
             fence,

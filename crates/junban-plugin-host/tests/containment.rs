@@ -1,5 +1,7 @@
+#![cfg(not(target_os = "macos"))]
+
 use std::io::{Read, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use junban_plugin_sdk::{
     decode_invocation_outcome, encode_parent_frame, inspect_component_for_runtime,
     private_body_types as body, validate_child_body,
 };
+use junban_server::plugin_host_process::{PluginHostChild, PluginHostStdin, spawn_plugin_host};
 use sha2::{Digest, Sha256};
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000001";
@@ -28,8 +31,8 @@ enum ReaderEvent {
 }
 
 struct HostProcess {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    child: PluginHostChild,
+    stdin: Option<PluginHostStdin>,
     frames: mpsc::Receiver<ReaderEvent>,
     stderr: mpsc::Receiver<Vec<u8>>,
     permission_hash: String,
@@ -38,15 +41,14 @@ struct HostProcess {
 
 impl HostProcess {
     fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_junban-plugin-host"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let mut stdout = child.stdout.take().unwrap();
-        let mut stderr = child.stderr.take().unwrap();
+        let mut child = spawn_plugin_host(
+            std::path::Path::new(env!("CARGO_BIN_EXE_junban-plugin-host")),
+            RuntimeProfile::Rust,
+        )
+        .unwrap();
+        let stdin = child.take_stdin().unwrap();
+        let mut stdout = child.take_stdout().unwrap();
+        let mut stderr = child.take_stderr().unwrap();
         let (frame_tx, frames) = mpsc::sync_channel(64);
         thread::spawn(move || {
             loop {
@@ -93,6 +95,8 @@ impl HostProcess {
                 protocol_name: HOST_PROTOCOL_NAME.into(),
                 protocol_version: HOST_PROTOCOL_VERSION,
                 host_session_id: SESSION.into(),
+                runtime_profile: RuntimeProfile::Rust,
+                limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
             },
             &[],
         );
@@ -103,6 +107,8 @@ impl HostProcess {
                     protocol_name: HOST_PROTOCOL_NAME.into(),
                     protocol_version: HOST_PROTOCOL_VERSION,
                     host_session_id: SESSION.into(),
+                    runtime_profile: RuntimeProfile::Rust,
+                    limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
                 },
                 Vec::new(),
             )
@@ -257,12 +263,12 @@ impl Drop for HostProcess {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = self.child.reap();
         }
     }
 }
 
-fn wait_for_exit(child: &mut Child) -> ExitStatus {
+fn wait_for_exit(child: &mut PluginHostChild) -> ExitStatus {
     let deadline = Instant::now() + PROCESS_TIMEOUT;
     loop {
         if let Some(status) = child.try_wait().unwrap() {

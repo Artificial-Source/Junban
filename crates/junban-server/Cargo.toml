@@ -38,6 +38,13 @@ tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-spawn.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "test-util"] }

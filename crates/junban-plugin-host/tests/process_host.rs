@@ -1,7 +1,6 @@
-use std::{
-    io::{Read, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-};
+#![cfg(not(target_os = "macos"))]
+
+use std::io::{Read, Write};
 
 use junban_plugin_sdk::{
     AuthorityFence, Capability, ChildFrame, HOST_FRAME_BYTES_MAX, HOST_PROTOCOL_NAME,
@@ -10,6 +9,9 @@ use junban_plugin_sdk::{
     RuntimeProfile, UnscopedPermission, canonical_permission_hash, child_body_len,
     decode_child_frame, decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
     inspect_component_for_runtime, private_body_types as body, validate_child_body,
+};
+use junban_server::plugin_host_process::{
+    PluginHostChild, PluginHostStderr, PluginHostStdin, PluginHostStdout, spawn_plugin_host,
 };
 use sha2::{Digest, Sha256};
 
@@ -22,26 +24,29 @@ const RUST_COMPONENT: &[u8] =
     include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
 
 struct HostProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: ChildStdout,
+    child: PluginHostChild,
+    stdin: PluginHostStdin,
+    stdout: PluginHostStdout,
+    stderr: PluginHostStderr,
+    runtime_profile: RuntimeProfile,
 }
 
 impl HostProcess {
-    fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_junban-plugin-host"))
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+    fn spawn(runtime_profile: RuntimeProfile) -> Self {
+        let mut child = spawn_plugin_host(
+            std::path::Path::new(env!("CARGO_BIN_EXE_junban-plugin-host")),
+            runtime_profile,
+        )
+        .unwrap();
+        let stdin = child.take_stdin().unwrap();
+        let stdout = child.take_stdout().unwrap();
+        let stderr = child.take_stderr().unwrap();
         Self {
             child,
             stdin,
             stdout,
+            stderr,
+            runtime_profile,
         }
     }
 
@@ -74,6 +79,8 @@ impl HostProcess {
                 protocol_name: HOST_PROTOCOL_NAME.into(),
                 protocol_version: HOST_PROTOCOL_VERSION,
                 host_session_id: SESSION.into(),
+                runtime_profile: self.runtime_profile,
+                limits: RuntimeLimits::for_profile(self.runtime_profile),
             },
             &[],
         );
@@ -84,6 +91,8 @@ impl HostProcess {
                     protocol_name: HOST_PROTOCOL_NAME.into(),
                     protocol_version: HOST_PROTOCOL_VERSION,
                     host_session_id: SESSION.into(),
+                    runtime_profile: self.runtime_profile,
+                    limits: RuntimeLimits::for_profile(self.runtime_profile),
                 },
                 Vec::new(),
             )
@@ -129,14 +138,9 @@ impl HostProcess {
             )
         );
         drop(self.stdin);
-        assert!(self.child.wait().unwrap().success());
+        assert!(self.child.reap().unwrap().success());
         let mut stderr = Vec::new();
-        self.child
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_end(&mut stderr)
-            .unwrap();
+        self.stderr.read_to_end(&mut stderr).unwrap();
         assert!(stderr.is_empty(), "child diagnostics were not empty");
     }
 }
@@ -208,7 +212,7 @@ fn retained_typescript_component_invokes_all_exports_and_retains_state() {
         limits: RuntimeLimits::for_profile(RuntimeProfile::Typescript),
     };
 
-    let mut host = HostProcess::spawn();
+    let mut host = HostProcess::spawn(RuntimeProfile::Typescript);
     host.hello();
     host.send(&frame, TYPESCRIPT_COMPONENT);
     assert_eq!(
@@ -537,7 +541,7 @@ fn retained_typescript_table_pressure_fails_at_the_store_limit() {
         limits: RuntimeLimits::for_profile(RuntimeProfile::Typescript),
     };
 
-    let mut host = HostProcess::spawn();
+    let mut host = HostProcess::spawn(RuntimeProfile::Typescript);
     host.hello();
     host.send(&frame, &component);
     assert_eq!(
@@ -560,7 +564,7 @@ fn retained_rust_callbacks_reject_mismatch_and_preserve_serial_authority() {
         inspect_component_for_runtime(RUST_COMPONENT, RuntimeProfile::Rust, &grants).unwrap();
     let permission_hash = canonical_permission_hash(&grants).unwrap();
     let load_fence = fence(LOAD_INVOCATION);
-    let mut host = HostProcess::spawn();
+    let mut host = HostProcess::spawn(RuntimeProfile::Rust);
     host.hello();
     host.send(
         &ParentFrame::Load {
@@ -769,7 +773,7 @@ fn child_denies_an_import_missing_from_exact_grants_before_execution() {
     let inspection =
         inspect_component_for_runtime(RUST_COMPONENT, RuntimeProfile::Rust, &full_grants).unwrap();
     let load_fence = fence(LOAD_INVOCATION);
-    let mut host = HostProcess::spawn();
+    let mut host = HostProcess::spawn(RuntimeProfile::Rust);
     host.hello();
     host.send(
         &ParentFrame::Load {

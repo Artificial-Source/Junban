@@ -12,9 +12,9 @@ use std::{
 
 use junban_plugin_sdk::{
     AuthorityFence, ChildFrame, GUEST_STACK_BYTES, HOST_FRAME_BYTES_MAX, HOST_PROTOCOL_NAME,
-    HOST_PROTOCOL_VERSION, HostFailureCode, ParentFrame, TYPESCRIPT_LINEAR_MEMORY_BYTES,
-    decode_parent_frame, encode_child_frame, parent_body_len, validate_child_body,
-    validate_parent_body,
+    HOST_PROTOCOL_VERSION, HostFailureCode, ParentFrame, RuntimeLimits, RuntimeProfile,
+    TYPESCRIPT_LINEAR_MEMORY_BYTES, decode_parent_frame, encode_child_frame, parent_body_len,
+    validate_child_body, validate_parent_body,
 };
 use wasmtime::{Config, Engine, InstanceAllocationStrategy, ProfilingStrategy};
 
@@ -138,14 +138,18 @@ struct LoadedAuthority {
 }
 
 struct ProtocolState {
+    runtime_profile: RuntimeProfile,
+    limits: RuntimeLimits,
     host_session_id: Option<String>,
     load_attempted: bool,
     loaded: Option<LoadedAuthority>,
 }
 
 impl ProtocolState {
-    fn new() -> Self {
+    fn new(runtime_profile: RuntimeProfile) -> Self {
         Self {
+            runtime_profile,
+            limits: RuntimeLimits::for_profile(runtime_profile),
             host_session_id: None,
             load_attempted: false,
             loaded: None,
@@ -169,6 +173,7 @@ impl ProtocolState {
 pub fn run_child(
     reader: &mut impl Read,
     writer: &mut (impl Write + Send),
+    runtime_profile: RuntimeProfile,
 ) -> Result<(), HostError> {
     let mut config = Config::new();
     config
@@ -229,7 +234,13 @@ pub fn run_child(
             })
             .map_err(|_| HostError::Runtime)?;
 
-        let protocol_result = run_protocol_loop(reader, &runtime_sender, &outbound_sender, &status);
+        let protocol_result = run_protocol_loop(
+            reader,
+            &runtime_sender,
+            &outbound_sender,
+            &status,
+            runtime_profile,
+        );
 
         status.abort_active_and_wait();
         let (shutdown_sender, shutdown_receiver) = mpsc::sync_channel(1);
@@ -258,8 +269,9 @@ fn run_protocol_loop(
     runtime: &mpsc::SyncSender<RuntimeCommand>,
     outbound: &mpsc::SyncSender<OutboundMessage>,
     status: &SharedRuntimeStatus,
+    runtime_profile: RuntimeProfile,
 ) -> Result<(), HostError> {
-    let mut state = ProtocolState::new();
+    let mut state = ProtocolState::new(runtime_profile);
     while let Some(message) = read_parent_message(reader)? {
         let stop = handle_message(message, &mut state, runtime, outbound, status)?;
         if stop {
@@ -281,10 +293,14 @@ fn handle_message(
             protocol_name,
             protocol_version,
             host_session_id,
+            runtime_profile,
+            limits,
         } => {
             if state.host_session_id.is_some()
                 || protocol_name != HOST_PROTOCOL_NAME
                 || protocol_version != HOST_PROTOCOL_VERSION
+                || runtime_profile != state.runtime_profile
+                || limits != state.limits
             {
                 return Err(HostError::Input);
             }
@@ -295,6 +311,8 @@ fn handle_message(
                     protocol_name: HOST_PROTOCOL_NAME.into(),
                     protocol_version: HOST_PROTOCOL_VERSION,
                     host_session_id,
+                    runtime_profile: state.runtime_profile,
+                    limits: state.limits.clone(),
                 },
             )?;
         }
@@ -307,7 +325,10 @@ fn handle_message(
             limits,
             ..
         } => {
-            if state.host_session_id.is_none() {
+            if state.host_session_id.is_none()
+                || runtime_profile != state.runtime_profile
+                || limits != state.limits
+            {
                 return Err(HostError::Input);
             }
             if state.load_attempted {

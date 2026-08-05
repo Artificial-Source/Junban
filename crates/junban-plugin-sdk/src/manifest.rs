@@ -64,6 +64,16 @@ pub enum RuntimeProfile {
     Typescript,
 }
 
+impl RuntimeProfile {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Typescript => "typescript",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Capability {
     #[serde(rename = "tasks:read")]

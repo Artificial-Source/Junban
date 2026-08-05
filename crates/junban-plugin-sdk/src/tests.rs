@@ -1420,6 +1420,136 @@ fn jri1_rejects_unknown_duplicate_float_whitespace_root_and_entry_bounds() {
 }
 
 #[test]
+fn process_memory_table_bootstrap_and_hello_identity_are_exact() {
+    assert_eq!(
+        PROCESS_MEMORY_LIMITS,
+        [
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Linux,
+                profile: RuntimeProfile::Rust,
+                bytes: 448 * 1024 * 1024,
+                available: true,
+                evidence_backed: true,
+            },
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Linux,
+                profile: RuntimeProfile::Typescript,
+                bytes: 1056 * 1024 * 1024,
+                available: true,
+                evidence_backed: true,
+            },
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Macos,
+                profile: RuntimeProfile::Rust,
+                bytes: 0,
+                available: false,
+                evidence_backed: false,
+            },
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Macos,
+                profile: RuntimeProfile::Typescript,
+                bytes: 0,
+                available: false,
+                evidence_backed: false,
+            },
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Windows,
+                profile: RuntimeProfile::Rust,
+                bytes: 80 * 1024 * 1024,
+                available: true,
+                evidence_backed: true,
+            },
+            ProcessMemoryLimit {
+                platform: ProcessMemoryPlatform::Windows,
+                profile: RuntimeProfile::Typescript,
+                bytes: 560 * 1024 * 1024,
+                available: true,
+                evidence_backed: true,
+            },
+        ]
+    );
+    for entry in PROCESS_MEMORY_LIMITS {
+        assert_eq!(
+            process_memory_bytes_for(entry.platform, entry.profile),
+            entry.available.then_some(entry.bytes)
+        );
+    }
+
+    if let Some(process_memory_bytes) = current_process_memory_bytes(RuntimeProfile::Rust) {
+        let arguments = plugin_host_bootstrap_args(RuntimeProfile::Rust)
+            .unwrap()
+            .map(Into::into);
+        assert_eq!(
+            parse_plugin_host_bootstrap_args(&arguments).unwrap(),
+            PluginHostBootstrap {
+                runtime_profile: RuntimeProfile::Rust,
+                process_memory_bytes,
+            }
+        );
+    } else {
+        assert!(plugin_host_bootstrap_args(RuntimeProfile::Rust).is_err());
+    }
+    for rejected in [
+        Vec::new(),
+        vec![PLUGIN_HOST_RUNTIME_PROFILE_ARG.into(), "unknown".into()],
+        vec![
+            PLUGIN_HOST_RUNTIME_PROFILE_ARG.into(),
+            "rust".into(),
+            PLUGIN_HOST_RUNTIME_PROFILE_ARG.into(),
+            "rust".into(),
+        ],
+        vec![
+            PLUGIN_HOST_RUNTIME_PROFILE_ARG.into(),
+            "rust".into(),
+            PLUGIN_HOST_PROCESS_MEMORY_ARG.into(),
+            "1".into(),
+        ],
+    ] {
+        assert!(parse_plugin_host_bootstrap_args(&rejected).is_err());
+    }
+
+    let limits = RuntimeLimits::for_profile(RuntimeProfile::Rust);
+    let parent = ParentFrame::Hello {
+        protocol_name: HOST_PROTOCOL_NAME.into(),
+        protocol_version: HOST_PROTOCOL_VERSION,
+        host_session_id: "00000000-0000-4000-8000-000000000001".into(),
+        runtime_profile: RuntimeProfile::Rust,
+        limits: limits.clone(),
+    };
+    let child = ChildFrame::Hello {
+        protocol_name: HOST_PROTOCOL_NAME.into(),
+        protocol_version: HOST_PROTOCOL_VERSION,
+        host_session_id: "00000000-0000-4000-8000-000000000001".into(),
+        runtime_profile: RuntimeProfile::Rust,
+        limits,
+    };
+    let encoded = encode_parent_frame(&parent).unwrap();
+    assert_eq!(encoded, encode_child_frame(&child).unwrap());
+    let header = std::str::from_utf8(&encoded[4..]).unwrap();
+    assert!(header.starts_with(
+        "{\"type\":\"hello\",\"protocol_name\":\"junban-plugin-host-v2\",\"protocol_version\":2,\"host_session_id\":\"00000000-0000-4000-8000-000000000001\",\"runtime_profile\":\"rust\",\"limits\":{\"process_memory_bytes\":"
+    ));
+    let expected_hash = match CURRENT_PROCESS_MEMORY_PLATFORM {
+        ProcessMemoryPlatform::Linux => {
+            "0f10604974bc6059a3b7713fee57e9bc0afeb93351e2aa4cf89a92ed1d417360"
+        }
+        ProcessMemoryPlatform::Macos => {
+            "9845dd274981caca57be7cc49281e0d32ab00b7b60e44604e575324859b1ca55"
+        }
+        ProcessMemoryPlatform::Windows => {
+            "e74b35e7ab76f540496808e14876a8fca8f739fdc379a0798134604dc4317ad2"
+        }
+    };
+    assert_eq!(hex(&sha256(&encoded)), expected_hash);
+
+    let mut mismatched = parent;
+    if let ParentFrame::Hello { limits, .. } = &mut mismatched {
+        limits.process_memory_bytes += 1;
+    }
+    assert!(validate_parent_frame(&mismatched).is_err());
+}
+
+#[test]
 fn protocol_frames_are_canonical_bounded_and_identity_fenced() {
     let fence = AuthorityFence {
         plugin_id: "test-plugin".into(),
@@ -1454,6 +1584,8 @@ fn protocol_frames_are_canonical_bounded_and_identity_fenced() {
         protocol_name: HOST_PROTOCOL_NAME.into(),
         protocol_version: HOST_PROTOCOL_VERSION + 1,
         host_session_id: "00000000-0000-4000-8000-000000000001".into(),
+        runtime_profile: RuntimeProfile::Rust,
+        limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
     };
     assert!(encode_parent_frame(&invalid).is_err());
     let invalid_payload = serde_json::to_vec(&invalid).unwrap();
@@ -1465,6 +1597,8 @@ fn protocol_frames_are_canonical_bounded_and_identity_fenced() {
         protocol_name: "not-junban".into(),
         protocol_version: HOST_PROTOCOL_VERSION,
         host_session_id: "00000000-0000-4000-8000-000000000001".into(),
+        runtime_profile: RuntimeProfile::Rust,
+        limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
     };
     assert!(encode_parent_frame(&wrong_protocol).is_err());
     let mut oversized_header = Vec::new();
@@ -1759,8 +1893,8 @@ fn protocol_load_callback_cancellation_and_limits_are_fenced() {
     assert_eq!(
         serde_json::to_string(&rust_limits).unwrap(),
         format!(
-            "{{\"linear_memory_bytes\":67108864,\"guest_stack_bytes\":2097152,\"table_elements\":10000,\"memories\":1,\"tables\":2,\"instances\":14,\"fuel\":{},\"host_resources\":64,\"hostcall_copy_bytes\":4194304,\"output_bytes\":262144,\"guest_log_message_bytes\":4096,\"guest_log_fields\":16,\"guest_log_invocation_bytes\":32768,\"wasi_stderr_bytes\":32768,\"compile_timeout_ms\":10000,\"command_timeout_ms\":1000,\"event_render_timeout_ms\":250,\"http_timeout_ms\":5000}}",
-            RUST_INVOCATION_FUEL
+            "{{\"process_memory_bytes\":{},\"linear_memory_bytes\":67108864,\"guest_stack_bytes\":2097152,\"table_elements\":10000,\"memories\":1,\"tables\":2,\"instances\":14,\"fuel\":{},\"host_resources\":64,\"hostcall_copy_bytes\":4194304,\"output_bytes\":262144,\"guest_log_message_bytes\":4096,\"guest_log_fields\":16,\"guest_log_invocation_bytes\":32768,\"wasi_stderr_bytes\":32768,\"compile_timeout_ms\":10000,\"command_timeout_ms\":1000,\"event_render_timeout_ms\":250,\"http_timeout_ms\":5000}}",
+            rust_limits.process_memory_bytes, RUST_INVOCATION_FUEL
         )
     );
     for kind in [

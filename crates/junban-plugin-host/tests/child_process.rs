@@ -1,6 +1,7 @@
 use std::{
+    ffi::OsString,
     io::Write,
-    process::{Command, Output, Stdio},
+    process::Output,
     time::{Duration, Instant},
 };
 
@@ -9,6 +10,7 @@ use junban_plugin_sdk::{
     InvocationRequest, ParentFrame, RuntimeLimits, RuntimeProfile, canonical_permission_hash,
     child_body_len, decode_child_frame, encode_parent_frame,
 };
+use junban_server::plugin_host_process::spawn_plugin_host;
 use sha2::{Digest, Sha256};
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000001";
@@ -43,6 +45,8 @@ fn hello() -> ParentFrame {
         protocol_name: HOST_PROTOCOL_NAME.into(),
         protocol_version: HOST_PROTOCOL_VERSION,
         host_session_id: SESSION.into(),
+        runtime_profile: RuntimeProfile::Typescript,
+        limits: RuntimeLimits::for_profile(RuntimeProfile::Typescript),
     }
 }
 
@@ -67,15 +71,10 @@ fn append(bytes: &mut Vec<u8>, frame: &ParentFrame, body: &[u8]) {
 
 fn run(input: &[u8]) -> Output {
     let executable = std::path::Path::new(env!("CARGO_BIN_EXE_junban-plugin-host"));
-    assert!(executable.is_absolute());
-    let mut child = Command::new(executable)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    let mut child = spawn_plugin_host(executable, RuntimeProfile::Typescript).unwrap();
+    let mut stdin = child.take_stdin().unwrap();
+    stdin.write_all(input).unwrap();
+    drop(stdin);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if child.try_wait().unwrap().is_some() {
@@ -83,11 +82,24 @@ fn run(input: &[u8]) -> Output {
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.reap();
             panic!("plugin host did not exit before the process-test deadline");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn run_invalid_bootstrap(arguments: &[OsString]) -> Output {
+    use std::process::{Command, Stdio};
+
+    Command::new(env!("CARGO_BIN_EXE_junban-plugin-host"))
+        .args(arguments)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap()
 }
 
 fn child_frames(mut bytes: &[u8]) -> Vec<ChildFrame> {
@@ -106,6 +118,7 @@ fn child_frames(mut bytes: &[u8]) -> Vec<ChildFrame> {
     frames
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn process_permits_one_load_attempt_fences_calls_and_shuts_down_cleanly() {
     let component = tiny_component();
@@ -191,6 +204,7 @@ fn process_permits_one_load_attempt_fences_calls_and_shuts_down_cleanly() {
     assert!(matches!(frames[7], ChildFrame::ShutdownComplete { .. }));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn process_rejects_calls_before_load_and_component_compile_failure() {
     let request_message = InvocationRequest::activate(None)
@@ -231,6 +245,7 @@ fn process_rejects_calls_before_load_and_component_compile_failure() {
     assert!(matches!(frames[3], ChildFrame::ShutdownComplete { .. }));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn process_stdout_is_protocol_only_and_errors_are_bounded_and_redacted() {
     let marker = "guest-secret-arbitrary-text";
@@ -248,6 +263,60 @@ fn process_stdout_is_protocol_only_and_errors_are_bounded_and_redacted() {
     assert_eq!(stderr, "junban-plugin-host: protocol input rejected\n");
 }
 
+#[test]
+fn bootstrap_missing_unknown_duplicate_and_mismatched_values_fail_identically() {
+    let cases = [
+        Vec::new(),
+        vec![
+            "--runtime-profile".into(),
+            "unknown".into(),
+            "--process-memory-bytes".into(),
+            "1".into(),
+        ],
+        vec![
+            "--runtime-profile".into(),
+            "rust".into(),
+            "--runtime-profile".into(),
+            "rust".into(),
+        ],
+        vec![
+            "--runtime-profile".into(),
+            "rust".into(),
+            "--process-memory-bytes".into(),
+            "1".into(),
+        ],
+    ];
+    for arguments in cases {
+        let output = run_invalid_bootstrap(&arguments);
+        assert_eq!(output.status.code(), Some(78));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"junban-plugin-host: secure bootstrap failed\n"
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn bootstrap_profile_is_bound_before_hello() {
+    let rust_hello = ParentFrame::Hello {
+        protocol_name: HOST_PROTOCOL_NAME.into(),
+        protocol_version: HOST_PROTOCOL_VERSION,
+        host_session_id: SESSION.into(),
+        runtime_profile: RuntimeProfile::Rust,
+        limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
+    };
+    let output = run(&encode_parent_frame(&rust_hello).unwrap());
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        b"junban-plugin-host: protocol input rejected\n"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn process_clean_eof_has_no_output() {
     let output = run(&[]);

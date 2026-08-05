@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::Command,
     sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
@@ -22,6 +22,9 @@ use junban_plugin_sdk::{
     UnscopedPermission, canonical_permission_hash, child_body_len, decode_child_frame,
     decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
     inspect_component_for_runtime, private_body_types as body, validate_child_body,
+};
+use junban_server::plugin_host_process::{
+    PluginHostChild, PluginHostStderr, PluginHostStdin, PluginHostStdout, spawn_plugin_host,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -116,6 +119,7 @@ struct RunRecord {
 struct ProfileRecord {
     profile: &'static str,
     component_sha256: String,
+    process_memory_limit_bytes: u64,
     guest_linear_memory_limit_bytes: u64,
     barrier_allocation_bytes: u64,
     warm_up: RunRecord,
@@ -156,6 +160,7 @@ struct SamplerState {
     phase: &'static str,
     generation: u64,
     samples_in_generation: usize,
+    last_sampling_error: Option<String>,
     stop: bool,
 }
 
@@ -171,6 +176,7 @@ impl SamplerControl {
                 phase: PHASES[0],
                 generation: 0,
                 samples_in_generation: 0,
+                last_sampling_error: None,
                 stop: false,
             }),
             changed: Condvar::new(),
@@ -183,21 +189,29 @@ impl SamplerControl {
             state.phase = phase;
             state.generation += 1;
             state.samples_in_generation = 0;
+            state.last_sampling_error = None;
             self.changed.notify_all();
             state.generation
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + first_sample_deadline();
         let mut state = self.state.lock().unwrap();
         while state.generation == generation && state.samples_in_generation == 0 {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .expect("child sampler produced no phase sample");
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                panic!("{}", missing_phase_sample_message(&state));
+            };
             let (next, timeout) = self.changed.wait_timeout(state, remaining).unwrap();
             state = next;
-            assert!(
-                !timeout.timed_out(),
-                "child sampler produced no phase sample"
-            );
+            if timeout.timed_out() {
+                panic!("{}", missing_phase_sample_message(&state));
+            }
+        }
+    }
+
+    fn record_sampling_error(&self, generation: u64, error: String) {
+        let mut state = self.state.lock().unwrap();
+        if state.generation == generation {
+            state.last_sampling_error = Some(error);
+            self.changed.notify_all();
         }
     }
 
@@ -209,29 +223,26 @@ impl SamplerControl {
 }
 
 struct HostProcess {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: ChildStdout,
+    child: PluginHostChild,
+    stdin: Option<PluginHostStdin>,
+    stdout: PluginHostStdout,
+    stderr: PluginHostStderr,
     permission_hash: String,
     next_invocation: u64,
 }
 
 impl HostProcess {
-    fn spawn(executable: &Path) -> Self {
-        let mut child = Command::new(executable)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+    fn spawn(executable: &Path, profile: RuntimeProfile) -> Self {
+        let mut child = spawn_plugin_host(executable, profile).unwrap();
+        let stdin = child.take_stdin().unwrap();
+        let stdout = child.take_stdout().unwrap();
+        let stderr = child.take_stderr().unwrap();
         let grants = permissions();
         Self {
             child,
             stdin: Some(stdin),
             stdout,
+            stderr,
             permission_hash: canonical_permission_hash(&grants).unwrap(),
             next_invocation: 2,
         }
@@ -283,7 +294,7 @@ impl Drop for HostProcess {
         self.stdin.take();
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = self.child.reap();
         }
     }
 }
@@ -343,7 +354,7 @@ fn run_once(
     let bytes = component(profile);
     let grants = permissions();
     let inspection = inspect_component_for_runtime(bytes, profile, &grants).unwrap();
-    let mut host = HostProcess::spawn(executable);
+    let mut host = HostProcess::spawn(executable, profile);
     let pid = host.child.id();
     let control = Arc::new(SamplerControl::new());
     let samples = Arc::new(Mutex::new(Vec::new()));
@@ -360,6 +371,8 @@ fn run_once(
             protocol_name: HOST_PROTOCOL_NAME.into(),
             protocol_version: HOST_PROTOCOL_VERSION,
             host_session_id: SESSION.into(),
+            runtime_profile: profile,
+            limits: RuntimeLimits::for_profile(profile),
         },
         &[],
     );
@@ -449,14 +462,9 @@ fn run_once(
     ));
     control.stop();
     host.stdin.take();
-    assert!(host.child.wait().unwrap().success());
+    assert!(host.child.reap().unwrap().success());
     let mut stderr = Vec::new();
-    host.child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_end(&mut stderr)
-        .unwrap();
+    host.stderr.read_to_end(&mut stderr).unwrap();
     assert!(stderr.is_empty(), "child diagnostics were not empty");
     sampler.join().unwrap();
 
@@ -506,17 +514,20 @@ fn sample_child(pid: u32, control: Arc<SamplerControl>, samples: Arc<Mutex<Vec<R
         if stop {
             return;
         }
-        if let Ok(metrics) = sample_process(pid) {
-            samples.lock().unwrap().push(RawSample {
-                elapsed_millis: started.elapsed().as_millis() as u64,
-                phase: phase.into(),
-                metrics,
-            });
-            let mut state = control.state.lock().unwrap();
-            if state.generation == generation {
-                state.samples_in_generation += 1;
-                control.changed.notify_all();
+        match sample_process(pid) {
+            Ok(metrics) => {
+                samples.lock().unwrap().push(RawSample {
+                    elapsed_millis: started.elapsed().as_millis() as u64,
+                    phase: phase.into(),
+                    metrics,
+                });
+                let mut state = control.state.lock().unwrap();
+                if state.generation == generation {
+                    state.samples_in_generation += 1;
+                    control.changed.notify_all();
+                }
             }
+            Err(error) => control.record_sampling_error(generation, error),
         }
         let state = control.state.lock().unwrap();
         if state.stop {
@@ -526,6 +537,26 @@ fn sample_child(pid: u32, control: Arc<SamplerControl>, samples: Arc<Mutex<Vec<R
             .changed
             .wait_timeout(state, sampling_interval())
             .unwrap();
+    }
+}
+
+fn missing_phase_sample_message(state: &SamplerState) -> String {
+    match &state.last_sampling_error {
+        Some(error) => format!(
+            "child sampler produced no phase sample for {}: {error}",
+            state.phase
+        ),
+        None => format!("child sampler produced no phase sample for {}", state.phase),
+    }
+}
+
+fn first_sample_deadline() -> Duration {
+    if cfg!(target_os = "windows") {
+        // A cold GitHub Windows runner may take longer than five seconds to
+        // start its first PowerShell process. Later sampling remains paced.
+        Duration::from_secs(30)
+    } else {
+        Duration::from_secs(5)
     }
 }
 
@@ -607,16 +638,34 @@ fn sample_process(pid: u32) -> Result<MemoryMetrics, String> {
         ])
         .output()
         .map_err(|error| error.to_string())?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        return Err("Get-Process failed".into());
+        return Err(format!(
+            "Get-Process failed with status {}: stderr={:?}; stdout={:?}",
+            output.status,
+            stderr.trim(),
+            stdout.trim()
+        ));
     }
-    let text = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
-    let values = text
+    let values = stdout
         .split_whitespace()
         .map(|value| value.parse::<u64>().map_err(|error| error.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            format!(
+                "Get-Process returned invalid metrics: {error}; stderr={:?}; stdout={:?}",
+                stderr.trim(),
+                stdout.trim()
+            )
+        })?;
     if values.len() != 7 {
-        return Err("Get-Process returned incomplete metrics".into());
+        return Err(format!(
+            "Get-Process returned {} metrics, expected 7: stderr={:?}; stdout={:?}",
+            values.len(),
+            stderr.trim(),
+            stdout.trim()
+        ));
     }
     Ok(MemoryMetrics {
         private_commit_bytes: Some(values[0]),
@@ -667,6 +716,36 @@ fn assert_release_build() {
 fn assert_release_build() {}
 
 #[test]
+fn sampler_retains_current_generation_error() {
+    let control = SamplerControl::new();
+    control.record_sampling_error(0, "Get-Process failed with status exit code: 1".into());
+    let state = control.state.lock().unwrap();
+    assert_eq!(
+        state.last_sampling_error.as_deref(),
+        Some("Get-Process failed with status exit code: 1")
+    );
+    assert_eq!(
+        missing_phase_sample_message(&state),
+        "child sampler produced no phase sample for spawn: Get-Process failed with status exit code: 1"
+    );
+    drop(state);
+
+    control.record_sampling_error(1, "stale sampling error".into());
+    assert_eq!(
+        control.state.lock().unwrap().last_sampling_error.as_deref(),
+        Some("Get-Process failed with status exit code: 1")
+    );
+}
+
+#[test]
+fn first_sample_deadline_matches_platform_startup_cost() {
+    #[cfg(target_os = "windows")]
+    assert_eq!(first_sample_deadline(), Duration::from_secs(30));
+    #[cfg(not(target_os = "windows"))]
+    assert_eq!(first_sample_deadline(), Duration::from_secs(5));
+}
+
+#[test]
 #[ignore = "opt-in release-only cross-platform process-memory calibration"]
 fn calibration_campaign() {
     assert_eq!(
@@ -694,6 +773,7 @@ fn calibration_campaign() {
         profiles.push(ProfileRecord {
             profile: profile_name(profile),
             component_sha256: sha256(component(profile)),
+            process_memory_limit_bytes: limits.process_memory_bytes,
             guest_linear_memory_limit_bytes: limits.linear_memory_bytes,
             barrier_allocation_bytes: match profile {
                 RuntimeProfile::Rust => RUST_BARRIER_BYTES,
@@ -710,9 +790,9 @@ fn calibration_campaign() {
         "tracked tree changed during the calibration"
     );
     let campaign = Campaign {
-        schema_version: 1,
-        protocol: "junban-phase7-process-memory-calibration-v1",
-        status: "single-machine/platform preliminary calibration only; no process cap or acceptance claim",
+        schema_version: 2,
+        protocol: "junban-phase7-process-memory-calibration-v2",
+        status: "platform candidate process cap installed; macOS authority and cross-platform acceptance remain blocked",
         git_commit: git_output(&["rev-parse", "HEAD"]),
         git_tree_clean: true,
         os: std::env::consts::OS,

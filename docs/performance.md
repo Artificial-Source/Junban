@@ -317,7 +317,7 @@ The clean zero-swap campaign at exact `e196313b5a463681254a2401ebc9787f99e97e13`
 | Rust | 73,342,976 / 105,062,400 bytes | 91,678,720 / 131,328,000 bytes |
 | TypeScript standalone | 553,934,848 / 645,459,968 bytes | 692,418,560 / 806,824,960 bytes |
 
-These active-only gates do not change the ordinary no-plugin 24-MiB current / 32-MiB peak ceiling. Wave 5 must replace normalized harness evidence with product-integrated default/Rust/TypeScript evidence.
+These active-only gates do not change the ordinary no-plugin 24-MiB current / 32-MiB peak ceiling. Exact amended-head run `31634972732` attempt 1 passed at `67a7f89e1b72676b7ab0d36b050358f16d401da4`, measuring normalized Rust 73,666,560/105,299,968 bytes and TypeScript 528,908,288/651,735,040 bytes current/peak. Immutable raw JSON is release/tag `phase7-slice2e-calibration-67a7f89`, SHA-256 `9fb264569f47c10b3338728707aa94a9c47d11bd1d70acf6b7cffd4174aa6982`; focused final recheck reported no material finding. Wave 5 must replace normalized harness evidence with product-integrated default/Rust/TypeScript evidence.
 
 ## Measurement rules
 

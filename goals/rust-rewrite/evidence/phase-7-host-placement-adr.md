@@ -195,7 +195,9 @@ The corrected normalized scale-1 maxima were 73,342,976 bytes current / 105,062,
 | Rust       |           73,342,976 / 105,062,400 B | 18,335,744 / 26,265,600 B | 91,678,720 / 131,328,000 B |
 | TypeScript |         553,934,848 / 645,459,968 B | 138,483,712 / 161,364,992 B | 692,418,560 / 806,824,960 B |
 
-These amended gates are 87.431641/125.244141 MiB for Rust and 660.341797/769.448242 MiB for TypeScript. They apply only to one active plugin graph in the non-shipped Slice 2E scale-1 projection. Scale 4/16 memory remains informational; its functional load/admission/cleanup evidence remains mandatory. The ordinary no-plugin 24-MiB current / 32-MiB peak gate is unchanged. Wave 5 must still replace these normalized harness gates with product-integrated default/Rust/TypeScript evidence; it cannot silently loosen them.
+These amended gates are 87.431641/125.244141 MiB for Rust and 660.341797/769.448242 MiB for TypeScript. Exact amended-head run [`31634972732`](https://github.com/Artificial-Source/Junban/actions/runs/31634972732) attempt 1 passed at `67a7f89e1b72676b7ab0d36b050358f16d401da4`, with normalized Rust 73,666,560/105,299,968 bytes and TypeScript 528,908,288/651,735,040 bytes current/peak. Immutable raw JSON is attached to release/tag [`phase7-slice2e-calibration-67a7f89`](https://github.com/Artificial-Source/Junban/releases/tag/phase7-slice2e-calibration-67a7f89), SHA-256 `9fb264569f47c10b3338728707aa94a9c47d11bd1d70acf6b7cffd4174aa6982`. Focused final recheck reported no material finding and accepted Slice 2E active-runtime evidence.
+
+The gates apply only to one active plugin graph in the non-shipped Slice 2E scale-1 projection. Scale 4/16 memory remains informational; its functional load/admission/cleanup evidence remains mandatory. The ordinary no-plugin 24-MiB current / 32-MiB peak gate is unchanged. Wave 5 must still replace these normalized harness gates with product-integrated default/Rust/TypeScript evidence; it cannot silently loosen them.
 
 Other limits:
 

@@ -190,10 +190,10 @@ Exact correction `e196313b5a463681254a2401ebc9787f99e97e13` sets each leaf's `me
 
 The corrected normalized scale-1 maxima were 73,342,976 bytes current / 105,062,400 bytes peak for Rust and 553,934,848 / 645,459,968 bytes for standalone TypeScript. All four exceeded the projected Wave 0 gates, so that run correctly failed. Focused recheck closed the measurement and provenance findings and required a formal budget amendment rather than speculative runtime optimization. Applying the original frozen headroom rule—`max(25%, 8 MiB)` for Rust and `max(25%, 16 MiB)` for TypeScript—replaces only the active scale-1 gates:
 
-| Profile    | Corrected normalized current / peak | Headroom current / peak | Amended current / peak ceiling |
-| ---------- | ----------------------------------: | ----------------------: | -----------------------------: |
-| Rust       |           73,342,976 / 105,062,400 B | 18,335,744 / 26,265,600 B | 91,678,720 / 131,328,000 B |
-| TypeScript |         553,934,848 / 645,459,968 B | 138,483,712 / 161,364,992 B | 692,418,560 / 806,824,960 B |
+| Profile    | Corrected normalized current / peak |     Headroom current / peak | Amended current / peak ceiling |
+| ---------- | ----------------------------------: | --------------------------: | -----------------------------: |
+| Rust       |          73,342,976 / 105,062,400 B |   18,335,744 / 26,265,600 B |     91,678,720 / 131,328,000 B |
+| TypeScript |         553,934,848 / 645,459,968 B | 138,483,712 / 161,364,992 B |    692,418,560 / 806,824,960 B |
 
 These amended gates are 87.431641/125.244141 MiB for Rust and 660.341797/769.448242 MiB for TypeScript. Exact amended-head run [`31634972732`](https://github.com/Artificial-Source/Junban/actions/runs/31634972732) attempt 1 passed at `67a7f89e1b72676b7ab0d36b050358f16d401da4`, with normalized Rust 73,666,560/105,299,968 bytes and TypeScript 528,908,288/651,735,040 bytes current/peak. Immutable raw JSON is attached to release/tag [`phase7-slice2e-calibration-67a7f89`](https://github.com/Artificial-Source/Junban/releases/tag/phase7-slice2e-calibration-67a7f89), SHA-256 `9fb264569f47c10b3338728707aa94a9c47d11bd1d70acf6b7cffd4174aa6982`. Focused final recheck reported no material finding and accepted Slice 2E active-runtime evidence.
 

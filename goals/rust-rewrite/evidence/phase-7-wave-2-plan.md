@@ -1,6 +1,6 @@
 # Phase 7 Wave 2 — hostile plugin runtime plan
 
-Status: Slice 2B, Slice 2D database composition, and Slice 2E active-runtime evidence are accepted. Query implementation (`dbb3700`, reviewed equivalent `aa31d98`), final supervisor coding security (`768671e`), and bounded resync (`1cc4ba9`, reviewed equivalent `90467bf`) retain focused approvals. Exact amended-head zero-swap run `31634972732` plus focused final recheck close `P7-2E-PERF-002` and `P7-DEP-001`. Focused final database/composition recheck **APPROVED** exact `e56674f9879ea72412e567369dc72c7a63e44461`, closes `P7-2D-DB-002`, and accepts callback composition from the database boundary. No named material Wave 2 finding remains open; exact-current-head integrated CI/evidence and one final integrated review remain before Slice 2C/Slice 2D/resync/Wave 2 acceptance.
+Status: accepted. Exact current-head CI run `31640217977` passed all ten jobs at `f6973c58d2309df7864a93f1f099d0f5cfbf5cdc`: frontend/repository, Rust, supply chain, release E2E, containment on Linux/macOS/Windows, and real production composition on Linux/macOS/Windows. The single final integrated security gate returned **APPROVE** with no material issue and accepts the supervisor, resync, Slices 2C/2D/2E, and Wave 2. All named Wave 2 findings are closed. Wave 3 operator/server lifecycle composition and all later waves remain outside this gate.
 
 ## Outcome and boundary
 
@@ -248,7 +248,7 @@ This harness is replacement runtime evidence only. It does not satisfy Wave 3 or
 
 ### Current exact-head evidence and withheld acceptance
 
-Final supervisor security recheck **APPROVED** exact `768671ed07cc55df902d525d757d8fb0f1eb0308`, closing `P7-2C-SEC-004`/`P7-2C-TEST-001` for final supervisor/Slice 2C coding security only. EOF correction `71856e5` consumes exact parent Hello before deliberate EOF; focused debug/release passed, resolving the second prior Rust race. No exact-head CI rerun exists, so CI green and supervisor/Slice 2C/Slice 2D/Wave 2 acceptance are not claimed.
+Final supervisor security recheck **APPROVED** exact `768671ed07cc55df902d525d757d8fb0f1eb0308`, closing `P7-2C-SEC-004`/`P7-2C-TEST-001`. EOF correction `71856e5` consumes exact parent Hello before deliberate EOF. Exact integrated CI run `31640217977` passed all ten jobs at `f6973c58d2309df7864a93f1f099d0f5cfbf5cdc`; the final integrated security gate returned **APPROVE** with no material issue and accepts the supervisor, resync, Slices 2C/2D/2E, and Wave 2.
 
 ## Ownership and lifecycle
 

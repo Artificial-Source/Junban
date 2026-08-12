@@ -1,6 +1,6 @@
 # Phase 7 Wave 2 — hostile plugin runtime plan
 
-Status: Slice 2B and Slice 2E active-runtime evidence are accepted; Slice 2C, Slice 2D, Wave 2, supervisor, resync, and final callback composition remain unaccepted. Query implementation (`dbb3700`, reviewed equivalent `aa31d98`), final supervisor coding security (`768671e`), and bounded resync (`1cc4ba9`, reviewed equivalent `90467bf`) retain focused approvals. Exact amended-head zero-swap run `31634972732` at `67a7f89e1b72676b7ab0d36b050358f16d401da4` plus focused final recheck close `P7-2E-PERF-002` and `P7-DEP-001`. `P7-2D-DB-002`, callback/server composition, exact-current-head integrated CI/evidence, Slice 2C/Slice 2D/Wave 2/Phase acceptance, and later packets remain open.
+Status: Slice 2B, Slice 2D database composition, and Slice 2E active-runtime evidence are accepted. Query implementation (`dbb3700`, reviewed equivalent `aa31d98`), final supervisor coding security (`768671e`), and bounded resync (`1cc4ba9`, reviewed equivalent `90467bf`) retain focused approvals. Exact amended-head zero-swap run `31634972732` plus focused final recheck close `P7-2E-PERF-002` and `P7-DEP-001`. Focused final database/composition recheck **APPROVED** exact `e56674f9879ea72412e567369dc72c7a63e44461`, closes `P7-2D-DB-002`, and accepts callback composition from the database boundary. No named material Wave 2 finding remains open; exact-current-head integrated CI/evidence and one final integrated review remain before Slice 2C/Slice 2D/resync/Wave 2 acceptance.
 
 ## Outcome and boundary
 

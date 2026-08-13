@@ -72,6 +72,8 @@ START_TIMEOUT = 30.0
 CALL_TIMEOUT = 60.0
 STOP_TIMEOUT = 20.0
 ARTIFACT_TIMEOUT = 600.0
+HOST_IDLE_TIMEOUT = 15 * 60.0
+HOST_IDLE_POLL = 10.0
 WASMTIME_MARKERS = (b"wasmtime_runtime", b"wasmtime_wasi", b"wasmtime::runtime", b"cranelift_codegen")
 FORBIDDEN_RUNTIME_NAMES = frozenset(
     {"node", "nodejs", "npm", "pnpm", "npx", "vite", "playwright", "chromium", "chrome", "firefox"}
@@ -340,6 +342,47 @@ def host_snapshot(host_helper: Any) -> dict[str, Any]:
         "swap_used_bytes": None if swap_used is None else int(float(swap_used) * MIB),
         "idle": not bool(raw["contended"]) and (swap_used is None or float(swap_used) == 0.0),
     }
+
+
+def wait_for_idle_host(
+    sampler: Callable[[], dict[str, Any]],
+    *,
+    timeout_seconds: float = HOST_IDLE_TIMEOUT,
+    poll_seconds: float = HOST_IDLE_POLL,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Return the actual first idle/zero-swap sample, or fail after a bounded wait."""
+    if timeout_seconds < 0 or poll_seconds <= 0:
+        fail("idle-host wait requires a nonnegative timeout and positive poll interval")
+    deadline = monotonic_fn() + timeout_seconds
+    announced = False
+    while True:
+        snapshot = sampler()
+        sampled_at = monotonic_fn()
+        if snapshot["idle"] and sampled_at <= deadline:
+            return snapshot
+        remaining = deadline - sampled_at
+        if remaining <= 0:
+            fail(
+                "authoritative collection host did not become idle with zero swap "
+                f"within {timeout_seconds:g} seconds after builds; final snapshot: "
+                f"load1={snapshot['load1']:.2f}/{snapshot['load1_threshold']:.2f}, "
+                f"load5={snapshot['load5']:.2f}/{snapshot['load5_threshold']:.2f}, "
+                f"active_build_confounders={snapshot['active_confounder_count']}, "
+                f"swap_io_active={snapshot['swap_io_active']}, "
+                f"swap_used_bytes={snapshot['swap_used_bytes']}. "
+                "Allow build load to settle, stop competing build processes, and disable or "
+                "clear swap before retrying"
+            )
+        if not announced:
+            print(
+                f"Waiting up to {timeout_seconds:g} seconds for the post-build host "
+                "to become idle with zero swap",
+                file=sys.stderr,
+            )
+            announced = True
+        sleep_fn(min(poll_seconds, remaining))
 
 
 def platform_record() -> dict[str, Any]:
@@ -1860,9 +1903,6 @@ def collect(args: argparse.Namespace) -> int:
     if args.authoritative and not start["clean"]:
         fail("authoritative collection requires a clean candidate at start")
     host_helper = load_module(HOST_CHECK_PATH, "junban_phase7_host_check")
-    host_pre = host_snapshot(host_helper)
-    if args.authoritative and not host_pre["idle"]:
-        fail("authoritative collection requires an idle zero-swap host")
     public_artifact_check(tool)
     artifacts = artifact_identities(server, host, tool, web)
     if any(marker in server.read_bytes() for marker in WASMTIME_MARKERS):
@@ -1872,10 +1912,6 @@ def collect(args: argparse.Namespace) -> int:
         fail("cgroup-v2 memory controller is unavailable")
     toolchain = toolchain_record()
     authority = "authoritative" if args.authoritative else "preliminary"
-    common = common_record(
-        artifacts, platform, {"pre": host_pre, "post": None}, toolchain, authority,
-        build_attestation, quick=args.quick,
-    )
     started = utc_now()
     sample_count = QUICK_SAMPLES if args.quick else SAMPLES
     bench = load_module(BENCH_PATH, "junban_hosted_bench")
@@ -1904,6 +1940,19 @@ def collect(args: argparse.Namespace) -> int:
         or base_identity["production_dist"] == artifacts["production_dist"]
     ):
         fail("candidate artifacts cannot impersonate the exact Phase 6 base")
+
+    try:
+        if args.authoritative:
+            host_pre = wait_for_idle_host(lambda: host_snapshot(host_helper))
+        else:
+            host_pre = host_snapshot(host_helper)
+    except Exception:
+        remove_base(base_temp)
+        raise
+    common = common_record(
+        artifacts, platform, {"pre": host_pre, "post": None}, toolchain, authority,
+        build_attestation, quick=args.quick,
+    )
 
     work = tempfile.TemporaryDirectory(prefix="junban-p7w5-measure-")
     private_root = Path(work.name)
@@ -3155,6 +3204,79 @@ def expect_current_binding_rejected(
 
 
 def self_check() -> None:
+    def snapshot(*, idle: bool, load: float) -> dict[str, Any]:
+        return {
+            "load1": load,
+            "load5": load,
+            "load15": load,
+            "cpu_count": 4,
+            "load1_threshold": 2.0,
+            "load5_threshold": 2.0,
+            "active_confounder_count": 0 if idle else 1,
+            "swap_io_active": False,
+            "swap_used_bytes": 0,
+            "idle": idle,
+        }
+
+    immediate = snapshot(idle=True, load=0.5)
+    immediate_calls = 0
+
+    def sample_immediate() -> dict[str, Any]:
+        nonlocal immediate_calls
+        immediate_calls += 1
+        return immediate
+
+    assert wait_for_idle_host(sample_immediate, sleep_fn=lambda _: None) is immediate
+    assert immediate_calls == 1
+
+    clock = [0.0]
+    sleeps: list[float] = []
+
+    def fake_monotonic() -> float:
+        return clock[0]
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    contended = snapshot(idle=False, load=4.0)
+    eventual = snapshot(idle=True, load=1.0)
+    eventual_samples = [contended, eventual]
+    accepted = wait_for_idle_host(
+        lambda: eventual_samples.pop(0),
+        timeout_seconds=20.0,
+        poll_seconds=10.0,
+        sleep_fn=fake_sleep,
+        monotonic_fn=fake_monotonic,
+    )
+    assert accepted is eventual
+    assert sleeps == [10.0]
+
+    clock[0] = 0.0
+    sleeps.clear()
+    timeout_calls = 0
+
+    def sample_contended() -> dict[str, Any]:
+        nonlocal timeout_calls
+        timeout_calls += 1
+        return contended
+
+    try:
+        wait_for_idle_host(
+            sample_contended,
+            timeout_seconds=20.0,
+            poll_seconds=10.0,
+            sleep_fn=fake_sleep,
+            monotonic_fn=fake_monotonic,
+        )
+    except HarnessError as error:
+        assert "did not become idle with zero swap" in str(error)
+        assert "load5=4.00/2.00" in str(error)
+    else:
+        raise AssertionError("idle-host wait accepted a contended host after timeout")
+    assert timeout_calls == 3
+    assert sleeps == [10.0, 10.0]
+
     reports = synthetic_reports()
     with tempfile.TemporaryDirectory(prefix="junban-p7w5-valid-") as temporary:
         root = Path(temporary)

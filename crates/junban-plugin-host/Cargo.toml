@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 junban-plugin-sdk = { path = "../junban-plugin-sdk", version = "0.1.0" }
+rayon.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 

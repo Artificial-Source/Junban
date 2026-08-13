@@ -2211,6 +2211,29 @@ where
         Ok(outcome)
     }
 
+    pub async fn install_bundled_plugin_admission(
+        &self,
+        operation_id: OperationId,
+        admission: crate::VerifiedBundledPluginAdmission,
+        replace_existing: bool,
+        allow_downgrade: bool,
+        now: Timestamp,
+    ) -> Result<crate::PluginMutationOutcome, AppError> {
+        let outcome = self
+            .repository
+            .install_bundled_plugin_admission(
+                operation_id,
+                admission,
+                replace_existing,
+                allow_downgrade,
+                now,
+            )
+            .await
+            .map_err(AppError::from)?;
+        self.publish_plugin_outcome(&outcome);
+        Ok(outcome)
+    }
+
     pub async fn install_plugin(
         &self,
         operation_id: OperationId,
@@ -2367,6 +2390,19 @@ where
     ) -> Result<Vec<crate::PluginSetting>, AppError> {
         self.repository
             .list_plugin_settings(plugin_id)
+            .await
+            .map_err(AppError::from)
+    }
+
+    /// Replay exact durable grant/setting receipt material before transport
+    /// composition consults mutable manifest or runtime authority.
+    pub async fn replay_plugin_mutation(
+        &self,
+        identity: crate::PluginMutationRequestIdentity,
+        now: Timestamp,
+    ) -> Result<Option<CommittedMutation>, AppError> {
+        self.repository
+            .replay_plugin_mutation(identity, now)
             .await
             .map_err(AppError::from)
     }
@@ -2871,6 +2907,7 @@ mod tests {
             self.calls.lock().unwrap().push("plugin-commit");
             let result = self.result.lock().unwrap().clone().map(|mutation| {
                 crate::CommittedPluginInvocation {
+                    outcome: crate::PluginInvocationPublicOutcome::Completed,
                     terminal_kind: crate::PluginInvocationTerminalKind::DomainEffect,
                     mutation: Some(mutation),
                     cursor: None,
@@ -4116,6 +4153,7 @@ mod tests {
                 plugin_id: plugin_id.clone(),
                 package_generation: 1,
                 activation_epoch: 1,
+                outcome: crate::PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: None,

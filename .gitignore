@@ -48,4 +48,6 @@ Thumbs.db
 /crates/junban-plugin-sdk/consumers/rust/target/
 /crates/junban-plugin-sdk/consumers/slice2e-rust/target/
 /crates/junban-plugin-sdk/consumers/typescript/node_modules/
+/plugins/reference/*/target/
+/plugins/reference/import-typescript/node_modules/
 __pycache__/

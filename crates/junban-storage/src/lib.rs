@@ -1179,6 +1179,27 @@ impl PluginRepository for SqliteRepository {
         })
     }
 
+    fn install_bundled_plugin_admission(
+        &self,
+        operation_id: OperationId,
+        admission: junban_app::VerifiedBundledPluginAdmission,
+        replace_existing: bool,
+        allow_downgrade: bool,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::PluginMutationOutcome> {
+        self.plugin_request(move |connection, store| {
+            plugin_ops::install_bundled_plugin_admission(
+                connection,
+                store,
+                operation_id,
+                admission,
+                replace_existing,
+                allow_downgrade,
+                now,
+            )
+        })
+    }
+
     fn reconcile_plugin_packages(
         &self,
         now: Timestamp,
@@ -1344,6 +1365,16 @@ impl PluginRepository for SqliteRepository {
     ) -> RepositoryFuture<'_, Vec<junban_app::PluginSetting>> {
         self.plugin_request(move |connection, _| {
             plugin_ops::list_plugin_settings(connection, plugin_id)
+        })
+    }
+
+    fn replay_plugin_mutation(
+        &self,
+        identity: junban_app::PluginMutationRequestIdentity,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, Option<CommittedMutation>> {
+        self.plugin_request(move |connection, _| {
+            plugin_ops::replay_plugin_mutation(connection, identity, now)
         })
     }
 

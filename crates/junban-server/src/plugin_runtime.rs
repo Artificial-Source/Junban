@@ -29,10 +29,10 @@ use junban_app::{
     DuePluginRetryRequest, FinalizePluginResyncOutcome, InstalledPlugin, InstalledPluginProfile,
     OpenedPluginComponentSource, PluginAttemptFailureCause, PluginComponentSelection,
     PluginGraphFenceCause, PluginGraphFenceDisposition, PluginGraphFenceEntry,
-    PluginGraphFenceRequest, PluginHookKind, PluginInvocationDelivery, PluginInvocationState,
-    PluginManifestEntry, PluginPackageReconciliation, PluginRuntimeState,
-    RecordPluginAttemptFailureRequest, ReservePluginInvocationRequest, ReservedPluginInvocation,
-    TransitionPluginInvocationRequest,
+    PluginGraphFenceRequest, PluginHookKind, PluginInvocationDelivery,
+    PluginInvocationPublicOutcome, PluginInvocationState, PluginManifestEntry,
+    PluginPackageReconciliation, PluginRuntimeState, RecordPluginAttemptFailureRequest,
+    ReservePluginInvocationRequest, ReservedPluginInvocation, TransitionPluginInvocationRequest,
 };
 use junban_domain::OperationId;
 use junban_plugin_sdk::{
@@ -91,6 +91,8 @@ pub struct PluginRuntimeSnapshot {
     pub graph_size: usize,
     pub active_invocations: usize,
     pub admitting_plugins: Vec<PluginId>,
+    /// Process-local fence carried by server-confirmed contributions.
+    pub host_session_id: Option<OperationId>,
 }
 
 impl PluginRuntimeSnapshot {
@@ -100,6 +102,7 @@ impl PluginRuntimeSnapshot {
             graph_size: 0,
             active_invocations: 0,
             admitting_plugins: Vec::new(),
+            host_session_id: None,
         }
     }
 }
@@ -171,6 +174,9 @@ pub struct PluginInvocationDispatch {
     pub delivery_operation_id: OperationId,
     pub mode: junban_app::PluginDeliveryMode,
     pub retained_event_source: Option<junban_app::PluginRetainedEventSource>,
+    /// Required for browser-originated contribution actions. Internal delivery
+    /// leaves this unset because it already owns the actor session.
+    pub expected_host_session_id: Option<OperationId>,
     pub request: InvocationRequest,
 }
 
@@ -657,6 +663,15 @@ impl PluginRuntimeSupervisor {
         plugin_id: PluginId,
         request: InvocationRequest,
     ) -> Result<PluginInvocationHandle, PluginRuntimeError> {
+        self.invoke_transient_fenced(plugin_id, None, request).await
+    }
+
+    pub async fn invoke_transient_fenced(
+        &self,
+        plugin_id: PluginId,
+        expected_host_session_id: Option<OperationId>,
+        request: InvocationRequest,
+    ) -> Result<PluginInvocationHandle, PluginRuntimeError> {
         if self.fenced.load(Ordering::Acquire) {
             return Err(PluginRuntimeError::Fenced);
         }
@@ -686,6 +701,7 @@ impl PluginRuntimeSupervisor {
                 plugin_id,
                 request: Box::new(request),
                 call,
+                expected_host_session_id,
                 cancel_requested: Arc::clone(&cancel_requested),
                 terminal: terminal_sender,
                 accepted,
@@ -1139,6 +1155,7 @@ enum ActorCommand {
         plugin_id: PluginId,
         request: Box<InvocationRequest>,
         call: PluginTransientCall,
+        expected_host_session_id: Option<OperationId>,
         cancel_requested: Arc<AtomicBool>,
         terminal: oneshot::Sender<InvocationOutcome>,
         accepted: oneshot::Sender<Result<(), PluginRuntimeError>>,
@@ -1265,6 +1282,7 @@ struct CancelledReservation {
     activation_epoch: u64,
     delivery: PluginInvocationDelivery,
     phase: CancelledReservationPhase,
+    terminal: Option<oneshot::Sender<InvocationOutcome>>,
 }
 
 struct PendingReconfigure {
@@ -1485,18 +1503,29 @@ impl RuntimeActor {
                 plugin_id,
                 request,
                 call,
+                expected_host_session_id,
                 cancel_requested,
                 terminal,
                 accepted,
             } => {
-                let result = self.start_transient_invocation(
-                    operation_id,
-                    plugin_id,
-                    *request,
-                    call,
-                    cancel_requested,
-                    Some(terminal),
-                );
+                let current_session = self
+                    .host_session_id
+                    .as_deref()
+                    .and_then(|value| OperationId::parse(value).ok());
+                let result = if expected_host_session_id.is_some()
+                    && expected_host_session_id != current_session
+                {
+                    Err(PluginRuntimeError::AuthorityRejected)
+                } else {
+                    self.start_transient_invocation(
+                        operation_id,
+                        plugin_id,
+                        *request,
+                        call,
+                        cancel_requested,
+                        Some(terminal),
+                    )
+                };
                 let _ = accepted.send(result);
             }
             ActorCommand::Cancel { invocation_id } => self.cancel_invocation(invocation_id),
@@ -2211,6 +2240,7 @@ impl RuntimeActor {
                                 delivery_operation_id: OperationId::new(),
                                 mode,
                                 retained_event_source: Some(source),
+                                expected_host_session_id: None,
                                 request,
                             })
                             .await?;
@@ -2569,6 +2599,12 @@ impl RuntimeActor {
             reject(PluginRuntimeError::Dormant, accepted);
             return;
         };
+        if dispatch.expected_host_session_id.is_some()
+            && dispatch.expected_host_session_id != OperationId::parse(&session_id).ok()
+        {
+            reject(PluginRuntimeError::AuthorityRejected, accepted);
+            return;
+        }
         let (permission_hash, grants) = match &node.load_frame {
             ParentFrame::Load {
                 permission_hash,
@@ -2849,10 +2885,12 @@ impl RuntimeActor {
                             .clone()
                             .expect("durable record retains delivery"),
                         phase: CancelledReservationPhase::AwaitingReservation,
+                        terminal: record.terminal.take(),
                     },
                 );
+            } else {
+                self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             }
-            self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             return;
         }
 
@@ -2900,19 +2938,20 @@ impl RuntimeActor {
                         .delivery
                         .clone()
                         .expect("durable record retains delivery"),
+                    record.terminal.take(),
                 )
             })
         };
-        if let Some((operation_id, plugin_id, generation, epoch, delivery)) = completion {
+        if let Some((operation_id, plugin_id, generation, epoch, delivery, terminal)) = completion {
             self.spawn_cancellation_completion(
                 operation_id,
                 plugin_id,
                 generation,
                 epoch,
                 delivery,
+                terminal,
             );
-        }
-        if let Some(mut record) = self.invocations.remove(&invocation_id) {
+        } else if let Some(mut record) = self.invocations.remove(&invocation_id) {
             self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             self.invocations.insert(invocation_id, record);
         }
@@ -2928,6 +2967,7 @@ impl RuntimeActor {
         generation: u64,
         epoch: u64,
         delivery: PluginInvocationDelivery,
+        terminal: Option<oneshot::Sender<InvocationOutcome>>,
     ) {
         let should_spawn = match self.cancelled_reservations.entry(operation_id) {
             Entry::Vacant(entry) => {
@@ -2937,6 +2977,7 @@ impl RuntimeActor {
                     activation_epoch: epoch,
                     delivery: delivery.clone(),
                     phase: CancelledReservationPhase::Completing,
+                    terminal,
                 });
                 true
             }
@@ -2949,6 +2990,9 @@ impl RuntimeActor {
                 {
                     self.begin_graph_fatal(None);
                     return;
+                }
+                if pending.terminal.is_none() {
+                    pending.terminal = terminal;
                 }
                 if pending.phase == CancelledReservationPhase::Completing {
                     false
@@ -2969,6 +3013,7 @@ impl RuntimeActor {
                     plugin_id,
                     package_generation: generation,
                     activation_epoch: epoch,
+                    outcome: PluginInvocationPublicOutcome::Cancelled,
                     child_operation_id: None,
                     domain_effect: None,
                     kv_patch: None,
@@ -3031,10 +3076,28 @@ impl RuntimeActor {
                 invocation_id,
                 result,
             } => {
-                self.cancelled_reservations.remove(&invocation_id);
-                if result.is_err() {
+                let Some(mut cancelled) = self.cancelled_reservations.remove(&invocation_id) else {
                     self.enter_fenced();
                     self.begin_drain(DrainPurpose::Fenced).await;
+                    return;
+                };
+                match result {
+                    Ok(committed)
+                        if committed.outcome == PluginInvocationPublicOutcome::Cancelled =>
+                    {
+                        if let Some(terminal) = cancelled.terminal.take() {
+                            let _ = terminal.send(InvocationOutcome::Cancelled);
+                        }
+                    }
+                    Ok(_) | Err(_) => {
+                        if let Some(terminal) = cancelled.terminal.take() {
+                            let _ = terminal.send(InvocationOutcome::Failed(
+                                InvocationFailure::AuthorityRejected,
+                            ));
+                        }
+                        self.enter_fenced();
+                        self.begin_drain(DrainPurpose::Fenced).await;
+                    }
                 }
             }
             InternalEvent::FailureRecorded {
@@ -3086,10 +3149,24 @@ impl RuntimeActor {
                         authority.1,
                         authority.2,
                         authority.3,
+                        None,
                     );
                 }
-                Ok(ReservedPluginInvocation::TerminalReplay(_)) | Err(_) => {
-                    self.cancelled_reservations.remove(&invocation_id);
+                Ok(ReservedPluginInvocation::TerminalReplay(committed)) => {
+                    if let Some(mut cancelled) = self.cancelled_reservations.remove(&invocation_id)
+                        && let Some(terminal) = cancelled.terminal.take()
+                    {
+                        let _ = terminal.send(InvocationOutcome::Replayed(committed));
+                    }
+                }
+                Err(_) => {
+                    if let Some(mut cancelled) = self.cancelled_reservations.remove(&invocation_id)
+                        && let Some(terminal) = cancelled.terminal.take()
+                    {
+                        let _ = terminal.send(InvocationOutcome::Failed(
+                            InvocationFailure::AuthorityRejected,
+                        ));
+                    }
                 }
             }
             return;
@@ -3107,7 +3184,6 @@ impl RuntimeActor {
                 Ok(ReservedPluginInvocation::Reserved(_))
                     | Ok(ReservedPluginInvocation::InFlightReplay(_))
             );
-            self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             if reserved && record.durable {
                 self.spawn_cancellation_completion(
                     record.operation_id,
@@ -3115,21 +3191,17 @@ impl RuntimeActor {
                     record.package_generation,
                     record.activation_epoch,
                     record.delivery.expect("durable record retains delivery"),
+                    record.terminal.take(),
                 );
+            } else {
+                self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             }
             return;
         }
         match result {
             Ok(ReservedPluginInvocation::TerminalReplay(committed)) => {
                 if let Some(mut record) = self.invocations.remove(&invocation_id) {
-                    if committed.rejection.is_some() {
-                        self.publish_terminal(
-                            &mut record,
-                            InvocationOutcome::Failed(InvocationFailure::InvalidOutput),
-                        );
-                    } else {
-                        self.publish_terminal(&mut record, InvocationOutcome::Replayed(committed));
-                    }
+                    self.publish_terminal(&mut record, InvocationOutcome::Replayed(committed));
                 }
             }
             Ok(ReservedPluginInvocation::Reserved(_))
@@ -4478,6 +4550,7 @@ impl RuntimeActor {
                             plugin_id: material.plugin_id.clone(),
                             package_generation: material.package_generation,
                             activation_epoch: material.activation_epoch,
+                            outcome: material.outcome,
                             delivery: request.delivery,
                         },
                         Timestamp::now(),
@@ -4709,6 +4782,24 @@ impl RuntimeActor {
                         plugin_id,
                         package_generation,
                         activation_epoch,
+                        outcome: match cause {
+                            PluginAttemptFailureCause::GuestTrap => {
+                                PluginInvocationPublicOutcome::GuestTrap
+                            }
+                            PluginAttemptFailureCause::Timeout => {
+                                PluginInvocationPublicOutcome::Timeout
+                            }
+                            PluginAttemptFailureCause::ResourceLimit => {
+                                PluginInvocationPublicOutcome::ResourceLimit
+                            }
+                            PluginAttemptFailureCause::InvalidOutput => {
+                                PluginInvocationPublicOutcome::InvalidOutput
+                            }
+                            PluginAttemptFailureCause::ActivationFailed
+                            | PluginAttemptFailureCause::InternalError => {
+                                unreachable!("non-invocation failures do not terminalize receipts")
+                            }
+                        },
                         child_operation_id: None,
                         domain_effect: None,
                         kv_patch: None,
@@ -5161,6 +5252,10 @@ impl RuntimeActor {
                 .filter(|(_, node)| node.admitting)
                 .map(|(plugin_id, _)| plugin_id.clone())
                 .collect(),
+            host_session_id: self
+                .host_session_id
+                .as_deref()
+                .and_then(|value| OperationId::parse(value).ok()),
         }
     }
 

@@ -29,20 +29,20 @@ use junban_app::{
     PluginGraphFenceCause, PluginGraphFenceDisposition, PluginGraphFenceOutcome,
     PluginGraphFenceRequest, PluginGraphFenceResult, PluginGraphRejection,
     PluginGuestEffectRejection, PluginHookKind, PluginInstallSource, PluginInvocation,
-    PluginInvocationDelivery, PluginInvocationDeliveryCheck, PluginInvocationState,
-    PluginInvocationTerminalKind, PluginKvEntry, PluginKvPatch, PluginManifestEntry,
-    PluginManifestEntrySelector, PluginMutationOutcome, PluginOperatorRequestIdentity,
-    PluginPackageAdmission, PluginPackageReconciliation, PluginResyncEvent, PluginResyncKvCommit,
-    PluginResyncPage, PluginResyncPageRequest, PluginResyncSession,
-    PluginRetainedEventClassification, PluginRuntimeState, PluginSetting, PluginSnapshotItem,
-    PluginSnapshotKind, PublisherTrust, PublisherTrustStatus, RecordPluginAttemptFailureRequest,
-    ReplacePluginGrantsRequest, RepositoryError, ReservePluginInvocationRequest,
-    ReservedPluginInvocation, ResourceRef, ResourceSnapshot, ResyncScope,
-    RevokePluginGrantsRequest, SetPluginSettingRequest, TransitionPluginInvocationRequest,
-    TrustPublisherRequest, VerifiedPluginCursorSkipRequest, classify_plugin_resync_event,
-    convert_active_plugin_event, plugin_committed_event_content_hash,
-    plugin_invalidating_event_request_digest, plugin_invocation_request_hash,
-    plugin_manifest_entry_authority, plugin_resync_request_hash,
+    PluginInvocationDelivery, PluginInvocationDeliveryCheck, PluginInvocationPublicOutcome,
+    PluginInvocationState, PluginInvocationTerminalKind, PluginKvEntry, PluginKvPatch,
+    PluginManifestEntry, PluginManifestEntrySelector, PluginMutationOutcome,
+    PluginMutationRequestIdentity, PluginOperatorRequestIdentity, PluginPackageAdmission,
+    PluginPackageReconciliation, PluginResyncEvent, PluginResyncKvCommit, PluginResyncPage,
+    PluginResyncPageRequest, PluginResyncSession, PluginRetainedEventClassification,
+    PluginRuntimeState, PluginSetting, PluginSnapshotItem, PluginSnapshotKind, PublisherTrust,
+    PublisherTrustStatus, RecordPluginAttemptFailureRequest, ReplacePluginGrantsRequest,
+    RepositoryError, ReservePluginInvocationRequest, ReservedPluginInvocation, ResourceRef,
+    ResourceSnapshot, ResyncScope, RevokePluginGrantsRequest, SetPluginSettingRequest,
+    TransitionPluginInvocationRequest, TrustPublisherRequest, VerifiedBundledPluginAdmission,
+    VerifiedPluginCursorSkipRequest, classify_plugin_resync_event, convert_active_plugin_event,
+    plugin_committed_event_content_hash, plugin_invalidating_event_request_digest,
+    plugin_invocation_request_hash, plugin_manifest_entry_authority, plugin_resync_request_hash,
     plugin_retained_event_payload_hash, plugin_retention_loss_request_digest,
 };
 use junban_domain::{OperationId, ProjectId, TagId, TaskId};
@@ -828,6 +828,7 @@ fn publisher_is_trusted(
 fn trust_allows_install(
     connection: &Connection,
     request: &InstallPluginRequest,
+    verified_bundled: bool,
 ) -> Result<(), RepositoryError> {
     match request.source {
         PluginInstallSource::CommunityRegistry | PluginInstallSource::LocalPackage => {
@@ -839,8 +840,9 @@ fn trust_allows_install(
             }
             Ok(())
         }
-        // The later signed-registry adapter must supply an unforgeable bundled
-        // authority. A caller-selected enum value cannot bypass Restricted Mode.
+        // Only the nonserializable verified-registry admission command may set
+        // this flag. A caller-selected enum remains unable to bypass Restricted Mode.
+        PluginInstallSource::BundledRegistry if verified_bundled => Ok(()),
         PluginInstallSource::BundledRegistry => Err(RepositoryError::Conflict),
     }
 }
@@ -850,6 +852,17 @@ pub(crate) fn install_plugin(
     store: &PluginPackageStore,
     operation_id: OperationId,
     request: InstallPluginRequest,
+    now: Timestamp,
+) -> Result<PluginMutationOutcome, RepositoryError> {
+    install_plugin_with_authority(connection, store, operation_id, request, false, now)
+}
+
+fn install_plugin_with_authority(
+    connection: &mut Connection,
+    store: &PluginPackageStore,
+    operation_id: OperationId,
+    request: InstallPluginRequest,
+    verified_bundled: bool,
     now: Timestamp,
 ) -> Result<PluginMutationOutcome, RepositoryError> {
     let request_json = canonical_json(&OperatorRequest::Install { request: &request })?;
@@ -878,7 +891,7 @@ pub(crate) fn install_plugin(
             if existing_index.is_none() && plugins.len() == PLUGINS_INSTALLED_MAX {
                 return Err(RepositoryError::OperationTooLarge);
             }
-            trust_allows_install(tx, &request)?;
+            trust_allows_install(tx, &request, verified_bundled)?;
             let existing = existing_index.map(|index| plugins[index].clone());
             if let Some(installed) = &existing {
                 if !request.replace_existing
@@ -1167,6 +1180,53 @@ pub(crate) fn install_plugin_admission(
     request: InstallPluginRequest,
     now: Timestamp,
 ) -> Result<PluginMutationOutcome, RepositoryError> {
+    install_plugin_admission_with_authority(
+        connection,
+        store,
+        operation_id,
+        admission,
+        request,
+        false,
+        now,
+    )
+}
+
+pub(crate) fn install_bundled_plugin_admission(
+    connection: &mut Connection,
+    store: &PluginPackageStore,
+    operation_id: OperationId,
+    admission: VerifiedBundledPluginAdmission,
+    replace_existing: bool,
+    allow_downgrade: bool,
+    now: Timestamp,
+) -> Result<PluginMutationOutcome, RepositoryError> {
+    let (admission, _registry_index_sha256) = admission.into_parts();
+    let package = admission.package().clone();
+    install_plugin_admission_with_authority(
+        connection,
+        store,
+        operation_id,
+        admission,
+        InstallPluginRequest {
+            package,
+            source: PluginInstallSource::BundledRegistry,
+            replace_existing,
+            allow_downgrade,
+        },
+        true,
+        now,
+    )
+}
+
+fn install_plugin_admission_with_authority(
+    connection: &mut Connection,
+    store: &PluginPackageStore,
+    operation_id: OperationId,
+    admission: PluginPackageAdmission,
+    request: InstallPluginRequest,
+    verified_bundled: bool,
+    now: Timestamp,
+) -> Result<PluginMutationOutcome, RepositoryError> {
     let (staged, inspected) = admission.into_parts();
     if request.package != inspected {
         return Err(RepositoryError::Conflict);
@@ -1179,7 +1239,7 @@ pub(crate) fn install_plugin_admission(
         return Err(RepositoryError::Conflict);
     }
     let digest = published.package_sha256().clone();
-    let result = install_plugin(
+    let result = install_plugin_with_authority(
         connection,
         store,
         operation_id,
@@ -1189,6 +1249,7 @@ pub(crate) fn install_plugin_admission(
             replace_existing: request.replace_existing,
             allow_downgrade: request.allow_downgrade,
         },
+        verified_bundled,
         now,
     );
     let should_cleanup = match &result {
@@ -2129,6 +2190,101 @@ fn setting_projection(
         projected_count = projected_count.saturating_sub(1);
     }
     Ok((projected_count, projected_bytes))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredGrantMutationRequest<T> {
+    op: String,
+    request: T,
+}
+
+pub(crate) fn replay_plugin_mutation(
+    connection: &mut Connection,
+    identity: PluginMutationRequestIdentity,
+    now: Timestamp,
+) -> Result<Option<CommittedMutation>, RepositoryError> {
+    let operation_id = identity.operation_id();
+    let receipt = connection
+        .query_row(
+            "SELECT request_json, response_json, expires_at
+             FROM operation_receipts WHERE operation_id = ?1",
+            [operation_id.to_string()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(storage_error)?;
+    let Some((stored_request, stored_response, expires_at)) = receipt else {
+        return Ok(None);
+    };
+    if expires_at
+        .as_deref()
+        .map(|value| parse_timestamp(value, "plugin mutation receipt expiry"))
+        .transpose()?
+        .is_some_and(|value| value <= now)
+    {
+        return Ok(None);
+    }
+
+    let matches = match identity {
+        PluginMutationRequestIdentity::ReplaceGrants {
+            plugin_id,
+            package_generation,
+            permissions,
+            ..
+        } => {
+            let parsed: StoredGrantMutationRequest<ReplacePluginGrantsRequest> =
+                serde_json::from_str(&stored_request)
+                    .map_err(|_| RepositoryError::IdempotencyMismatch)?;
+            parsed.op == "replace_grants"
+                && canonical_json(&OperatorRequest::ReplaceGrants {
+                    request: &parsed.request,
+                })? == stored_request
+                && parsed.request.plugin_id == plugin_id
+                && parsed.request.package_generation == package_generation
+                && parsed.request.permissions == permissions
+        }
+        PluginMutationRequestIdentity::RevokeGrants {
+            plugin_id,
+            package_generation,
+            ..
+        } => {
+            let parsed: StoredGrantMutationRequest<RevokePluginGrantsRequest> =
+                serde_json::from_str(&stored_request)
+                    .map_err(|_| RepositoryError::IdempotencyMismatch)?;
+            parsed.op == "revoke_grants"
+                && canonical_json(&OperatorRequest::RevokeGrants {
+                    request: &parsed.request,
+                })? == stored_request
+                && parsed.request.plugin_id == plugin_id
+                && parsed.request.package_generation == package_generation
+        }
+        PluginMutationRequestIdentity::SetSetting { request, .. } => {
+            canonical_json(&OperatorRequest::SetSetting { request: &request })? == stored_request
+        }
+        PluginMutationRequestIdentity::DeleteSetting { request, .. } => {
+            canonical_json(&OperatorRequest::DeleteSetting { request: &request })? == stored_request
+        }
+    };
+    if !matches {
+        return Err(RepositoryError::IdempotencyMismatch);
+    }
+    let mutation: CommittedMutation =
+        serde_json::from_str(&stored_response).map_err(storage_error)?;
+    if mutation.event.operation_id != operation_id
+        || serde_json::to_string(&mutation).map_err(storage_error)? != stored_response
+    {
+        return Err(RepositoryError::Storage(
+            "plugin mutation receipt is inconsistent".to_owned(),
+        ));
+    }
+    Ok(Some(mutation))
 }
 
 pub(crate) fn set_plugin_setting(
@@ -4289,15 +4445,23 @@ pub(crate) fn parse_invocation_receipt_request(
 pub(crate) fn plugin_invocation_terminal_shape_is_valid(
     response: &CommittedPluginInvocation,
 ) -> bool {
-    match response.rejection {
-        Some(_) => {
+    match (response.outcome, response.rejection) {
+        (PluginInvocationPublicOutcome::Completed, None) => {
+            (response.terminal_kind == PluginInvocationTerminalKind::DomainEffect)
+                == response.mutation.is_some()
+        }
+        (PluginInvocationPublicOutcome::InvalidOutput, Some(_)) => {
             response.terminal_kind == PluginInvocationTerminalKind::DomainEffect
                 && response.mutation.is_none()
                 && response.cursor.is_none()
         }
-        None => {
-            (response.terminal_kind == PluginInvocationTerminalKind::DomainEffect)
-                == response.mutation.is_some()
+        (PluginInvocationPublicOutcome::Completed, Some(_)) | (_, Some(_)) => false,
+        (_, None) => {
+            matches!(
+                response.terminal_kind,
+                PluginInvocationTerminalKind::ReadOnly | PluginInvocationTerminalKind::Http
+            ) && response.mutation.is_none()
+                && response.cursor.is_none()
         }
     }
 }
@@ -4322,9 +4486,26 @@ pub(crate) fn validate_plugin_invocation_receipts(
         .map_err(storage_error)?;
     for row in rows {
         let (operation_id, request_json, response_json) = row.map_err(storage_error)?;
-        let Ok(response) = serde_json::from_str::<CommittedPluginInvocation>(&response_json) else {
+        let parsed_response = serde_json::from_str::<CommittedPluginInvocation>(&response_json);
+        let request_identifies_invocation =
+            serde_json::from_str::<serde_json::Value>(&request_json)
+                .ok()
+                .and_then(|request| {
+                    request
+                        .get("op")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .as_deref()
+                == Some("plugin_invocation_terminal");
+        if !request_identifies_invocation && parsed_response.is_err() {
             continue;
-        };
+        }
+        let response = parsed_response.map_err(|_| {
+            RepositoryError::Storage(
+                "plugin invocation terminal receipt response is invalid".to_owned(),
+            )
+        })?;
         let operation_id = OperationId::parse(&operation_id).map_err(storage_error)?;
         parse_invocation_receipt_request(operation_id, &request_json)?;
         let in_flight: bool = connection
@@ -4695,6 +4876,14 @@ fn reserve_plugin_invocation_with_delivery(
         {
             let mut committed: CommittedPluginInvocation =
                 serde_json::from_str(&response).map_err(storage_error)?;
+            if serde_json::to_string(&committed).map_err(storage_error)? != response
+                || committed.cursor.is_some()
+                || !plugin_invocation_terminal_shape_is_valid(&committed)
+            {
+                return Err(RepositoryError::Storage(
+                    "plugin invocation terminal receipt is inconsistent".to_owned(),
+                ));
+            }
             committed.replayed = true;
             transaction.commit().map_err(storage_error)?;
             return Ok(ReservedPluginInvocation::TerminalReplay(Box::new(
@@ -5100,6 +5289,7 @@ struct PluginInvocationCompletionFence {
     plugin_id: PluginId,
     package_generation: u64,
     activation_epoch: u64,
+    outcome: PluginInvocationPublicOutcome,
 }
 
 #[cfg(test)]
@@ -5111,12 +5301,37 @@ fn terminalize_invocation_for_test(
     activation_epoch: u64,
     now: Timestamp,
 ) -> Result<CommittedPluginInvocation, RepositoryError> {
-    terminalize_plugin_invocation_with(
+    terminalize_invocation_outcome_for_test(
         connection,
         operation_id,
         plugin_id,
         package_generation,
         activation_epoch,
+        PluginInvocationPublicOutcome::Completed,
+        now,
+    )
+}
+
+#[cfg(test)]
+fn terminalize_invocation_outcome_for_test(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    plugin_id: PluginId,
+    package_generation: u64,
+    activation_epoch: u64,
+    outcome: PluginInvocationPublicOutcome,
+    now: Timestamp,
+) -> Result<CommittedPluginInvocation, RepositoryError> {
+    terminalize_plugin_invocation_with_delivery(
+        connection,
+        PluginInvocationCompletionFence {
+            operation_id,
+            plugin_id,
+            package_generation,
+            activation_epoch,
+            outcome,
+        },
+        None,
         now,
         || Ok(()),
     )
@@ -5134,6 +5349,7 @@ pub(crate) fn complete_authorized_plugin_invocation(
             plugin_id: request.plugin_id,
             package_generation: request.package_generation,
             activation_epoch: request.activation_epoch,
+            outcome: request.outcome,
         },
         Some(&request.delivery),
         now,
@@ -5158,6 +5374,7 @@ fn terminalize_plugin_invocation_with(
             plugin_id,
             package_generation,
             activation_epoch,
+            outcome: PluginInvocationPublicOutcome::Completed,
         },
         None,
         now,
@@ -5231,12 +5448,16 @@ fn terminalize_plugin_invocation_with_delivery(
         return Err(RepositoryError::Conflict);
     }
     let committed = CommittedPluginInvocation {
+        outcome: fence.outcome,
         terminal_kind,
         mutation: None,
         cursor: None,
         rejection: None,
         replayed: false,
     };
+    if !plugin_invocation_terminal_shape_is_valid(&committed) {
+        return Err(RepositoryError::Conflict);
+    }
     let receipt_request = stored_invocation_receipt_request_json(&invocation, delivery)?;
     let response = serde_json::to_string(&committed).map_err(storage_error)?;
     write_receipt_response_in_transaction(
@@ -5427,7 +5648,14 @@ fn commit_plugin_invocation_with_delivery(
     now: Timestamp,
     after_domain_effect: impl FnOnce() -> Result<(), RepositoryError>,
 ) -> Result<CommittedPluginInvocation, RepositoryError> {
-    if request.domain_mutation.is_some() && request.kv_patch.is_some() {
+    if (request.domain_mutation.is_some() && request.kv_patch.is_some())
+        || (request.outcome != PluginInvocationPublicOutcome::Completed
+            && (request.domain_mutation.is_some()
+                || request.kv_patch.is_some()
+                || request.resync_kv.is_some()
+                || request.cursor.is_some()
+                || request.resync_session.is_some()))
+    {
         return Err(RepositoryError::Conflict);
     }
     if request.cursor.as_ref().is_some_and(|cursor| {
@@ -5666,12 +5894,20 @@ fn commit_plugin_invocation_with_delivery(
             return Err(RepositoryError::Conflict);
         }
         let committed = CommittedPluginInvocation {
+            outcome: if rejection.is_some() {
+                PluginInvocationPublicOutcome::InvalidOutput
+            } else {
+                request.outcome
+            },
             terminal_kind,
             mutation,
             cursor,
             rejection,
             replayed: false,
         };
+        if !plugin_invocation_terminal_shape_is_valid(&committed) {
+            return Err(RepositoryError::Conflict);
+        }
         if operator_origin(invocation.hook_kind) {
             let receipt_request = stored_invocation_receipt_request_json(&invocation, delivery)?;
             let response = serde_json::to_string(&committed).map_err(storage_error)?;
@@ -6921,14 +7157,15 @@ mod tests {
         path::PathBuf,
     };
 
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer as _, SigningKey};
     use junban_app::{
         AuthorizedCommitPluginInvocationRequest, CommitPluginInvocationRequest,
         FinalizePluginResyncRequest, MoveTarget, OrderAnchor, PlannedPluginInvocationCommit,
         PluginAttemptFailureCause, PluginComponentSelection, PluginCursorRetentionLossAuthority,
         PluginDeliveryAuthority, PluginDomainEffect, PluginGraphFenceEntry, PluginPackageAuthority,
         PluginRepository, PluginResyncTranscript, ProjectDraft, ProjectPatch, Repository,
-        SetPluginSettingRequest, StagedFile, plan_authorized_plugin_invocation_commit,
+        SetPluginSettingRequest, StagedFile, VerifiedBundledPluginAdmission,
+        plan_authorized_plugin_invocation_commit,
     };
     use junban_domain::{
         EntityName, HexColor, ProjectId, SortOrder, TagId, TagName, TaskDraft, TaskId, TaskTitle,
@@ -6936,13 +7173,14 @@ mod tests {
     use junban_plugin_sdk::{
         Capability, CommandDeclaration, Dependency, EventKind, EventScope, HttpMethod, HttpOrigin,
         HttpScope, InvocationOutcome, InvocationRequest, Permission, PermissionScope, Publisher,
-        RuntimeProfile, SettingDeclaration, SettingSchema, SurfaceDeclaration, SurfaceKind,
-        SurfaceLocation, UnscopedPermission, WitAuthority, pack_package,
+        RegistryEntry, RegistryIndex, RuntimeProfile, SettingDeclaration, SettingSchema,
+        SurfaceDeclaration, SurfaceKind, SurfaceLocation, UnscopedPermission, WitAuthority,
+        pack_package, parse_and_verify_registry,
         private_body_types::{
             ByteList, CommandCall, EventEnvelope, EventSubject, FinalKvChoice, FinalizeResync,
             FinalizedResync, FlushAck, FlushStagedKv, FlushState, KvOperation, KvSegment, KvSet,
             ResourceKind, ResyncPage as PrivateResyncPage, ResyncPageOutcome, SnapshotAck,
-            SnapshotPage, SnapshotRecords, WitResult,
+            SnapshotPage, SnapshotRecords, SurfaceAction, WitResult,
         },
         signer_key_id,
     };
@@ -7217,6 +7455,59 @@ mod tests {
 
     fn package(id: &str, version: &str) -> (Vec<u8>, PluginPackageAuthority, [u8; 32]) {
         package_with_dependencies(id, version, Vec::new())
+    }
+
+    fn verified_registry_admission(
+        bytes: &[u8],
+        authority: &PluginPackageAuthority,
+        root_key: &SigningKey,
+    ) -> VerifiedBundledPluginAdmission {
+        let index = RegistryIndex {
+            schema_version: 1,
+            junban_version: env!("CARGO_PKG_VERSION").to_owned(),
+            generated_at: "2026-08-10T00:00:00Z".to_owned(),
+            root_key_id: Sha256Digest::of(&root_key.verifying_key().to_bytes()).to_string(),
+            entries: vec![RegistryEntry {
+                plugin_id: authority.plugin_id().to_string(),
+                version: authority.manifest().version.clone(),
+                package_sha256: authority.package_sha256().to_string(),
+                package_size: authority.package_size(),
+                publisher_key_id: authority.publisher_key_id().to_string(),
+                name: authority.manifest().name.clone(),
+                description: authority.manifest().description.clone(),
+                author: authority.manifest().publisher.name.clone(),
+                license: authority.manifest().license.clone(),
+                search_tags: Vec::new(),
+                runtime_profile: authority.manifest().runtime_profile,
+                requested_capabilities: authority
+                    .manifest()
+                    .permissions
+                    .iter()
+                    .map(|permission| permission.capability)
+                    .collect(),
+                filename: junban_plugin_sdk::registry_package_path(
+                    authority.package_sha256().as_str(),
+                )
+                .unwrap(),
+            }],
+        };
+        let index_bytes = serde_json::to_vec(&index).unwrap();
+        let mut message = b"junban.plugin.registry.v1\0".to_vec();
+        use sha2::{Digest as _, Sha256};
+        message.extend_from_slice(&Sha256::digest(&index_bytes));
+        let mut envelope = junban_plugin_sdk::JRI1_MAGIC.to_vec();
+        envelope.extend_from_slice(&(index_bytes.len() as u32).to_be_bytes());
+        envelope.extend_from_slice(&index_bytes);
+        envelope.extend_from_slice(&root_key.sign(&message).to_bytes());
+        let registry =
+            parse_and_verify_registry(&envelope, &root_key.verifying_key().to_bytes()).unwrap();
+        VerifiedBundledPluginAdmission::new(
+            PluginPackageAdmission::inspect(stage_bytes(bytes)).unwrap(),
+            &registry,
+            authority.plugin_id(),
+            &authority.manifest().version,
+        )
+        .unwrap()
     }
 
     fn package_with_dependencies(
@@ -8868,6 +9159,7 @@ mod tests {
                 plugin_id: invocation.plugin_id.clone(),
                 package_generation: invocation.package_generation,
                 activation_epoch: invocation.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: None,
@@ -9021,6 +9313,111 @@ mod tests {
     }
 
     #[test]
+    fn grant_and_setting_receipt_probes_replay_before_current_plugin_authority() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::constant(1_800_000_020, 0);
+        let plugin = install_fixture(&mut connection, &store, now);
+
+        let permission = plugin.manifest.permissions[0].clone();
+        let grant_operation = OperationId::new();
+        let grant_request = ReplacePluginGrantsRequest::new(
+            plugin.plugin_id.clone(),
+            plugin.package_generation,
+            &plugin.manifest.permissions,
+            vec![permission.clone()],
+        )
+        .unwrap();
+        let grant_mutation =
+            replace_plugin_grants(&mut connection, grant_operation, grant_request, now).unwrap();
+
+        let setting_operation = OperationId::new();
+        let setting_request = SetPluginSettingRequest {
+            plugin_id: plugin.plugin_id.clone(),
+            package_generation: plugin.package_generation,
+            key: PluginId::parse("enabled").unwrap(),
+            value: SettingValue::Boolean(true),
+        };
+        let setting_mutation = set_plugin_setting(
+            &mut connection,
+            setting_operation,
+            setting_request.clone(),
+            now,
+        )
+        .unwrap();
+        uninstall_plugin(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            plugin.plugin_id.clone(),
+            now,
+        )
+        .unwrap();
+
+        let replayed_grant = replay_plugin_mutation(
+            &mut connection,
+            PluginMutationRequestIdentity::ReplaceGrants {
+                operation_id: grant_operation,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                permissions: vec![permission.clone()],
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&replayed_grant).unwrap(),
+            serde_json::to_vec(&grant_mutation).unwrap()
+        );
+
+        let replayed_setting = replay_plugin_mutation(
+            &mut connection,
+            PluginMutationRequestIdentity::SetSetting {
+                operation_id: setting_operation,
+                request: setting_request.clone(),
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&replayed_setting).unwrap(),
+            serde_json::to_vec(&setting_mutation).unwrap()
+        );
+
+        let mut changed_setting = setting_request;
+        changed_setting.value = SettingValue::Boolean(false);
+        assert_eq!(
+            replay_plugin_mutation(
+                &mut connection,
+                PluginMutationRequestIdentity::SetSetting {
+                    operation_id: setting_operation,
+                    request: changed_setting,
+                },
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
+        assert_eq!(
+            replay_plugin_mutation(
+                &mut connection,
+                PluginMutationRequestIdentity::ReplaceGrants {
+                    operation_id: grant_operation,
+                    plugin_id: plugin.plugin_id,
+                    package_generation: plugin.package_generation,
+                    permissions: Vec::new(),
+                },
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
+    }
+
+    #[test]
     fn local_package_requires_explicit_trust_and_community_policy() {
         let profile = TestProfile::new();
         let mut connection = profile.connection();
@@ -9098,6 +9495,55 @@ mod tests {
             .is_some()
         );
         crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
+    }
+
+    #[test]
+    fn bundled_install_requires_nonserializable_verified_registry_authority() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::constant(1_800_000_040, 0);
+        let (bytes, package, _) = package("bundled-plugin", "1.0.0");
+
+        assert_eq!(
+            install_plugin(
+                &mut connection,
+                &store,
+                OperationId::new(),
+                InstallPluginRequest {
+                    package: package.clone(),
+                    source: PluginInstallSource::BundledRegistry,
+                    replace_existing: false,
+                    allow_downgrade: false,
+                },
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::Conflict
+        );
+
+        let root_key = SigningKey::from_bytes(&[91; 32]);
+        let admission = verified_registry_admission(&bytes, &package, &root_key);
+        assert!(
+            install_bundled_plugin_admission(
+                &mut connection,
+                &store,
+                OperationId::new(),
+                admission,
+                false,
+                false,
+                now,
+            )
+            .unwrap()
+            .committed()
+            .is_some()
+        );
+        assert_eq!(
+            get_installed_plugin(&connection, package.plugin_id().clone())
+                .unwrap()
+                .plugin_id,
+            *package.plugin_id()
+        );
     }
 
     #[test]
@@ -10218,6 +10664,7 @@ mod tests {
             plugin_id: plugin.plugin_id.clone(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
+            outcome: PluginInvocationPublicOutcome::Completed,
             child_operation_id: Some(child_operation_id),
             domain_effect: Some(PluginDomainEffect::CreateTask {
                 task_id,
@@ -10394,6 +10841,69 @@ mod tests {
     }
 
     #[test]
+    fn operator_public_terminal_classifications_replay_exact_receipt_bytes() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::constant(1_800_000_183, 1);
+        let installed = install_fixture(&mut connection, &store, now);
+        let granted = grant_capabilities(&mut connection, &installed, &[Capability::Commands], now);
+        let plugin = activate_plugin(&mut connection, &store, &granted, now);
+
+        for outcome in [
+            PluginInvocationPublicOutcome::Completed,
+            PluginInvocationPublicOutcome::Cancelled,
+            PluginInvocationPublicOutcome::GuestTrap,
+            PluginInvocationPublicOutcome::Timeout,
+            PluginInvocationPublicOutcome::ResourceLimit,
+            PluginInvocationPublicOutcome::InvalidOutput,
+        ] {
+            let operation_id = OperationId::new();
+            let reservation = ReservePluginInvocationRequest {
+                operation_id,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                hook_kind: PluginHookKind::InvokeCommand,
+                entry: PluginManifestEntry::Command {
+                    command_id: PluginId::parse("run").unwrap(),
+                },
+                request_sha256: Sha256Digest::of(format!("{outcome:?}").as_bytes()),
+                delivery_operation_id: OperationId::new(),
+                resync_session: None,
+            };
+            reserve_invocation_for_test(&mut connection, reservation.clone(), now).unwrap();
+            let initial = terminalize_invocation_outcome_for_test(
+                &mut connection,
+                operation_id,
+                plugin.plugin_id.clone(),
+                plugin.package_generation,
+                plugin.activation_epoch,
+                outcome,
+                now,
+            )
+            .unwrap();
+            assert_eq!(initial.outcome, outcome);
+            let initial_bytes = serde_json::to_vec(&initial).unwrap();
+            let replay = reserve_invocation_for_test(&mut connection, reservation.clone(), now)
+                .unwrap()
+                .terminal()
+                .unwrap()
+                .clone();
+            assert!(replay.replayed);
+            assert_eq!(serde_json::to_vec(&replay).unwrap(), initial_bytes);
+
+            let mut changed = reservation;
+            changed.request_sha256 = Sha256Digest::of(b"changed terminal request");
+            assert_eq!(
+                reserve_invocation_for_test(&mut connection, changed, now).unwrap_err(),
+                RepositoryError::IdempotencyMismatch
+            );
+        }
+        crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
+    }
+
+    #[test]
     fn operator_domain_and_kv_terminal_receipts_replay_typed_results() {
         let profile = TestProfile::new();
         let mut connection = profile.connection();
@@ -10443,6 +10953,7 @@ mod tests {
         )
         .unwrap();
         let task_id = TaskId::new();
+        let child_operation_id = OperationId::new();
         let domain = commit_invocation_for_test(
             &mut connection,
             plan(CommitPluginInvocationRequest {
@@ -10450,7 +10961,8 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
-                child_operation_id: Some(OperationId::new()),
+                outcome: PluginInvocationPublicOutcome::Completed,
+                child_operation_id: Some(child_operation_id),
                 domain_effect: Some(PluginDomainEffect::CreateTask {
                     task_id,
                     draft: TaskDraft::new(TaskTitle::new("Typed terminal").unwrap()),
@@ -10468,7 +10980,8 @@ mod tests {
             PluginInvocationTerminalKind::DomainEffect
         );
         assert!(domain.mutation.as_ref().unwrap().newly_committed);
-        let replay = reserve_invocation_for_test(&mut connection, domain_reservation, now).unwrap();
+        let replay =
+            reserve_invocation_for_test(&mut connection, domain_reservation.clone(), now).unwrap();
         let replay = replay.terminal().unwrap();
         assert_eq!(
             replay.terminal_kind,
@@ -10476,6 +10989,79 @@ mod tests {
         );
         assert!(!replay.mutation.as_ref().unwrap().newly_committed);
         assert_eq!(replay.mutation, domain.mutation);
+        assert_eq!(
+            serde_json::to_vec(replay).unwrap(),
+            serde_json::to_vec(&domain).unwrap()
+        );
+        let mut changed_domain = domain_reservation;
+        changed_domain.request_sha256 = Sha256Digest::of(b"changed-domain-terminal");
+        assert_eq!(
+            reserve_invocation_for_test(&mut connection, changed_domain, now).unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
+
+        let rejected_operation = OperationId::new();
+        let rejected_reservation = reservation(rejected_operation, b"rejected-domain-terminal");
+        reserve_invocation_for_test(&mut connection, rejected_reservation.clone(), now).unwrap();
+        transition_invocation_for_test(
+            &mut connection,
+            TransitionPluginInvocationRequest {
+                operation_id: rejected_operation,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                expected_state: PluginInvocationState::Reserved,
+                next_state: PluginInvocationState::EffectCommitting,
+            },
+            now,
+        )
+        .unwrap();
+        let rejected = commit_invocation_for_test(
+            &mut connection,
+            plan(CommitPluginInvocationRequest {
+                invocation_operation_id: rejected_operation,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
+                child_operation_id: Some(child_operation_id),
+                domain_effect: Some(PluginDomainEffect::CreateTask {
+                    task_id,
+                    draft: TaskDraft::new(TaskTitle::new("Changed typed terminal").unwrap()),
+                }),
+                kv_patch: None,
+                resync_kv: None,
+                cursor: None,
+                resync_session: None,
+            }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            rejected.outcome,
+            PluginInvocationPublicOutcome::InvalidOutput
+        );
+        assert_eq!(
+            rejected.rejection,
+            Some(PluginGuestEffectRejection::IdempotencyMismatch)
+        );
+        let rejected_bytes = serde_json::to_vec(&rejected).unwrap();
+        let rejected_replay =
+            reserve_invocation_for_test(&mut connection, rejected_reservation.clone(), now)
+                .unwrap()
+                .terminal()
+                .unwrap()
+                .clone();
+        assert_eq!(
+            serde_json::to_vec(&rejected_replay).unwrap(),
+            rejected_bytes
+        );
+        let mut changed_rejection = rejected_reservation;
+        changed_rejection.request_sha256 = Sha256Digest::of(b"changed-rejected-terminal");
+        assert_eq!(
+            reserve_invocation_for_test(&mut connection, changed_rejection, now).unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
 
         let kv_operation = OperationId::new();
         let kv_reservation = reservation(kv_operation, b"kv-terminal");
@@ -10500,6 +11086,7 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: Some(PluginKvPatch {
@@ -10554,6 +11141,7 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: None,
@@ -10612,6 +11200,7 @@ mod tests {
     #[test]
     fn guest_effect_rejection_receipts_accept_only_closed_domain_effect_shapes() {
         let valid_rejection = CommittedPluginInvocation {
+            outcome: PluginInvocationPublicOutcome::InvalidOutput,
             terminal_kind: PluginInvocationTerminalKind::DomainEffect,
             mutation: None,
             cursor: None,
@@ -10620,7 +11209,8 @@ mod tests {
         };
         assert!(plugin_invocation_terminal_shape_is_valid(&valid_rejection));
 
-        let valid_old_read_only = CommittedPluginInvocation {
+        let valid_completed_read_only = CommittedPluginInvocation {
+            outcome: PluginInvocationPublicOutcome::Completed,
             terminal_kind: PluginInvocationTerminalKind::ReadOnly,
             mutation: None,
             cursor: None,
@@ -10628,9 +11218,12 @@ mod tests {
             replayed: false,
         };
         assert!(plugin_invocation_terminal_shape_is_valid(
-            &valid_old_read_only
+            &valid_completed_read_only
         ));
 
+        let mut invalid = valid_rejection.clone();
+        invalid.outcome = PluginInvocationPublicOutcome::Completed;
+        assert!(!plugin_invocation_terminal_shape_is_valid(&invalid));
         let mut invalid = valid_rejection.clone();
         invalid.terminal_kind = PluginInvocationTerminalKind::Kv;
         assert!(!plugin_invocation_terminal_shape_is_valid(&invalid));
@@ -10726,6 +11319,7 @@ mod tests {
             plugin_id: plugin.plugin_id.clone(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
+            outcome: PluginInvocationPublicOutcome::Completed,
             child_operation_id: Some(child_operation_id),
             domain_effect: Some(PluginDomainEffect::CreateTask { task_id, draft }),
             kv_patch: None,
@@ -10849,6 +11443,7 @@ mod tests {
             plugin_id: plugin.plugin_id.clone(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
+            outcome: PluginInvocationPublicOutcome::Completed,
             child_operation_id: None,
             domain_effect: None,
             kv_patch: None,
@@ -12526,6 +13121,7 @@ mod tests {
                 plugin_id: invocation.plugin_id.clone(),
                 package_generation: invocation.package_generation,
                 activation_epoch: invocation.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: None,
@@ -13121,6 +13717,7 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: None,
                 domain_effect: None,
                 kv_patch: None,
@@ -13244,6 +13841,7 @@ mod tests {
                         plugin_id: plugin.plugin_id.clone(),
                         package_generation: plugin.package_generation,
                         activation_epoch: plugin.activation_epoch,
+                        outcome: PluginInvocationPublicOutcome::Completed,
                         child_operation_id: None,
                         domain_effect: None,
                         kv_patch: None,
@@ -13293,6 +13891,7 @@ mod tests {
                     plugin_id: plugin.plugin_id.clone(),
                     package_generation: plugin.package_generation,
                     activation_epoch: plugin.activation_epoch,
+                    outcome: PluginInvocationPublicOutcome::Completed,
                     delivery: changed_completion,
                 },
                 now,
@@ -13307,6 +13906,7 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 delivery: completion.delivery.clone(),
             },
             now,
@@ -13373,6 +13973,7 @@ mod tests {
                 plugin_id: plugin.plugin_id.clone(),
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 delivery: authorized.delivery.clone(),
             },
             now,
@@ -13482,16 +14083,181 @@ mod tests {
         assert!(
             junban_app::PluginOperatorRequestIdentity::new(
                 OperationId::new(),
-                plugin.plugin_id,
+                plugin.plugin_id.clone(),
                 PluginHookKind::HandleEvent,
                 PluginId::parse("task-created").unwrap(),
-                identity.payload_sha256,
+                identity.payload_sha256.clone(),
             )
             .is_err()
+        );
+
+        set_plugin_desired_enabled(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            plugin.plugin_id.clone(),
+            false,
+            now,
+        )
+        .unwrap();
+        assert!(
+            replay_completed_plugin_operator(&mut connection, identity.clone(), now)
+                .unwrap()
+                .is_some()
+        );
+        uninstall_plugin(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            plugin.plugin_id,
+            now,
+        )
+        .unwrap();
+        let replay_after_uninstall =
+            replay_completed_plugin_operator(&mut connection, identity, now)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            serde_json::to_string(&replay_after_uninstall).unwrap(),
+            serde_json::to_string(&committed).unwrap()
         );
         crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
         let backup = crate::backup_ops::create_backup(&connection, &profile.path).unwrap();
         drop(backup);
+    }
+
+    #[test]
+    fn completed_surface_action_replays_with_stale_host_session_and_changed_body_conflicts() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::constant(1_800_000_188, 21);
+        let (bytes, authority, public_key) = package_with_surfaces(
+            "action-plugin",
+            "1.0.0",
+            Vec::new(),
+            &KEY_BYTES,
+            Vec::new(),
+            vec![SurfaceDeclaration {
+                id: "dashboard".to_owned(),
+                kind: SurfaceKind::View,
+                title: "Dashboard".to_owned(),
+                icon: None,
+                location: SurfaceLocation::Workspace,
+                actions: vec!["refresh".to_owned()],
+            }],
+        );
+        assert_eq!(publish_bytes(&store, &bytes).unwrap(), authority);
+        trust_publisher(
+            &mut connection,
+            OperationId::new(),
+            TrustPublisherRequest::new(public_key),
+            now,
+        )
+        .unwrap();
+        set_community_plugin_policy(&mut connection, OperationId::new(), true, now).unwrap();
+        install_plugin(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            InstallPluginRequest {
+                package: authority,
+                source: PluginInstallSource::CommunityRegistry,
+                replace_existing: false,
+                allow_downgrade: false,
+            },
+            now,
+        )
+        .unwrap();
+        let installed =
+            get_installed_plugin(&connection, PluginId::parse("action-plugin").unwrap()).unwrap();
+        let ui_grant = installed
+            .manifest
+            .permissions
+            .iter()
+            .find(|permission| permission.capability == Capability::UiView)
+            .unwrap()
+            .clone();
+        let granted = replace_plugin_grants(
+            &mut connection,
+            OperationId::new(),
+            ReplacePluginGrantsRequest::new(
+                installed.plugin_id.clone(),
+                installed.package_generation,
+                &installed.manifest.permissions,
+                vec![ui_grant],
+            )
+            .unwrap(),
+            now,
+        )
+        .unwrap();
+        assert!(granted.event.snapshot.is_some());
+        let granted = get_installed_plugin(&connection, installed.plugin_id).unwrap();
+        let plugin = activate_plugin(&mut connection, &store, &granted, now);
+
+        let surface_id = PluginId::parse("dashboard").unwrap();
+        let action_id = PluginId::parse("refresh").unwrap();
+        let entry = PluginManifestEntry::SurfaceAction {
+            surface_id: surface_id.clone(),
+            action_id: action_id.clone(),
+        };
+        let persisted_entry_id = junban_app::plugin_manifest_entry_persisted_id(&entry).unwrap();
+        let private_body = serde_json::to_vec(&InvocationRequest::handle_surface_action(
+            Some(surface_id.to_string()),
+            SurfaceAction {
+                surface_id: surface_id.to_string(),
+                action_id: action_id.to_string(),
+                values: Vec::new(),
+            },
+        ))
+        .unwrap();
+        let operation_id = OperationId::new();
+        let identity = junban_app::PluginOperatorRequestIdentity::from_canonical_private_body(
+            operation_id,
+            plugin.plugin_id.clone(),
+            PluginHookKind::HandleSurfaceAction,
+            persisted_entry_id,
+            surface_id.as_str(),
+            &private_body,
+        )
+        .unwrap();
+        let authorized = authorized_reservation(
+            &plugin,
+            operation_id,
+            PluginHookKind::HandleSurfaceAction,
+            entry,
+            PluginDeliveryMode::Active,
+            identity.payload_sha256.clone(),
+            None,
+        );
+        reserve_authorized_plugin_invocation(&mut connection, authorized.clone(), now).unwrap();
+        let committed = complete_authorized_plugin_invocation(
+            &mut connection,
+            CompletePluginInvocationRequest {
+                operation_id,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
+                delivery: authorized.delivery,
+            },
+            now,
+        )
+        .unwrap();
+
+        let replay = replay_completed_plugin_operator(&mut connection, identity.clone(), now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&replay).unwrap(),
+            serde_json::to_string(&committed).unwrap()
+        );
+        let mut changed = identity;
+        changed.payload_sha256 = Sha256Digest::of(b"changed action body");
+        assert_eq!(
+            replay_completed_plugin_operator(&mut connection, changed, now).unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
     }
 
     #[test]
@@ -13523,16 +14289,17 @@ mod tests {
                 plugin_id: plugin.plugin_id,
                 package_generation: plugin.package_generation,
                 activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 delivery: authorized.delivery,
             },
             now,
         )
         .unwrap();
-        let canonical_request: String = connection
+        let (canonical_request, canonical_response): (String, String) = connection
             .query_row(
-                "SELECT request_json FROM operation_receipts WHERE operation_id = ?1",
+                "SELECT request_json, response_json FROM operation_receipts WHERE operation_id = ?1",
                 [operation_id.to_string()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
         let backup = crate::backup_ops::create_backup(&connection, &profile.path).unwrap();
@@ -13575,6 +14342,43 @@ mod tests {
         assert!(
             crate::backup_ops::restore_backup(&mut connection, &profile.path, candidate).is_err()
         );
+        crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
+
+        let mut missing_outcome: serde_json::Value =
+            serde_json::from_str(&canonical_response).unwrap();
+        missing_outcome.as_object_mut().unwrap().remove("outcome");
+        let mut unknown_outcome: serde_json::Value =
+            serde_json::from_str(&canonical_response).unwrap();
+        unknown_outcome["outcome"] = serde_json::Value::String("unknown".to_owned());
+        for malformed_response in [missing_outcome.to_string(), unknown_outcome.to_string()] {
+            connection
+                .execute(
+                    "UPDATE operation_receipts SET response_json = ?2 WHERE operation_id = ?1",
+                    params![operation_id.to_string(), malformed_response],
+                )
+                .unwrap();
+            drop(connection);
+            assert!(crate::ProfileOwner::open(&profile.path).is_err());
+            connection = Connection::open(profile.path.join("junban.sqlite3")).unwrap();
+            let retained: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM operation_receipts WHERE operation_id = ?1",
+                    [operation_id.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(retained, 1);
+            connection
+                .execute(
+                    "UPDATE operation_receipts SET response_json = ?2 WHERE operation_id = ?1",
+                    params![operation_id.to_string(), canonical_response],
+                )
+                .unwrap();
+            drop(connection);
+            let owner = crate::ProfileOwner::open(&profile.path).unwrap();
+            drop(owner);
+            connection = Connection::open(profile.path.join("junban.sqlite3")).unwrap();
+        }
         crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
     }
 
@@ -13736,6 +14540,7 @@ mod tests {
                     plugin_id: plugin.plugin_id.clone(),
                     package_generation: plugin.package_generation,
                     activation_epoch: plugin.activation_epoch,
+                    outcome: PluginInvocationPublicOutcome::Completed,
                     delivery: catch_up.delivery.clone(),
                 },
                 now,
@@ -13750,6 +14555,7 @@ mod tests {
                     plugin_id: plugin.plugin_id.clone(),
                     package_generation: plugin.package_generation,
                     activation_epoch: plugin.activation_epoch,
+                    outcome: PluginInvocationPublicOutcome::Completed,
                     child_operation_id: None,
                     domain_effect: None,
                     kv_patch: None,
@@ -13772,6 +14578,7 @@ mod tests {
                     plugin_id: plugin.plugin_id.clone(),
                     package_generation: plugin.package_generation,
                     activation_epoch: plugin.activation_epoch,
+                    outcome: PluginInvocationPublicOutcome::Completed,
                     child_operation_id: None,
                     domain_effect: None,
                     kv_patch: None,
@@ -13924,6 +14731,7 @@ mod tests {
                             plugin_id: plugin.plugin_id.clone(),
                             package_generation: plugin.package_generation,
                             activation_epoch: plugin.activation_epoch,
+                            outcome: PluginInvocationPublicOutcome::Completed,
                             child_operation_id: None,
                             domain_effect: None,
                             kv_patch: None,
@@ -14943,6 +15751,7 @@ mod tests {
                     plugin_id: starting.plugin_id.clone(),
                     package_generation: starting.package_generation,
                     activation_epoch: starting.activation_epoch,
+                    outcome: PluginInvocationPublicOutcome::Completed,
                     child_operation_id: None,
                     domain_effect: None,
                     kv_patch: None,
@@ -15898,6 +16707,7 @@ mod tests {
                             plugin_id: plugin.plugin_id.clone(),
                             package_generation: plugin.package_generation,
                             activation_epoch: plugin.activation_epoch,
+                            outcome: PluginInvocationPublicOutcome::Completed,
                             child_operation_id: None,
                             domain_effect: None,
                             kv_patch: None,

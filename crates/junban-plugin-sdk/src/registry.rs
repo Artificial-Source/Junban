@@ -1,7 +1,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize as DeserializeDerive, Serialize};
 
@@ -54,8 +54,130 @@ pub struct RegistryEntry {
 
 #[derive(Clone, Debug)]
 pub struct VerifiedRegistry {
-    pub index: RegistryIndex,
-    pub index_sha256: String,
+    index: RegistryIndex,
+    index_sha256: String,
+}
+
+impl VerifiedRegistry {
+    #[must_use]
+    pub const fn index(&self) -> &RegistryIndex {
+        &self.index
+    }
+
+    #[must_use]
+    pub fn index_sha256(&self) -> &str {
+        &self.index_sha256
+    }
+}
+
+impl RegistryIndex {
+    /// Validate all schema, ordering, identity, presentation, and size fields.
+    pub fn validate(&self) -> Result<()> {
+        validate_index(self)
+    }
+
+    /// Serialize this validated index with the sole fixed-order JRI1 JSON authority.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| SdkError::CanonicalJson)?;
+        if bytes.is_empty() || bytes.len() > REGISTRY_INDEX_BYTES_MAX {
+            return Err(SdkError::Length {
+                field: "registry index",
+            });
+        }
+        Ok(bytes)
+    }
+
+    /// Parse a bounded index and require exact fixed-order canonical bytes.
+    pub fn parse_canonical(bytes: &[u8]) -> Result<Self> {
+        if bytes.is_empty() || bytes.len() > REGISTRY_INDEX_BYTES_MAX {
+            return Err(SdkError::Length {
+                field: "registry index",
+            });
+        }
+        let index = serde_json::from_slice(bytes).map_err(|_| SdkError::CanonicalJson)?;
+        Self::validate(&index)?;
+        if serde_json::to_vec(&index).map_err(|_| SdkError::CanonicalJson)? != bytes {
+            return Err(SdkError::CanonicalJson);
+        }
+        Ok(index)
+    }
+}
+
+/// Deterministically serialize and sign one JRI1 registry envelope.
+///
+/// The signature covers the existing domain-separated hash of the exact raw
+/// canonical index bytes. The index root key identifier must match the signing
+/// key; the completed envelope is immediately verified before it is returned.
+pub fn pack_registry(index: &RegistryIndex, signing_key: &SigningKey) -> Result<Vec<u8>> {
+    let index_bytes = index.canonical_bytes()?;
+    let public_key = signing_key.verifying_key().to_bytes();
+    if decode_hex_32(&index.root_key_id, "root_key_id")? != sha256(&public_key) {
+        return Err(SdkError::Registry {
+            field: "root_key_id",
+        });
+    }
+    let mut message = Vec::with_capacity(REGISTRY_DOMAIN.len() + 32);
+    message.extend_from_slice(REGISTRY_DOMAIN);
+    message.extend_from_slice(&sha256(&index_bytes));
+    let signature = signing_key.sign(&message).to_bytes();
+    let capacity = 12_usize
+        .checked_add(index_bytes.len())
+        .and_then(|value| value.checked_add(signature.len()))
+        .ok_or(SdkError::Length { field: "registry" })?;
+    if capacity > REGISTRY_ENVELOPE_BYTES_MAX {
+        return Err(SdkError::Length { field: "registry" });
+    }
+    let mut envelope = Vec::with_capacity(capacity);
+    envelope.extend_from_slice(JRI1_MAGIC);
+    envelope.extend_from_slice(
+        &u32::try_from(index_bytes.len())
+            .map_err(|_| SdkError::Length {
+                field: "registry index",
+            })?
+            .to_be_bytes(),
+    );
+    envelope.extend_from_slice(&index_bytes);
+    envelope.extend_from_slice(&signature);
+    let verified = parse_and_verify_registry(&envelope, &public_key)?;
+    if verified.index() != index {
+        return Err(SdkError::Registry {
+            field: "signed index",
+        });
+    }
+    Ok(envelope)
+}
+
+/// Build one registry entry by deriving every package-bound field from an
+/// already verified JBP1 package. Only sorted presentation search tags remain
+/// caller supplied.
+pub fn registry_entry_from_verified_package(
+    package: &VerifiedPackage<'_>,
+    search_tags: Vec<String>,
+) -> Result<RegistryEntry> {
+    let manifest = &package.manifest;
+    let entry = RegistryEntry {
+        plugin_id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        package_sha256: package.identities.package_sha256.clone(),
+        package_size: package.identities.package_size,
+        publisher_key_id: package.identities.key_id.clone(),
+        name: manifest.name.clone(),
+        description: manifest.description.clone(),
+        author: manifest.publisher.name.clone(),
+        license: manifest.license.clone(),
+        search_tags,
+        runtime_profile: manifest.runtime_profile,
+        requested_capabilities: manifest
+            .permissions
+            .iter()
+            .map(|permission| permission.capability)
+            .collect(),
+        filename: registry_package_path(&package.identities.package_sha256)?,
+    };
+    validate_entry(&entry)?;
+    validate_registry_package_agreement(&entry, package)?;
+    Ok(entry)
 }
 
 pub fn parse_and_verify_registry(
@@ -108,12 +230,7 @@ pub fn parse_and_verify_registry(
     root.verify_strict(&message, &Signature::from_bytes(signature_bytes))
         .map_err(|_| SdkError::Signature)?;
 
-    let index: RegistryIndex =
-        serde_json::from_slice(index_bytes).map_err(|_| SdkError::CanonicalJson)?;
-    validate_index(&index)?;
-    if serde_json::to_vec(&index).map_err(|_| SdkError::CanonicalJson)? != index_bytes {
-        return Err(SdkError::CanonicalJson);
-    }
+    let index = RegistryIndex::parse_canonical(index_bytes)?;
     let root_key_id = sha256(compiled_root_key);
     if decode_hex_32(&index.root_key_id, "root_key_id")? != root_key_id {
         return Err(SdkError::Registry {
@@ -254,14 +371,7 @@ fn validate_index(index: &RegistryIndex) -> Result<()> {
     }
     let mut previous: Option<(&str, semver::Version)> = None;
     for entry in &index.entries {
-        if !is_canonical_id(&entry.plugin_id) {
-            return Err(SdkError::Registry { field: "plugin_id" });
-        }
-        let version = semver::Version::parse(&entry.version)
-            .map_err(|_| SdkError::Registry { field: "version" })?;
-        if version.to_string() != entry.version {
-            return Err(SdkError::Registry { field: "version" });
-        }
+        let version = validate_entry(entry)?;
         if previous.as_ref().is_some_and(|(id, old_version)| {
             (*id, old_version) >= (entry.plugin_id.as_str(), &version)
         }) {
@@ -269,57 +379,68 @@ fn validate_index(index: &RegistryIndex) -> Result<()> {
                 field: "registry entries",
             });
         }
-        decode_hex_32(&entry.package_sha256, "package_sha256")?;
-        decode_hex_32(&entry.publisher_key_id, "publisher_key_id")?;
-        if entry.package_size == 0 || entry.package_size > crate::package::PACKAGE_BYTES_MAX as u64
-        {
-            return Err(SdkError::Registry {
-                field: "package_size",
-            });
-        }
-        validate_visible(&entry.name, 1, 128, false, "registry.name")?;
-        validate_visible(&entry.description, 0, 512, true, "registry.description")?;
-        validate_visible(&entry.author, 1, 128, false, "registry.author")?;
-        if entry.license.is_empty()
-            || entry.license.len() > 128
-            || !entry.license.is_ascii()
-            || spdx::Expression::parse(&entry.license).is_err()
-        {
-            return Err(SdkError::Registry { field: "license" });
-        }
-        if entry.search_tags.len() > REGISTRY_SEARCH_TAGS_MAX {
+        previous = Some((&entry.plugin_id, version));
+    }
+    Ok(())
+}
+
+fn validate_entry(entry: &RegistryEntry) -> Result<semver::Version> {
+    if !is_canonical_id(&entry.plugin_id) {
+        return Err(SdkError::Registry { field: "plugin_id" });
+    }
+    let version = semver::Version::parse(&entry.version)
+        .map_err(|_| SdkError::Registry { field: "version" })?;
+    if version.to_string() != entry.version {
+        return Err(SdkError::Registry { field: "version" });
+    }
+    decode_hex_32(&entry.package_sha256, "package_sha256")?;
+    decode_hex_32(&entry.publisher_key_id, "publisher_key_id")?;
+    if entry.package_size == 0 || entry.package_size > crate::package::PACKAGE_BYTES_MAX as u64 {
+        return Err(SdkError::Registry {
+            field: "package_size",
+        });
+    }
+    validate_visible(&entry.name, 1, 128, false, "registry.name")?;
+    validate_visible(&entry.description, 0, 512, true, "registry.description")?;
+    validate_visible(&entry.author, 1, 128, false, "registry.author")?;
+    if entry.license.is_empty()
+        || entry.license.len() > 128
+        || !entry.license.is_ascii()
+        || spdx::Expression::parse(&entry.license).is_err()
+    {
+        return Err(SdkError::Registry { field: "license" });
+    }
+    if entry.search_tags.len() > REGISTRY_SEARCH_TAGS_MAX {
+        return Err(SdkError::Registry {
+            field: "search_tags",
+        });
+    }
+    validate_sorted_unique(&entry.search_tags, "search_tags")?;
+    for tag in &entry.search_tags {
+        if !is_canonical_id(tag) {
             return Err(SdkError::Registry {
                 field: "search_tags",
             });
         }
-        validate_sorted_unique(&entry.search_tags, "search_tags")?;
-        for tag in &entry.search_tags {
-            if !is_canonical_id(tag) {
-                return Err(SdkError::Registry {
-                    field: "search_tags",
-                });
-            }
-        }
-        if entry.requested_capabilities.len() > REQUESTED_CAPABILITIES_MAX {
-            return Err(SdkError::Registry {
-                field: "requested_capabilities",
-            });
-        }
-        if entry
-            .requested_capabilities
-            .windows(2)
-            .any(|pair| pair[0].as_str() >= pair[1].as_str())
-        {
-            return Err(SdkError::Order {
-                field: "requested_capabilities",
-            });
-        }
-        if entry.filename != registry_package_path(&entry.package_sha256)? {
-            return Err(SdkError::Registry { field: "filename" });
-        }
-        previous = Some((&entry.plugin_id, version));
     }
-    Ok(())
+    if entry.requested_capabilities.len() > REQUESTED_CAPABILITIES_MAX {
+        return Err(SdkError::Registry {
+            field: "requested_capabilities",
+        });
+    }
+    if entry
+        .requested_capabilities
+        .windows(2)
+        .any(|pair| pair[0].as_str() >= pair[1].as_str())
+    {
+        return Err(SdkError::Order {
+            field: "requested_capabilities",
+        });
+    }
+    if entry.filename != registry_package_path(&entry.package_sha256)? {
+        return Err(SdkError::Registry { field: "filename" });
+    }
+    Ok(version)
 }
 
 fn canonical_version(value: &str, field: &'static str) -> Result<()> {

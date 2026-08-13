@@ -62,6 +62,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`../goals/rust-rewrite/evidence/phase-7-wave-2-plan.md`](../goals/rust-rewrite/evidence/phase-7-wave-2-plan.md): hostile child-runtime slices, patched Wasmtime LTS decision and Wave 2 validation boundary
 - [`../goals/rust-rewrite/evidence/phase-7-wave-2-slice-2a.md`](../goals/rust-rewrite/evidence/phase-7-wave-2-slice-2a.md): isolated child, strict private-protocol, exact dependency, process, and audit evidence
 - [`../goals/rust-rewrite/evidence/phase-7-process-memory-calibration-plan.md`](../goals/rust-rewrite/evidence/phase-7-process-memory-calibration-plan.md): exact Linux/macOS/Windows child process-memory campaign, raw JSON authorities, macOS cap blocker, and pending hostile-cap protocol
+- [`../goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md`](../goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md): corrected SDK/signing, reference-package, dogfood, cross-platform, clean-candidate, and separate default/Rust/TypeScript closure protocol
 - [`../goals/rust-rewrite/evidence/phase-7-review-ledger.md`](../goals/rust-rewrite/evidence/phase-7-review-ledger.md): Phase 7 specialist findings and closure evidence
 - [`../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md`](../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md): independent legacy-rendered Phase 7 Extensions/plugin visual authorities and manifest
 - [`../dogfood-output/phase-2/report.md`](../dogfood-output/phase-2/report.md): Phase 2 browser and recovery dogfood findings
@@ -72,6 +73,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`architecture.md`](architecture.md): workspace boundaries and runtime ownership
 - [`security.md`](security.md): standing security posture and supply-chain policy
 - [`ai-and-voice.md`](ai-and-voice.md): optional cloud AI chat, tools/approvals, and browser-local or cloud speech
+- [`plugins.md`](plugins.md): portable package, trust, isolated runtime, registry, and operator API behavior
 - [`cli.md`](cli.md): native CLI setup, catalog, commands, JSON contract, and credentials
 - [`mcp.md`](mcp.md): native MCP stdio server, scopes, resources, prompts, and lifecycle
 - [`accessibility.md`](accessibility.md): accessibility contract for UI phases

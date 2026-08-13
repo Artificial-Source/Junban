@@ -10,10 +10,12 @@ publish = false
 
 [features]
 default = []
+artifact-cli = ["dep:clap", "dep:libc"]
 codegen = []
 
 [dependencies]
 base64.workspace = true
+clap = { workspace = true, optional = true }
 ed25519-dalek.workspace = true
 jiff.workspace = true
 semver.workspace = true
@@ -26,6 +28,9 @@ uuid.workspace = true
 wasmparser.workspace = true
 wit-parser.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, optional = true }
+
 [dev-dependencies]
 proptest.workspace = true
 
@@ -33,6 +38,11 @@ proptest.workspace = true
 name = "junban-plugin-body-codegen"
 path = "src/bin/junban-plugin-body-codegen.rs"
 required-features = ["codegen"]
+
+[[bin]]
+name = "junban-plugin-artifact"
+path = "src/bin/junban-plugin-artifact.rs"
+required-features = ["artifact-cli"]
 
 [lints]
 workspace = true

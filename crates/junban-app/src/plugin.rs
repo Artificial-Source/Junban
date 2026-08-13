@@ -373,6 +373,74 @@ impl PluginPackageAdmission {
     }
 }
 
+/// Nonserializable proof that one staged package exact-matches an entry from a
+/// registry accepted by the SDK's signed JRI1 authority.
+#[derive(Debug)]
+pub struct VerifiedBundledPluginAdmission {
+    admission: PluginPackageAdmission,
+    registry_index_sha256: Sha256Digest,
+}
+
+impl VerifiedBundledPluginAdmission {
+    pub fn new(
+        admission: PluginPackageAdmission,
+        registry: &junban_plugin_sdk::VerifiedRegistry,
+        plugin_id: &PluginId,
+        version: &str,
+    ) -> Result<Self, SdkError> {
+        let package = admission.package();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == plugin_id.as_str() && entry.version == version)
+            .ok_or(SdkError::Registry { field: "entry" })?;
+        let manifest = package.manifest();
+        let requested_capabilities: Vec<_> = manifest
+            .permissions
+            .iter()
+            .map(|permission| permission.capability)
+            .collect();
+        if entry.plugin_id != package.plugin_id().as_str()
+            || entry.version != package.manifest().version
+            || entry.package_sha256 != package.package_sha256().as_str()
+            || entry.package_size != package.package_size()
+            || entry.publisher_key_id != package.publisher_key_id().as_str()
+            || entry.name != manifest.name
+            || entry.description != manifest.description
+            || entry.author != manifest.publisher.name
+            || entry.license != manifest.license
+            || entry.runtime_profile != manifest.runtime_profile
+            || entry.requested_capabilities != requested_capabilities
+            || entry.filename
+                != junban_plugin_sdk::registry_package_path(package.package_sha256().as_str())?
+        {
+            return Err(SdkError::Registry {
+                field: "entry/package agreement",
+            });
+        }
+        Ok(Self {
+            admission,
+            registry_index_sha256: Sha256Digest::parse(registry.index_sha256().to_owned())?,
+        })
+    }
+
+    #[must_use]
+    pub const fn package(&self) -> &PluginPackageAuthority {
+        self.admission.package()
+    }
+
+    #[must_use]
+    pub const fn registry_index_sha256(&self) -> &Sha256Digest {
+        &self.registry_index_sha256
+    }
+
+    #[must_use]
+    pub fn into_parts(self) -> (PluginPackageAdmission, Sha256Digest) {
+        (self.admission, self.registry_index_sha256)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct InstallPluginRequest {
     pub package: PluginPackageAuthority,
@@ -525,7 +593,7 @@ pub struct PluginGrant {
     pub granted_at: Timestamp,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReplacePluginGrantsRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
@@ -551,7 +619,7 @@ impl ReplacePluginGrantsRequest {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RevokePluginGrantsRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
@@ -565,7 +633,7 @@ pub struct PluginSetting {
     pub updated_at: Timestamp,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SetPluginSettingRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
@@ -573,11 +641,48 @@ pub struct SetPluginSettingRequest {
     pub value: SettingValue,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeletePluginSettingRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
     pub key: PluginId,
+}
+
+/// Stable caller-known identity used only to replay plugin grant/setting
+/// mutations before consulting current manifest or runtime authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PluginMutationRequestIdentity {
+    ReplaceGrants {
+        operation_id: OperationId,
+        plugin_id: PluginId,
+        package_generation: u64,
+        permissions: Vec<Permission>,
+    },
+    RevokeGrants {
+        operation_id: OperationId,
+        plugin_id: PluginId,
+        package_generation: u64,
+    },
+    SetSetting {
+        operation_id: OperationId,
+        request: SetPluginSettingRequest,
+    },
+    DeleteSetting {
+        operation_id: OperationId,
+        request: DeletePluginSettingRequest,
+    },
+}
+
+impl PluginMutationRequestIdentity {
+    #[must_use]
+    pub const fn operation_id(&self) -> OperationId {
+        match self {
+            Self::ReplaceGrants { operation_id, .. }
+            | Self::RevokeGrants { operation_id, .. }
+            | Self::SetSetting { operation_id, .. }
+            | Self::DeleteSetting { operation_id, .. } => *operation_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -979,6 +1084,7 @@ pub struct CompletePluginInvocationRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
     pub activation_epoch: u64,
+    pub outcome: PluginInvocationPublicOutcome,
     pub delivery: crate::PluginInvocationDelivery,
 }
 
@@ -1192,6 +1298,7 @@ pub struct CommitPluginInvocationRequest {
     pub plugin_id: PluginId,
     pub package_generation: u64,
     pub activation_epoch: u64,
+    pub outcome: PluginInvocationPublicOutcome,
     pub child_operation_id: Option<OperationId>,
     pub domain_effect: Option<PluginDomainEffect>,
     pub kv_patch: Option<PluginKvPatch>,
@@ -1321,6 +1428,7 @@ pub struct PlannedPluginInvocationCommit {
     pub plugin_id: PluginId,
     pub package_generation: u64,
     pub activation_epoch: u64,
+    pub outcome: PluginInvocationPublicOutcome,
     pub domain_mutation: Option<PlannedPluginDomainMutation>,
     pub kv_patch: Option<PluginKvPatch>,
     pub resync_kv: Option<PluginResyncKvCommit>,
@@ -1352,6 +1460,7 @@ fn plan_plugin_invocation_commit(
         plugin_id,
         package_generation,
         activation_epoch,
+        outcome,
         child_operation_id,
         domain_effect,
         kv_patch,
@@ -1362,6 +1471,12 @@ fn plan_plugin_invocation_commit(
     if domain_effect.is_some() != child_operation_id.is_some()
         || (domain_effect.is_some() && kv_patch.is_some())
         || child_operation_id == Some(invocation_operation_id)
+        || (outcome != PluginInvocationPublicOutcome::Completed
+            && (domain_effect.is_some()
+                || kv_patch.is_some()
+                || resync_kv.is_some()
+                || cursor.is_some()
+                || resync_session.is_some()))
     {
         return Err(RepositoryError::Conflict);
     }
@@ -1429,6 +1544,7 @@ fn plan_plugin_invocation_commit(
         plugin_id,
         package_generation,
         activation_epoch,
+        outcome,
         domain_mutation,
         kv_patch,
         resync_kv,
@@ -1444,6 +1560,19 @@ pub enum PluginInvocationTerminalKind {
     Http,
     Kv,
     DomainEffect,
+}
+
+/// Closed public classification durably bound to an operator invocation receipt.
+/// Authority and session failures never enter receipt material.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginInvocationPublicOutcome {
+    Completed,
+    Cancelled,
+    GuestTrap,
+    Timeout,
+    ResourceLimit,
+    InvalidOutput,
 }
 
 /// Closed storage-boundary classification for an authorized guest effect that
@@ -1475,6 +1604,7 @@ impl PluginGuestEffectRejection {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommittedPluginInvocation {
+    pub outcome: PluginInvocationPublicOutcome,
     pub terminal_kind: PluginInvocationTerminalKind,
     pub mutation: Option<CommittedMutation>,
     pub cursor: Option<PluginEventCursor>,
@@ -1606,6 +1736,18 @@ pub trait PluginRepository: Send + Sync + 'static {
         plugin_unavailable()
     }
 
+    /// Admit a package only through nonserializable signed-registry authority.
+    fn install_bundled_plugin_admission(
+        &self,
+        _operation_id: OperationId,
+        _admission: VerifiedBundledPluginAdmission,
+        _replace_existing: bool,
+        _allow_downgrade: bool,
+        _now: Timestamp,
+    ) -> RepositoryFuture<'_, PluginMutationOutcome> {
+        plugin_unavailable()
+    }
+
     /// Reverify referenced package objects and quarantine corrupt authority.
     fn reconcile_plugin_packages(
         &self,
@@ -1730,6 +1872,14 @@ pub trait PluginRepository: Send + Sync + 'static {
         &self,
         _plugin_id: PluginId,
     ) -> RepositoryFuture<'_, Vec<PluginSetting>> {
+        plugin_unavailable()
+    }
+
+    fn replay_plugin_mutation(
+        &self,
+        _identity: PluginMutationRequestIdentity,
+        _now: Timestamp,
+    ) -> RepositoryFuture<'_, Option<CommittedMutation>> {
         plugin_unavailable()
     }
 
@@ -2122,6 +2272,7 @@ mod tests {
                 plugin_id: PluginId::parse("planner-test").unwrap(),
                 package_generation: 1,
                 activation_epoch: 1,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: Some(OperationId::new()),
                 domain_effect: Some(effect),
                 kv_patch: None,
@@ -2149,6 +2300,7 @@ mod tests {
                 plugin_id: PluginId::parse("planner-test").unwrap(),
                 package_generation: 1,
                 activation_epoch: 1,
+                outcome: PluginInvocationPublicOutcome::Completed,
                 child_operation_id: Some(operation_id),
                 domain_effect: Some(PluginDomainEffect::DeleteTask { task_id }),
                 kv_patch: None,

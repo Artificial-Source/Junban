@@ -649,6 +649,7 @@ fn command_dispatch(
         delivery_operation_id,
         mode: junban_app::PluginDeliveryMode::Active,
         retained_event_source: None,
+        expected_host_session_id: None,
         request,
     }
 }

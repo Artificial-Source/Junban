@@ -8,6 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +23,16 @@ const PLUGIN_SDK_TYPESCRIPT_CONSUMER = path.join(
   "consumers",
   "typescript",
 );
+
+/** Shipped source reference whose Node dependencies are author-only build tools. */
+const PLUGIN_REFERENCE_TYPESCRIPT = path.join("plugins", "reference", "import-typescript");
+
+const REFERENCE_AUTHOR_TOOL_PACKAGES = new Set([
+  "@bytecodealliance/componentize-js",
+  "@bytecodealliance/jco",
+  "prettier",
+  "typescript",
+]);
 
 /** Filenames that indicate a Node package or install tree. */
 const FORBIDDEN_NAMES = new Set([
@@ -70,7 +81,12 @@ function walk(dir, visit) {
     const full = path.join(dir, entry.name);
     const descend = visit(full, entry);
     if (entry.isDirectory()) {
-      if (descend === false || entry.name === "target" || entry.name === "dist") {
+      if (
+        descend === false ||
+        entry.name === "target" ||
+        entry.name === "dist" ||
+        entry.name.toLowerCase() === "node_modules"
+      ) {
         continue;
       }
       walk(full, visit);
@@ -113,6 +129,21 @@ for (const nativeRoot of NATIVE_ROOTS) {
       ) {
         errors.push(`${rel}: backend/native JavaScript or TypeScript is not allowed`);
       }
+      if (lower.endsWith(".rs")) {
+        const source = fs.readFileSync(full, "utf8");
+        if (/plugins[\\/]reference[\\/]import-typescript/i.test(source)) {
+          errors.push(
+            `${rel}: native runtime must not import the TypeScript reference source tree`,
+          );
+        }
+        if (
+          /(?:Command|TokioCommand)::new\(\s*"(?:node|nodejs|npm|npx|pnpm|yarn|bun|deno)"/i.test(
+            source,
+          )
+        ) {
+          errors.push(`${rel}: native runtime must not launch Node author tooling`);
+        }
+      }
     }
   });
 }
@@ -135,6 +166,44 @@ if (fs.existsSync(consumerPackagePath)) {
   }
 }
 
+const referencePackagePath = path.join(root, PLUGIN_REFERENCE_TYPESCRIPT, "package.json");
+if (!fs.existsSync(referencePackagePath)) {
+  errors.push(`${PLUGIN_REFERENCE_TYPESCRIPT}/package.json: pinned author package is missing`);
+} else {
+  const pkg = JSON.parse(fs.readFileSync(referencePackagePath, "utf8"));
+  const expected = {
+    name: "junban-reference-import-typescript",
+    version: "0.1.0",
+    private: true,
+    type: "module",
+    engines: {
+      node: "24.13.1",
+      npm: "11.18.0",
+    },
+    scripts: {
+      build: "node ./build.mjs --build",
+      check: "node ./build.mjs --check && node --experimental-strip-types ./test/command.test.ts",
+      test: "node --experimental-strip-types ./test/command.test.ts",
+    },
+    devDependencies: {
+      "@bytecodealliance/componentize-js": "0.22.0",
+      "@bytecodealliance/jco": "1.26.1",
+      prettier: "3.9.6",
+      typescript: "6.0.3",
+    },
+    overrides: {
+      "@bytecodealliance/jco": {
+        "@bytecodealliance/componentize-js": "0.22.0",
+      },
+    },
+  };
+  if (!isDeepStrictEqual(pkg, expected)) {
+    errors.push(
+      `${PLUGIN_REFERENCE_TYPESCRIPT}/package.json: author package must remain private, build-only, and exact-pinned`,
+    );
+  }
+}
+
 // Frontend source must stay browser-only even though the development scripts use Node.
 const frontendDir = path.join(root, "src");
 const nodeImportPattern = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["']node:/;
@@ -153,9 +222,29 @@ const rootPackagePath = path.join(root, "package.json");
 if (fs.existsSync(rootPackagePath)) {
   const pkg = JSON.parse(fs.readFileSync(rootPackagePath, "utf8"));
   const prod = pkg.dependencies ?? {};
-  for (const name of Object.keys(prod)) {
+  for (const [name, specification] of Object.entries(prod)) {
     if (FORBIDDEN_PROD_PACKAGES.includes(name) || name.startsWith("@nestjs/")) {
       errors.push(`package.json: production dependency "${name}" looks like backend Node runtime`);
+    }
+    if (REFERENCE_AUTHOR_TOOL_PACKAGES.has(name)) {
+      errors.push(
+        `package.json: reference author tool "${name}" must not be a production dependency`,
+      );
+    }
+    if (
+      typeof specification === "string" &&
+      /plugins[\\/]reference[\\/]import-typescript/i.test(specification)
+    ) {
+      errors.push(
+        `package.json: production dependency "${name}" must not reference TypeScript author tooling`,
+      );
+    }
+  }
+  for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
+    if (/plugins[\\/]reference[\\/]import-typescript/i.test(command)) {
+      errors.push(
+        `package.json: root script "${name}" must not launch TypeScript reference tooling`,
+      );
     }
   }
 }

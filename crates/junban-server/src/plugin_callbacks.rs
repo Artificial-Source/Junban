@@ -1822,6 +1822,7 @@ fn adapt_decoded_plugin_effect(
         plugin_id: delivery.authority.plugin_id.clone(),
         package_generation: delivery.authority.package_generation,
         activation_epoch: delivery.authority.activation_epoch,
+        outcome: junban_app::PluginInvocationPublicOutcome::Completed,
         child_operation_id: None,
         domain_effect: None,
         kv_patch: None,

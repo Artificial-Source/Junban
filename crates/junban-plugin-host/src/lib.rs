@@ -8,7 +8,7 @@ mod transfer_bounds;
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
-    sync::{Arc, mpsc},
+    sync::{Arc, OnceLock, mpsc},
     thread::JoinHandle,
     time::Duration,
 };
@@ -19,6 +19,7 @@ use junban_plugin_sdk::{
     ProtocolIoError, TYPESCRIPT_LINEAR_MEMORY_BYTES, read_parent_body, read_parent_frame,
     write_child_message,
 };
+use rayon::ThreadPoolBuilder;
 use wasmtime::{Config, Engine, InstanceAllocationStrategy, ProfilingStrategy};
 
 use runtime::{
@@ -27,7 +28,17 @@ use runtime::{
 };
 
 const RUNTIME_THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
+// Two workers keep the largest TypeScript component's compilation peak below
+// its frozen cgroup budget while retaining bounded parallel compilation.
+const PARALLEL_COMPILATION_WORKERS: usize = 2;
+const PARALLEL_COMPILATION_STACK_BYTES: usize = 1024 * 1024;
 const OUTBOUND_CHANNEL_CAPACITY: usize = 8;
+
+#[derive(Clone, Copy)]
+struct ParallelCompilationPoolError;
+
+static PARALLEL_COMPILATION_POOL: OnceLock<Result<(), ParallelCompilationPoolError>> =
+    OnceLock::new();
 
 /// One reservation matches the largest frozen one-memory guest profile. Wasmtime
 /// emits explicit bounds checks when this is below the 4-GiB wasm32 address space.
@@ -257,15 +268,29 @@ impl ProtocolState {
     }
 }
 
-pub fn run_child(
-    reader: &mut impl Read,
-    writer: &mut (impl Write + Send),
-) -> Result<(), HostError> {
+fn initialize_parallel_compilation_pool() -> Result<(), HostError> {
+    match PARALLEL_COMPILATION_POOL.get_or_init(|| {
+        ThreadPoolBuilder::new()
+            .num_threads(PARALLEL_COMPILATION_WORKERS)
+            .stack_size(PARALLEL_COMPILATION_STACK_BYTES)
+            .thread_name(|index| format!("junban-plugin-compiler-{index}"))
+            .build_global()
+            .map_err(|_| ParallelCompilationPoolError)
+    }) {
+        Ok(()) => Ok(()),
+        Err(ParallelCompilationPoolError) => Err(HostError::Engine),
+    }
+}
+
+fn build_engine() -> Result<Engine, HostError> {
+    initialize_parallel_compilation_pool()?;
+
     let mut config = Config::new();
     config
         .wasm_component_model(true)
         .wasm_component_model_gc(false)
         .async_support(false)
+        .parallel_compilation(true)
         .consume_fuel(true)
         .epoch_interruption(true)
         .allocation_strategy(InstanceAllocationStrategy::OnDemand)
@@ -274,7 +299,14 @@ pub fn run_child(
         .memory_reservation_for_growth(WASMTIME_MEMORY_RESERVATION_FOR_GROWTH_BYTES)
         .profiler(ProfilingStrategy::None)
         .max_wasm_stack(usize::try_from(GUEST_STACK_BYTES).map_err(|_| HostError::Engine)?);
-    let engine = Engine::new(&config).map_err(|_| HostError::Engine)?;
+    Engine::new(&config).map_err(|_| HostError::Engine)
+}
+
+pub fn run_child(
+    reader: &mut impl Read,
+    writer: &mut (impl Write + Send),
+) -> Result<(), HostError> {
+    let engine = build_engine()?;
 
     std::thread::scope(|scope| {
         let (outbound_sender, outbound_receiver) =
@@ -627,5 +659,33 @@ mod tests {
         assert_eq!(WASMTIME_MEMORY_RESERVATION_BYTES, 128 * 1024 * 1024);
         assert_eq!(WASMTIME_MEMORY_GUARD_BYTES, 0);
         assert_eq!(WASMTIME_MEMORY_RESERVATION_FOR_GROWTH_BYTES, 0);
+    }
+
+    #[test]
+    fn parallel_compilation_pool_has_frozen_bounds() {
+        assert_eq!(PARALLEL_COMPILATION_WORKERS, 2);
+        assert_eq!(PARALLEL_COMPILATION_STACK_BYTES, 1024 * 1024);
+        initialize_parallel_compilation_pool().unwrap();
+        assert_eq!(rayon::current_num_threads(), PARALLEL_COMPILATION_WORKERS);
+    }
+
+    #[test]
+    fn parallel_compilation_pool_initialization_is_concurrently_reusable() {
+        std::thread::scope(|scope| {
+            let handles = (0..8)
+                .map(|_| scope.spawn(initialize_parallel_compilation_pool))
+                .collect::<Vec<_>>();
+            for handle in handles {
+                assert_eq!(handle.join().unwrap(), Ok(()));
+            }
+        });
+        assert_eq!(rayon::current_num_threads(), PARALLEL_COMPILATION_WORKERS);
+    }
+
+    #[test]
+    fn engine_build_succeeds_with_the_bounded_compilation_pool() {
+        let engine = build_engine().unwrap();
+        assert_eq!(rayon::current_num_threads(), PARALLEL_COMPILATION_WORKERS);
+        drop(engine);
     }
 }

@@ -875,9 +875,10 @@ impl RuntimeServicePort for MockService {
 
     fn complete_invocation(
         &self,
-        _request: junban_app::CompletePluginInvocationRequest,
+        request: junban_app::CompletePluginInvocationRequest,
         _now: Timestamp,
     ) -> ServiceFuture<CommittedPluginInvocation> {
+        let outcome = request.outcome;
         let fail = {
             let mut state = self.lock();
             state.counts.completions += 1;
@@ -889,6 +890,7 @@ impl RuntimeServicePort for MockService {
                 Err(AppError::Conflict)
             } else {
                 Ok(CommittedPluginInvocation {
+                    outcome,
                     terminal_kind: PluginInvocationTerminalKind::ReadOnly,
                     mutation: None,
                     cursor: None,
@@ -906,6 +908,7 @@ impl RuntimeServicePort for MockService {
         request: AuthorizedCommitPluginInvocationRequest,
         _now: Timestamp,
     ) -> ServiceFuture<CommittedPluginInvocation> {
+        let outcome = request.request.outcome;
         let cursor = request.request.cursor.map(|cursor| PluginEventCursor {
             plugin_id: cursor.plugin_id,
             event_epoch: cursor.next.event_epoch,
@@ -927,6 +930,7 @@ impl RuntimeServicePort for MockService {
                 Err(AppError::Conflict)
             } else {
                 Ok(CommittedPluginInvocation {
+                    outcome,
                     terminal_kind: PluginInvocationTerminalKind::ReadOnly,
                     mutation: None,
                     cursor,
@@ -2310,6 +2314,7 @@ fn dispatch(plugin: &InstalledPlugin, index: u64) -> PluginInvocationDispatch {
         delivery_operation_id: operation(index + 10_000),
         mode: junban_app::PluginDeliveryMode::Active,
         retained_event_source: None,
+        expected_host_session_id: None,
         request,
     }
 }
@@ -2810,10 +2815,6 @@ async fn duplicate_operation_id_is_rejected_across_two_plugins() {
         Err(PluginRuntimeError::AuthorityRejected)
     ));
     first.cancel();
-    assert!(matches!(
-        first.outcome().await.unwrap(),
-        InvocationOutcome::Cancelled
-    ));
     let mut cancelled_collision = dispatch(&plugins[1], 49);
     cancelled_collision.operation_id = operation(47);
     assert!(matches!(
@@ -2823,6 +2824,10 @@ async fn duplicate_operation_id_is_rejected_across_two_plugins() {
     assert_eq!(service.lock().counts.reservations, 1);
     gate.add_permits(1);
     service.wait_completion().await;
+    assert!(matches!(
+        first.outcome().await.unwrap(),
+        InvocationOutcome::Cancelled
+    ));
     wait_active_invocations(&supervisor, 0).await;
     supervisor.shutdown().await.unwrap();
     assert!(process_is_absent(pids.lock().unwrap()[0]));
@@ -4395,6 +4400,74 @@ async fn sqlite_unresolved_http_stays_ambiguous_and_is_plugin_local() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn durable_cancellation_waits_for_receipt_before_publishing_success() {
+    let profile_dir = unique_root("sqlite-cancellation-receipt");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    seed_sqlite_active_plugins(&profile_dir, 1);
+    let runtime = SqliteRuntimeService::new(
+        sqlite_app_service(&owner),
+        profile_dir.join("runtime-sources"),
+    );
+    let plugin = runtime
+        .service
+        .get_installed_plugin_profile()
+        .await
+        .unwrap()
+        .plugins[0]
+        .clone();
+    let fixture = HostFixture::new(
+        "sqlite-cancellation-receipt",
+        json!({"loads": 1, "invoke": "hold", "cancel": "cancelled"}),
+    );
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        runtime.clone(),
+        fixture.policy(vec![session(75)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    );
+    supervisor.reconcile().await.unwrap();
+
+    let handle = supervisor.invoke(dispatch(&plugin, 341)).await.unwrap();
+    wait_for_captured_frame(&fixture, "invoke").await;
+    handle.cancel();
+    SqliteRuntimeService::wait(&runtime.completion_started, "cancellation completion start").await;
+    let outcome = handle.outcome();
+    tokio::pin!(outcome);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut outcome)
+            .await
+            .is_err(),
+        "durable cancellation published before its receipt committed"
+    );
+    runtime.completion_gate.add_permits(1);
+    assert!(matches!(
+        outcome.await.unwrap(),
+        InvocationOutcome::Cancelled
+    ));
+    SqliteRuntimeService::wait(&runtime.completion_committed, "cancellation receipt commit").await;
+
+    let response_json: String = Connection::open(profile_dir.join("junban.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT response_json FROM operation_receipts WHERE operation_id = ?1",
+            [operation(341).to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let committed: CommittedPluginInvocation = serde_json::from_str(&response_json).unwrap();
+    assert_eq!(committed.outcome, PluginInvocationPublicOutcome::Cancelled);
+    assert_eq!(serde_json::to_string(&committed).unwrap(), response_json);
+
+    supervisor.shutdown().await.unwrap();
+    wait_pids_reaped(&fixture.pid_file).await;
+    drop(supervisor);
+    drop(runtime);
+    drop(owner);
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn sqlite_local_failure_terminalizes_before_health_and_later_fences_only_active_graph() {
     let profile_dir = unique_root("sqlite-local-failure");
     let owner = ProfileOwner::open(&profile_dir).unwrap();
@@ -4603,6 +4676,57 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn durable_plugin_commands_require_the_exact_host_session() {
+    let fixture = HostFixture::new("durable-command-session", json!({"loads": 1}));
+    let plugin = installed_plugin(
+        "durable-command-session",
+        1,
+        8,
+        PluginRuntimeState::Active,
+        Vec::new(),
+    );
+    let service = MockService::new(
+        "durable-command-session",
+        profile(vec![plugin.clone()], vec!["durable-command-session"]),
+    );
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service.clone(),
+        fixture.policy(vec![session(78)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    );
+    supervisor.reconcile().await.unwrap();
+
+    let mut stale_dispatch = dispatch(&plugin, 353);
+    stale_dispatch.expected_host_session_id = Some(operation(77));
+    assert!(matches!(
+        supervisor.invoke(stale_dispatch).await,
+        Err(PluginRuntimeError::AuthorityRejected)
+    ));
+    assert_eq!(service.lock().counts.reservations, 0);
+
+    let mut current_dispatch = dispatch(&plugin, 354);
+    current_dispatch.expected_host_session_id =
+        Some(OperationId::parse(&session(78).to_string()).unwrap());
+    assert!(matches!(
+        supervisor
+            .invoke(current_dispatch)
+            .await
+            .unwrap()
+            .outcome()
+            .await
+            .unwrap(),
+        InvocationOutcome::Completed(_)
+    ));
+    service.wait_completion().await;
+    assert_eq!(service.lock().counts.reservations, 1);
+
+    supervisor.shutdown().await.unwrap();
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn durable_surface_actions_use_the_manifest_bound_action_authority() {
     let fixture = HostFixture::new("durable-action", json!({"loads": 1}));
     let mut plugin = installed_plugin(
@@ -4673,6 +4797,7 @@ async fn durable_surface_actions_use_the_manifest_bound_action_authority() {
         delivery_operation_id: operation(1_353),
         mode: junban_app::PluginDeliveryMode::Active,
         retained_event_source: None,
+        expected_host_session_id: None,
         request,
     };
     let mut mismatched = dispatch.clone();
@@ -4704,6 +4829,14 @@ async fn durable_surface_actions_use_the_manifest_bound_action_authority() {
     mismatched.payload_sha256 = Sha256Digest::of(&mismatched_body);
     assert!(matches!(
         supervisor.invoke(mismatched).await,
+        Err(PluginRuntimeError::AuthorityRejected)
+    ));
+    assert_eq!(service.lock().counts.reservations, 0);
+
+    let mut stale_session = dispatch.clone();
+    stale_session.expected_host_session_id = Some(operation(77));
+    assert!(matches!(
+        supervisor.invoke(stale_session).await,
         Err(PluginRuntimeError::AuthorityRejected)
     ));
     assert_eq!(service.lock().counts.reservations, 0);
@@ -5224,6 +5357,7 @@ async fn cancelled_reservations_hold_all_permits_until_durable_cleanup() {
     );
     supervisor.reconcile().await.unwrap();
 
+    let mut cancelled = Vec::new();
     for (index, plugin) in plugins.iter().take(ACTIVE_INVOCATIONS_MAX).enumerate() {
         let handle = supervisor
             .invoke(dispatch(plugin, 380 + u64::try_from(index).unwrap()))
@@ -5231,10 +5365,7 @@ async fn cancelled_reservations_hold_all_permits_until_durable_cleanup() {
             .unwrap();
         service.wait_reservation().await;
         handle.cancel();
-        assert!(matches!(
-            handle.outcome().await.unwrap(),
-            InvocationOutcome::Cancelled
-        ));
+        cancelled.push(handle);
         if index == 0 {
             assert!(matches!(
                 supervisor.invoke(dispatch(plugin, 390)).await,
@@ -5258,17 +5389,23 @@ async fn cancelled_reservations_hold_all_permits_until_durable_cleanup() {
     for _ in 0..ACTIVE_INVOCATIONS_MAX {
         service.wait_completion().await;
     }
+    for handle in cancelled {
+        assert!(matches!(
+            handle.outcome().await.unwrap(),
+            InvocationOutcome::Cancelled
+        ));
+    }
     wait_active_invocations(&supervisor, 0).await;
 
     let released = supervisor.invoke(dispatch(&plugins[4], 396)).await.unwrap();
     service.wait_reservation().await;
     released.cancel();
+    gate.add_permits(1);
+    service.wait_completion().await;
     assert!(matches!(
         released.outcome().await.unwrap(),
         InvocationOutcome::Cancelled
     ));
-    gate.add_permits(1);
-    service.wait_completion().await;
     wait_active_invocations(&supervisor, 0).await;
     assert_eq!(
         service.lock().counts.reservations,
@@ -5299,12 +5436,20 @@ async fn cancellation_before_reservation_never_reaches_the_child() {
     let handle = supervisor.invoke(dispatch(&plugin, 399)).await.unwrap();
     assert_eq!(supervisor.reconcile().await, Err(PluginRuntimeError::Busy));
     handle.cancel();
-    assert!(matches!(
-        handle.outcome().await.unwrap(),
-        InvocationOutcome::Cancelled
-    ));
+    let outcome = handle.outcome();
+    tokio::pin!(outcome);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut outcome)
+            .await
+            .is_err(),
+        "cancellation published before the pending reservation could durably terminalize"
+    );
     gate.add_permits(1);
     service.wait_completion().await;
+    assert!(matches!(
+        outcome.await.unwrap(),
+        InvocationOutcome::Cancelled
+    ));
     assert!(
         fixture
             .captured_frames()

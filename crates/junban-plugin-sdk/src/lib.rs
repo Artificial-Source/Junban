@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "artifact-cli")]
+pub mod artifact;
 mod authority;
 mod component;
 mod error;
@@ -14,6 +16,7 @@ pub mod private_body_types;
 mod protocol;
 mod protocol_io;
 mod registry;
+mod source_manifest;
 mod util;
 
 #[cfg(test)]
@@ -70,9 +73,11 @@ pub use protocol::*;
 pub use protocol_io::*;
 pub use registry::{
     JRI1_MAGIC, REGISTRY_ENTRIES_MAX, REGISTRY_ENVELOPE_BYTES_MAX, REGISTRY_INDEX_BYTES_MAX,
-    RegistryEntry, RegistryIndex, VerifiedRegistry, parse_and_verify_registry,
-    registry_package_path, validate_registry_package_agreement,
+    RegistryEntry, RegistryIndex, VerifiedRegistry, pack_registry, parse_and_verify_registry,
+    registry_entry_from_verified_package, registry_package_path,
+    validate_registry_package_agreement,
 };
+pub use source_manifest::{SourceManifest, SourcePublisher, derive_runtime_manifest};
 pub use trust::{
     SIGNER_TRUST_RECORDS_MAX, SignerTrust, SignerTrustRecord, VerifiedSignerAuthority,
     verify_signer_authority,

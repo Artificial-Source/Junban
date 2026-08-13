@@ -1,26 +1,19 @@
-name: Phase 7 process-memory calibration
+name: Phase 7 Wave 5 integrated performance
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "phase7-process-memory-calibration/**"
 
 permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  calibrate:
-    name: Calibrate plugin host (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  measure:
+    name: Measure optimized plugin product (Linux cgroup v2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -31,25 +24,48 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: "1.93.0"
+          targets: wasm32-wasip2
 
-      - name: Build exact optimized plugin host
-        run: cargo build --locked --release -p junban-plugin-host
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 10.29.1
 
-      - name: Run warm-up and five measured samples per profile
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.13.1
+          cache: pnpm
+
+      - name: Install exact build tools
         shell: bash
-        env:
-          JUNBAN_PLUGIN_MEMORY_CALIBRATION: "1"
-          JUNBAN_PLUGIN_MEMORY_CALIBRATION_OUTPUT: ${{ runner.temp }}/phase7-process-memory-calibration.json
-        run: >-
-          cargo test --locked --release -p junban-plugin-host
-          --test process_memory_calibration calibration_campaign --
-          --ignored --exact --test-threads=1
+        run: |
+          npm install --global npm@11.18.0
+          test "$(npm --version)" = "11.18.0"
+          pnpm install --frozen-lockfile
 
-      - name: Upload raw calibration JSON
+      - name: Prepare zero-swap user cgroup authority
+        shell: bash
+        run: |
+          sudo swapoff --all
+          test "$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)" = "0"
+          systemctl --user show-environment >/dev/null
+          test -f /sys/fs/cgroup/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+
+      - name: Collect and verify authoritative Wave 5 reports
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/phase7-wave5-performance"
+          python3 scripts/check-phase7-wave5-performance.py \
+            --collect --authoritative --build-base \
+            --output-dir "${RUNNER_TEMP}/phase7-wave5-performance"
+          python3 scripts/check-phase7-wave5-performance.py \
+            --check-evidence "${RUNNER_TEMP}/phase7-wave5-performance"
+
+      - name: Upload authoritative performance reports
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: phase7-process-memory-${{ matrix.os }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/phase7-process-memory-calibration.json
+          name: phase7-wave5-performance-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/phase7-wave5-performance
           if-no-files-found: warn
           retention-days: 14

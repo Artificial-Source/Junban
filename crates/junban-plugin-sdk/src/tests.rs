@@ -1252,6 +1252,57 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
 }
 
 #[test]
+fn jri1_public_construction_is_deterministic_canonical_and_package_derived() {
+    let package_bytes = valid_package();
+    let package = verify_package(&package_bytes).unwrap();
+    let key = root_key();
+    let entry = registry_entry_from_verified_package(&package, vec!["tasks".into()]).unwrap();
+    assert_eq!(entry, valid_registry_entry(&package));
+
+    let index = RegistryIndex {
+        schema_version: 1,
+        junban_version: "0.1.0".into(),
+        generated_at: "2026-08-04T00:00:00Z".into(),
+        root_key_id: hex(&sha256(&key.verifying_key().to_bytes())),
+        entries: vec![entry],
+    };
+    index.validate().unwrap();
+    let canonical = index.canonical_bytes().unwrap();
+    assert_eq!(RegistryIndex::parse_canonical(&canonical).unwrap(), index);
+    assert!(
+        RegistryIndex::parse_canonical(
+            format!(" {}", String::from_utf8(canonical.clone()).unwrap()).as_bytes()
+        )
+        .is_err()
+    );
+
+    let first = pack_registry(&index, &key).unwrap();
+    let second = pack_registry(&index, &key).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first, registry_envelope(&index, &key));
+    assert_eq!(
+        hex(&sha256(&first)),
+        "a7b4fa79344094e1202e392e789e6f07dd458d552aa9a9f27056549af82e0ca8"
+    );
+    assert_eq!(
+        parse_and_verify_registry(&first, &key.verifying_key().to_bytes())
+            .unwrap()
+            .index(),
+        &index
+    );
+
+    let mut wrong_root = index.clone();
+    wrong_root.root_key_id = "0".repeat(64);
+    assert!(matches!(
+        pack_registry(&wrong_root, &key),
+        Err(SdkError::Registry {
+            field: "root_key_id"
+        })
+    ));
+    assert!(registry_entry_from_verified_package(&package, vec!["z".into(), "a".into()]).is_err());
+}
+
+#[test]
 fn jri1_strict_verification_and_package_agreement() {
     let package_bytes = valid_package();
     let package = verify_package(&package_bytes).unwrap();
@@ -1265,7 +1316,7 @@ fn jri1_strict_verification_and_package_agreement() {
     };
     let envelope = registry_envelope(&index, &key);
     let verified = parse_and_verify_registry(&envelope, &key.verifying_key().to_bytes()).unwrap();
-    validate_registry_package_agreement(&verified.index.entries[0], &package).unwrap();
+    validate_registry_package_agreement(&verified.index().entries[0], &package).unwrap();
     assert!(parse_and_verify_registry(&envelope, &test_key().verifying_key().to_bytes()).is_err());
     let mut magic = envelope.clone();
     magic[0] ^= 1;

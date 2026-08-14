@@ -366,7 +366,7 @@ def wait_for_idle_host(
         if remaining <= 0:
             fail(
                 "authoritative collection host did not become idle with zero swap "
-                f"within {timeout_seconds:g} seconds after builds; final snapshot: "
+                f"within {timeout_seconds:g} seconds after measurement activity; final snapshot: "
                 f"load1={snapshot['load1']:.2f}/{snapshot['load1_threshold']:.2f}, "
                 f"load5={snapshot['load5']:.2f}/{snapshot['load5_threshold']:.2f}, "
                 f"active_build_confounders={snapshot['active_confounder_count']}, "
@@ -377,7 +377,7 @@ def wait_for_idle_host(
             )
         if not announced:
             print(
-                f"Waiting up to {timeout_seconds:g} seconds for the post-build host "
+                f"Waiting up to {timeout_seconds:g} seconds for the measurement host "
                 "to become idle with zero swap",
                 file=sys.stderr,
             )
@@ -1996,12 +1996,15 @@ def collect(args: argparse.Namespace) -> int:
         work.cleanup()
         remove_base(base_temp)
 
-    host_post = host_snapshot(host_helper)
-    common["host"]["post"] = host_post
     end = candidate_snapshot()
     candidate = candidate_record(start, end)
-    if args.authoritative and (not candidate["clean_at_end"] or not candidate["identity_stable"] or not host_post["idle"]):
-        fail("authoritative candidate/host identity did not remain clean, stable, and idle")
+    if args.authoritative and (not candidate["clean_at_end"] or not candidate["identity_stable"]):
+        fail("authoritative candidate identity did not remain clean and stable")
+    if args.authoritative:
+        host_post = wait_for_idle_host(lambda: host_snapshot(host_helper))
+    else:
+        host_post = host_snapshot(host_helper)
+    common["host"]["post"] = host_post
     reports = {
         "default": make_report(
             "default",

@@ -65,6 +65,7 @@ struct RuntimeStatus {
     loaded: bool,
     worker_stopped: bool,
     active: Option<ActiveInvocation>,
+    completed_terminal: Option<AuthorityFence>,
     pending: Option<PendingCallback>,
     watchdog_shutdown: bool,
 }
@@ -198,6 +199,10 @@ impl SharedRuntimeStatus {
             self.admission.release(&fence);
             return Err(StartError::Busy);
         };
+        // A newly admitted invocation advances terminal authority. From this
+        // point, a cancel for the previous invocation must be stale rather
+        // than accepted by its retained completion fence.
+        status.completed_terminal = None;
         status.active = Some(ActiveInvocation {
             fence,
             deadline,
@@ -223,7 +228,15 @@ impl SharedRuntimeStatus {
     ) -> CancelResult {
         let mut status = self.lock();
         let Some(active) = status.active.as_mut() else {
-            return CancelResult::Stale;
+            return if status
+                .completed_terminal
+                .as_ref()
+                .is_some_and(|completed| completed.exact_matches(fence))
+            {
+                CancelResult::Lost
+            } else {
+                CancelResult::Stale
+            };
         };
         if !active.fence.exact_matches(fence) {
             return CancelResult::Stale;
@@ -343,6 +356,7 @@ impl SharedRuntimeStatus {
             (None, Ok(message)) => {
                 if outbound.try_send(OutboundMessage::typed(message)).is_ok() {
                     self.admission.release(fence);
+                    status.completed_terminal = Some(fence.clone());
                     status.active = None;
                     let pending = status.pending.take();
                     self.changed.notify_all();
@@ -421,10 +435,20 @@ impl SharedRuntimeStatus {
                 })),
                 (None, Ok(_)) => unreachable!("successful Store was selected for destruction"),
             };
-            if message.is_some_and(|message| outbound.try_send(message).is_err()) {
-                status.loaded = false;
-            }
+            let terminal_enqueued = if let Some(message) = message {
+                if outbound.try_send(message).is_ok() {
+                    true
+                } else {
+                    status.loaded = false;
+                    false
+                }
+            } else {
+                false
+            };
             self.admission.release(fence);
+            if terminal_enqueued {
+                status.completed_terminal = Some(fence.clone());
+            }
             status.active = None;
             let pending = status.pending.take();
             self.changed.notify_all();
@@ -1591,6 +1615,66 @@ mod tests {
             .map(|interface| (*interface).to_owned())
             .collect::<Vec<_>>();
         add_actual_imports(&mut linker, &imports).unwrap();
+    }
+
+    #[test]
+    fn completed_terminal_accepts_only_its_exact_late_cancel() {
+        let admission = Arc::new(SharedInvocationAdmission::default());
+        let status = SharedRuntimeStatus::new("test-plugin".into(), admission.clone());
+        status.mark_loaded();
+        let first = fence();
+        status.start(first.clone(), Duration::ZERO).unwrap();
+        let (outbound, receiver) = mpsc::sync_channel(2);
+        let discarded = Cell::new(false);
+
+        status.complete(&first, Err(HostFailureCode::GuestError), &outbound, || {
+            discarded.set(true)
+        });
+
+        assert!(discarded.get());
+        assert!(status.lock().active.is_none());
+        assert!(matches!(
+            receiver.recv().unwrap().frame,
+            ChildFrame::Failed {
+                fence,
+                code: HostFailureCode::Timeout,
+            } if fence == first
+        ));
+        assert_eq!(status.cancel_and_wait(&first), CancelResult::Lost);
+
+        let mut changed_invocation = first.clone();
+        changed_invocation.invocation_id = "00000000-0000-4000-8000-000000000003".into();
+        assert_eq!(
+            status.cancel_and_wait(&changed_invocation),
+            CancelResult::Stale
+        );
+        let mut changed_activation = first.clone();
+        changed_activation.activation_epoch += 1;
+        assert_eq!(
+            status.cancel_and_wait(&changed_activation),
+            CancelResult::Stale
+        );
+
+        status
+            .start(changed_invocation.clone(), Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(status.cancel_and_wait(&first), CancelResult::Stale);
+        let outcome = InvocationOutcome::Activate(neutral::WitResult::Ok(()))
+            .into_child_message(changed_invocation.clone())
+            .unwrap();
+        status.complete(&changed_invocation, Ok(outcome), &outbound, || {
+            panic!("successful Store must be retained")
+        });
+        assert!(matches!(
+            receiver.recv().unwrap().frame,
+            ChildFrame::Outcome { fence, .. } if fence == changed_invocation
+        ));
+        assert_eq!(status.cancel_and_wait(&first), CancelResult::Stale);
+        assert_eq!(
+            status.cancel_and_wait(&changed_invocation),
+            CancelResult::Lost
+        );
+        assert_eq!(admission.active_count(), 0);
     }
 
     #[test]

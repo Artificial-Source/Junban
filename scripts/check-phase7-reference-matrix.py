@@ -64,7 +64,7 @@ def adapt_command(
     if executable_path is None or command_prompt is None:
         fail("Windows package-manager command was unavailable")
     fixed_command = subprocess.list2cmdline([executable_path, *command[1:]])
-    return [command_prompt, "/d", "/s", "/c", f'"{fixed_command}"']
+    return [command_prompt, "/d", "/s", "/c", fixed_command]
 
 
 def run(
@@ -595,8 +595,8 @@ def self_check() -> None:
         "cmd.exe": r"C:\Windows\System32\cmd.exe",
     }
     for command, expected in (
-        (["npm", "run", "check"], r'""C:\Program Files\nodejs\npm.cmd" run check"'),
-        (["pnpm", "build"], r'"C:\Tools\pnpm.cmd build"'),
+        (["npm", "run", "check"], r'"C:\Program Files\nodejs\npm.cmd" run check'),
+        (["pnpm", "build"], r"C:\Tools\pnpm.cmd build"),
     ):
         adapted = adapt_command(command, system="Windows", resolver=resolved.get)
         if adapted != [resolved["cmd.exe"], "/d", "/s", "/c", expected]:

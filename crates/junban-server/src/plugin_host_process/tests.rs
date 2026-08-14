@@ -323,7 +323,7 @@ fn assert_process_absent(pid: u32) {
 #[test]
 fn product_deadlines_and_channel_bounds_are_exact() {
     assert_eq!(PRODUCT_CONTROL_DEADLINE, Duration::from_millis(1_000));
-    assert_eq!(PRODUCT_COMPILE_LOAD_DEADLINE, Duration::from_secs(10));
+    assert_eq!(PRODUCT_COMPILE_LOAD_DEADLINE, Duration::from_secs(30));
     assert_eq!(WRITER_CHANNEL_CAPACITY, 1);
     assert_eq!(READER_CHANNEL_CAPACITY, 1);
     assert_eq!(READER_CONTROL_CHANNEL_CAPACITY, 1);

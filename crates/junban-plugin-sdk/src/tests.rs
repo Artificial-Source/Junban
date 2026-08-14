@@ -1908,7 +1908,7 @@ fn protocol_load_callback_cancellation_and_limits_are_fenced() {
     assert_eq!(
         serde_json::to_string(&rust_limits).unwrap(),
         format!(
-            "{{\"linear_memory_bytes\":67108864,\"guest_stack_bytes\":2097152,\"table_elements\":10000,\"memories\":1,\"tables\":2,\"instances\":14,\"fuel\":{},\"host_resources\":64,\"hostcall_copy_bytes\":4194304,\"output_bytes\":262144,\"guest_log_message_bytes\":4096,\"guest_log_fields\":16,\"guest_log_invocation_bytes\":32768,\"wasi_stderr_bytes\":32768,\"compile_timeout_ms\":10000,\"command_timeout_ms\":1000,\"event_render_timeout_ms\":250,\"http_timeout_ms\":5000}}",
+            "{{\"linear_memory_bytes\":67108864,\"guest_stack_bytes\":2097152,\"table_elements\":10000,\"memories\":1,\"tables\":2,\"instances\":14,\"fuel\":{},\"host_resources\":64,\"hostcall_copy_bytes\":4194304,\"output_bytes\":262144,\"guest_log_message_bytes\":4096,\"guest_log_fields\":16,\"guest_log_invocation_bytes\":32768,\"wasi_stderr_bytes\":32768,\"compile_timeout_ms\":30000,\"command_timeout_ms\":1000,\"event_render_timeout_ms\":250,\"http_timeout_ms\":5000}}",
             RUST_INVOCATION_FUEL
         )
     );

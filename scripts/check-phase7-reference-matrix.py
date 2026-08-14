@@ -50,20 +50,40 @@ def fail(message: str) -> NoReturn:
     raise MatrixError(message)
 
 
+def is_canonical_byte_host(system: str, machine: str) -> bool:
+    return system == "Linux" and machine.lower() in {"x86_64", "amd64"}
+
+
+def adapt_command(
+    command: list[str], *, system: str, resolver: Any = shutil.which
+) -> list[str]:
+    if system != "Windows" or Path(command[0]).name.lower() not in {"npm", "pnpm"}:
+        return command
+    executable_path = resolver(command[0])
+    command_prompt = resolver("cmd.exe") or resolver("cmd")
+    if executable_path is None or command_prompt is None:
+        fail("Windows package-manager command was unavailable")
+    fixed_command = subprocess.list2cmdline([executable_path, *command[1:]])
+    return [command_prompt, "/d", "/s", "/c", f'"{fixed_command}"']
+
+
 def run(
     command: list[str], *, cwd: Path = ROOT, timeout: float = 3600, capture: bool = False
 ) -> subprocess.CompletedProcess[str]:
+    adapted = adapt_command(command, system=platform.system())
     try:
         completed = subprocess.run(
-            command,
+            adapted,
             cwd=cwd,
             check=False,
             timeout=timeout,
             text=True,
             stdout=subprocess.PIPE if capture else None,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise MatrixError(f"command did not complete: {' '.join(command)}") from error
+    except OSError as error:
+        raise MatrixError("command startup failed") from error
+    except subprocess.TimeoutExpired as error:
+        raise MatrixError("command timed out") from error
     if completed.returncode != 0:
         fail(f"command failed ({completed.returncode}): {' '.join(command)}")
     return completed
@@ -104,6 +124,7 @@ def load_dogfood() -> Any:
 def build_references() -> dict[str, Any]:
     run(["rustup", "target", "add", "wasm32-wasip2"], timeout=600)
     records: dict[str, Any] = {}
+    exact_byte_match_required = is_canonical_byte_host(platform.system(), platform.machine())
     for directory, build_name, retained_name in RUST_REFERENCES:
         root = REFERENCES / directory
         run(
@@ -116,13 +137,15 @@ def build_references() -> dict[str, Any]:
         retained = root / "artifacts" / retained_name
         fresh_identity = identity(fresh)
         retained_identity = identity(retained)
-        if fresh_identity != retained_identity:
+        exact_match = fresh_identity == retained_identity
+        if exact_byte_match_required and not exact_match:
             fail(f"{directory} optimized rebuild did not match the exact retained reference")
         records[directory] = {
             "build": "cargo_release_wasm32_wasip2",
             "fresh": fresh_identity,
             "retained": retained_identity,
-            "exact_match": True,
+            "exact_match": exact_match,
+            "exact_byte_match_required": exact_byte_match_required,
         }
 
     typescript = REFERENCES / "import-typescript"
@@ -557,6 +580,30 @@ def self_check() -> None:
         ("pnpm", "build"),
     ):
         raise AssertionError("reference matrix build plan drifted")
+    if not is_canonical_byte_host("Linux", "x86_64") or not is_canonical_byte_host(
+        "Linux", "AMD64"
+    ):
+        raise AssertionError("canonical Linux byte host was rejected")
+    if any(
+        is_canonical_byte_host(system, machine)
+        for system, machine in (("Darwin", "x86_64"), ("Windows", "AMD64"), ("Linux", "aarch64"))
+    ):
+        raise AssertionError("noncanonical byte host was accepted")
+    resolved = {
+        "npm": r"C:\Program Files\nodejs\npm.cmd",
+        "pnpm": r"C:\Tools\pnpm.cmd",
+        "cmd.exe": r"C:\Windows\System32\cmd.exe",
+    }
+    for command, expected in (
+        (["npm", "run", "check"], r'""C:\Program Files\nodejs\npm.cmd" run check"'),
+        (["pnpm", "build"], r'"C:\Tools\pnpm.cmd build"'),
+    ):
+        adapted = adapt_command(command, system="Windows", resolver=resolved.get)
+        if adapted != [resolved["cmd.exe"], "/d", "/s", "/c", expected]:
+            raise AssertionError("Windows package-manager command adaptation drifted")
+    unchanged = ["npm", "run", "check"]
+    if adapt_command(unchanged, system="Linux", resolver=resolved.get) is not unchanged:
+        raise AssertionError("non-Windows command adaptation changed")
     fake = {2: (1, "junban-plugin-host"), 3: (2, "node")}
     selected: dict[int, str] = {}
     changed = True

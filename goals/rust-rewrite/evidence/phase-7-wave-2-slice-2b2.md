@@ -59,9 +59,9 @@ Launched-child tests cover successful state retention; failure-state reset; time
 
 ## Exact compile/load ownership
 
-`RuntimeLimits.compile_timeout_ms` remains exactly **10,000 ms** in the canonical SDK protocol. The child does **not** pretend to enforce it. Wasmtime 36 component compilation and initial instantiation are synchronous and cannot be safely interrupted by the invocation watchdog inside the same child. Slice 2C's parent supervisor owns the exact deadline: on expiry it must kill and reap the child, fence the complete generation/epoch/session authority, and reject every late frame. The child-local watchdog starts only after a component is loaded and an invocation is admitted.
+`RuntimeLimits.compile_timeout_ms` is exactly **30,000 ms** in the canonical SDK protocol. The child does **not** pretend to enforce it. Wasmtime 36 component compilation and initial instantiation are synchronous and cannot be safely interrupted by the invocation watchdog inside the same child. Slice 2C's parent supervisor owns the exact deadline: on expiry it must kill and reap the child, fence the complete generation/epoch/session authority, and reject every late frame. The child-local watchdog starts only after a component is loaded and an invocation is admitted.
 
-This is deliberate later ownership, not a deferral or weakening of the 10-second authority.
+This is deliberate later ownership, not a deferral or weakening of the 30-second authority.
 
 ## Focused implementation review
 

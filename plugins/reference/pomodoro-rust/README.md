@@ -18,6 +18,6 @@ cp plugins/reference/pomodoro-rust/target/wasm32-wasip2/release/junban_reference
   plugins/reference/pomodoro-rust/artifacts/pomodoro.wasm
 ```
 
-The optimized retained component is `artifacts/pomodoro.wasm`; only `target/` is ignored. `reference-authority.json` binds its byte-for-byte reproducible size and hash, the frozen SDK and local-world WIT hashes, and the SDK inspection's exact sorted imports and sole guest export. The SDK permanent reference verifier recomputes and exact-checks this authority before packaging.
+The optimized retained component is `artifacts/pomodoro.wasm`; only `target/` is ignored. `reference-authority.json` binds its canonical Linux x86_64 byte-for-byte reproducible size and hash, the frozen SDK and local-world WIT hashes, and the SDK inspection's exact sorted imports and sole guest export. The SDK permanent reference verifier recomputes and exact-checks this public authority before packaging. Fresh builds must byte-match it on canonical Linux x86_64; macOS, Windows, and other architectures must complete the locked optimized build and public artifact verification but are not required to reproduce cross-host bytes.
 
 `plugin-source.json` is author input for Junban's SDK-owned manifest derivation and package tool. Do not add a component digest or publisher key ID to it, and do not sign from this source directory.

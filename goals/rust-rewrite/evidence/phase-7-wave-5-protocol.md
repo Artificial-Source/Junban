@@ -90,14 +90,14 @@ The ceremony commits no private key, seed, mnemonic, encrypted key backup, raw k
 Linux, macOS, and Windows jobs each run from the same candidate and public artifacts:
 
 - build and test `junban-plugin-sdk`, `junban-plugin-host`, and the thin artifact tool;
-- build the Rust references with pinned Rust 1.93.0, `wasm32-wasip2`, and exact `wit-bindgen`;
+- build the Rust references with pinned Rust 1.93.0, `wasm32-wasip2`, and exact `wit-bindgen`; require fresh/retained byte equality only on canonical Linux x86_64/amd64, while macOS, Windows, and other architectures must complete the locked optimized build and verify the retained public artifacts without cross-host byte equality;
 - build the TypeScript reference with the exact pinned Node/npm toolchain, then remove build-time Node from the runtime process boundary;
 - rederive each runtime manifest from its source manifest and component and public-verify every JBP1, JRI1 entry, package path, root key, expected hash, and generated include entry;
 - install and execute Pomodoro, automation, and TypeScript references through the real optimized server/host path;
 - prove expected imports, grants, stale fences, trap containment, shutdown, disable, and no orphan host;
 - prove no Node process exists in the runtime process tree.
 
-Linux cgroup v2 is the only memory authority. macOS and Windows results establish authoring, public package/signature verification, product execution, lifecycle, and cleanup portability; they do not substitute platform memory values into Linux budgets. Private signing is intentionally not part of the Windows matrix: `junban-plugin-artifact` fails closed there because no reviewed owner-only DACL verifier exists. Windows public verify/build/runtime support remains required and unaffected.
+Linux x86_64/amd64 is the canonical Rust-reference byte authority, and Linux cgroup v2 is the only memory authority. Noncanonical hosts report both fresh and retained identities and the actual match while requiring successful locked builds and retained public package/signature verification; cross-host byte inequality is informational. macOS and Windows results establish authoring, public package/signature verification, product execution, lifecycle, and cleanup portability; they do not substitute platform memory values into Linux budgets. Private signing is intentionally not part of the Windows matrix: `junban-plugin-artifact` fails closed there because no reviewed owner-only DACL verifier exists. Windows public verify/build/runtime support remains required and unaffected.
 
 ## Product dogfood corpus
 

@@ -425,7 +425,8 @@ class ProductServer:
             "observed_children_gone": not any(pid in process_table() for pid in self.observed_children),
         }
         if not all(result.values()):
-            fail("optimized product cleanup was incomplete")
+            failed = sorted(key for key, value in result.items() if not value)
+            fail(f"optimized product cleanup was incomplete: failed={failed}")
         return result
 
 

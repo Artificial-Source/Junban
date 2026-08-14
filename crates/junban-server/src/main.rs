@@ -217,7 +217,24 @@ async fn shutdown_signal() {
         }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let mut ctrl_break = match tokio::signal::windows::ctrl_break() {
+            Ok(signal) => signal,
+            Err(error) => {
+                tracing::error!(%error, "could not install Ctrl-Break handler");
+                ctrl_c.await;
+                return;
+            }
+        };
+
+        tokio::select! {
+            () = ctrl_c => {}
+            _ = ctrl_break.recv() => {}
+        }
+    }
+
+    #[cfg(all(not(unix), not(windows)))]
     {
         ctrl_c.await;
     }

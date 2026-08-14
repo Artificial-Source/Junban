@@ -127,6 +127,10 @@ jobs:
         with:
           toolchain: "1.93.0"
 
+      - name: Run Windows Ctrl-Break lifecycle regression
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
           version: 10.29.1

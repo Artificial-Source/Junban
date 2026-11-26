@@ -4652,6 +4652,7 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         Arc::new(DenyCallbacks),
     );
     supervisor.reconcile().await.unwrap();
+    let mut changes = supervisor.subscribe_contribution_changes();
 
     assert!(matches!(
         supervisor
@@ -4664,6 +4665,8 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         InvocationOutcome::Completed(_)
     ));
     service.wait_completion().await;
+    assert_eq!(changes.try_recv().unwrap(), plugin.plugin_id);
+    assert!(matches!(changes.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
     {
         let state = service.lock();
         assert_eq!(state.counts.reservations, 1);

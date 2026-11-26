@@ -1656,13 +1656,16 @@ fn validate_data_value(
     value: &wit::DataValue,
     kind: junban_plugin_sdk::DataKind,
 ) -> Result<(), PluginCallbackError> {
-    use junban_plugin_sdk::DataKind as K;
-    use wit::{DataValue as V, ScalarValue as S};
-
     if !service_value_within_element_bounds(value) {
         return Err(PluginCallbackError::OperationTooLarge);
     }
-    let valid = match (value, kind) {
+    if data_value_matches_kind(value, kind) { Ok(()) } else { Err(PluginCallbackError::InvalidInput) }
+}
+
+pub(crate) fn data_value_matches_kind(value: &wit::DataValue, kind: junban_plugin_sdk::DataKind) -> bool {
+    use junban_plugin_sdk::DataKind as K;
+    use wit::{DataValue as V, ScalarValue as S};
+    match (value, kind) {
         (V::Scalar(S::StringValue(_)), K::String)
         | (V::Scalar(S::IntegerValue(_)), K::Integer)
         | (V::Scalar(S::BooleanValue(_)), K::Boolean)
@@ -1695,11 +1698,6 @@ fn validate_data_value(
             values.iter().all(|value| PluginId::parse(value).is_ok())
         }
         _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(PluginCallbackError::InvalidInput)
     }
 }
 
@@ -2075,6 +2073,7 @@ fn convert_task_patch(value: wit::TaskPatch) -> Result<junban_app::TaskPatch, Pl
         recurrence_anchor_day: optional_change(value.recurrence_anchor_day, |v| {
             MonthlyAnchorDay::new(v).map_err(invalid)
         })?,
+        ..junban_app::TaskPatch::default()
     })
 }
 
@@ -2530,6 +2529,7 @@ mod tests {
             runtime_state: PluginRuntimeState::Active,
             granted_capabilities: capabilities.to_vec(),
             dependencies_satisfied: true,
+            policy_eligible: true,
             failure_count: 0,
             last_error_code: None,
             next_retry_at: None,

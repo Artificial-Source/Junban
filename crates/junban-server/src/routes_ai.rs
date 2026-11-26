@@ -546,10 +546,45 @@ impl AiConfigPutRequest {
     }
 }
 
+/// Destination displayed when the operator entered the credential.
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiCredentialDestinationDto {
+    AiProvider {
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        #[schema(required = true)]
+        provider: Option<AiProviderPresetDto>,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        #[schema(required = true)]
+        base_url: Option<String>,
+    },
+    VoiceStt { provider: SpeechProviderPresetDto },
+    VoiceTts { provider: SpeechProviderPresetDto },
+}
+
+impl AiCredentialDestinationDto {
+    fn matches(&self, target: AiCredentialTargetDto, ai: &AiSettings, voice: &VoiceSettings) -> bool {
+        match (self, target) {
+            (Self::AiProvider { provider, base_url }, AiCredentialTargetDto::AiProvider) => {
+                *provider == ai.provider.map(Into::into)
+                    && base_url.as_deref() == ai.base_url.as_ref().map(ProviderBaseUrl::as_str)
+            }
+            (Self::VoiceStt { provider }, AiCredentialTargetDto::VoiceStt) => {
+                *provider == voice.stt_provider.into()
+            }
+            (Self::VoiceTts { provider }, AiCredentialTargetDto::VoiceTts) => {
+                *provider == voice.tts_provider.into()
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PutAiCredentialRequest {
     pub kind: AiSecretKindDto,
+    pub expected_destination: AiCredentialDestinationDto,
     #[schema(write_only, max_length = 8192)]
     pub secret: String,
 }
@@ -797,6 +832,18 @@ pub async fn put_ai_credential(
         .get_settings()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if !payload
+        .expected_destination
+        .matches(target, &current.ai, &current.voice)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "credential_destination_changed",
+            "the confirmed credential destination changed; refresh settings before binding",
+            false,
+            &request_id,
+        ));
+    }
     validate_credential_authority(target, kind, &current.ai, &current.voice, &request_id)?;
     let commit_state = state.clone();
     let commit_request_id = request_id.clone();

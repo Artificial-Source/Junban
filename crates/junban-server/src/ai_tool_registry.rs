@@ -13,6 +13,7 @@ use jiff::{
     civil::{Date, Time},
 };
 use junban_ai::{MAX_TOOL_ARGUMENTS_BYTES, ToolSpec};
+use junban_app::{ReplanPastBlocksAction, ReplanPastBlocksPreview};
 use junban_domain::{
     AI_CONTEXT_MEMORIES_MAX, AI_MEMORY_BYTES_MAX, AI_TOOL_RESULT_BYTES_MAX, AiMemoryId,
     AiSessionId, DreadLevel, EntityName, EstimatedMinutes, HexColor, LocalDueTime, MAX_BULK_IDS,
@@ -21,7 +22,7 @@ use junban_domain::{
     MarkdownText, Priority, ProjectId, RecurrenceRule, TagId, TagName, TaskId, TaskTitle,
     TimeBlockId, TimeZoneName, ValidationError,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Frozen advertised tool inventory size.
@@ -39,6 +40,7 @@ pub const AI_TOOL_DEFAULT_COLOR: &str = "#3b82f6";
 
 const ONE_CALL_PER_ROUND: &str =
     " Exactly one tool call is accepted per round; do not emit multiple calls.";
+pub(crate) const REPLAN_DAY_TOOL: &str = "timeblocking_replan_day";
 
 /// Effect class used by approval gating (wired in a later subwave).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +210,7 @@ pub enum ValidatedToolAction {
     TimeblockingGetAvailability(OptionalDateArgs),
     TimeblockingSetRecurrence(TimeblockingSetRecurrenceArgs),
     TimeblockingReplanDay(TimeblockingReplanDayArgs),
+    ReviewedReplanDay(ReviewedReplanArgs),
 }
 
 impl ValidatedToolAction {
@@ -262,7 +265,7 @@ impl ValidatedToolAction {
             Self::TimeblockingScheduleTask(_) => "timeblocking_schedule_task",
             Self::TimeblockingGetAvailability(_) => "timeblocking_get_availability",
             Self::TimeblockingSetRecurrence(_) => "timeblocking_set_recurrence",
-            Self::TimeblockingReplanDay(_) => "timeblocking_replan_day",
+            Self::TimeblockingReplanDay(_) | Self::ReviewedReplanDay(_) => REPLAN_DAY_TOOL,
         }
     }
 
@@ -318,7 +321,8 @@ impl ValidatedToolAction {
             | Self::TimeblockingDeleteBlock(_)
             | Self::TimeblockingScheduleTask(_)
             | Self::TimeblockingSetRecurrence(_)
-            | Self::TimeblockingReplanDay(_) => ToolEffect::ApprovalRequired,
+            | Self::TimeblockingReplanDay(_)
+            | Self::ReviewedReplanDay(_) => ToolEffect::ApprovalRequired,
         }
     }
 }
@@ -737,7 +741,27 @@ pub struct TimeblockingSetRecurrenceArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeblockingReplanDayArgs {
-    pub action: String,
+    pub action: ReplanPastBlocksAction,
+}
+
+impl TimeblockingReplanDayArgs {
+    pub(crate) fn review(&self, preview: ReplanPastBlocksPreview) -> serde_json::Result<String> {
+        serde_json::to_string(&ReviewedReplanArgs {
+            action: self.action,
+            as_of_date: preview.as_of_date,
+            candidate_ids: preview.candidate_ids,
+        })
+    }
+}
+
+/// Server-owned approval authority, never accepted by the provider schema.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedReplanArgs {
+    // Lexicographic field order keeps serialization identical to durable canonical JSON.
+    pub(crate) action: ReplanPastBlocksAction,
+    pub(crate) as_of_date: Date,
+    pub(crate) candidate_ids: Vec<TimeBlockId>,
 }
 
 /// Static registry entry metadata used by tests and classification tables.
@@ -803,6 +827,40 @@ pub fn validate_tool_call(
     let action = deserialize_action(name, &value)?;
     validate_action_semantics(&action)?;
     Ok((action, canonical))
+}
+
+/// Decode canonical durable authority. Action-only replan rows remain readable for
+/// decisions that cannot confer any new mutation authority and receipt-only recovery.
+pub(crate) fn validate_approval_tool_call(
+    name: &str,
+    arguments_json: &str,
+) -> Result<ValidatedToolAction, ToolValidationError> {
+    let invalid = || {
+        ToolValidationError::new("invalid_arguments", "invalid durable approval arguments")
+    };
+    if name == REPLAN_DAY_TOOL {
+        // One canonical hyphenated UUID, two quotes and a comma per candidate;
+        // the three fixed keys, action, and date fit in the remaining 100 bytes.
+        if arguments_json.len() > MAX_BULK_IDS * 39 + 100 {
+            return Err(invalid());
+        }
+        if let Ok(reviewed) = serde_json::from_str::<ReviewedReplanArgs>(arguments_json) {
+            let mut seen = BTreeSet::new();
+            if reviewed.as_of_date.year() < 0
+                || reviewed.candidate_ids.len() > MAX_BULK_IDS
+                || reviewed.candidate_ids.iter().any(|id| !seen.insert(*id))
+                || serde_json::to_string(&reviewed).ok().as_deref() != Some(arguments_json)
+            {
+                return Err(invalid());
+            }
+            return Ok(ValidatedToolAction::ReviewedReplanDay(reviewed));
+        }
+    }
+    let (action, canonical) = validate_tool_call(name, arguments_json)?;
+    if action.effect() != ToolEffect::ApprovalRequired || canonical != arguments_json {
+        return Err(invalid());
+    }
+    Ok(action)
 }
 
 /// Exhaustive domain/limit validation before any action is considered validated.
@@ -1133,16 +1191,10 @@ fn validate_action_semantics(action: &ValidatedToolAction) -> Result<(), ToolVal
             parse_block_id(&args.block_id)?;
             parse_recurrence(&args.recurrence_rule)?;
         }
-        ValidatedToolAction::TimeblockingReplanDay(args) => match args.action.as_str() {
-            "move_to_today" | "move_to_tomorrow" | "delete" => {}
-            _ => {
-                return Err(ToolValidationError::new(
-                    "invalid_action",
-                    "action must be move_to_today|move_to_tomorrow|delete",
-                ));
-            }
-        },
-        ValidatedToolAction::ListProjects(_) | ValidatedToolAction::ListTags(_) => {}
+        ValidatedToolAction::ListProjects(_)
+        | ValidatedToolAction::ListTags(_)
+        | ValidatedToolAction::TimeblockingReplanDay(_)
+        | ValidatedToolAction::ReviewedReplanDay(_) => {}
     }
     Ok(())
 }
@@ -1840,7 +1892,7 @@ fn build_tool_specs() -> Vec<ToolSpec> {
         .iter()
         .map(|entry| ToolSpec {
             name: entry.name.to_owned(),
-            description: tool_description(entry.name).to_owned(),
+            description: tool_description(entry.name),
             parameters: tool_parameters(entry.name),
         })
         .collect()
@@ -2777,6 +2829,47 @@ fn count_array_elements(value: &Value) -> usize {
 mod tests {
     use super::*;
     use junban_ai::MAX_TOOL_ARGUMENTS_BYTES as ARG_BOUND;
+
+    #[test]
+    fn reviewed_replan_authority_is_distinct_from_provider_intent() {
+        let reviewed = r#"{"action":"delete","as_of_date":"2026-08-02","candidate_ids":["00000000-0000-0000-0000-000000000019","00000000-0000-0000-0000-000000000001"]}"#;
+        assert!(validate_tool_call(REPLAN_DAY_TOOL, reviewed).is_err());
+        let ValidatedToolAction::ReviewedReplanDay(authority) =
+            validate_approval_tool_call(REPLAN_DAY_TOOL, reviewed).unwrap()
+        else {
+            panic!("reviewed arguments must carry calendar authority");
+        };
+        assert_eq!(authority.as_of_date, jiff::civil::date(2026, 8, 2));
+        assert_eq!(authority.action, ReplanPastBlocksAction::Delete);
+        assert_eq!(authority.candidate_ids[0].as_uuid().as_u128(), 25);
+        assert_eq!(authority.candidate_ids[1].as_uuid().as_u128(), 1);
+        assert!(matches!(
+            validate_approval_tool_call(REPLAN_DAY_TOOL, r#"{"action":"delete"}"#).unwrap(),
+            ValidatedToolAction::TimeblockingReplanDay(_)
+        ));
+
+        for bad in [
+            reviewed.replace("000000000001", "000000000019"),
+            reviewed.replace("000000000001", "00000000000A"),
+            reviewed.replace("2026-08-02", "20260802"),
+            reviewed.replace("candidate_ids", "unreviewed_ids"),
+            reviewed.replace(r#""action":"delete""#, r#""action":"delete","action":"delete""#),
+            format!(" {reviewed}"),
+        ] {
+            assert!(validate_approval_tool_call(REPLAN_DAY_TOOL, &bad).is_err());
+        }
+        let mut args = authority;
+        args.candidate_ids = (0..MAX_BULK_IDS).map(|_| TimeBlockId::new()).collect();
+        assert!(
+            validate_approval_tool_call(REPLAN_DAY_TOOL, &serde_json::to_string(&args).unwrap())
+                .is_ok()
+        );
+        args.candidate_ids.push(TimeBlockId::new());
+        assert!(
+            validate_approval_tool_call(REPLAN_DAY_TOOL, &serde_json::to_string(&args).unwrap())
+                .is_err()
+        );
+    }
 
     #[test]
     fn registry_has_exact_inventory_order_and_name_bound() {

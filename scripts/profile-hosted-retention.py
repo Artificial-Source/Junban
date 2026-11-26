@@ -46,6 +46,7 @@ import json
 import os
 from pathlib import Path
 import platform
+from queue import SimpleQueue
 import re
 import secrets
 import select
@@ -65,6 +66,10 @@ SETTLE_SECONDS = 5
 
 class DiagnosticError(Exception):
     """Message is safe to include in evidence; never include HTTP bodies/headers."""
+
+
+class RetryableStorageUnavailable(DiagnosticError):
+    """The fixture owner explicitly signaled retryable storage backpressure."""
 
 
 def require(condition, message):
@@ -103,20 +108,34 @@ class Api:
         self.origin = f'http://127.0.0.1:{port}'
         self.token = token
 
-    def __call__(self, path, body=None, method='GET'):
+    def __call__(self, path, body=None, method='GET', *, operation_id=None):
         # No proxy environment, URL resolution, redirects, or external endpoint.
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=8)
         headers = {'Authorization': 'Bearer ' + self.token}
         if method != 'GET':
-            headers.update({'Origin': self.origin, 'Idempotency-Key': str(uuid.uuid4())})
+            headers.update({'Origin': self.origin, 'Idempotency-Key': operation_id or str(uuid.uuid4())})
         if body is not None:
             headers['Content-Type'] = 'application/json'
         try:
             conn.request(method, '/' if path == '/' else '/api/v1' + path,
                          body=None if body is None else json.dumps(body), headers=headers)
             response = conn.getresponse()
-            require(response.status in (200, 201, 204),
-                    f'fixture HTTP {method} {path.split("?")[0]}: {response.status}')
+            if response.status not in (200, 201, 204):
+                # Only report known classifications; upstream messages, field
+                # details, fixture UUIDs, query strings and headers stay private.
+                try:
+                    error = json.loads(response.read(4096))['error']
+                    code = error['code']
+                    if response.status == 503 and code == 'storage_unavailable' and error.get('retryable') is True:
+                        raise RetryableStorageUnavailable('fixture storage temporarily unavailable')
+                except (ValueError, KeyError, TypeError):
+                    code = None
+                if code not in ('maintenance_mode', 'storage_unavailable', 'recovery_mode',
+                                'restart_required', 'recovery_required', 'validation_error'):
+                    code = 'other'
+                route = re.sub(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
+                               '{id}', path.split('?')[0])
+                raise DiagnosticError(f'fixture HTTP {method} {route}: {response.status} {code}')
             data = response.read()
             return json.loads(data) if data and path != '/' else None
         finally:
@@ -233,24 +252,37 @@ def seed(api):
 
 
 def batch(api, day):
-    """Original six-worker, two-phase QA request mix; 270 HTTP operations."""
+    """Original six-worker two-phase mix: 270 logical requests plus counted backpressure retries."""
     reads = ['/tasks?view=today&limit=50', '/tasks?search=seed&limit=50', '/profile', '/catalog', '/']
+    retries = SimpleQueue()
+
+    def issue(path, body=None, method='GET'):
+        operation = str(uuid.uuid4()) if method != 'GET' else None
+        for attempt in range(3):
+            try:
+                return api(path, body, method, operation_id=operation)
+            except RetryableStorageUnavailable:
+                if attempt == 2:
+                    raise
+                retries.put(1)
+                time.sleep(.025 * (attempt+1))
 
     def read_cycle(_):
         for path in reads:
-            api(path)
+            issue(path)
 
     def crud(i):
-        row = api('/tasks', {'title': f'QA post-use transient task {i}', 'due_date': day,
+        row = issue('/tasks', {'title': f'QA post-use transient task {i}', 'due_date': day,
                              'priority': i % 4 + 1, 'estimated_minutes': 25}, 'POST')['event']['snapshot']['task']
         path = '/tasks/' + row['id']
-        api(path + '/complete', method='POST')
-        api(path + '/uncomplete', method='POST')
-        api(path, method='DELETE')
+        issue(path + '/complete', method='POST')
+        issue(path + '/uncomplete', method='POST')
+        issue(path, method='DELETE')
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(read_cycle, range(30)))
         list(pool.map(crud, range(30)))
+    return retries.qsize()  # No producers remain after the pool joins.
 
 
 def install_enable(api):
@@ -451,6 +483,7 @@ def proc_memory(pid):
 def mapping_rss(pid):
     totals = Counter()
     group = None
+    executable = os.readlink(PROC/str(pid)/'exe')
     for line in (PROC/str(pid)/'smaps').read_text().splitlines():
         if re.match(r'^[0-9a-f]+-',line):
             fields = line.split(None,5)
@@ -461,6 +494,10 @@ def mapping_rss(pid):
                 group = 'named_stack'
             elif 'junban.sqlite3' in name:
                 group = 'sqlite_file_mapping'
+            elif name == executable:
+                perms = fields[1]
+                group = ('server_image_executable' if 'x' in perms else
+                         'server_image_writable' if 'w' in perms else 'server_image_readonly')
             elif name.startswith('/'):
                 group = 'other_file_mapping'
             else:
@@ -619,8 +656,8 @@ def sample(args, omit, work, arm):
                 if omit != 'backup':
                     take('backup_downloaded',cycle,browser('backup'))
                 if omit != 'crud':
-                    batch(api,date)
-                    take('crud_complete',cycle,browser('census'))
+                    retries = batch(api,date)
+                    take('crud_complete',cycle,browser('census'))['retryable_storage_503s'] = retries
                 detached = browser('detach')
                 end = time.monotonic()
                 take('detached_immediate',cycle,detached)

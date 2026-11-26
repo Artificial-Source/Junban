@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod support;
+
 use std::{
     fs,
     io::{Read, Write},
@@ -305,6 +307,7 @@ fn assert_graceful_shutdown(signal: &str) {
     assert_ne!(metadata.address.port(), 0);
     assert!(!metadata_text.contains(token.trim()));
     assert_health(metadata.address);
+    support::assert_pinned_principal(&profile, &metadata);
 
     // An idle authenticated SSE stream must not pin the process across shutdown.
     let event_epoch = get_event_epoch(metadata.address, token.trim());

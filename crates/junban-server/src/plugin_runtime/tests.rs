@@ -1538,6 +1538,17 @@ fn seed_sqlite_active_plugins_with_permissions(
     let mut connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     let transaction = connection.transaction().unwrap();
     let now = "2020-01-01T00:00:00Z";
+    let public_key = ed25519_dalek::SigningKey::from_bytes(&[41; 32])
+        .verifying_key()
+        .to_bytes();
+    let key_id = junban_plugin_sdk::signer_key_id(&public_key).to_string();
+    transaction
+        .execute(
+            "UPDATE plugin_profile_state
+             SET next_package_generation = ?1, updated_at = ?2 WHERE singleton = 1",
+            params![i64::try_from(count).unwrap() + 1, now],
+        )
+        .unwrap();
     let event_epoch: String = transaction
         .query_row(
             "SELECT event_epoch FROM app_state WHERE singleton = 1",
@@ -1550,13 +1561,13 @@ fn seed_sqlite_active_plugins_with_permissions(
             "INSERT INTO plugin_publisher_trust(
                 key_id, public_key, status, trusted_at, revoked_at
              ) VALUES (?1, ?2, 'active', ?3, NULL)",
-            params!["1".repeat(64), vec![0_u8; 32], now],
+            params![key_id, public_key.as_slice(), now],
         )
         .unwrap();
     transaction
         .execute(
-            "UPDATE plugin_policy SET community_enabled = 1 WHERE singleton = 1",
-            [],
+            "UPDATE plugin_policy SET community_enabled = 1, updated_at = ?1 WHERE singleton = 1",
+            [now],
         )
         .unwrap();
     for index in 0..count {
@@ -1564,6 +1575,7 @@ fn seed_sqlite_active_plugins_with_permissions(
         let generation = u64::try_from(index + 1).unwrap();
         let component = [u8::try_from(generation).unwrap_or(1)];
         let mut manifest = manifest(&id, Vec::new());
+        manifest.publisher.key_id.clone_from(&key_id);
         let command_permission = Permission {
             capability: Capability::Commands,
             scope: PermissionScope::Unscoped(UnscopedPermission {}),
@@ -1604,8 +1616,8 @@ fn seed_sqlite_active_plugins_with_permissions(
                     i64::try_from(generation).unwrap(),
                     Sha256Digest::of(format!("package-{index}").as_bytes()).to_string(),
                     manifest.component_sha256,
-                    "1".repeat(64),
-                    serde_json::to_string(&manifest).unwrap(),
+                    key_id,
+                    String::from_utf8(manifest.canonical_bytes().unwrap()).unwrap(),
                     permission_hash.to_string(),
                     now,
                 ],
@@ -6131,12 +6143,18 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
     seed_sqlite_active_plugins_with_permissions(
         &profile_dir,
         1,
-        vec![Permission {
-            capability: Capability::EventsSubscribe,
-            scope: PermissionScope::Events(EventScope {
-                event_kinds: vec![EventKind::TaskCompleted],
-            }),
-        }],
+        vec![
+            Permission {
+                capability: Capability::EventsSubscribe,
+                scope: PermissionScope::Events(EventScope {
+                    event_kinds: vec![EventKind::TaskCompleted],
+                }),
+            },
+            Permission {
+                capability: Capability::TasksRead,
+                scope: PermissionScope::Unscoped(UnscopedPermission {}),
+            },
+        ],
     );
     let service = sqlite_app_service(&owner);
     let parent = service
@@ -6235,6 +6253,95 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
 }
 
 #[cfg(unix)]
+async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use junban_app::{
+        PluginInstallSource, PluginPackageAdmission, ReplacePluginGrantsRequest, StagedFile,
+        TrustPublisherRequest,
+    };
+
+    let component = include_bytes!("../../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public_key = key.verifying_key().to_bytes();
+    let plugin_id = PluginId::parse("plugin-00").unwrap();
+    let mut manifest = manifest(plugin_id.as_str(), Vec::new());
+    manifest.runtime_profile = RuntimeProfile::Rust;
+    manifest.publisher.key_id = junban_plugin_sdk::signer_key_id(&public_key).to_string();
+    manifest.component_sha256 = Sha256Digest::of(component).to_string();
+    // These capabilities cover the standard Rust consumer fixture's imports.
+    let unscoped = |capability| Permission {
+        capability,
+        scope: PermissionScope::Unscoped(UnscopedPermission {}),
+    };
+    manifest.permissions = vec![
+        unscoped(Capability::Commands),
+        Permission {
+            capability: Capability::Http,
+            scope: PermissionScope::Http(HttpScope {
+                origins: vec![HttpOrigin("https://example.test".to_owned())],
+                methods: vec![HttpMethod::Post],
+            }),
+        },
+        unscoped(Capability::Logging),
+        unscoped(Capability::ProjectsRead),
+        unscoped(Capability::Settings),
+        unscoped(Capability::Storage),
+        unscoped(Capability::TagsRead),
+        unscoped(Capability::TasksRead),
+        unscoped(Capability::TasksWrite),
+    ];
+    let bytes = junban_plugin_sdk::pack_package(&manifest, component, &key).unwrap();
+    let staged_path = profile_dir.join("fixture.jbp");
+    fs::write(&staged_path, &bytes).unwrap();
+    fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let stage = StagedFile::new(staged_path, u64::try_from(bytes.len()).unwrap());
+    let admission = PluginPackageAdmission::inspect(stage).unwrap();
+    service
+        .trust_publisher(
+            OperationId::new(),
+            TrustPublisherRequest::new(public_key),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    service
+        .set_community_plugin_policy(OperationId::new(), true, Timestamp::now())
+        .await
+        .unwrap();
+    service
+        .install_plugin_admission(
+            OperationId::new(),
+            admission,
+            PluginInstallSource::LocalPackage,
+            false,
+            false,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let plugin = service
+        .get_installed_plugin(plugin_id.clone())
+        .await
+        .unwrap();
+    let grants = ReplacePluginGrantsRequest::new(
+        plugin_id.clone(),
+        plugin.package_generation,
+        &manifest.permissions,
+        manifest.permissions.clone(),
+    )
+    .unwrap();
+    service
+        .replace_plugin_grants(OperationId::new(), grants, Timestamp::now())
+        .await
+        .unwrap();
+    service
+        .set_plugin_desired_enabled(OperationId::new(), plugin_id, true, Timestamp::now())
+        .await
+        .unwrap();
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
     use axum::{
@@ -6249,7 +6356,6 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
     ] {
         let profile_dir = unique_root("sqlite-plugin-removal");
         let owner = ProfileOwner::open(&profile_dir).unwrap();
-        seed_sqlite_active_plugins(&profile_dir, 1);
         let token = crate::generate_access_token();
         let mut state = crate::ServerState::new(
             owner.repository(),
@@ -6258,16 +6364,15 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
             &profile_dir,
         )
         .unwrap();
-        let runtime = SqliteRuntimeService::new(state.service.clone(), profile_dir.join("sources"));
+        install_reopenable_plugin(&state.service, &profile_dir).await;
         let fixture = HostFixture::new(
             "sqlite-plugin-removal",
             json!({"loads": 1, "deactivate": "exit"}),
         );
         let pids = Arc::new(Mutex::new(Vec::new()));
-        state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::for_test(
-            runtime.clone(),
+        state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::new(
+            state.service.clone(),
             fixture.policy(vec![session(193)], Arc::clone(&pids)),
-            Arc::new(DenyCallbacks),
         ));
         assert_eq!(
             state
@@ -6279,6 +6384,7 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
                 .len(),
             1
         );
+        let before = state.service.get_sync_state().await.unwrap().revision;
         let response = crate::api_only_router(state.clone())
             .oneshot(
                 Request::builder()
@@ -6294,10 +6400,20 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert!(process_is_absent(pids.lock().unwrap()[0]));
-        assert_eq!(runtime.fence_requests.lock().unwrap().len(), 1);
+        let junban_app::EventCatchUp::Page { events, .. } =
+            state.service.list_events(before).await.unwrap()
+        else {
+            panic!("stop and removal events must be retained");
+        };
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type.as_str() == EventType::PLUGIN_HEALTH_CHANGED)
+                .count(),
+            1
+        );
         state.shutdown_plugin_runtime().await;
         drop(state);
-        drop(runtime);
         drop(owner);
 
         let reopened = ProfileOwner::open(&profile_dir).unwrap();

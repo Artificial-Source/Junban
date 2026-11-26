@@ -76,6 +76,8 @@ On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MC
 
 Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
 
+Validation errors can also include sanitized field-specific `details` (for example, which task field needs correcting). Treat this map as optional: MCP omits it rather than sending a partial map if the encoded error text would exceed 16 KiB. Check `error.code` even when no details are present.
+
 ## Resources
 
 Listed only when the live principal has `read`:

@@ -22,8 +22,8 @@ Node is not required at runtime.
 
 Discovery rules:
 
-1. Without `--server`, read private `runtime.json`, require loopback, probe `/api/v1/health`, and match `instance_id` before loading the operator token.
-2. If discovery fails, start one in-process API-only owner (`LocalApiOwner`) after acquiring the exclusive profile lock. The owner shuts down when the command exits.
+1. Without `--server`, read private runtime metadata and connect to the loopback owner over TLS using the per-start public key pinned in that metadata. Verify the key on every connection before sending a bearer. A matching public health response alone is not proof of ownership.
+2. If no owner is available, start one in-process API-only owner (`LocalApiOwner`) only after acquiring the exclusive profile lock. It shuts down when the command exits. A failed identity check never falls back to sending the operator token over unverified HTTP.
 3. Explicit `--server` never uses the operator token. It requires a credential file, rejects URL userinfo/fragments, requires HTTPS off-loopback, and never follows redirects.
 
 ## Catalog discovery
@@ -67,6 +67,8 @@ All of these reduce to the shared catalog/session:
 | `server maintenance`                                                                        | Maintenance/restart status                          |
 | `server recovery status`                                                                    | Recovery-mode probe                                 |
 
+`server hosts get` distinguishes the effective allowlist (`hosts`), listener/command-line authorities (`cli_hosts`), and editable hostnames (`custom_hosts`). `server hosts set` replaces **only** the custom list. Enter hostnames, not URLs or `host:port` values; listener authorities stay effective without being copied into that list.
+
 Examples:
 
 ```bash
@@ -93,6 +95,8 @@ Human mutations print one compact receipt with the event, exact resource ID, rev
 
 Raw backup/export bytes never mix with JSON stdout. Download tools require an `output_path` (or `--output`) and refuse overwrite unless `overwrite=true` / `--overwrite`.
 
+If publication succeeds but the directory cannot be synced, `output_durability_uncertain` means the new file may already be visible. Inspect the destination rather than blindly repeating the command with `--overwrite`.
+
 ## IDs, dates, and instants
 
 - Resource IDs are exact UUID strings. There is no fuzzy project/tag name lookup.
@@ -111,7 +115,7 @@ Non-interactive only. No browser or native prompts.
 | rotate operator token        | `--confirm rotate-token` |
 | revoke automation credential | `--confirm revoke`       |
 
-Generic `tool call` uses the same `confirm` field inside JSON input when the catalog marks the tool destructive. Bulk task calls require `confirm:"delete"` only when `action.type` is `delete`; the confirmation field is removed before the HTTP request.
+Generic `tool call` uses the same `confirm` field inside JSON input when the catalog requires it. Bulk task deletion and the delete variant of time-block replanning require `confirm:"delete"`; ordinary moves do not. The wrapper consumes the confirmation before sending the HTTP request. `reschedule_reminder` sets the first reminder or replaces an existing one; it does not require changing the task's due date.
 
 ## Credentials
 
@@ -130,6 +134,11 @@ junban --server https://junban.example --credential-file ./agent.token --json ta
 ## Operator rotation, restore, and restart
 
 `server rotate-token` reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same `--write-token` path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
+
+- `token_path_durability_uncertain` during `auth create`: the private name may be present; no server registration was attempted.
+- `token_rotation_durability_uncertain`: resume using the same output path.
+- `token_rotation_cleanup_failed`: retry with that same path to finish cleanup.
+- `token_rotation_cleanup_durability_uncertain`: use the token already saved; do not initiate a new rotation just to clear the warning.
 
 `data restore` is operator-only, never auto-retried, and returns `restart_required: true` on success. If it returns `restore_outcome_unknown`, do not repeat it blindly: restart Junban and inspect maintenance/recovery status first. After a successful restore, restart the owning server/process before normal traffic.
 

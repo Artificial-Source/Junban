@@ -628,6 +628,17 @@ async fn dashscope_runtime_non_stream_tools_against_mock() {
 }
 
 #[tokio::test]
+async fn undispatched_connection_failure_remains_retryable() {
+    // Bind a port without listening; keep ownership so it cannot become a live service.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
+    let error = ProviderRuntime::new().chat(&endpoint, &simple_request(), &RunCancel::new()).await.unwrap_err();
+    assert!(matches!(classify_retry(RequestBodyPhase::PreBody, &error, 1), RetryDecision::RetryAfter(_)));
+}
+
+#[tokio::test]
 async fn accepted_post_without_response_headers_is_not_replayed() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

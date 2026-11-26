@@ -31,7 +31,7 @@ use junban_domain::OperationId;
 use junban_plugin_sdk::{
     AuthorityFence, Capability, EventKind, HttpMethod, InvocationOutcome as GuestInvocationOutcome,
     InvocationRequest, Permission, PermissionScope, PluginId, RuntimeManifest, SettingSchema,
-    SettingValue as ManifestSettingValue, Sha256Digest, canonical_permission_hash,
+    SettingValue as ManifestSettingValue, Sha256Digest, SurfaceKind, canonical_permission_hash,
     permission_set_hash,
     private_body_types::{
         CommandCall, DataValue, NamedSetting, NamedValue, ScalarNamedValue, ScalarValue,
@@ -54,9 +54,6 @@ use crate::{
 
 const PLUGIN_PACKAGE_UPLOAD_MAX: usize = junban_plugin_sdk::PACKAGE_BYTES_MAX;
 const DELIVERY_OPERATION_DOMAIN: &[u8] = b"junban.plugin.http.delivery.v1\0";
-const BUNDLED_REGISTRY_ROOT_KEY: &[u8; 32] =
-    include_bytes!("../../../plugins/registry/root-public-key.bin");
-const BUNDLED_REGISTRY_INDEX: &[u8] = include_bytes!("../../../plugins/registry/index.jri");
 const PLUGIN_REQUEST_ITEMS_MAX: usize = 128;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -551,6 +548,13 @@ impl From<&junban_plugin_sdk::SettingDeclaration> for PluginSettingDeclarationDt
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginProvenanceDto {
+    Bundled,
+    Community,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct InstalledPluginDto {
     pub plugin_id: String,
@@ -559,6 +563,7 @@ pub struct InstalledPluginDto {
     pub version: String,
     pub package_sha256: String,
     pub publisher_key_id: String,
+    pub provenance: PluginProvenanceDto,
     pub package_generation: u64,
     pub activation_epoch: u64,
     pub desired_enabled: bool,
@@ -970,6 +975,11 @@ fn installed_dto(plugin: &InstalledPlugin) -> InstalledPluginDto {
         version: plugin.version.clone(),
         package_sha256: plugin.package_sha256.to_string(),
         publisher_key_id: plugin.publisher_key_id.to_string(),
+        provenance: if plugin.is_bundled() {
+            PluginProvenanceDto::Bundled
+        } else {
+            PluginProvenanceDto::Community
+        },
         package_generation: plugin.package_generation,
         activation_epoch: plugin.activation_epoch,
         desired_enabled: plugin.desired_enabled,
@@ -1010,17 +1020,16 @@ fn installed_dto(plugin: &InstalledPlugin) -> InstalledPluginDto {
 
 fn verified_registry(
     request_id: &RequestId,
-) -> Result<junban_plugin_sdk::VerifiedRegistry, ApiError> {
-    junban_plugin_sdk::parse_and_verify_registry(BUNDLED_REGISTRY_INDEX, BUNDLED_REGISTRY_ROOT_KEY)
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "bundled_registry_invalid",
-                "bundled plugin registry failed verification",
-                false,
-                request_id,
-            )
-        })
+) -> Result<&'static junban_plugin_sdk::VerifiedRegistry, ApiError> {
+    junban_app::bundled_plugin_registry().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "bundled_registry_invalid",
+            "bundled plugin registry failed verification",
+            false,
+            request_id,
+        )
+    })
 }
 
 fn registry_dto(entry: &junban_plugin_sdk::RegistryEntry) -> RegistryEntryDto {
@@ -1770,7 +1779,7 @@ pub async fn install_plugin_registry_entry(
     .await?;
     let verified = junban_app::VerifiedBundledPluginAdmission::new(
         admission,
-        &registry,
+        registry,
         &plugin_id,
         &body.version,
     )
@@ -2611,6 +2620,14 @@ fn contributions(
         });
     }
     for surface in plugin.manifest.surfaces {
+        let required = match surface.kind {
+            SurfaceKind::View => Capability::UiView,
+            SurfaceKind::Panel => Capability::UiPanel,
+            SurfaceKind::Status => Capability::UiStatus,
+        };
+        if !plugin.granted_capabilities.contains(&required) {
+            continue;
+        }
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, surface.id),
             plugin_id: plugin.plugin_id.to_string(),
@@ -2655,7 +2672,7 @@ pub async fn list_plugin_contributions(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let mut values = Vec::new();
     for plugin in profile.plugins {
-        if snapshot.admitting_plugins.contains(&plugin.plugin_id) {
+        if plugin.policy_eligible && snapshot.admitting_plugins.contains(&plugin.plugin_id) {
             values.extend(contributions(plugin, session));
         }
     }
@@ -3333,6 +3350,7 @@ mod tests {
             package_sha256: Sha256Digest::parse("3".repeat(64)).unwrap(),
             component_sha256: Sha256Digest::parse("2".repeat(64)).unwrap(),
             publisher_key_id: Sha256Digest::parse("1".repeat(64)).unwrap(),
+            policy_eligible: true,
             package_generation: 7,
             activation_epoch: 4,
             desired_enabled: true,
@@ -3347,6 +3365,7 @@ mod tests {
         };
 
         let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "community");
         assert_eq!(
             value["settings"],
             serde_json::json!([
@@ -3398,6 +3417,62 @@ mod tests {
             ])
         );
         assert!(!value.to_string().contains(secret_default));
+    }
+
+    #[test]
+    fn installed_provenance_is_exact_and_contributions_require_current_grants() {
+        let registry = junban_app::bundled_plugin_registry().unwrap();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == "pomodoro")
+            .unwrap();
+        let (_, bytes) = BUNDLED_REGISTRY_PACKAGES
+            .iter()
+            .find(|(path, _)| *path == entry.filename)
+            .unwrap();
+        let package = PluginPackageAuthority::inspect(bytes).unwrap();
+        let now = Timestamp::constant(1_800_000_000, 0);
+        let mut plugin = InstalledPlugin {
+            plugin_id: package.plugin_id().clone(),
+            manifest: package.manifest().clone(),
+            version: package.manifest().version.clone(),
+            package_sha256: package.package_sha256().clone(),
+            component_sha256: package.component_sha256().clone(),
+            publisher_key_id: package.publisher_key_id().clone(),
+            policy_eligible: true,
+            package_generation: 1,
+            activation_epoch: 1,
+            desired_enabled: true,
+            runtime_state: PluginRuntimeState::Active,
+            granted_capabilities: vec![Capability::Commands, Capability::UiView],
+            dependencies_satisfied: true,
+            failure_count: 0,
+            last_error_code: None,
+            next_retry_at: None,
+            installed_at: now,
+            updated_at: now,
+        };
+        let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "bundled");
+        let session = OperationId::new();
+        let visible = contributions(plugin.clone(), session);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|item| item.local_id.as_str())
+                .collect::<Vec<_>>(),
+            ["pause", "reset", "skip", "start", "timer"]
+        );
+        plugin.package_sha256 = Sha256Digest::of(b"unrelated package");
+        let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "community");
+
+        plugin.granted_capabilities = vec![Capability::UiStatus];
+        let visible = contributions(plugin, session);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].local_id, "status");
     }
 
     #[test]

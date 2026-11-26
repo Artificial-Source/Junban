@@ -2529,6 +2529,7 @@ mod tests {
             runtime_state: PluginRuntimeState::Active,
             granted_capabilities: capabilities.to_vec(),
             dependencies_satisfied: true,
+            policy_eligible: true,
             failure_count: 0,
             last_error_code: None,
             next_retry_at: None,

@@ -56,33 +56,24 @@ impl SseDecoder {
 
         self.account_response_bytes(chunk.len())?;
 
-        let mut bytes = std::mem::take(&mut self.byte_carry);
-        bytes.extend_from_slice(chunk);
-
-        let text = match std::str::from_utf8(&bytes) {
-            // byte_carry already taken and left empty on the complete path.
-            Ok(text) => text.to_owned(),
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if error.error_len().is_some() {
-                    return Err(ProviderError::stream("invalid UTF-8 in provider SSE body"));
-                }
-                // Incomplete sequence at the end — hold trailing bytes.
-                let text = std::str::from_utf8(&bytes[..valid])
-                    .map_err(|_| ProviderError::stream("invalid UTF-8 in provider SSE body"))?
-                    .to_owned();
-                self.byte_carry = bytes[valid..].to_vec();
-                // Incomplete UTF-8 sequences are small; reject pathological carry.
-                if self.byte_carry.len() > 4 {
-                    return Err(ProviderError::stream(
-                        "invalid UTF-8 carry in provider SSE body",
-                    ));
-                }
-                text
-            }
+        let mut joined = Vec::new();
+        let bytes = if self.byte_carry.is_empty() {
+            chunk
+        } else {
+            std::mem::swap(&mut joined, &mut self.byte_carry);
+            joined.extend_from_slice(chunk);
+            &joined
         };
-
-        self.push_text(&text)
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                let (valid, incomplete) = bytes.split_at(error.valid_up_to());
+                self.byte_carry.extend_from_slice(incomplete);
+                std::str::from_utf8(valid).expect("valid_up_to is a UTF-8 boundary")
+            }
+            Err(_) => return Err(ProviderError::stream("invalid UTF-8 in provider SSE body")),
+        };
+        self.push_text(text)
     }
 
     /// Finish the stream. A trailing partial event without a blank line is rejected

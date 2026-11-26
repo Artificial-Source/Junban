@@ -497,9 +497,6 @@ pub(crate) fn replan_past_blocks(
         }
         let (window_start, window_end) = replan_window(today).map_err(validation)?;
         let eligible_ids = load_replan_eligible_ids(tx, window_start, window_end)?;
-        if eligible_ids.len() > MAX_BULK_IDS {
-            return Err(RepositoryError::OperationTooLarge);
-        }
         if eligible_ids != expected_candidate_ids {
             return Err(RepositoryError::Conflict);
         }
@@ -564,12 +561,16 @@ fn load_replan_eligible_ids(
              WHERE locked = 0
                AND civil_date >= ?1
                AND civil_date <= ?2
-             ORDER BY civil_date, start_time, id",
+             ORDER BY civil_date, start_time, id LIMIT ?3",
         )
         .map_err(storage_error)?;
     let rows = statement
         .query_map(
-            params![window_start.to_string(), window_end.to_string()],
+            params![
+                window_start.to_string(),
+                window_end.to_string(),
+                MAX_BULK_IDS as i64 + 1,
+            ],
             |row| {
                 let raw: String = row.get(0)?;
                 parse_sql(raw, TimeBlockId::parse)

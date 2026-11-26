@@ -2,14 +2,15 @@
 //!
 //! # Token vocabulary (Phase 2)
 //!
-//! Whitespace-separated tokens are scanned left to right. Recognized metadata is
-//! removed from the remaining title. Unknown ordinary words stay in the title.
+//! Explicit metadata tokens can appear anywhere. Unmarked dates and `someday` must
+//! form a suffix of the remaining text. A backslash before a token keeps it literal.
+//! Date words accept trailing sentence punctuation; title words keep it.
 //!
 //! | Token | Meaning |
 //! | --- | --- |
 //! | `today` / `tomorrow` | Civil due date relative to the supplied `today` |
-//! | weekday name | Next on-or-after `today` matching that weekday |
-//! | `next <weekday>` | Next strictly-after-`today` matching weekday |
+//! | full weekday name | Next on-or-after `today` matching that weekday |
+//! | `next <weekday>` | Next strictly-after-`today` matching the full or abbreviated weekday |
 //! | `YYYY-MM-DD` | Exact civil due date |
 //! | `!1`‥`!4` / `p1`‥`p4` | Priority (case-insensitive; standalone tokens only) |
 //! | `#tag` | Tag name (unique, first-seen order) |
@@ -24,7 +25,8 @@
 //!
 //! - Single-value fields keep the **last** successful token.
 //! - Tags accumulate uniquely (exact name match).
-//! - A recognized key with an invalid value is a field-specific [`ValidationError`].
+//! - Recognized invalid values and unsupported weekday phrases such as `every last Friday`
+//!   report a field-specific [`ValidationError`] instead of partially scheduling the task.
 //! - Token-like text that is not a recognized form remains in the title.
 //! - After removal, the remaining title must be non-empty and within title limits.
 
@@ -72,44 +74,37 @@ pub fn parse_quick_entry(input: &str, today: Date) -> Result<QuickEntry, Validat
         });
     }
 
-    let tokens: Vec<&str> = input.split_whitespace().collect();
     let mut title_parts: Vec<&str> = Vec::new();
-    let mut due_date = None;
     let mut priority = None;
     let mut project_name = None;
     let mut tag_names: Vec<TagName> = Vec::new();
     let mut estimated_minutes = None;
     let mut dread = None;
-    let mut someday = false;
     let mut deadline = None;
     let mut recurrence_rule = None;
 
-    let mut index = 0;
-    while index < tokens.len() {
-        let token = tokens[index];
-
-        if let Some(rest) = tokens.get(index + 1).copied()
-            && token.eq_ignore_ascii_case("next")
-            && let Some(weekday) = parse_weekday(rest)
-        {
-            due_date = Some(next_weekday_after(today, weekday)?);
-            index += 2;
+    for token in input.split_whitespace() {
+        if token.starts_with('\\') {
+            title_parts.push(token);
             continue;
         }
-
-        match classify_token(token, today)? {
+        match classify_token(token)? {
             TokenEffect::Title => title_parts.push(token),
-            TokenEffect::DueDate(date) => due_date = Some(date),
             TokenEffect::Priority(value) => priority = Some(value),
             TokenEffect::Project(name) => project_name = Some(name),
             TokenEffect::Tag(name) => push_unique_tag(&mut tag_names, name)?,
             TokenEffect::Estimated(minutes) => estimated_minutes = Some(minutes),
             TokenEffect::Dread(level) => dread = Some(level),
-            TokenEffect::Someday => someday = true,
             TokenEffect::Deadline(ts) => deadline = Some(ts),
             TokenEffect::Recurrence(rule) => recurrence_rule = Some(rule),
         }
-        index += 1;
+    }
+
+    let (due_date, someday) = parse_calendar_suffix(&mut title_parts, today)?;
+    for token in &mut title_parts {
+        if let Some(literal) = token.strip_prefix('\\').filter(|literal| !literal.is_empty()) {
+            *token = literal;
+        }
     }
 
     let title = title_parts.join(" ");
@@ -131,43 +126,16 @@ pub fn parse_quick_entry(input: &str, today: Date) -> Result<QuickEntry, Validat
 
 enum TokenEffect {
     Title,
-    DueDate(Date),
     Priority(Priority),
     Project(EntityName),
     Tag(TagName),
     Estimated(EstimatedMinutes),
     Dread(DreadLevel),
-    Someday,
     Deadline(Timestamp),
     Recurrence(RecurrenceRule),
 }
 
-fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationError> {
-    if token.eq_ignore_ascii_case("today") {
-        return Ok(TokenEffect::DueDate(today));
-    }
-    if token.eq_ignore_ascii_case("tomorrow") {
-        let date = today.tomorrow().map_err(|_| ValidationError::Invalid {
-            field: "due_date",
-            reason: "date out of range",
-        })?;
-        return Ok(TokenEffect::DueDate(date));
-    }
-    if token.eq_ignore_ascii_case("someday") {
-        return Ok(TokenEffect::Someday);
-    }
-    if let Some(weekday) = parse_weekday(token) {
-        return Ok(TokenEffect::DueDate(next_weekday_on_or_after(
-            today, weekday,
-        )?));
-    }
-    if looks_like_iso_date(token) {
-        let date = Date::from_str(token).map_err(|_| ValidationError::InvalidFormat {
-            field: "due_date",
-            expected: "YYYY-MM-DD",
-        })?;
-        return Ok(TokenEffect::DueDate(date));
-    }
+fn classify_token(token: &str) -> Result<TokenEffect, ValidationError> {
     if let Some(rest) = token.strip_prefix('!') {
         if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
             // `!` alone or `!foo` is not the priority form; keep in title.
@@ -251,6 +219,7 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
         return Ok(TokenEffect::Dread(DreadLevel::new(value)?));
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "deadline:") {
+        let rest = trim_temporal_punctuation(rest);
         if rest.is_empty() {
             return Err(ValidationError::InvalidFormat {
                 field: "deadline",
@@ -264,6 +233,7 @@ fn classify_token(token: &str, today: Date) -> Result<TokenEffect, ValidationErr
         return Ok(TokenEffect::Deadline(ts));
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "every:") {
+        let rest = trim_temporal_punctuation(rest);
         let canonical = match rest.to_ascii_lowercase().as_str() {
             "daily" | "weekly" | "monthly" => rest,
             _ => {
@@ -327,6 +297,96 @@ fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'
     Some(&value[end..])
 }
 
+fn trim_temporal_punctuation(token: &str) -> &str {
+    token.trim_end_matches(['.', ',', ';', ':', '!', '?'])
+}
+
+/// Work inward from the end so date-like words followed by prose stay literal.
+fn parse_calendar_suffix(
+    parts: &mut Vec<&str>,
+    today: Date,
+) -> Result<(Option<Date>, bool), ValidationError> {
+    let mut due_date = None;
+    let mut someday = false;
+    while let Some((&word, prefix)) = parts.split_last() {
+        let word = trim_temporal_punctuation(word);
+        if word.eq_ignore_ascii_case("someday") {
+            validate_temporal_phrase(prefix)?;
+            someday = true;
+            parts.pop();
+            continue;
+        }
+
+        let previous = prefix.last().copied().unwrap_or_default();
+        let mut consumed = 1;
+        let date = if let Some((weekday, abbreviated)) = parse_weekday(word) {
+            let next = previous.eq_ignore_ascii_case("next");
+            let context = if next {
+                &prefix[..prefix.len() - 1]
+            } else {
+                prefix
+            };
+            validate_temporal_phrase(context)?;
+            if next {
+                consumed = 2;
+                next_weekday_after(today, weekday)?
+            } else if abbreviated {
+                break;
+            } else {
+                next_weekday_on_or_after(today, weekday)?
+            }
+        } else if word.eq_ignore_ascii_case("today") {
+            validate_temporal_phrase(prefix)?;
+            today
+        } else if word.eq_ignore_ascii_case("tomorrow") {
+            validate_temporal_phrase(prefix)?;
+            add_days(today, 1)?
+        } else if looks_like_iso_date(word) {
+            validate_temporal_phrase(prefix)?;
+            Date::from_str(word).map_err(|_| ValidationError::InvalidFormat {
+                field: "due_date",
+                expected: "YYYY-MM-DD",
+            })?
+        } else {
+            break;
+        };
+        due_date.get_or_insert(date);
+        parts.truncate(parts.len() - consumed);
+    }
+    Ok((due_date, someday))
+}
+
+fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
+    let Some((&previous, earlier)) = prefix.split_last() else {
+        return Ok(());
+    };
+    let recurrence_prefix =
+        |word: &str| word.eq_ignore_ascii_case("every") || word.eq_ignore_ascii_case("each");
+    let modifier = ["last", "first", "second", "third", "fourth", "fifth", "other"]
+        .iter()
+        .any(|word| previous.eq_ignore_ascii_case(word));
+
+    if recurrence_prefix(previous)
+        || (modifier && earlier.last().is_some_and(|word| recurrence_prefix(word)))
+    {
+        return Err(ValidationError::Invalid {
+            field: "recurrence_rule",
+            reason: "unsupported recurrence phrase; use every:daily, every:weekly or every:monthly, or escape the date word with a backslash",
+        });
+    }
+    if modifier
+        || ["next", "this", "not"]
+            .iter()
+            .any(|word| previous.eq_ignore_ascii_case(word))
+    {
+        return Err(ValidationError::Invalid {
+            field: "due_date",
+            reason: "unsupported date phrase; use a standalone date or next weekday, or escape the date word with a backslash",
+        });
+    }
+    Ok(())
+}
+
 fn looks_like_iso_date(token: &str) -> bool {
     let bytes = token.as_bytes();
     bytes.len() == 10
@@ -337,17 +397,29 @@ fn looks_like_iso_date(token: &str) -> bool {
         && bytes[8..10].iter().all(u8::is_ascii_digit)
 }
 
-fn parse_weekday(token: &str) -> Option<Weekday> {
-    match token.to_ascii_lowercase().as_str() {
-        "monday" | "mon" => Some(Weekday::Monday),
-        "tuesday" | "tue" | "tues" => Some(Weekday::Tuesday),
-        "wednesday" | "wed" => Some(Weekday::Wednesday),
-        "thursday" | "thu" | "thur" | "thurs" => Some(Weekday::Thursday),
-        "friday" | "fri" => Some(Weekday::Friday),
-        "saturday" | "sat" => Some(Weekday::Saturday),
-        "sunday" | "sun" => Some(Weekday::Sunday),
-        _ => None,
-    }
+fn parse_weekday(token: &str) -> Option<(Weekday, bool)> {
+    [
+        ("monday", &["mon"][..], Weekday::Monday),
+        ("tuesday", &["tue", "tues"][..], Weekday::Tuesday),
+        ("wednesday", &["wed"][..], Weekday::Wednesday),
+        ("thursday", &["thu", "thur", "thurs"][..], Weekday::Thursday),
+        ("friday", &["fri"][..], Weekday::Friday),
+        ("saturday", &["sat"][..], Weekday::Saturday),
+        ("sunday", &["sun"][..], Weekday::Sunday),
+    ]
+    .into_iter()
+    .find_map(|(full, abbreviations, day)| {
+        if token.eq_ignore_ascii_case(full) {
+            Some((day, false))
+        } else if abbreviations
+            .iter()
+            .any(|short| token.eq_ignore_ascii_case(short))
+        {
+            Some((day, true))
+        } else {
+            None
+        }
+    })
 }
 
 fn next_weekday_on_or_after(today: Date, target: Weekday) -> Result<Date, ValidationError> {

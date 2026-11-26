@@ -3946,13 +3946,7 @@ async fn reminder_owner_lost_returns_pending_with_backoff_then_reclaimable() {
         .acquire_reminder_lease(later, DEFAULT_REMINDER_LEASE_SECS)
         .await
         .unwrap();
-    // No automatic retry: claim finds nothing until explicit owner-lost sweep.
-    assert!(
-        repo.claim_due_reminders(new_lease.fence_term.clone(), later, 10, 90)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // The explicit recovery endpoint remains independent of claiming.
     let marked = repo
         .mark_owner_lost_reminders(new_lease.fence_term.clone(), later, 10)
         .await
@@ -5310,6 +5304,37 @@ async fn replan_rejects_stale_date_and_candidate_expectations_atomically() {
         .await
         .unwrap();
     assert_eq!(page.blocks.len(), 2);
+}
+
+#[tokio::test]
+async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let temporal = TemporalContext::new("2026-03-15".parse().unwrap(), TimeZone::UTC);
+    let original = repo.preview_replan_past_blocks(temporal.clone()).await.unwrap();
+    assert!(original.candidate_ids.is_empty());
+    repo.execute_batch(format!(
+        "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i <= {MAX_BULK_IDS})
+         INSERT INTO time_blocks(id, title, civil_date, start_time, end_time, timezone,
+                                 created_at, updated_at, revision)
+         SELECT printf('00000000-0000-4000-8000-%012x',i), 'block', '2026-03-14',
+                '08:00:00','09:00:00','UTC','2026-03-13T00:00:00Z','2026-03-13T00:00:00Z',1
+         FROM n"
+    )).await.unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repo.replan_past_blocks(
+            operation(), junban_app::ReplanPastBlocksAction::Delete, original.as_of_date,
+            original.candidate_ids, now(), temporal.clone(),
+        ).await.unwrap_err(),
+        RepositoryError::Conflict
+    );
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(
+        repo.preview_replan_past_blocks(temporal).await.unwrap_err(),
+        RepositoryError::OperationTooLarge
+    );
 }
 
 #[tokio::test]

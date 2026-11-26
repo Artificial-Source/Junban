@@ -12,7 +12,7 @@ import {
 import { UI_DEPTH_MAX, UI_NODE_MAX } from "./types";
 
 describe("plugin parsers", () => {
-  it("parses installed plugins and marks bundled ids as builtin", () => {
+  it("parses installed plugins and marks independently verified bundled provenance as builtin", () => {
     const plugin = parseInstalledPlugin({
       plugin_id: "pomodoro",
       name: "Pomodoro Timer",
@@ -20,6 +20,7 @@ describe("plugin parsers", () => {
       version: "1.0.0",
       package_sha256: "a".repeat(64),
       publisher_key_id: "pub",
+      provenance: "bundled",
       package_generation: 2,
       activation_epoch: 3,
       desired_enabled: true,
@@ -69,6 +70,7 @@ describe("plugin parsers", () => {
         version: "1",
         package_sha256: "a".repeat(64),
         publisher_key_id: "p",
+        provenance: "community",
         package_generation: 1,
         activation_epoch: 1,
         desired_enabled: false,

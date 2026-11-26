@@ -72,7 +72,8 @@ describe("Sidebar", () => {
     render({ phase2VisualFixture: false });
     expect(container.textContent).toContain("Calendar");
     expect(container.textContent).toContain("Workspace");
-    expect(container.textContent).not.toContain("Filters & Labels");
+    const mobileFilters = container.querySelector('a[href="/filters"]');
+    expect(mobileFilters?.closest('[class~="md:hidden"]')).toBeTruthy();
 
     render({ phase2VisualFixture: true });
     expect(container.textContent).toContain("Filters & Labels");
@@ -84,15 +85,13 @@ describe("Sidebar", () => {
     const onNavigate = vi.fn();
     render({ onNavigate });
 
-    const aiButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("AI Chat"),
-    );
-    expect(aiButton).toBeTruthy();
-    expect(aiButton?.getAttribute("aria-disabled")).toBeNull();
-    expect(aiButton?.getAttribute("aria-current")).toBeNull();
+    const aiLink = container.querySelector('a[href="/ai-chat"]');
+    expect(aiLink?.textContent).toContain("AI Chat");
+    expect(aiLink?.getAttribute("aria-disabled")).toBeNull();
+    expect(aiLink?.getAttribute("aria-current")).toBeNull();
 
     act(() => {
-      aiButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      aiLink?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
     expect(onNavigate).toHaveBeenCalledWith("ai-chat");
   });
@@ -103,11 +102,16 @@ describe("Sidebar", () => {
       currentRoute: { name: "ai-chat" },
     });
 
-    const aiButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("AI Chat"),
-    );
-    expect(aiButton?.getAttribute("aria-current")).toBe("page");
-    expect(aiButton?.className).toMatch(/bg-accent-action\/10/);
+    const aiLink = container.querySelector('a[href="/ai-chat"]');
+    expect(aiLink?.getAttribute("aria-current")).toBe("page");
+    expect(aiLink?.className).toMatch(/bg-accent-action\/10/);
+  });
+
+  it("retains names and destinations when only the sidebar icons are shown", () => {
+    render({ collapsed: true });
+    expect(container.querySelector('button[aria-label="Add task"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Search"]')).not.toBeNull();
+    expect(container.querySelector('a[aria-label="AI Chat"][href="/ai-chat"]')).not.toBeNull();
   });
 
   it("mounts plugin sidebar panels when expanded and omits them when collapsed", () => {

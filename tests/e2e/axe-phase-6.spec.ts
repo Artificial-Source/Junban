@@ -150,6 +150,6 @@ test("a11y phase-6: settings keyboard path reaches AI provider control", async (
 test("a11y phase-6: mobile AI nav raised control is named", async ({ page }) => {
   await openFixture(page, "ai-mobile-view-nav-light", { width: 390, height: 844 });
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "AI Assistant" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "AI Assistant" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "AI Assistant" })).toBeVisible();
 });

@@ -20,7 +20,7 @@ export default defineConfig({
   projects: [
     {
       name: "functional",
-      testMatch: /functional\.spec\.ts/,
+      testMatch: /(?:functional|workspace-quality)\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },

@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CommittedEventDto, TaskDto, TaskListParams, TaskListResponse } from "../api/client";
+import type { CommittedEventDto, TaskDto, TaskListParams } from "../api/client";
 import {
   ApiError,
   TASK_PAGE_LIMIT,
@@ -183,167 +183,170 @@ export function applyTaskEventToList(
 export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
   reload: () => void;
   loadMore: () => Promise<void>;
-  applyEvent: (event: CommittedEventDto) => void;
-  requestResync: () => Promise<void>;
+  applyEvent: (event: CommittedEventDto, provisional?: boolean) => void | Promise<void>;
+  requestResync: (resetEpoch?: boolean) => Promise<void>;
   replaceTasks: (tasks: TaskDto[], revision: number) => void;
 } {
-  const queryKey = stableQueryKey(params as Record<string, unknown> | undefined);
-  // Recreate normalized params only when the stable key changes (ignore object identity).
-  const normalized = useMemo(() => normalizeParams(params), [queryKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [revision, setRevision] = useState(0);
-  const [asOfDate, setAsOfDate] = useState<string | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const appliedRevisionRef = useRef(0);
-  const tasksRef = useRef<TaskDto[]>([]);
-  const nextCursorRef = useRef<string | null>(null);
-  const coalescerRef = useRef(new RefreshCoalescer());
-  const loadMoreInFlightRef = useRef(false);
-
-  const applyListSnapshot = useCallback(
-    (snapshot: TaskListResponse, mode: "replace" | "append") => {
-      if (mode === "replace") {
-        const next = nextStateFromListSnapshot(appliedRevisionRef.current, {
-          revision: snapshot.revision,
-          tasks: snapshot.tasks,
-          as_of_date: snapshot.as_of_date,
-          next_cursor: snapshot.next_cursor,
-        });
-        if (!next) return false;
-        appliedRevisionRef.current = next.revision;
-        tasksRef.current = next.tasks;
-        nextCursorRef.current = next.next_cursor;
-        setTasks(next.tasks);
-        setRevision(next.revision);
-        setAsOfDate(next.as_of_date);
-        setNextCursor(next.next_cursor);
-        return true;
-      }
-
-      // Append pages must not regress revision; allow equal or newer.
-      if (snapshot.revision < appliedRevisionRef.current) {
-        return false;
-      }
-      appliedRevisionRef.current = snapshot.revision;
-      const merged = snapshot.tasks.reduce(
-        (acc, task) => upsertTaskById(acc, task),
-        tasksRef.current,
-      );
-      tasksRef.current = merged;
-      nextCursorRef.current = snapshot.next_cursor ?? null;
-      setTasks(merged);
-      setRevision(snapshot.revision);
-      setAsOfDate(snapshot.as_of_date);
-      setNextCursor(snapshot.next_cursor ?? null);
-      return true;
-    },
-    [],
+  const key = stableQueryKey(params as Record<string, unknown> | undefined);
+  const scope = useMemo(
+    () => ({
+      params: normalizeParams(params),
+      epoch: 0,
+      coalescer: new RefreshCoalescer(),
+      state: emptyView(),
+      pageRun: 0,
+      pageCount: 1,
+      loaded: false,
+    }),
+    // Object identity of params is deliberately ignored.
+    [key], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const active = useRef(scope);
+  active.current = scope;
+  const [rendered, setRendered] = useState(() => ({ scope, state: scope.state }));
 
-  const reloadStrict = useCallback(async () => {
-    if (!hasStoredToken()) {
-      setLoading(false);
-      return;
+  const publish = useCallback((updates: Partial<TaskQueryState>) => {
+    if (active.current !== scope) return;
+    scope.state = { ...scope.state, ...updates };
+    setRendered({ scope, state: scope.state });
+  }, [scope]);
+
+  const requestResync = useCallback((resetEpoch = false) => {
+    if (active.current !== scope) return Promise.resolve();
+    if (resetEpoch) {
+      scope.epoch += 1;
+      scope.pageRun += 1;
+      scope.loaded = false;
+      scope.coalescer = new RefreshCoalescer();
+      publish(emptyView());
     }
-    await coalescerRef.current.run(async () => {
+    const epoch = scope.epoch;
+    const current = () => active.current === scope && scope.epoch === epoch;
+    return scope.coalescer.run(async () => {
+      if (!current()) return;
       try {
-        const snapshot = await listTasks({ ...normalized, cursor: undefined });
-        applyListSnapshot(snapshot, "replace");
-        setError(null);
+        if (!hasStoredToken()) return;
+        const { cursor: _cursor, ...query } = scope.params;
+        let snapshot = await listTasks(query);
+        const asOfDate = snapshot.as_of_date;
+        let revision = snapshot.revision;
+        const entries = new Map(snapshot.tasks.map((task) => [task.id, task]));
+        for (let index = 1; current() && index < scope.pageCount && snapshot.next_cursor; index++) {
+          snapshot = await listTasks({ ...query, cursor: snapshot.next_cursor });
+          if (!current()) return;
+          if (snapshot.as_of_date !== asOfDate) {
+            scope.pageCount = 1;
+            // Keyset pages from different civil windows cannot be merged.
+            snapshot = await listTasks(query);
+            revision = snapshot.revision;
+            entries.clear();
+            for (const task of snapshot.tasks) entries.set(task.id, task);
+            break;
+          }
+          for (const task of snapshot.tasks) entries.set(task.id, task);
+        }
+        if (!current() || revision < scope.state.revision) return;
+        scope.pageRun += 1;
+        scope.loaded = true;
+        publish({
+          tasks: [...entries.values()],
+          revision,
+          asOfDate: snapshot.as_of_date,
+          nextCursor: snapshot.next_cursor ?? null,
+          loadingMore: false,
+          error: null,
+        });
       } catch (err) {
-        setError(formatQueryError(err));
+        if (!current()) return;
+        publish({ error: formatQueryError(err) });
         throw err;
       } finally {
-        setLoading(false);
+        if (current()) publish({ loading: false });
       }
     });
-  }, [applyListSnapshot, normalized]);
+  }, [publish, scope]);
 
-  const reload = useCallback(async () => {
-    try {
-      await reloadStrict();
-    } catch {
-      // Ordinary view refreshes expose the error in state; reset handling uses strict reload.
-    }
-  }, [reloadStrict]);
+  const reload = useCallback(() => {
+    if (!scope.loaded) publish({ loading: true, error: null });
+    void requestResync().catch(() => {
+      // The view owns ordinary errors; stream-driven resync is strict.
+    });
+  }, [publish, requestResync, scope]);
 
-  // Reset and load when the query identity changes.
   useEffect(() => {
-    appliedRevisionRef.current = 0;
-    tasksRef.current = [];
-    nextCursorRef.current = null;
-    setTasks([]);
-    setRevision(0);
-    setAsOfDate(null);
-    setNextCursor(null);
-    setLoading(true);
-    setError(null);
-    void reload();
-  }, [queryKey, reload]);
+    reload();
+    return () => {
+      scope.epoch += 1;
+      scope.pageRun += 1;
+      scope.coalescer = new RefreshCoalescer();
+    };
+  }, [reload, scope]);
 
   const loadMore = useCallback(async () => {
-    const cursor = nextCursorRef.current;
-    if (!cursor || loadMoreInFlightRef.current || !hasStoredToken()) return;
-    loadMoreInFlightRef.current = true;
-    setLoadingMore(true);
+    const { nextCursor, loadingMore } = scope.state;
+    if (active.current !== scope || !nextCursor || loadingMore || !hasStoredToken()) return;
+    const run = ++scope.pageRun;
+    const current = () => active.current === scope && scope.pageRun === run;
+    publish({ loadingMore: true, error: null });
     try {
-      const snapshot = await listTasks({ ...normalized, cursor });
-      applyListSnapshot(snapshot, "append");
-      setError(null);
-    } catch (err) {
-      setError(formatQueryError(err));
-    } finally {
-      loadMoreInFlightRef.current = false;
-      setLoadingMore(false);
-    }
-  }, [applyListSnapshot, normalized]);
-
-  const applyEvent = useCallback(
-    (event: CommittedEventDto) => {
-      const result = applyTaskEventToList(tasksRef.current, appliedRevisionRef.current, event);
-      if (result.needsRefresh) {
-        void reload();
+      const snapshot = await listTasks({ ...scope.params, cursor: nextCursor });
+      if (!current()) return;
+      if (snapshot.revision < scope.state.revision || snapshot.as_of_date !== scope.state.asOfDate) {
+        await requestResync();
         return;
       }
-      if (result.revision !== appliedRevisionRef.current || result.tasks !== tasksRef.current) {
-        appliedRevisionRef.current = result.revision;
-        tasksRef.current = result.tasks;
-        setTasks(result.tasks);
-        setRevision(result.revision);
-      }
-    },
-    [reload],
-  );
+      const entries = new Map(scope.state.tasks.map((task) => [task.id, task]));
+      for (const task of snapshot.tasks) entries.set(task.id, task);
+      scope.pageCount += 1;
+      // A page is a partial snapshot, not proof that previously loaded rows
+      // include everything committed through the page's revision.
+      publish({ tasks: [...entries.values()], nextCursor: snapshot.next_cursor ?? null });
+    } catch (err) {
+      if (current()) publish({ error: formatQueryError(err) });
+    } finally {
+      if (current()) publish({ loadingMore: false });
+    }
+  }, [publish, requestResync, scope]);
 
-  const replaceTasks = useCallback((nextTasks: TaskDto[], nextRevision: number) => {
-    if (nextRevision < appliedRevisionRef.current) return;
-    appliedRevisionRef.current = nextRevision;
-    tasksRef.current = nextTasks;
-    setTasks(nextTasks);
-    setRevision(nextRevision);
-  }, []);
+  const applyEvent = useCallback((event: CommittedEventDto, provisional = false) => {
+    if (active.current !== scope) return;
+    const { tasks, revision } = scope.state;
+    if (event.revision <= revision) return;
+    if (provisional) {
+      if (event.resync.tasks || event.affected.task_ids?.length || taskFromCommittedEvent(event)) {
+        reload();
+      }
+      return;
+    }
+    const result = applyTaskEventToList(tasks, revision, event);
+    if (result.needsRefresh || !scope.loaded) return requestResync();
+    publish({ tasks: result.tasks, revision: result.revision });
+  }, [publish, reload, requestResync, scope]);
+
+  const replaceTasks = useCallback((tasks: TaskDto[], revision: number) => {
+    if (revision < scope.state.revision) return;
+    scope.loaded = true;
+    publish({ tasks, revision });
+  }, [publish, scope]);
 
   return {
-    tasks,
-    revision,
-    asOfDate,
-    nextCursor,
-    loading,
-    loadingMore,
-    error,
-    reload: () => {
-      setError(null);
-      setLoading(true);
-      void reload();
-    },
+    ...(rendered.scope === scope ? rendered.state : scope.state),
+    reload,
     loadMore,
     applyEvent,
-    requestResync: reloadStrict,
+    requestResync,
     replaceTasks,
+  };
+}
+
+function emptyView(): TaskQueryState {
+  return {
+    tasks: [],
+    revision: 0,
+    asOfDate: null,
+    nextCursor: null,
+    loading: true,
+    loadingMore: false,
+    error: null,
   };
 }

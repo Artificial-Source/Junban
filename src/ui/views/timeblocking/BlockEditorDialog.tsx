@@ -2,7 +2,7 @@
  * Create/edit dialog for time blocks and slots.
  * Virtual occurrences clearly label series editing and mutate the owner id.
  */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectDto, TaskDto, TimeBlockDto, TimeSlotDto } from "../../api/client";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { formatRecurrenceLabel, RECURRENCE_PRESETS } from "../../lib/recurrence";
@@ -38,6 +38,7 @@ interface BlockEditorDialogProps {
   open: boolean;
   initial: BlockEditorValues | null;
   tasks: TaskDto[];
+  taskPagination?: ReactNode;
   projects: ProjectDto[];
   slots: TimeSlotDto[];
   pending?: boolean;
@@ -127,6 +128,7 @@ export function BlockEditorDialog({
   open,
   initial,
   tasks,
+  taskPagination,
   projects,
   slots,
   pending = false,
@@ -312,6 +314,7 @@ export function BlockEditorDialog({
                   ))}
                 </select>
               </label>
+              {taskPagination}
               <label className="block text-xs text-on-surface-secondary">
                 Slot
                 <select

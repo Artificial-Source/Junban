@@ -963,7 +963,9 @@ async fn orchestrate(
             }
             validated.push((proposed, action, canonical_arguments));
         }
-        let all_reads = validated.iter().all(|(_, action, _)| action.effect() == ToolEffect::Read);
+        let all_reads = validated
+            .iter()
+            .all(|(_, action, _)| action.effect() == ToolEffect::Read);
         if !all_reads && validated.len() != 1 {
             terminal = Some(AiTerminalOutcome::Failed);
             break;
@@ -978,7 +980,10 @@ async fn orchestrate(
                     terminal = Some(AiTerminalOutcome::Failed);
                     break;
                 };
-                Some(ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings))
+                Some(ToolExecContext::with_confirmed_settings(
+                    jiff::ZonedDateTime::now(),
+                    &settings,
+                ))
             } else {
                 None
             };
@@ -1050,7 +1055,10 @@ async fn orchestrate(
             if durable
                 .service
                 .upsert_ai_message(
-                    durable.identity.round(round).assistant_tool_update_operation_id,
+                    durable
+                        .identity
+                        .round(round)
+                        .assistant_tool_update_operation_id,
                     UpsertAiMessageRequest {
                         message_id: durable.identity.assistant_message_id,
                         session_id: durable.running.session_id,
@@ -1094,7 +1102,8 @@ async fn orchestrate(
 
         // Snapshot calendar authority before constructing any durable or streamed proposal.
         // Continuation on rejection still uses only the provider's original arguments.
-        let reviewed_arguments = if let ValidatedToolAction::TimeblockingReplanDay(intent) = &action {
+        let reviewed_arguments = if let ValidatedToolAction::TimeblockingReplanDay(intent) = &action
+        {
             let preview = match durable.service.preview_replan_past_blocks().await {
                 Ok(preview) => preview,
                 Err(_) => {
@@ -1776,7 +1785,11 @@ impl<'a> StreamAccumulator<'a> {
         } else {
             self.assistant[self.round_start..].to_owned()
         };
-        RoundSnapshot { completed: self.completed, text, proposed }
+        RoundSnapshot {
+            completed: self.completed,
+            text,
+            proposed,
+        }
     }
 
     fn publish_text(&mut self, text: String) -> Option<(AiRunEventType, Value)> {
@@ -1830,7 +1843,11 @@ impl<'a> StreamAccumulator<'a> {
                 name,
                 arguments,
             } => {
-                let max_calls = if self.gemini { MAX_GEMINI_CALLS_PER_ROUND } else { 1 };
+                let max_calls = if self.gemini {
+                    MAX_GEMINI_CALLS_PER_ROUND
+                } else {
+                    1
+                };
                 if self.gemini {
                     // This correlation is local to a single request turn. Gemini receives
                     // only the optional wire ID, not an invented ID for an ID-less call.
@@ -1844,16 +1861,22 @@ impl<'a> StreamAccumulator<'a> {
                     || provider_call_id.as_deref().is_some_and(|id| {
                         !valid_call_id(id)
                             || !self.reflection.accepts_field(id)
-                            || self.proposed.iter().any(|call| {
-                                call.provider_call_id.as_deref() == Some(id)
-                            })
+                            || self
+                                .proposed
+                                .iter()
+                                .any(|call| call.provider_call_id.as_deref() == Some(id))
                     })
                     || !self.reflection.accepts_field(&name)
                     || !self.reflection.accepts_json(&arguments)
                 {
                     return Err(ProviderError::stream("provider tool call rejected"));
                 }
-                self.proposed.push(ProposedTool { call_id, provider_call_id, name, arguments });
+                self.proposed.push(ProposedTool {
+                    call_id,
+                    provider_call_id,
+                    name,
+                    arguments,
+                });
                 None
             }
             NormalizedStreamEvent::Cancelled => return Err(ProviderError::Cancelled),
@@ -1890,7 +1913,11 @@ impl<'a> SecretReflectionGuard<'a> {
             matched = next_prefix(pattern, &prefix_lengths, matched, pattern[index]);
             prefix_lengths[index] = matched;
         }
-        Self { secret, prefix_lengths, matched: 0 }
+        Self {
+            secret,
+            prefix_lengths,
+            matched: 0,
+        }
     }
 
     fn accept_text(&mut self, mut text: String) -> Result<String, ProviderError> {
@@ -2085,7 +2112,6 @@ fn replay_unavailable(request_id: &RequestId) -> ApiError {
     )
 }
 
-
 // Use an in-process fixture to exercise the real orchestration against local Gemini
 // framing without making production fixed-cloud endpoints overridable.
 #[cfg(test)]
@@ -2102,17 +2128,31 @@ pub(crate) async fn run_provider_fixture(
         &RequestId("fixture".into()),
         session_id,
         &[],
-        PreparedPrompt::User { message, focused_task_id: None },
+        PreparedPrompt::User {
+            message,
+            focused_task_id: None,
+        },
     )
     .await
     .unwrap();
-    persist_user(state, identity, session_id, message, None).await.unwrap();
-    persist_assistant_placeholder(state, identity, session_id).await.unwrap();
+    persist_user(state, identity, session_id, message, None)
+        .await
+        .unwrap();
+    persist_assistant_placeholder(state, identity, session_id)
+        .await
+        .unwrap();
     let running = persist_running(state, identity, session_id).await.unwrap();
-    let guard = state.ai_runtime().admit_run(identity.run_id, RUN_GENERATION).unwrap();
+    let guard = state
+        .ai_runtime()
+        .admit_run(identity.run_id, RUN_GENERATION)
+        .unwrap();
     let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
     tokio::spawn(orchestrate(
-        DurableRun { service: state.service.clone(), identity, running },
+        DurableRun {
+            service: state.service.clone(),
+            identity,
+            running,
+        },
         guard,
         endpoint,
         prepared.request,
@@ -2330,17 +2370,25 @@ mod tests {
         .unwrap();
         let mut accumulator = StreamAccumulator::new(AiRunId::new(), &endpoint);
         let public = accumulator
-            .accept(NormalizedStreamEvent::TextDelta { text: "prefix sëcret-".into() })
+            .accept(NormalizedStreamEvent::TextDelta {
+                text: "prefix sëcret-".into(),
+            })
             .unwrap()
             .unwrap();
         assert_eq!(public.payload, json!({"text": "prefix "}));
         accumulator
-            .accept(NormalizedStreamEvent::ReasoningStatus { label: "reasoning".into() })
+            .accept(NormalizedStreamEvent::ReasoningStatus {
+                label: "reasoning".into(),
+            })
             .unwrap();
         accumulator.begin_round();
-        assert!(accumulator
-            .accept(NormalizedStreamEvent::TextDelta { text: "marker suffix".into() })
-            .is_err());
+        assert!(
+            accumulator
+                .accept(NormalizedStreamEvent::TextDelta {
+                    text: "marker suffix".into()
+                })
+                .is_err()
+        );
         assert_eq!(accumulator.assistant, "prefix ");
     }
 

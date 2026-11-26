@@ -41,9 +41,9 @@ use junban_app::{
     ResourceSnapshot, ResyncScope, RevokePluginGrantsRequest, SetPluginSettingRequest,
     TransitionPluginInvocationRequest, TrustPublisherRequest, VerifiedBundledPluginAdmission,
     VerifiedPluginCursorSkipRequest, bundled_plugin_entry, classify_plugin_resync_event,
-    convert_active_plugin_event,
-    plugin_committed_event_content_hash, plugin_invalidating_event_request_digest,
-    plugin_invocation_request_hash, plugin_manifest_entry_authority, plugin_resync_request_hash,
+    convert_active_plugin_event, plugin_committed_event_content_hash,
+    plugin_invalidating_event_request_digest, plugin_invocation_request_hash,
+    plugin_manifest_entry_authority, plugin_resync_request_hash,
     plugin_retained_event_payload_hash, plugin_retention_loss_request_digest,
 };
 use junban_domain::{OperationId, ProjectId, TagId, TaskId};
@@ -859,7 +859,12 @@ fn trust_allows_install(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(storage_error)?;
-    if !plugin_execution_allowed(bundled, community_enabled, publisher_active, publisher_revoked) {
+    if !plugin_execution_allowed(
+        bundled,
+        community_enabled,
+        publisher_active,
+        publisher_revoked,
+    ) {
         return Err(RepositoryError::Conflict);
     }
     Ok(())
@@ -1649,7 +1654,9 @@ pub(crate) fn retry_plugin(
                 plugins
                     .iter()
                     .find(|candidate| candidate.plugin_id == *dependency)
-                    .is_none_or(|candidate| !candidate.desired_enabled || !candidate.policy_eligible)
+                    .is_none_or(|candidate| {
+                        !candidate.desired_enabled || !candidate.policy_eligible
+                    })
             })
         {
             return Err(RepositoryError::Conflict);
@@ -7274,8 +7281,7 @@ pub(crate) fn reconcile_packages(
             transitions: material_transitions,
         };
         let request = canonical_json(&typed)?;
-        let operation_id =
-            derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
+        let operation_id = derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
         let ReconciliationHealthRequest::ReconcilePluginHealth { transitions } = typed;
         let affected: Vec<_> = transitions
             .into_iter()
@@ -9728,13 +9734,15 @@ mod tests {
 
         let root_key = SigningKey::from_bytes(&[91; 32]);
         assert!(verified_registry_admission(&bytes, &package, &root_key).is_err());
-        assert!(VerifiedBundledPluginAdmission::new(
-            PluginPackageAdmission::inspect(stage_bytes(&bytes)).unwrap(),
-            junban_app::bundled_plugin_registry().unwrap(),
-            package.plugin_id(),
-            &package.manifest().version,
-        )
-        .is_err());
+        assert!(
+            VerifiedBundledPluginAdmission::new(
+                PluginPackageAdmission::inspect(stage_bytes(&bytes)).unwrap(),
+                junban_app::bundled_plugin_registry().unwrap(),
+                package.plugin_id(),
+                &package.manifest().version,
+            )
+            .is_err()
+        );
 
         let admission = shipped_pomodoro_admission();
         let plugin_id = admission.package().plugin_id().clone();
@@ -9750,7 +9758,11 @@ mod tests {
         )
         .unwrap();
         assert!(list_publisher_trust(&connection).unwrap().is_empty());
-        assert!(!get_community_plugin_policy(&connection).unwrap().community_registry_enabled);
+        assert!(
+            !get_community_plugin_policy(&connection)
+                .unwrap()
+                .community_registry_enabled
+        );
         let installed = get_installed_plugin(&connection, plugin_id.clone()).unwrap();
         assert!(installed.is_bundled());
         assert!(installed.policy_eligible);
@@ -9765,9 +9777,13 @@ mod tests {
         let active = activate_plugin(&mut connection, &store, &granted, now);
         assert_eq!(active.runtime_state, PluginRuntimeState::Active);
         assert_eq!(
-            open_plugin_component_sources(&mut connection, &store, vec![component_selection(&active)])
-                .unwrap()
-                .len(),
+            open_plugin_component_sources(
+                &mut connection,
+                &store,
+                vec![component_selection(&active)]
+            )
+            .unwrap()
+            .len(),
             1
         );
 
@@ -9828,7 +9844,8 @@ mod tests {
         let mut connection = profile.connection();
         let store = PluginPackageStore::open(&profile.path).unwrap();
         let now = Timestamp::now();
-        let root = install_named_fixture(&mut connection, &store, "community-root", Vec::new(), now);
+        let root =
+            install_named_fixture(&mut connection, &store, "community-root", Vec::new(), now);
         let dependent = install_named_fixture(
             &mut connection,
             &store,
@@ -10060,7 +10077,8 @@ mod tests {
             now,
         );
         let plugin = activate_plugin(&mut connection, &store, &plugin, now);
-        let begin_effect = |connection: &mut Connection, request: ReservePluginInvocationRequest| {
+        let begin_effect = |connection: &mut Connection,
+                            request: ReservePluginInvocationRequest| {
             let operation_id = request.operation_id;
             reserve_invocation_for_test(connection, request, now).unwrap();
             transition_invocation_for_test(
@@ -10157,7 +10175,10 @@ mod tests {
         assert_eq!(committed.cursor.unwrap().revision, cursor.revision + 1);
         let at_limit = list_plugin_kv(&connection, plugin.plugin_id.clone()).unwrap();
         assert_eq!(
-            at_limit.iter().map(|entry| entry.value.len()).sum::<usize>(),
+            at_limit
+                .iter()
+                .map(|entry| entry.value.len())
+                .sum::<usize>(),
             2_097_152
         );
 
@@ -17601,7 +17622,10 @@ mod tests {
         let event =
             load_exact_retained_event(&connection, global_revision(&connection).unwrap()).unwrap();
         assert_eq!(event.event_type.as_str(), EventType::PLUGIN_RETRY_REQUESTED);
-        assert_eq!(event.snapshot, Some(ResourceSnapshot::plugin(retried.summary())));
+        assert_eq!(
+            event.snapshot,
+            Some(ResourceSnapshot::plugin(retried.summary()))
+        );
         crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
     }
 

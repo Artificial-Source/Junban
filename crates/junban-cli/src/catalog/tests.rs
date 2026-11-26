@@ -27,6 +27,7 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
         "settle_reminder_delivered",
         "events",
         "reminder_events",
+        "plugin_contribution_events",
         "health",
     ] {
         assert!(!names.contains(forbidden));

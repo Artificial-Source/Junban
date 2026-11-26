@@ -1,5 +1,7 @@
 //! Explicit request and result shapes for Phase 2 use cases.
 
+use std::collections::HashMap;
+
 use jiff::{
     Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
@@ -25,6 +27,10 @@ pub const ACTIVITY_PAGE_MAX: u32 = 100;
 /// Partial task update. `None` leaves a field unchanged; `Some(None)` clears nullable fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskPatch {
+    /// Compare the task's own revision, not the workspace revision. Omitting
+    /// this field preserves unconditional patch and historical replay semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<TaskTitle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +234,21 @@ impl TaskListAsOf {
             recent_completed_until,
         })
     }
+}
+
+/// Candidate scope for a bounded, single-revision planning snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnalysisTaskScope {
+    /// Historical facts (creation, completion, cancellation, streaks and estimate accuracy).
+    History,
+    /// Plan My Day and Task Jar: dated pending work due no later than the sampled day.
+    DueThroughToday,
+    /// Wins on the sampled local day, plus pending work due today or tomorrow.
+    EndOfDay { zone: TimeZone },
+    /// Nudge rules also consider unscheduled tasks and independent deadlines.
+    Pending,
+    Dreaded,
+    DopamineMenu,
 }
 
 #[cfg(test)]
@@ -651,10 +672,12 @@ pub struct DailyPlanPage {
 }
 
 impl DailyPlanPage {
-    pub(crate) fn from_summary(summary: DailyPlanSummary, tasks: &[Task], revision: u64) -> Self {
+    pub(crate) fn from_summary(summary: DailyPlanSummary, tasks: Vec<Task>, revision: u64) -> Self {
+        let [overdue_tasks, focus_tasks] =
+            project_tasks(tasks, [&summary.overdue_task_ids, &summary.focus_task_ids]);
         Self {
-            overdue_tasks: tasks_for_ids(tasks, &summary.overdue_task_ids),
-            focus_tasks: tasks_for_ids(tasks, &summary.focus_task_ids),
+            overdue_tasks,
+            focus_tasks,
             overdue_task_ids: summary.overdue_task_ids,
             focus_task_ids: summary.focus_task_ids,
             estimated_total_minutes: summary.estimated_total_minutes,
@@ -682,14 +705,22 @@ pub struct EndOfDayPage {
 impl EndOfDayPage {
     pub(crate) fn from_summary(
         summary: EndOfDaySummary,
-        tasks: &[Task],
+        tasks: Vec<Task>,
         capacity_minutes: u32,
         revision: u64,
     ) -> Self {
+        let [win_tasks, carry_over_tasks, tomorrow_tasks] = project_tasks(
+            tasks,
+            [
+                &summary.win_task_ids,
+                &summary.carry_over_task_ids,
+                &summary.tomorrow_task_ids,
+            ],
+        );
         Self {
-            win_tasks: tasks_for_ids(tasks, &summary.win_task_ids),
-            carry_over_tasks: tasks_for_ids(tasks, &summary.carry_over_task_ids),
-            tomorrow_tasks: tasks_for_ids(tasks, &summary.tomorrow_task_ids),
+            win_tasks,
+            carry_over_tasks,
+            tomorrow_tasks,
             win_task_ids: summary.win_task_ids,
             carry_over_task_ids: summary.carry_over_task_ids,
             tomorrow_task_ids: summary.tomorrow_task_ids,
@@ -777,10 +808,132 @@ pub struct DopamineMenuPage {
     pub revision: u64,
 }
 
-fn tasks_for_ids(tasks: &[Task], ids: &[TaskId]) -> Vec<Task> {
-    ids.iter()
-        .filter_map(|id| tasks.iter().find(|task| task.id == *id).cloned())
-        .collect()
+/// Index output positions once, then move each selected task into its domain-ordered slot.
+/// Planning groups are disjoint. Nudges deduplicate their overlapping rule IDs first.
+pub(crate) fn project_tasks<const N: usize>(
+    tasks: Vec<Task>,
+    groups: [&[TaskId]; N],
+) -> [Vec<Task>; N] {
+    let total = groups.iter().map(|ids| ids.len()).sum();
+    if total == 0 {
+        return std::array::from_fn(|_| Vec::new());
+    }
+    let mut positions = HashMap::with_capacity(total);
+    let mut output = groups.map(|ids| {
+        let mut slots = Vec::with_capacity(ids.len());
+        slots.resize_with(ids.len(), || None);
+        slots
+    });
+    for (group, ids) in groups.into_iter().enumerate() {
+        for (index, &id) in ids.iter().enumerate() {
+            positions.insert(ProjectionId(id), (group, index));
+        }
+    }
+    for task in tasks {
+        if let Some(&(group, index)) = positions.get(&ProjectionId(task.id)) {
+            output[group][index] = Some(task);
+        }
+    }
+    output.map(|slots| slots.into_iter().flatten().collect())
+}
+
+#[derive(Eq)]
+#[cfg_attr(not(test), derive(PartialEq, Hash))]
+struct ProjectionId(TaskId);
+
+// Measure actual key comparisons rather than timing a small input in a noisy test runner.
+#[cfg(test)]
+thread_local! {
+    static PROJECTION_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl PartialEq for ProjectionId {
+    fn eq(&self, other: &Self) -> bool {
+        PROJECTION_COMPARISONS.with(|count| count.set(count.get() + 1));
+        self.0 == other.0
+    }
+}
+
+#[cfg(test)]
+impl std::hash::Hash for ProjectionId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0, state);
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    fn task(n: u16, date: Date) -> Task {
+        let id = format!("00000000-0000-4000-8000-{n:012x}");
+        let mut task = Task::new(
+            TaskId::parse(&id).unwrap(),
+            TaskTitle::new("Equal rank").unwrap(),
+            Some(date),
+            Timestamp::constant(0, 0),
+            7,
+        );
+        task.description = MarkdownText::new(format!("body {n}")).unwrap();
+        task.tag_ids = vec![TagId::new()];
+        task
+    }
+
+    #[test]
+    fn planning_projection_comparisons_scale_linearly() {
+        fn compare(n: u16) -> usize {
+            let day = Date::constant(2026, 7, 28);
+            let ordered: Vec<_> = (0..n).map(|index| task(index, day)).collect();
+            let input: Vec<_> = ordered.iter().rev().cloned().collect();
+            let summary = junban_domain::daily_plan_summary(&input, day, None);
+            let ids: Vec<_> = ordered.iter().map(|task| task.id).collect();
+            PROJECTION_COMPARISONS.set(0);
+            let page = DailyPlanPage::from_summary(summary, input, 7);
+            assert_eq!(page.focus_task_ids, ids);
+            assert_eq!(page.focus_tasks, ordered);
+            assert!(page.overdue_tasks.is_empty());
+            PROJECTION_COMPARISONS.get()
+        }
+
+        let small = compare(1_000);
+        let large = compare(2_000);
+        assert!(small >= 1_000);
+        assert!(large >= 2_000);
+        assert!(large <= 3 * small, "{small} vs. {large} ID comparisons");
+        assert!(large < 4_000, "{large} ID comparisons");
+    }
+
+    #[test]
+    fn end_of_day_projection_moves_disjoint_groups_in_domain_order() {
+        let day = Date::constant(2026, 7, 28);
+        let next = Date::constant(2026, 7, 29);
+        let mut win = task(4, day);
+        win.status = junban_domain::TaskStatus::Completed;
+        win.completed_at = Some("2026-07-28T03:00:00Z".parse().unwrap());
+        let carry_first = task(1, day);
+        let carry_second = task(2, day);
+        let mut tomorrow = task(3, next);
+        tomorrow.estimated_minutes = Some(EstimatedMinutes::new(90).unwrap());
+        let unrelated = task(5, Date::constant(2026, 7, 27));
+        let input = vec![
+            carry_second.clone(),
+            tomorrow.clone(),
+            unrelated,
+            win.clone(),
+            carry_first.clone(),
+        ];
+        let summary = junban_domain::end_of_day_summary(&input, day, &TimeZone::UTC);
+        let page = EndOfDayPage::from_summary(summary, input, 420, 7);
+        assert_eq!(page.win_task_ids, [win.id]);
+        assert_eq!(page.carry_over_task_ids, [carry_first.id, carry_second.id]);
+        assert_eq!(page.tomorrow_task_ids, [tomorrow.id]);
+        assert_eq!(page.win_tasks, [win]);
+        assert_eq!(page.carry_over_tasks, [carry_first, carry_second]);
+        assert_eq!(page.tomorrow_tasks, [tomorrow]);
+        assert_eq!(page.tomorrow_estimated_minutes, 90);
+        assert_eq!(page.completion_rate_percent, 33);
+    }
 }
 
 /// Helper constructors used by tests and thin service wrappers.

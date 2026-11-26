@@ -25,10 +25,10 @@ pub const MAX_STATS_RANGE_DAYS: i64 = 366;
 pub const MAX_CALENDAR_RANGE_DAYS: i64 = 42;
 /// Maximum tasks returned by one calendar range read (never silently truncated).
 pub const MAX_CALENDAR_TASKS: usize = 2_000;
-/// Hard ceiling when paging analysis inputs (planning/stats/nudges/motivation).
+/// Hard ceiling for one analysis snapshot after filtering to the candidate scope.
 ///
-/// Sized above the 10,000-task acceptance dataset so those runs succeed; callers
-/// must fail closed with a structured limit error beyond this cap.
+/// Sized above the 10,000-task acceptance dataset; callers must fail closed with
+/// a structured limit error rather than truncate summary inputs.
 pub const MAX_ANALYSIS_TASK_READ: usize = 20_000;
 /// Weekly-review streak walks at most this many civil days ending today.
 pub const MAX_WEEKLY_STREAK_DAYS: i64 = 30;
@@ -464,18 +464,21 @@ pub fn daily_plan_summary(
 ) -> DailyPlanSummary {
     let capacity_minutes = capacity.unwrap_or(DailyCapacityMinutes::DEFAULT).get();
 
-    let mut overdue: Vec<&Task> = tasks
-        .iter()
-        .filter(|task| {
-            task.status == TaskStatus::Pending && task.due_date.is_some_and(|due| due < today)
-        })
-        .collect();
+    let mut overdue = Vec::new();
+    let mut focus = Vec::new();
+    for task in tasks {
+        if task.status == TaskStatus::Pending
+            && let Some(due) = task.due_date
+        {
+            match due.cmp(&today) {
+                std::cmp::Ordering::Less => overdue.push(task),
+                std::cmp::Ordering::Equal => focus.push(task),
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+    }
     overdue.sort_by(|a, b| cmp_overdue(a, b));
 
-    let mut focus: Vec<&Task> = tasks
-        .iter()
-        .filter(|task| task.status == TaskStatus::Pending && task.due_date == Some(today))
-        .collect();
     focus.sort_by(|a, b| cmp_task_stable(a, b));
 
     let estimated_total_minutes = focus
@@ -1453,25 +1456,21 @@ where
 /// Eat-the-Frog: highest dread, then earliest due, then title, then id.
 #[must_use]
 pub fn select_eat_the_frog(tasks: &[Task]) -> Option<TaskId> {
-    let mut candidates: Vec<&Task> = tasks
+    tasks
         .iter()
         .filter(|task| {
             task.status == TaskStatus::Pending && task.dread.is_some_and(|level| level.get() > 0)
         })
-        .collect();
-    if candidates.is_empty() {
-        return None;
-    }
-    candidates.sort_by(|a, b| {
-        let dread_a = a.dread.map(DreadLevel::get).unwrap_or(0);
-        let dread_b = b.dread.map(DreadLevel::get).unwrap_or(0);
-        dread_b
-            .cmp(&dread_a)
-            .then_with(|| cmp_due_date_nulls_last(a.due_date, b.due_date))
-            .then_with(|| a.title.as_str().cmp(b.title.as_str()))
-            .then_with(|| a.id.as_uuid().cmp(&b.id.as_uuid()))
-    });
-    candidates.first().map(|task| task.id)
+        .min_by(|a, b| {
+            let dread_a = a.dread.map(DreadLevel::get).unwrap_or(0);
+            let dread_b = b.dread.map(DreadLevel::get).unwrap_or(0);
+            dread_b
+                .cmp(&dread_a)
+                .then_with(|| cmp_due_date_nulls_last(a.due_date, b.due_date))
+                .then_with(|| a.title.as_str().cmp(b.title.as_str()))
+                .then_with(|| a.id.as_uuid().cmp(&b.id.as_uuid()))
+        })
+        .map(|task| task.id)
 }
 
 /// Task Jar eligible IDs: pending due on/before today, stable deterministic order.

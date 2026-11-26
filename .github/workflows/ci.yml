@@ -132,6 +132,7 @@ jobs:
         shell: bash
         run: |
           cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+          cargo test --locked -p junban-server --lib http_bounds_static_links_are_not_served_by_normal_or_recovery_router
           cargo test --locked -p junban-cli --test discovery_session every_new_connection_requires_the_discovered_owner_key -- --exact
           cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
           cargo test --locked -p junban-storage --lib private_artifact_denies_second_open_until_acl_is_installed
@@ -257,8 +258,8 @@ jobs:
       - name: Build frontend assets
         run: pnpm build
 
-      - name: Build optimized server
-        run: cargo build --locked --release -p junban-server
+      - name: Build optimized server and adjacent plugin host
+        run: cargo build --locked --release -p junban-server -p junban-plugin-host
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps

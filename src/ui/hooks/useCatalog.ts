@@ -142,36 +142,39 @@ export function useCatalog(): CatalogState & {
     return true;
   }, []);
 
-  const refreshStrict = useCallback(async (resetEpoch = false) => {
-    if (resetEpoch) {
-      epochRef.current += 1;
-      appliedRevisionRef.current = 0;
-      catalogRef.current = null;
-      coalescerRef.current = new RefreshCoalescer();
-      setCatalog(null);
-      setRevision(0);
-      setLoading(true);
-    }
-    if (!hasStoredToken()) {
-      setLoading(false);
-      return;
-    }
-    const epoch = epochRef.current;
-    await coalescerRef.current.run(async () => {
-      try {
-        const snapshot = await getCatalog();
-        if (epoch !== epochRef.current) return;
-        applySnapshot(snapshot);
-        setError(null);
-      } catch (err) {
-        if (epoch !== epochRef.current) return;
-        setError(formatCatalogError(err));
-        throw err;
-      } finally {
-        if (epoch === epochRef.current) setLoading(false);
+  const refreshStrict = useCallback(
+    async (resetEpoch = false) => {
+      if (resetEpoch) {
+        epochRef.current += 1;
+        appliedRevisionRef.current = 0;
+        catalogRef.current = null;
+        coalescerRef.current = new RefreshCoalescer();
+        setCatalog(null);
+        setRevision(0);
+        setLoading(true);
       }
-    });
-  }, [applySnapshot]);
+      if (!hasStoredToken()) {
+        setLoading(false);
+        return;
+      }
+      const epoch = epochRef.current;
+      await coalescerRef.current.run(async () => {
+        try {
+          const snapshot = await getCatalog();
+          if (epoch !== epochRef.current) return;
+          applySnapshot(snapshot);
+          setError(null);
+        } catch (err) {
+          if (epoch !== epochRef.current) return;
+          setError(formatCatalogError(err));
+          throw err;
+        } finally {
+          if (epoch === epochRef.current) setLoading(false);
+        }
+      });
+    },
+    [applySnapshot],
+  );
 
   const refresh = useCallback(async () => {
     try {

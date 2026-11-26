@@ -166,28 +166,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshSettingsStrict = useCallback(async (resetEpoch = false) => {
-    if (!hasStoredToken()) return;
-    if (resetEpoch) {
-      settingsEpoch.current += 1;
-      settingsRefresh.current = new RefreshCoalescer();
-    }
-    const epoch = settingsEpoch.current;
-    await settingsRefresh.current.run(async () => {
-      setSettingsLoading(true);
-      setSettingsError(null);
-      try {
-        const next = await getSettings();
-        if (epoch === settingsEpoch.current) applySettingsPayload(next);
-      } catch (error) {
-        if (epoch !== settingsEpoch.current) return;
-        setSettingsError(error instanceof Error ? error.message : "Could not load settings");
-        throw error;
-      } finally {
-        if (epoch === settingsEpoch.current) setSettingsLoading(false);
+  const refreshSettingsStrict = useCallback(
+    async (resetEpoch = false) => {
+      if (!hasStoredToken()) return;
+      if (resetEpoch) {
+        settingsEpoch.current += 1;
+        settingsRefresh.current = new RefreshCoalescer();
       }
-    });
-  }, [applySettingsPayload]);
+      const epoch = settingsEpoch.current;
+      await settingsRefresh.current.run(async () => {
+        setSettingsLoading(true);
+        setSettingsError(null);
+        try {
+          const next = await getSettings();
+          if (epoch === settingsEpoch.current) applySettingsPayload(next);
+        } catch (error) {
+          if (epoch !== settingsEpoch.current) return;
+          setSettingsError(error instanceof Error ? error.message : "Could not load settings");
+          throw error;
+        } finally {
+          if (epoch === settingsEpoch.current) setSettingsLoading(false);
+        }
+      });
+    },
+    [applySettingsPayload],
+  );
 
   const refreshSettings = useCallback(async () => {
     try {
@@ -223,11 +226,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     await Promise.all([...taskResyncHandlersRef.current].map((handler) => handler(resetEpoch)));
   }, []);
 
-  const onSettingsEvent = useCallback((event: CommittedEventDto) => {
-    if (event.event_type === "settings.updated" || event.resync.settings) {
-      return refreshSettingsStrict();
-    }
-  }, [refreshSettingsStrict]);
+  const onSettingsEvent = useCallback(
+    (event: CommittedEventDto) => {
+      if (event.event_type === "settings.updated" || event.resync.settings) {
+        return refreshSettingsStrict();
+      }
+    },
+    [refreshSettingsStrict],
+  );
 
   const onReconnect = useCallback(() => {
     if (!restartRequiredRef.current) setSseError("Live updates interrupted. Reconnecting…");

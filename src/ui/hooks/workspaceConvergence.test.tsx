@@ -1,7 +1,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CommittedEventDto, SseEvent, TaskDto, TaskListParams, TaskListResponse } from "../api/client";
+import type {
+  CommittedEventDto,
+  SseEvent,
+  TaskDto,
+  TaskListParams,
+  TaskListResponse,
+} from "../api/client";
 import { WorkspaceProvider, useWorkspace } from "../context/WorkspaceContext";
 import { RefreshCoalescer } from "./liveQuery";
 import { useTaskQuery } from "./useTaskQuery";
@@ -33,8 +39,16 @@ afterEach(() => {
 
 function rows(title: string, revision: number, cursor: string | null = null): TaskListResponse {
   const task: TaskDto = {
-    id: title, title, description: "", status: "pending", someday: false, tag_ids: [],
-    sort_order: 0, revision, created_at: "2026-07-23T10:00:00Z", updated_at: "2026-07-23T10:00:00Z",
+    id: title,
+    title,
+    description: "",
+    status: "pending",
+    someday: false,
+    tag_ids: [],
+    sort_order: 0,
+    revision,
+    created_at: "2026-07-23T10:00:00Z",
+    updated_at: "2026-07-23T10:00:00Z",
   };
   return { tasks: [task], revision, as_of_date: "2026-07-23", next_cursor: cursor };
 }
@@ -42,7 +56,10 @@ function rows(title: string, revision: number, cursor: string | null = null): Ta
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (value: unknown) => void;
-  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
   return { promise, resolve, reject };
 }
 
@@ -65,7 +82,10 @@ it("a delayed prior project read and page cannot replace the new project", async
   root = createRoot(host);
   await act(async () => root?.render(createElement(Harness, { id: "a" })));
   expect(host.textContent).toBe("Project A");
-  await act(async () => { void query.loadMore(); query.reload(); });
+  await act(async () => {
+    void query.loadMore();
+    query.reload();
+  });
   await act(async () => root?.render(createElement(Harness, { id: "b" })));
   expect(host.textContent).toBe("Project B");
   await act(async () => {
@@ -114,20 +134,38 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
   const remote = rows("Remote", 10);
   local.tasks.push(remote.tasks[0]!);
   api.listTasks.mockResolvedValue(local);
-  api.getCatalog.mockResolvedValue({ projects: [], sections: [], tags: [], templates: [], saved_filters: [], revision: 10 });
+  api.getCatalog.mockResolvedValue({
+    projects: [],
+    sections: [],
+    tags: [],
+    templates: [],
+    saved_filters: [],
+    revision: 10,
+  });
   api.getSettings.mockResolvedValue({
-    appearance: { theme: "light", accent: "#3366ff", density: "default", font_size: "medium", font_family: "system", reduced_motion: false },
+    appearance: {
+      theme: "light",
+      accent: "#3366ff",
+      density: "default",
+      font_size: "medium",
+      font_family: "system",
+      reduced_motion: false,
+    },
     date_time: { date_format: "iso", time_format: "h24" },
   });
   let receive!: (event: SseEvent) => Promise<void>;
   let checkpoint!: (epoch: string, revision: number) => void;
   let subscriptions = 0;
-  api.listen.mockImplementation((onEvent, _onReconnect, _onTerminal, _since, _onResync, options) => {
-    receive = onEvent;
-    checkpoint = options.onCheckpoint;
-    subscriptions += 1;
-    return () => { subscriptions -= 1; };
-  });
+  api.listen.mockImplementation(
+    (onEvent, _onReconnect, _onTerminal, _since, _onResync, options) => {
+      receive = onEvent;
+      checkpoint = options.onCheckpoint;
+      subscriptions += 1;
+      return () => {
+        subscriptions -= 1;
+      };
+    },
+  );
   let workspace!: ReturnType<typeof useWorkspace>;
   function Harness() {
     workspace = useWorkspace();
@@ -136,16 +174,25 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
   }
   function change(task: TaskDto, revision: number, dread: number): CommittedEventDto {
     return {
-      event_type: "task.updated", operation_id: `op-${revision}`, revision, occurred_at: task.updated_at,
-      affected: { task_ids: [task.id] }, resync: { tasks: false, catalog: false, settings: false },
-      primary: { resource_type: "task", id: task.id }, snapshot: { resource_type: "task", task: { ...task, revision, dread } },
+      event_type: "task.updated",
+      operation_id: `op-${revision}`,
+      revision,
+      occurred_at: task.updated_at,
+      affected: { task_ids: [task.id] },
+      resync: { tasks: false, catalog: false, settings: false },
+      primary: { resource_type: "task", id: task.id },
+      snapshot: { resource_type: "task", task: { ...task, revision, dread } },
     };
   }
   root = createRoot(host);
-  await act(async () => root?.render(createElement(WorkspaceProvider, { children: createElement(Harness) })));
+  await act(async () =>
+    root?.render(createElement(WorkspaceProvider, { children: createElement(Harness) })),
+  );
   await act(async () => checkpoint("epoch-a", 10));
   const localEvent = change(local.tasks[0]!, 12, 3);
-  await act(async () => { await workspace.runMutation(async () => ({ event: localEvent })); });
+  await act(async () => {
+    await workspace.runMutation(async () => ({ event: localEvent }));
+  });
   expect(workspace.revision).toBe(10);
   const remoteEvent = change(remote.tasks[0]!, 11, 2);
   await act(async () => {
@@ -155,8 +202,13 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
     checkpoint("epoch-a", 12);
   });
   expect(host.textContent).toBe("12|Local:3,Remote:2");
-  await act(async () => { workspace.retrySync(); });
-  await act(async () => { workspace.retrySync(); workspace.retrySync(); });
+  await act(async () => {
+    workspace.retrySync();
+  });
+  await act(async () => {
+    workspace.retrySync();
+    workspace.retrySync();
+  });
   expect(subscriptions).toBe(1);
   expect(api.listen).toHaveBeenCalledTimes(3);
 });

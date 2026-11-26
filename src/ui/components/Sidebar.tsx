@@ -386,9 +386,7 @@ export function Sidebar({
         className={`flex-1 shrink-0 flex flex-col ${collapsed ? "px-2" : "px-3"}`}
       >
         <div className="flex-1 shrink-0 scrollbar-hide space-y-0.5">
-          {(phase2VisualFixture ? PHASE_2_NAV_ITEMS : NAV_ITEMS).map((item) =>
-            renderNavItem(item),
-          )}
+          {(phase2VisualFixture ? PHASE_2_NAV_ITEMS : NAV_ITEMS).map((item) => renderNavItem(item))}
 
           {!phase2VisualFixture && !collapsed && (
             <div className="mt-5 md:hidden">

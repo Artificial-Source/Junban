@@ -88,7 +88,8 @@ export function FiltersLabels({
 
   // Resolve names against the live catalog so list requests only carry UUIDs.
   const resolved = useMemo(
-    () => parsedFilter && catalog ? taskListParamsFromParsedFilter(parsedFilter.filter, catalog) : null,
+    () =>
+      parsedFilter && catalog ? taskListParamsFromParsedFilter(parsedFilter.filter, catalog) : null,
     [parsedFilter, catalog],
   );
   const resolveError = resolved?.ok === false ? resolved.error : null;

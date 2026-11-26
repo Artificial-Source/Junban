@@ -66,7 +66,6 @@ export default function App() {
     };
   }, [phase6Scene, phase7Scene]);
 
-
   // Explicit Phase 6 visual harness — no workspace, config, session, voice, or network.
   if (phase6Scene) {
     return (

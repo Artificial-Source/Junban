@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type {
-  AiConfigResponse, AppSettingsResponse, CreateProjectRequest, CreateTaskRequest, HostListResponse,
-  MutationResponse, TaskDto, TaskListResponse, TimeBlockListResponse,
+  AiConfigResponse,
+  AppSettingsResponse,
+  CreateProjectRequest,
+  CreateTaskRequest,
+  HostListResponse,
+  MutationResponse,
+  TaskDto,
+  TaskListResponse,
+  TimeBlockListResponse,
 } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
@@ -42,9 +49,12 @@ async function seedTask(body: CreateTaskRequest): Promise<TaskDto> {
 }
 
 async function seedProject(body: CreateProjectRequest): Promise<string> {
-  const { event: { snapshot } } = await api<MutationResponse>("/projects", "POST", body);
+  const {
+    event: { snapshot },
+  } = await api<MutationResponse>("/projects", "POST", body);
   expect(snapshot?.resource_type).toBe("project");
-  if (snapshot?.resource_type !== "project") throw new Error("Project snapshot not found in receipt");
+  if (snapshot?.resource_type !== "project")
+    throw new Error("Project snapshot not found in receipt");
   return snapshot.project.id;
 }
 
@@ -69,20 +79,31 @@ test("a missing plugin view settles without requesting a render", async ({ page 
   expect(renders).toBe(0);
 });
 
-test("verified signed plugin command opens by keyboard, validates IDs, and reports real results", async ({ page }) => {
+test("verified signed plugin command opens by keyboard, validates IDs, and reports real results", async ({
+  page,
+}) => {
   test.setTimeout(60_000);
   const pluginId = "import-typescript";
-  const registry = await api<{ entries: Array<{ plugin_id: string; version: string; package_sha256: string }> }>("/plugins/registry");
+  const registry = await api<{
+    entries: Array<{ plugin_id: string; version: string; package_sha256: string }>;
+  }>("/plugins/registry");
   const entry = registry.entries.find((candidate) => candidate.plugin_id === pluginId);
   if (!entry) throw new Error("Signed reference is absent from the verified registry");
   await api(`/plugins/registry/${pluginId}/install`, "POST", {
-    version: entry.version, expected_package_sha256: entry.package_sha256,
-    replace_existing: false, allow_downgrade: false,
+    version: entry.version,
+    expected_package_sha256: entry.package_sha256,
+    replace_existing: false,
+    allow_downgrade: false,
   });
-  const installed = await api<{ provenance: string; package_generation: number; requested_permissions: unknown[] }>(`/plugins/${pluginId}`);
+  const installed = await api<{
+    provenance: string;
+    package_generation: number;
+    requested_permissions: unknown[];
+  }>(`/plugins/${pluginId}`);
   expect(installed.provenance).toBe("bundled");
   await api(`/plugins/${pluginId}/grants`, "PUT", {
-    package_generation: installed.package_generation, permissions: installed.requested_permissions,
+    package_generation: installed.package_generation,
+    permissions: installed.requested_permissions,
   });
   await api(`/plugins/${pluginId}/enable`, "POST");
   const task = await seedTask({ title: "Task ready for the signed command" });
@@ -91,7 +112,10 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   const commandPosts: unknown[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith(`/plugins/${pluginId}/commands/bulk-complete`)) {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith(`/plugins/${pluginId}/commands/bulk-complete`)
+    ) {
       commandPosts.push(request.postDataJSON());
     }
   });
@@ -105,9 +129,9 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   await dialog.getByRole("button", { name: "Run command" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Command completed.");
   expect(commandPosts).toHaveLength(1);
-  expect(commandPosts[0]).toMatchObject({ values: [
-    { name: "task-ids", value: { tag: "task-id-list", val: [task.id] } },
-  ] });
+  expect(commandPosts[0]).toMatchObject({
+    values: [{ name: "task-ids", value: { tag: "task-id-list", val: [task.id] } }],
+  });
   expect((await api<TaskDto>(`/tasks/${task.id}`)).status).toBe("completed");
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
@@ -124,24 +148,34 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   await api(`/plugins/${pluginId}/disable`, "POST");
 });
 
-test("a signed Pomodoro cold link and its status update through four fenced actions", async ({ page }) => {
+test("a signed Pomodoro cold link and its status update through four fenced actions", async ({
+  page,
+}) => {
   test.setTimeout(60_000);
   const pluginId = "pomodoro";
-  const registry = await api<{ entries: Array<{ plugin_id: string; version: string; package_sha256: string }> }>("/plugins/registry");
+  const registry = await api<{
+    entries: Array<{ plugin_id: string; version: string; package_sha256: string }>;
+  }>("/plugins/registry");
   const entry = registry.entries.find((candidate) => candidate.plugin_id === pluginId);
   if (!entry) throw new Error("Signed Pomodoro is absent from the verified registry");
   await api(`/plugins/registry/${pluginId}/install`, "POST", {
-    version: entry.version, expected_package_sha256: entry.package_sha256,
-    replace_existing: false, allow_downgrade: false,
+    version: entry.version,
+    expected_package_sha256: entry.package_sha256,
+    replace_existing: false,
+    allow_downgrade: false,
   });
-  const installed = await api<{ package_generation: number; requested_permissions: unknown[] }>(`/plugins/${pluginId}`);
+  const installed = await api<{ package_generation: number; requested_permissions: unknown[] }>(
+    `/plugins/${pluginId}`,
+  );
   await api(`/plugins/${pluginId}/grants`, "PUT", {
-    package_generation: installed.package_generation, permissions: installed.requested_permissions,
+    package_generation: installed.package_generation,
+    permissions: installed.requested_permissions,
   });
   await api(`/plugins/${pluginId}/enable`, "POST");
   const incompatible: string[] = [];
   page.on("response", (response) => {
-    if (response.status() === 409 && response.url().includes("/plugins/pomodoro/surfaces/")) incompatible.push(response.url());
+    if (response.status() === 409 && response.url().includes("/plugins/pomodoro/surfaces/"))
+      incompatible.push(response.url());
   });
   try {
     await open(page, "/ext/pomodoro/timer");
@@ -150,9 +184,12 @@ test("a signed Pomodoro cold link and its status update through four fenced acti
     await expect(timer.getByText("25:00", { exact: true })).toBeVisible();
     for (const label of ["Start", "Pause", "Skip", "Reset"]) {
       await expect(status.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
-      const accepted = page.waitForResponse((response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname.endsWith(`/surfaces/timer/actions/${label.toLowerCase()}`),
+      const accepted = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith(
+            `/surfaces/timer/actions/${label.toLowerCase()}`,
+          ),
       );
       await timer.getByRole("button", { name: label, exact: true }).click();
       const response = await accepted;
@@ -174,7 +211,9 @@ test("a signed Pomodoro cold link and its status update through four fenced acti
   expect(disabledRenders).toBe(0);
 });
 
-test("search to task details closes with Escape and returns focus to the search opener", async ({ page }) => {
+test("search to task details closes with Escape and returns focus to the search opener", async ({
+  page,
+}) => {
   const task = await seedTask({ title: "Focus returns after nested search" });
   await open(page, "/today");
   const search = page.getByRole("button", { name: "Search", exact: true });
@@ -191,7 +230,10 @@ test("search to task details closes with Escape and returns focus to the search 
   await expect(main(page).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
 });
 
-test("two tabs merge untouched task fields and the direct task page remains nonmodal", async ({ page, context }) => {
+test("two tabs merge untouched task fields and the direct task page remains nonmodal", async ({
+  page,
+  context,
+}) => {
   const task = await seedTask({ title: "Original draft title", priority: 4 });
   const second = await context.newPage();
   await Promise.all([open(page, `/tasks/${task.id}`), open(second, `/tasks/${task.id}`)]);
@@ -204,16 +246,21 @@ test("two tabs merge untouched task fields and the direct task page remains nonm
   await expect.poll(async () => (await api<TaskDto>(`/tasks/${task.id}`)).priority).toBe(1);
   await expect(originalTitle).toHaveValue("Title from tab A");
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect.poll(() => api<TaskDto>(`/tasks/${task.id}`)).toMatchObject({ title: "Title from tab A", priority: 1 });
+  await expect
+    .poll(() => api<TaskDto>(`/tasks/${task.id}`))
+    .toMatchObject({ title: "Title from tab A", priority: 1 });
   await expect(second.getByRole("textbox", { name: "Task title" })).toHaveValue("Title from tab A");
   await second.close();
   await page.getByRole("button", { name: "Close task details" }).click();
   await expect(page).toHaveURL(/\/today$/);
 });
 
-test("New York keeps deadline instant, clears both due fields, and uses server Today", async ({ browser }) => {
+test("New York keeps deadline instant, clears both due fields, and uses server Today", async ({
+  browser,
+}) => {
   const task = await seedTask({
-    title: "Calendar precision case", due_date: "2026-12-15",
+    title: "Calendar precision case",
+    due_date: "2026-12-15",
     due_time: { time: "13:28:00", time_zone: "America/New_York" },
     deadline: "2026-12-15T18:28:47.123Z",
   });
@@ -224,10 +271,16 @@ test("New York keeps deadline instant, clears both due fields, and uses server T
     await expect(page.getByLabel("Deadline", { exact: true })).toHaveValue("2026-12-15T13:28");
     await page.getByRole("button", { name: "Clear due date" }).click();
     await page.getByRole("button", { name: "Save changes" }).click();
-    await expect.poll(async () => {
-      const current = await api<TaskDto>(`/tasks/${task.id}`);
-      return { dueDate: current.due_date ?? null, dueTime: current.due_time ?? null, deadline: current.deadline };
-    }).toEqual({ dueDate: null, dueTime: null, deadline: "2026-12-15T18:28:47.123Z" });
+    await expect
+      .poll(async () => {
+        const current = await api<TaskDto>(`/tasks/${task.id}`);
+        return {
+          dueDate: current.due_date ?? null,
+          dueTime: current.due_time ?? null,
+          deadline: current.deadline,
+        };
+      })
+      .toEqual({ dueDate: null, dueTime: null, deadline: "2026-12-15T18:28:47.123Z" });
     const today = await api<TaskListResponse>("/tasks?view=today&limit=1");
     await open(page, "/today");
     await expect(main(page).locator("time").first()).toHaveAttribute("datetime", today.as_of_date);
@@ -236,7 +289,9 @@ test("New York keeps deadline instant, clears both due fields, and uses server T
   }
 });
 
-test("search and explicit project board survive direct links, reload, and history", async ({ page }) => {
+test("search and explicit project board survive direct links, reload, and history", async ({
+  page,
+}) => {
   const projectId = await seedProject({ name: "Explicit Board", color: "#3366ff", view: "list" });
   const task = await seedTask({ title: "Searchable workspace fixture", project_id: projectId });
   await open(page, "/search");
@@ -245,7 +300,9 @@ test("search and explicit project board survive direct links, reload, and histor
   await query.fill(task.title);
   await expect(page.getByRole("option", { name: new RegExp(task.title) })).toBeVisible();
   await query.press("Enter");
-  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Task title" })).toHaveValue(task.title);
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Task title" })).toHaveValue(
+    task.title,
+  );
   await page.keyboard.press("Escape");
   await expect(query).toBeFocused();
   await page.goto(`${server.baseUrl}/projects/${projectId}/board`);
@@ -260,7 +317,9 @@ test("a delayed prior search cannot open the wrong task on Enter", async ({ page
   const old = await seedTask({ title: "Previous search result" });
   const latest = await seedTask({ title: "Current search result" });
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route(/\/api\/v1\/tasks\?.*\bsearch=/, async (route) => {
     if (new URL(route.request().url()).searchParams.get("search") === old.title) {
       await held;
@@ -271,7 +330,9 @@ test("a delayed prior search cannot open the wrong task on Enter", async ({ page
   });
   await open(page, "/search");
   const query = main(page).getByRole("combobox", { name: "Search tasks" });
-  const sent = page.waitForRequest((request) => new URL(request.url()).searchParams.get("search") === old.title);
+  const sent = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("search") === old.title,
+  );
   await query.fill(old.title);
   await sent;
   await query.fill(latest.title);
@@ -280,29 +341,47 @@ test("a delayed prior search cannot open the wrong task on Enter", async ({ page
   await expect(page.getByRole("option", { name: new RegExp(latest.title) })).toBeVisible();
   release();
   await query.press("Enter");
-  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Task title" })).toHaveValue(latest.title);
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Task title" })).toHaveValue(
+    latest.title,
+  );
 });
 
-test("project paging preserves exact reorder membership and the phone picker reaches later pages", async ({ browser, page }) => {
+test("project paging preserves exact reorder membership and the phone picker reaches later pages", async ({
+  browser,
+  page,
+}) => {
   test.setTimeout(45_000);
-  const projectId = await seedProject({ name: "Paginated Project", color: "#3366ff", view: "list" });
-  const terminal = await seedTask({ title: "Completed sibling stays in its slot", project_id: projectId });
+  const projectId = await seedProject({
+    name: "Paginated Project",
+    color: "#3366ff",
+    view: "list",
+  });
+  const terminal = await seedTask({
+    title: "Completed sibling stays in its slot",
+    project_id: projectId,
+  });
   await api(`/tasks/${terminal.id}/complete`, "POST");
   for (let index = 0; index < 101; index += 1) {
     await seedTask({
-      title: `Page member ${String(index).padStart(3, "0")}`, project_id: projectId,
+      title: `Page member ${String(index).padStart(3, "0")}`,
+      project_id: projectId,
     });
   }
   const scope = `/tasks?project_id=${projectId}&limit=100&sort=sort_order_asc`;
   const first = await api<TaskListResponse>(scope);
-  const second = await api<TaskListResponse>(`${scope}&cursor=${encodeURIComponent(first.next_cursor!)}`);
+  const second = await api<TaskListResponse>(
+    `${scope}&cursor=${encodeURIComponent(first.next_cursor!)}`,
+  );
   const before = [...first.tasks, ...second.tasks].map(({ id }) => id);
   await open(page, `/projects/${projectId}`);
   const load = main(page).getByRole("button", { name: "Load more tasks" });
   await expect(load).toBeVisible();
   const reorders = main(page).getByRole("button", { name: /^Reorder task:/ });
-  const submit = page.waitForResponse((response) => response.request().method() === "POST" &&
-    new URL(response.url()).pathname.endsWith("/tasks/reorder"));
+  const submit = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/tasks/reorder"),
+  );
   await reorders.first().press("Alt+ArrowDown");
   const response = await submit;
   expect(response.ok()).toBe(true);
@@ -313,7 +392,11 @@ test("project paging preserves exact reorder membership and the phone picker rea
   await load.click();
   await expect(main(page).getByText(/^Page member \d{3}$/)).toHaveCount(101);
 
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
   try {
     const mobile = await phone.newPage();
     await open(mobile, "/timeblocking");
@@ -329,8 +412,14 @@ test("project paging preserves exact reorder membership and the phone picker rea
   }
 });
 
-test("a project with 100 terminal rows still shows its pending task on the first page", async ({ page }) => {
-  const projectId = await seedProject({ name: "Terminal-heavy Project", color: "#3366ff", view: "list" });
+test("a project with 100 terminal rows still shows its pending task on the first page", async ({
+  page,
+}) => {
+  const projectId = await seedProject({
+    name: "Terminal-heavy Project",
+    color: "#3366ff",
+    view: "list",
+  });
   const terminalIds: string[] = [];
   for (let index = 0; index < 100; index += 1) {
     const task = await seedTask({ title: `Terminal sibling ${index}`, project_id: projectId });
@@ -344,15 +433,24 @@ test("a project with 100 terminal rows still shows its pending task on the first
   await expect(main(page).getByRole("button", { name: "Load more tasks" })).toHaveCount(0);
 });
 
-test("Matrix offers Retry after a failed read, and cancelled tasks are not completed", async ({ page }) => {
+test("Matrix offers Retry after a failed read, and cancelled tasks are not completed", async ({
+  page,
+}) => {
   const today = await api<TaskListResponse>("/tasks?view=today&limit=1");
-  const cancelled = await seedTask({ title: "Cancelled calendar case", due_date: today.as_of_date });
+  const cancelled = await seedTask({
+    title: "Cancelled calendar case",
+    due_date: today.as_of_date,
+  });
   await api(`/tasks/${cancelled.id}/cancel`, "POST");
   await page.route(/\/api\/v1\/tasks\?/, async (route) => {
     if (new URL(route.request().url()).searchParams.get("status") === "pending") {
-      await route.fulfill({ status: 503, json: {
-        request_id: "browser-failure", error: { code: "unavailable", message: "Read failed", retryable: true },
-      } });
+      await route.fulfill({
+        status: 503,
+        json: {
+          request_id: "browser-failure",
+          error: { code: "unavailable", message: "Read failed", retryable: true },
+        },
+      });
     } else await route.continue();
   });
   await open(page, "/matrix");
@@ -367,14 +465,21 @@ test("Matrix offers Retry after a failed read, and cancelled tasks are not compl
   await open(page, "/calendar");
   const calendarTask = main(page).getByRole("button", { name: `Open task: ${cancelled.title}` });
   await expect(calendarTask).toHaveAccessibleDescription("Cancelled");
-  await expect(main(page).getByRole("button", { name: `Complete task: ${cancelled.title}` })).toHaveCount(0);
+  await expect(
+    main(page).getByRole("button", { name: `Complete task: ${cancelled.title}` }),
+  ).toHaveCount(0);
 });
 
 test("the displayed filter example matches an overdue P1 with the work label", async ({ page }) => {
-  const { event: { snapshot } } = await api<MutationResponse>("/tags", "POST", { name: "work", color: "#3366ff" });
+  const {
+    event: { snapshot },
+  } = await api<MutationResponse>("/tags", "POST", { name: "work", color: "#3366ff" });
   if (snapshot?.resource_type !== "tag") throw new Error("Expected a tag snapshot");
   const task = await seedTask({
-    title: "Matches help query", priority: 1, due_date: "2000-01-01", tag_ids: [snapshot.tag.id],
+    title: "Matches help query",
+    priority: 1,
+    due_date: "2000-01-01",
+    tag_ids: [snapshot.tag.id],
   });
   await open(page, "/filters");
   const query = main(page).getByRole("textbox", { name: "Filter query" });
@@ -386,7 +491,9 @@ test("the displayed filter example matches an overdue P1 with the work label", a
   await expect(main(page).getByText(task.title, { exact: true })).toBeVisible();
 });
 
-test("hosted settings keep CLI pins read-only and retain a rejected custom draft", async ({ page }) => {
+test("hosted settings keep CLI pins read-only and retain a rejected custom draft", async ({
+  page,
+}) => {
   const pin = "cli.example.test:443";
   const custom = "custom.example.test";
   const writes: unknown[] = [];
@@ -394,14 +501,21 @@ test("hosted settings keep CLI pins read-only and retain a rejected custom draft
     if (route.request().method() === "PUT") {
       writes.push(route.request().postDataJSON());
       if (writes.length === 1) {
-        return route.fulfill({ status: 403, json: {
-          request_id: "host-denial", error: { code: "forbidden", message: "Host update denied", retryable: false },
-        } });
+        return route.fulfill({
+          status: 403,
+          json: {
+            request_id: "host-denial",
+            error: { code: "forbidden", message: "Host update denied", retryable: false },
+          },
+        });
       }
     }
     const response = await route.fetch();
-    const hosts = await response.json() as HostListResponse;
-    await route.fulfill({ response, json: { ...hosts, cli_hosts: [pin], hosts: [...hosts.hosts, pin] } });
+    const hosts = (await response.json()) as HostListResponse;
+    await route.fulfill({
+      response,
+      json: { ...hosts, cli_hosts: [pin], hosts: [...hosts.hosts, pin] },
+    });
   });
   await open(page, "/settings/hosted");
   const cli = page.getByRole("list", { name: "CLI hosts" });
@@ -423,13 +537,22 @@ test("hosted settings keep CLI pins read-only and retain a rejected custom draft
 
 test("Escape cancels a timeline preview without moving the saved block", async ({ page }) => {
   const today = await api<TaskListResponse>("/tasks?view=today&limit=1");
-  const { event: { snapshot } } = await api<MutationResponse>("/time-blocks", "POST", {
-    title: "Keep the original timeblock", date: today.as_of_date, start: "09:00", end: "10:00", locked: false,
+  const {
+    event: { snapshot },
+  } = await api<MutationResponse>("/time-blocks", "POST", {
+    title: "Keep the original timeblock",
+    date: today.as_of_date,
+    start: "09:00",
+    end: "10:00",
+    locked: false,
   });
   if (snapshot?.resource_type !== "time_block") throw new Error("Expected a timeblock snapshot");
   const id = snapshot.time_block.id;
   await open(page, "/timeblocking");
-  await page.getByTestId("view-mode-selector").getByRole("button", { name: "Day", exact: true }).click();
+  await page
+    .getByTestId("view-mode-selector")
+    .getByRole("button", { name: "Day", exact: true })
+    .click();
   const block = main(page).locator(`[data-block-id="${id}"]`);
   const original = /^Keep the original timeblock, 09:00 to 10:00/;
   await expect(block).toHaveAccessibleName(original);
@@ -445,11 +568,15 @@ test("Escape cancels a timeline preview without moving the saved block", async (
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(block).toHaveAccessibleName(original);
-  const { time_blocks } = await api<TimeBlockListResponse>(`/time-blocks?from=${today.as_of_date}&to=${today.as_of_date}`);
+  const { time_blocks } = await api<TimeBlockListResponse>(
+    `/time-blocks?from=${today.as_of_date}&to=${today.as_of_date}`,
+  );
   expect(time_blocks.find((candidate) => candidate.id === id)?.start).toMatch(/^09:00/);
 });
 
-test("warning and error text have 4.5:1 contrast on actual light, dark and Nord surfaces", async ({ page }) => {
+test("warning and error text have 4.5:1 contrast on actual light, dark and Nord surfaces", async ({
+  page,
+}) => {
   const settings = await api<AppSettingsResponse>("/settings");
   const ratio = (element: HTMLElement) => {
     const context = document.createElement("canvas").getContext("2d");
@@ -468,31 +595,56 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
     const before = pixel();
     paint(getComputedStyle(element).color);
     const after = pixel();
-    const luminance = (channels: number[]) => channels.reduce((sum, value, index) => {
-      const linear = value / 255;
-      return sum + (linear <= 0.04045 ? linear / 12.92 : ((linear + 0.055) / 1.055) ** 2.4)
-        * [0.2126, 0.7152, 0.0722][index];
-    }, 0);
+    const luminance = (channels: number[]) =>
+      channels.reduce((sum, value, index) => {
+        const linear = value / 255;
+        return (
+          sum +
+          (linear <= 0.04045 ? linear / 12.92 : ((linear + 0.055) / 1.055) ** 2.4) *
+            [0.2126, 0.7152, 0.0722][index]
+        );
+      }, 0);
     const levels = [luminance(before), luminance(after)].sort((a, b) => b - a);
     return (levels[0] + 0.05) / (levels[1] + 0.05);
   };
-  await page.route(/\/api\/v1\/tasks\?/, (route) => route.fulfill({ status: 503, json: {
-    request_id: "contrast-case", error: { code: "unavailable", message: "Read failed", retryable: true },
-  } }));
+  await page.route(/\/api\/v1\/tasks\?/, (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        request_id: "contrast-case",
+        error: { code: "unavailable", message: "Read failed", retryable: true },
+      },
+    }),
+  );
   try {
     for (const theme of ["light", "dark", "nord"] as const) {
       await api("/settings", "PATCH", { appearance: { ...settings.appearance, theme } });
       const task = await seedTask({ title: `Contrast source ${theme}` });
       await open(page, `/tasks/${task.id}`);
       const title = page.getByRole("textbox", { name: "Task title" });
-      await expect.poll(() => page.locator("html").evaluate((el) =>
-        el.classList.contains("nord") ? "nord" : el.classList.contains("dark") ? "dark" : "light",
-      )).toBe(theme);
+      await expect
+        .poll(() =>
+          page
+            .locator("html")
+            .evaluate((el) =>
+              el.classList.contains("nord")
+                ? "nord"
+                : el.classList.contains("dark")
+                  ? "dark"
+                  : "light",
+            ),
+        )
+        .toBe(theme);
       await title.fill("My edit");
-      await api(`/tasks/${task.id}`, "PATCH", { title: "A conflicting edit", expected_revision: task.revision });
+      await api(`/tasks/${task.id}`, "PATCH", {
+        title: "A conflicting edit",
+        expected_revision: task.revision,
+      });
       const warning = page.getByText(/This task changed elsewhere/);
       await expect(warning).toBeVisible();
-      expect(await warning.evaluate(ratio), `${theme} warning contrast`).toBeGreaterThanOrEqual(4.5);
+      expect(await warning.evaluate(ratio), `${theme} warning contrast`).toBeGreaterThanOrEqual(
+        4.5,
+      );
       await open(page, "/matrix");
       const error = main(page).getByRole("alert").filter({ hasText: "Read failed" });
       await expect(error).toBeVisible();
@@ -503,7 +655,10 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
   }
 });
 
-test("bad bearer recovers the current tab without signing out another tab", async ({ page, context }) => {
+test("bad bearer recovers the current tab without signing out another tab", async ({
+  page,
+  context,
+}) => {
   const other = await context.newPage();
   await open(other, "/today");
   await expect(main(other).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
@@ -517,9 +672,15 @@ test("bad bearer recovers the current tab without signing out another tab", asyn
   await other.close();
 });
 
-test("phone nudge never covers navigation and the touch drawer exposes five missing views", async ({ browser }) => {
+test("phone nudge never covers navigation and the touch drawer exposes five missing views", async ({
+  browser,
+}) => {
   await seedTask({ title: "Nudge overdue phone case", due_date: "2000-01-01", priority: 1 });
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
   try {
     const page = await context.newPage();
     await open(page, "/stats");
@@ -528,14 +689,21 @@ test("phone nudge never covers navigation and the touch drawer exposes five miss
     for (const name of ["Inbox", "Today", "AI Assistant", "Upcoming", "Open navigation menu"]) {
       const target = nav.getByRole(name === "Open navigation menu" ? "button" : "link", { name });
       await expect(target).toBeVisible();
-      expect(await target.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
-      })).toBe(true);
+      expect(
+        await target.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+          );
+        }),
+      ).toBe(true);
     }
     for (const [name, path] of [
-      ["Filters & Labels", "/filters"], ["Someday / Maybe", "/someday"], ["Completed", "/completed"],
-      ["Cancelled", "/cancelled"], ["Quick Wins", "/dopamine-menu"],
+      ["Filters & Labels", "/filters"],
+      ["Someday / Maybe", "/someday"],
+      ["Completed", "/completed"],
+      ["Cancelled", "/cancelled"],
+      ["Quick Wins", "/dopamine-menu"],
     ]) {
       await nav.getByRole("button", { name: "Open navigation menu" }).tap();
       const drawer = page.getByRole("dialog");
@@ -554,18 +722,32 @@ test("AI URL prompt is only a draft with voice auto-send enabled", async ({ page
   let runs = 0;
   await page.route("**/api/v1/ai/config", async (route) => {
     const response = await route.fetch();
-    const config = await response.json() as AiConfigResponse;
-    await route.fulfill({ response, json: {
-      ...config, ai: { ...config.ai, enabled: true, provider: "openai", model: "test-model", auto_send: true },
-      credentials: { ...config.credentials, ai_provider: { present: true } },
-    } });
+    const config = (await response.json()) as AiConfigResponse;
+    await route.fulfill({
+      response,
+      json: {
+        ...config,
+        ai: {
+          ...config.ai,
+          enabled: true,
+          provider: "openai",
+          model: "test-model",
+          auto_send: true,
+        },
+        credentials: { ...config.credentials, ai_provider: { present: true } },
+      },
+    });
   });
   await page.route(/\/api\/v1\/ai\/.*\/responses$/, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     runs += 1;
-    await route.fulfill({ status: 503, json: {
-      request_id: "no-provider-call", error: { code: "unavailable", message: "Local test provider boundary", retryable: false },
-    } });
+    await route.fulfill({
+      status: 503,
+      json: {
+        request_id: "no-provider-call",
+        error: { code: "unavailable", message: "Local test provider boundary", retryable: false },
+      },
+    });
   });
   const prompt = "Explicitly review this draft";
   await open(page, `/ai-chat?prompt=${encodeURIComponent(prompt)}`);

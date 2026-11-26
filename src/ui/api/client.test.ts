@@ -250,17 +250,29 @@ describe("mutation transport retries", () => {
 
   it("retains a newer bearer when an older request returns 401, and keeps it on 403", async () => {
     let deliver!: (response: Response) => void;
-    const fetchMock = vi.fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => { deliver = resolve; }))
-      .mockResolvedValueOnce(jsonResponse(403, {
-        request_id: "scope", error: { code: "scope_denied", message: "Scope is restricted", retryable: false },
-      }));
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            deliver = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(403, {
+          request_id: "scope",
+          error: { code: "scope_denied", message: "Scope is restricted", retryable: false },
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const stale = listTasks();
     storeToken("replacement");
-    deliver(jsonResponse(401, {
-      request_id: "stale", error: { code: "unauthorized", message: "Rejected", retryable: false },
-    }));
+    deliver(
+      jsonResponse(401, {
+        request_id: "stale",
+        error: { code: "unauthorized", message: "Rejected", retryable: false },
+      }),
+    );
     await expect(stale).rejects.toMatchObject({ status: 401 });
     expect(getStoredToken()).toBe("replacement");
     await expect(listTasks()).rejects.toMatchObject({ status: 403 });
@@ -271,16 +283,24 @@ describe("mutation transport retries", () => {
     vi.useFakeTimers();
     try {
       const stopped = vi.fn();
-      vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => Promise.resolve(
-        new Response(new ReadableStream<Uint8Array>({
-          start(controller) {
-            init.signal?.addEventListener("abort", () => {
-              stopped();
-              controller.error(init.signal?.reason);
-            });
-          },
-        }), { headers: { "Content-Type": "application/json" } }),
-      )));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init: RequestInit) =>
+          Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  init.signal?.addEventListener("abort", () => {
+                    stopped();
+                    controller.error(init.signal?.reason);
+                  });
+                },
+              }),
+              { headers: { "Content-Type": "application/json" } },
+            ),
+          ),
+        ),
+      );
       const response = authenticatedJson("/api/v1/body", { timeoutMs: undefined });
       const rejected = expect(response).rejects.toThrow("Request timed out");
       await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
@@ -702,13 +722,16 @@ describe("event stream lifecycle", () => {
   it("recovers from 503 and EOF, then cancels the active body on unsubscribe", async () => {
     vi.useFakeTimers();
     const cancelled = vi.fn();
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(syncStateResponse())
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(streamResponse([]))
-      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ cancel: cancelled }), {
-        headers: { "content-type": "text/event-stream" },
-      }));
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream<Uint8Array>({ cancel: cancelled }), {
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const onTerminal = vi.fn();
     const onConnected = vi.fn();
@@ -731,15 +754,22 @@ describe("event stream lifecycle", () => {
   it("reopens at the same cursor when handling a resync marker fails", async () => {
     vi.useFakeTimers();
     const marker = mutationEvent({
-      event_type: "sync.resync_required", revision: 12, primary: null, snapshot: null,
+      event_type: "sync.resync_required",
+      revision: 12,
+      primary: null,
+      snapshot: null,
     }).event;
     const frames = `id: 12\ndata: ${JSON.stringify(marker)}\n\n`;
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(syncStateResponse(12))
       .mockResolvedValueOnce(streamResponse([frames]))
       .mockResolvedValueOnce(streamResponse([frames]));
     vi.stubGlobal("fetch", fetchMock);
-    const onResync = vi.fn().mockRejectedValueOnce(new Error("snapshot failed")).mockResolvedValueOnce(undefined);
+    const onResync = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("snapshot failed"))
+      .mockResolvedValueOnce(undefined);
     const onCheckpoint = vi.fn();
     const stop = subscribeToEvents(vi.fn(), vi.fn(), vi.fn(), 10, onResync, { onCheckpoint });
     try {

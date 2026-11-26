@@ -1293,6 +1293,34 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
 }
 
 #[test]
+fn blank_title_and_self_relation_report_validation_fields() {
+    let root = unique_temp("validation-fields");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    initialize(&mut stdin, &mut reader, deadline);
+    let mut call = |n, name: &str, arguments| {
+        rpc(
+            &mut stdin, &mut reader, deadline, n, "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        )
+    };
+    let blank = tool_error(&call(2, "create_task", json!({"title":"   "})));
+    assert_eq!(blank["error"]["code"], "validation_error");
+    assert_eq!(blank["error"]["details"], json!({"title":"must not be empty"}));
+    let task = extract_task_id(&call(3, "create_task", json!({"title":"Task"})));
+    let relation = tool_error(&call(
+        4, "add_relation", json!({"task_id":task,"to_task_id":task,"kind":"blocks"}),
+    ));
+    assert_eq!(relation["error"]["code"], "validation_error");
+    assert_eq!(relation["error"]["details"], json!({"task_relation":"a task cannot block itself"}));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn cancellation_keeps_stdout_protocol_only() {
     let root = unique_temp("cancel");
     let profile = root.join("profile");

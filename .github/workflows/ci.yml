@@ -137,6 +137,7 @@ jobs:
           cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
           cargo test --locked -p junban-storage --lib private_artifact_denies_second_open_until_acl_is_installed
           cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
+          cargo test --locked -p junban-storage --lib anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child
 
       # The retained TypeScript guest has a separate, exact toolchain.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

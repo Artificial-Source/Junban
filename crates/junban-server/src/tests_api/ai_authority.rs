@@ -241,7 +241,7 @@ async fn provider_reflection_never_reaches_transcript_or_backup() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(failed_texts, ["Public ", ""]);
-    let proposals: u64 = database.query_row("SELECT COUNT(*) FROM ai_tool_approvals", [], |row| row.get(0)).unwrap();
+    let proposals: i64 = database.query_row("SELECT COUNT(*) FROM ai_tool_approvals", [], |row| row.get(0)).unwrap();
     assert_eq!(proposals, 0);
 }
 

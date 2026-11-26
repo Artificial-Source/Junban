@@ -1079,7 +1079,7 @@ fn approval_consumption_failure_leaves_approval_and_run_unchanged() {
 }
 
 #[tokio::test]
-async fn restore_preflight_accepts_consumed_dispatching_approval_pair() {
+async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
     let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
@@ -1116,12 +1116,13 @@ async fn restore_preflight_accepts_consumed_dispatching_approval_pair() {
         AiRunPhase::Dispatching
     );
     // Stage the authority before normal owner startup performs its own recovery.
+    let before = revision(&connection);
     let backup = crate::backup_ops::create_backup(&connection, &profile).unwrap();
     drop(connection);
 
     let owner = ProfileOwner::open(&profile).unwrap();
     let repo = owner.repository();
-    // validate_ai_rows admits consumed + dispatching before sanitize expires runtime state.
+    assert_eq!(repo.list_dispatching_ai_approvals().await.unwrap().len(), 1);
     let prepared = repo.prepare_restore(backup).await.expect(
         "restore preflight must accept a valid consumed approval bound to a dispatching run",
     );
@@ -1133,14 +1134,22 @@ async fn restore_preflight_accepts_consumed_dispatching_approval_pair() {
             approval.operation_id.as_deref(),
             Some(dispatch_operation_id.to_string().as_str())
         );
-        // Candidate sanitization retains consumed dispatch authority for restart recovery.
+        // The decision and operation ID remain history, not proof the effect completed.
         let run = ai_ops::get_ai_run_state(&candidate, run_id).unwrap();
-        assert_eq!(run.state, AiRunPhase::Dispatching);
+        assert_eq!(run.state, AiRunPhase::Cancelled);
         assert_eq!(run.approval_id, Some(approval_id));
     }
-    drop(prepared);
+    repo.restore_backup(prepared).await.unwrap();
     drop(repo);
     drop(owner);
+    let reopened = ProfileOwner::open(&profile).unwrap();
+    let repo = reopened.repository();
+    assert!(repo.list_dispatching_ai_approvals().await.unwrap().is_empty());
+    assert_eq!(repo.get_sync_state().await.unwrap().revision, before as u64);
+    let backup = repo.create_backup().await.unwrap();
+    drop(backup);
+    drop(repo);
+    drop(reopened);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1209,6 +1218,28 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
         now(),
     )
     .unwrap();
+    let (completed_run, completed_turn, completed_approval) =
+        create_awaiting_approval(&mut connection, session_id);
+    let dispatch = op();
+    for (status, root) in [
+        (AiApprovalStatus::Approved, None),
+        (AiApprovalStatus::Consumed, Some(dispatch.to_string())),
+    ] {
+        ai_ops::set_ai_approval_status(
+            &mut connection, op(), completed_approval, status, root, now(),
+        ).unwrap();
+    }
+    let task_id = junban_domain::TaskId::new();
+    crate::task_ops::create_task(
+        &mut connection, op(), task_id,
+        junban_domain::TaskDraft::new(junban_domain::TaskTitle::new("x").unwrap()), now(),
+    ).unwrap();
+    let assistant = ai_ops::get_ai_run_state(&connection, completed_run).unwrap().assistant_message_id;
+    let result = dispatch_result_content(&connection, assistant, "create_task", "success");
+    ai_ops::finish_ai_response(
+        &mut connection, op(), assistant, session_id, completed_turn, completed_run, 1,
+        AiMessageStatus::Completed, result.clone(), AiRunPhase::Completed, Some(dispatch.to_string()), now(),
+    ).unwrap();
     // Preserve all valid pre-restart pairs in the staged backup; opening the live
     // owner below independently sanitizes its own runtime authority.
     let backup = crate::backup_ops::create_backup(&connection, &profile).unwrap();
@@ -1245,12 +1276,15 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
         assert!(run.approval_id.is_none());
     }
     let consumed = ai_ops::get_ai_run_state(&candidate, consumed_run).unwrap();
-    assert_eq!(consumed.state, AiRunPhase::Dispatching);
+    assert_eq!(consumed.state, AiRunPhase::Cancelled);
     assert_eq!(consumed.approval_id, Some(consumed_approval));
     assert_eq!(pending_quota(&candidate), (0, 0));
+    assert_eq!(ai_ops::get_ai_run_state(&candidate, completed_run).unwrap().state, AiRunPhase::Completed);
+    assert_eq!(ai_ops::get_ai_message(&candidate, assistant).unwrap().content, result);
 
     drop(candidate);
-    drop(prepared);
+    repo.restore_backup(prepared).await.unwrap();
+    assert_eq!(repo.get_task(task_id).await.unwrap().title.as_str(), "x");
     drop(repo);
     drop(owner);
     fs::remove_dir_all(profile).unwrap();

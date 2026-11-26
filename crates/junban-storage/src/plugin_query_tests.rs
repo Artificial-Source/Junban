@@ -903,7 +903,8 @@ fn complete_sdk_reply_accounting_is_exact_greedy_and_never_truncates() {
     prefix.next_cursor = Some("A".repeat(163));
     let cursor_cost = sdk_task_reply_len(prefix.clone()) - PLUGIN_QUERY_REPLY_BYTES_MAX;
     let item = &mut prefix.items[1];
-    item.description.truncate(item.description.len() - cursor_cost);
+    item.description
+        .truncate(item.description.len() - cursor_cost);
     set_description(&item.id, &item.description);
     let tail_description = "z".repeat(10_000);
     for index in prefix_len + 1..=prefix_len + tail_len {
@@ -915,7 +916,10 @@ fn complete_sdk_reply_accounting_is_exact_greedy_and_never_truncates() {
     let exact_with_cursor = query(100, None);
     assert_eq!(exact_with_cursor.items, prefix.items);
     assert!(exact_with_cursor.next_cursor.is_some());
-    assert_eq!(sdk_task_reply_len(exact_with_cursor), PLUGIN_QUERY_REPLY_BYTES_MAX);
+    assert_eq!(
+        sdk_task_reply_len(exact_with_cursor),
+        PLUGIN_QUERY_REPLY_BYTES_MAX
+    );
 
     let one_item_bytes = sdk_task_reply_len(query(1, None));
     assert_eq!(

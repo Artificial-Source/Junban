@@ -75,7 +75,8 @@ pub fn build_gemini_body(request: &ProviderChatRequest) -> Result<Value, Provide
                             .ok_or_else(unmatched_tool_response)?;
                         let response = serde_json::from_str::<Value>(&result.content)
                             .unwrap_or_else(|_| json!({ "result": result.content }));
-                        let mut function_response = json!({ "name": call.name, "response": response });
+                        let mut function_response =
+                            json!({ "name": call.name, "response": response });
                         if let Some(id) = &call.provider_call_id {
                             function_response["id"] = json!(id);
                         }
@@ -113,7 +114,10 @@ pub fn build_gemini_body(request: &ProviderChatRequest) -> Result<Value, Provide
 }
 
 fn unmatched_tool_response() -> ProviderError {
-    ProviderError::invalid("messages", "Gemini tool responses must match the preceding calls")
+    ProviderError::invalid(
+        "messages",
+        "Gemini tool responses must match the preceding calls",
+    )
 }
 
 fn tool_json(tool: &ToolSpec) -> Value {

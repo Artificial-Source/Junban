@@ -301,7 +301,8 @@ fn exact_wit_parses_and_valid_component_has_structural_guest_abi() {
 #[test]
 #[ignore = "requires an optimized wasm32-wasip2 Pomodoro build without list-kv and monotonic-ms"]
 fn optimized_trimmed_pomodoro_packs_and_verifies_with_existing_permissions() {
-    let component = std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
+    let component =
+        std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
     let source = SourceManifest::parse(include_bytes!(
         "../../../plugins/reference/pomodoro-rust/plugin-source.json"
     ))
@@ -346,8 +347,12 @@ fn optimized_trimmed_pomodoro_packs_and_verifies_with_existing_permissions() {
     .unwrap();
     assert_eq!(inspected.package.component_bytes, component);
     assert_eq!(
-        inspect_component_reader(&mut Cursor::new(&component), component.len() as u64, &manifest)
-            .unwrap(),
+        inspect_component_reader(
+            &mut Cursor::new(&component),
+            component.len() as u64,
+            &manifest
+        )
+        .unwrap(),
         inspected.component,
     );
     let grants = &source.permissions;

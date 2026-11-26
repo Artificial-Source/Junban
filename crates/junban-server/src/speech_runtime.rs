@@ -91,7 +91,9 @@ impl SpeechActivitySupervisor {
     }
 
     pub(crate) fn try_admit_upload(&self) -> Result<SemaphorePermit<'_>, SpeechRuntimeError> {
-        self.upload.try_acquire().map_err(|_| SpeechRuntimeError::Capacity)
+        self.upload
+            .try_acquire()
+            .map_err(|_| SpeechRuntimeError::Capacity)
     }
 
     pub fn admit(

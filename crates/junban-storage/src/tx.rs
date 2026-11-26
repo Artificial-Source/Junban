@@ -606,7 +606,9 @@ mod tests {
             release_tx.send(()).unwrap();
             // Even the second one's reply must still be pending inside its
             // post-commit notification, not merely delivered sometime later.
-            entered_publish.recv_timeout(Duration::from_secs(5)).unwrap();
+            entered_publish
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
             assert_pending(second.as_mut());
             finish_publish.send(()).unwrap();
             let third = third.await.unwrap();
@@ -625,7 +627,9 @@ mod tests {
             // transaction, just as an invocation owner can do after effect validation.
             let rejected = TaskId::new();
             repo.plugin_request(move |connection, _| {
-                connection.execute_batch("BEGIN IMMEDIATE").map_err(crate::rows::storage_error)?;
+                connection
+                    .execute_batch("BEGIN IMMEDIATE")
+                    .map_err(crate::rows::storage_error)?;
                 let child = crate::task_ops::create_task(
                     connection,
                     OperationId::new(),
@@ -633,7 +637,9 @@ mod tests {
                     TaskDraft::new(TaskTitle::new("rolled back").unwrap()),
                     jiff::Timestamp::now(),
                 );
-                connection.execute_batch("ROLLBACK").map_err(crate::rows::storage_error)?;
+                connection
+                    .execute_batch("ROLLBACK")
+                    .map_err(crate::rows::storage_error)?;
                 child
             })
             .await

@@ -747,23 +747,6 @@ fn comment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
     })
 }
 
-pub(crate) fn load_blocks_edges(tx: &Connection) -> Result<Vec<(TaskId, TaskId)>, RepositoryError> {
-    let mut statement = tx
-        .prepare_cached("SELECT from_task_id, to_task_id FROM task_relations WHERE kind = 'blocks'")
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            let from: String = row.get(0)?;
-            let to: String = row.get(1)?;
-            Ok((
-                parse_sql(from, TaskId::parse)?,
-                parse_sql(to, TaskId::parse)?,
-            ))
-        })
-        .map_err(storage_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
-}
-
 pub(crate) fn activity_action_str(action: TaskActivityAction) -> &'static str {
     match action {
         TaskActivityAction::Created => "created",

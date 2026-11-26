@@ -15,8 +15,8 @@ use junban_app::Repository;
 use junban_app::{
     AppError, BulkAction, BulkSchedule, BulkTagChange, CommittedMutation, CreateAiMemoryRequest,
     DeleteAiMemoryRequest, EventSink, EventType, JunbanService, MoveTarget, ProjectDraft,
-    ProjectPatch, SelectAiMemoriesRequest, TaskListAsOf, TaskPatch,
-    TemporalContext, TimeBlockPatch, TimeBlockRangePatch,
+    ProjectPatch, SelectAiMemoriesRequest, TaskListAsOf, TaskPatch, TemporalContext,
+    TimeBlockPatch, TimeBlockRangePatch,
 };
 use junban_domain::{
     AI_CONTEXT_MEMORIES_MAX, AppSettings, CivilTimeRange, MAX_ENTITY_NAME_CHARS,
@@ -34,10 +34,10 @@ use crate::ai_tool_registry::{
     BulkUpdateTasksArgs, CreateProjectArgs, CreateTaskArgs, EstimateTaskDurationArgs,
     ExtractTasksFromTextArgs, FindSimilarTasksArgs, ListRemindersArgs, OptionalDateArgs,
     QueryTasksArgs, REPLAN_DAY_TOOL, RecallMemoriesArgs, ReviewedReplanArgs, SaveMemoryArgs,
-    SuggestTagsArgs, TimeblockingCreateBlockArgs, TimeblockingRangeArgs, TimeblockingScheduleTaskArgs,
-    TimeblockingSetRecurrenceArgs, TimeblockingUpdateBlockArgs, ToolEffect, ToolResultEnvelope,
-    ToolValidationError, UpdateProjectArgs, UpdateTaskArgs, ValidatedToolAction,
-    extract_task_titles_from_text, parse_block_id, parse_color, parse_date,
+    SuggestTagsArgs, TimeblockingCreateBlockArgs, TimeblockingRangeArgs,
+    TimeblockingScheduleTaskArgs, TimeblockingSetRecurrenceArgs, TimeblockingUpdateBlockArgs,
+    ToolEffect, ToolResultEnvelope, ToolValidationError, UpdateProjectArgs, UpdateTaskArgs,
+    ValidatedToolAction, extract_task_titles_from_text, parse_block_id, parse_color, parse_date,
     parse_description, parse_dread, parse_due_time, parse_entity_name, parse_estimated_minutes,
     parse_memory_id, parse_priority, parse_project_id, parse_recurrence, parse_session_id,
     parse_tag_ids, parse_tag_name, parse_task_id, parse_task_ids, parse_time, parse_time_zone,
@@ -149,9 +149,12 @@ pub(crate) async fn execute_approved_tool<R: Repository, E: EventSink>(
                 let operation_id = derive_child_operation_id(root_operation_id, "mutation", 0);
                 match service.recover_operation_receipt(operation_id).await {
                     Ok(mutation)
-                        if mutation.event.event_type.as_str() == EventType::TIME_BLOCK_REPLANNED =>
+                        if mutation.event.event_type.as_str()
+                            == EventType::TIME_BLOCK_REPLANNED =>
                     {
-                        return Ok(mutation_result(REPLAN_DAY_TOOL, Ok(mutation)).finalize_bounded());
+                        return Ok(
+                            mutation_result(REPLAN_DAY_TOOL, Ok(mutation)).finalize_bounded()
+                        );
                     }
                     Ok(_) => return Err(AppError::Conflict),
                     Err(AppError::NotFound) => {}
@@ -160,7 +163,9 @@ pub(crate) async fn execute_approved_tool<R: Repository, E: EventSink>(
             }
             Ok(replan_preview_required())
         }
-        action if recovering => execute_tool_recovery(service, &action, ctx, root_operation_id).await,
+        action if recovering => {
+            execute_tool_recovery(service, &action, ctx, root_operation_id).await
+        }
         action => Ok(execute_tool(service, &action, ctx, Some(root_operation_id)).await),
     }
 }
@@ -478,9 +483,8 @@ where
         ValidatedToolAction::TimeblockingSetRecurrence(args) => {
             exec_set_recurrence(service, args, root_operation_id.unwrap()).await
         }
-        ValidatedToolAction::TimeblockingReplanDay(_) | ValidatedToolAction::ReviewedReplanDay(_) => {
-            replan_preview_required()
-        }
+        ValidatedToolAction::TimeblockingReplanDay(_)
+        | ValidatedToolAction::ReviewedReplanDay(_) => replan_preview_required(),
     };
 
     result.finalize_bounded()
@@ -2571,11 +2575,11 @@ async fn exec_replan_day<R: Repository, E: EventSink>(
             "stale_replan_preview",
             "the calendar changed since review; request a new replan preview",
         )),
-        Err(error @ (AppError::IdempotencyMismatch | AppError::Storage | AppError::CatastrophicRestore))
-            if recovering =>
-        {
-            Err(error)
-        }
+        Err(
+            error @ (AppError::IdempotencyMismatch
+            | AppError::Storage
+            | AppError::CatastrophicRestore),
+        ) if recovering => Err(error),
         result => Ok(mutation_result(REPLAN_DAY_TOOL, result).finalize_bounded()),
     }
 }
@@ -3061,7 +3065,8 @@ mod tests {
             )
             .unwrap()
         };
-        let (intent, _) = validate_tool_call(REPLAN_DAY_TOOL, r#"{"action":"move_to_today"}"#).unwrap();
+        let (intent, _) =
+            validate_tool_call(REPLAN_DAY_TOOL, r#"{"action":"move_to_today"}"#).unwrap();
         let unreviewed = execute_tool(&service, &intent, &ctx, Some(op())).await;
         assert_eq!(unreviewed.data["code"], "replan_preview_required");
         let root = op();

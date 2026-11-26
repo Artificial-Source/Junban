@@ -1,6 +1,7 @@
 use std::{
     io::{Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use junban_plugin_sdk::{
@@ -9,8 +10,8 @@ use junban_plugin_sdk::{
     HOST_PROTOCOL_VERSION, HOST_RUNTIME_ENTRIES_MAX, HostCallKind, HostCallReply, HostCallRequest,
     HostFailureCode, InvocationOutcome, InvocationRequest, ParentFrame, Permission,
     PermissionScope, RuntimeLimits, RuntimeProfile, ServiceConsumeScope, ServiceReference,
-    UnscopedPermission, canonical_permission_hash, child_body_len, decode_child_frame,
-    decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
+    SourceManifest, UnscopedPermission, canonical_permission_hash, child_body_len,
+    decode_child_frame, decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
     inspect_component_for_runtime, private_body_types as body, validate_child_body,
 };
 
@@ -238,22 +239,39 @@ fn load_rust_plugin(
     invocation_id: &str,
     import_export_fingerprint: &str,
 ) -> String {
-    let grants = permissions();
+    load_rust_component(
+        host,
+        plugin_id,
+        invocation_id,
+        import_export_fingerprint,
+        RUST_COMPONENT,
+        permissions(),
+    )
+}
+
+fn load_rust_component(
+    host: &mut HostProcess,
+    plugin_id: &str,
+    invocation_id: &str,
+    import_export_fingerprint: &str,
+    component: &[u8],
+    grants: Vec<Permission>,
+) -> String {
     let permission_hash = canonical_permission_hash(&grants).unwrap();
     let fence = plugin_fence(plugin_id, invocation_id);
     host.send(
         &ParentFrame::Load {
             fence: fence.clone(),
             package_sha256: "4".repeat(64),
-            component_sha256: sha256(RUST_COMPONENT),
+            component_sha256: sha256(component),
             import_export_fingerprint: import_export_fingerprint.into(),
             runtime_profile: RuntimeProfile::Rust,
-            component_size: RUST_COMPONENT.len() as u64,
+            component_size: component.len() as u64,
             grants,
             permission_hash: permission_hash.clone(),
             limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
         },
-        RUST_COMPONENT,
+        component,
     );
     assert_eq!(
         host.receive(),
@@ -1488,6 +1506,170 @@ fn timeout_epoch_and_trap_replacement_are_isolated_per_plugin() {
         InvocationOutcome::InvokeCommand(body::WitResult::Ok(body::PluginOutcome { effect: None }))
     );
     assert!(matches!(sibling.plugin_id.as_str(), "plugin-b"));
+    host.shutdown();
+}
+
+#[test]
+fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_sibling() {
+    let inspection =
+        inspect_component_for_runtime(RUST_COMPONENT, RuntimeProfile::Rust, &permissions())
+            .unwrap();
+    let fingerprint = inspection.import_export_fingerprint;
+    let mut host = HostProcess::spawn();
+    host.hello();
+    let cancelled_hash = load_rust_plugin(&mut host, "plugin-a", &invocation_id(410), &fingerprint);
+    let sibling_hash = load_rust_plugin(&mut host, "plugin-b", &invocation_id(411), &fingerprint);
+    let command = || {
+        InvocationRequest::invoke_command(
+            None,
+            body::CommandCall {
+                command_id: "normal".into(),
+                values: Vec::new(),
+            },
+        )
+    };
+    for offset in [0, 2] {
+        let sibling = send_plugin_request(
+            &mut host,
+            "plugin-b",
+            &invocation_id(412 + offset),
+            &sibling_hash,
+            command(),
+        );
+        let (frame, bytes) = host.receive();
+        let (sibling_callback, request) = expect_capability(frame, &bytes);
+        assert_eq!(sibling_callback.authority(), sibling);
+        assert!(matches!(request, HostCallRequest::QueryTasks(_)));
+
+        // The first cancellation discards the Store. The next hook reaches
+        // this same callback on a fresh replacement, without another Load.
+        let cancelled = send_plugin_request(
+            &mut host,
+            "plugin-a",
+            &invocation_id(413 + offset),
+            &cancelled_hash,
+            command(),
+        );
+        let (frame, bytes) = host.receive();
+        let (callback, request) = expect_capability(frame, &bytes);
+        assert_eq!(callback.authority(), cancelled);
+        assert!(matches!(request, HostCallRequest::QueryTasks(_)));
+        let sent_at = Instant::now();
+        let cancel = ParentFrame::Cancel {
+            fence: cancelled.clone(),
+        };
+        host.send(&cancel, &[]);
+        assert_eq!(
+            host.receive(),
+            (ChildFrame::Cancelled { fence: cancelled }, Vec::new())
+        );
+        assert!(sent_at.elapsed() < Duration::from_secs(2));
+        host.send(&cancel, &[]);
+
+        host.reply(
+            sibling_callback,
+            HostCallReply::QueryTasks(body::WitResult::Ok(body::TaskPage {
+                items: Vec::new(),
+                next_cursor: None,
+                revision: 1,
+            })),
+        );
+        let (frame, bytes) = host.receive();
+        assert!(matches!(&frame, ChildFrame::Outcome { fence, .. } if *fence == sibling));
+        assert_eq!(
+            expect_outcome(frame, &bytes),
+            InvocationOutcome::InvokeCommand(body::WitResult::Ok(body::PluginOutcome {
+                effect: None
+            })),
+        );
+    }
+    host.shutdown();
+}
+
+#[test]
+#[ignore = "requires an optimized wasm32-wasip2 Pomodoro build without list-kv and monotonic-ms"]
+fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
+    let component =
+        std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
+    let source = SourceManifest::parse(include_bytes!(
+        "../../../plugins/reference/pomodoro-rust/plugin-source.json"
+    ))
+    .unwrap();
+    let inspection =
+        inspect_component_for_runtime(&component, RuntimeProfile::Rust, &source.permissions)
+            .unwrap();
+    let mut host = HostProcess::spawn();
+    host.hello();
+    let hash = load_rust_component(
+        &mut host,
+        "pomodoro",
+        &invocation_id(420),
+        &inspection.import_export_fingerprint,
+        &component,
+        source.permissions,
+    );
+    let activated = send_plugin_request(
+        &mut host,
+        "pomodoro",
+        &invocation_id(421),
+        &hash,
+        InvocationRequest::activate(None),
+    );
+    let (frame, bytes) = host.receive();
+    assert!(matches!(&frame, ChildFrame::Outcome { fence, .. } if *fence == activated));
+    assert_eq!(
+        expect_outcome(frame, &bytes),
+        InvocationOutcome::Activate(body::WitResult::Ok(()))
+    );
+
+    let render = send_plugin_request(
+        &mut host,
+        "pomodoro",
+        &invocation_id(422),
+        &hash,
+        InvocationRequest::render_surface(
+            Some("timer".into()),
+            body::SurfaceRequest {
+                surface_id: "timer".into(),
+            },
+        ),
+    );
+    let (frame, bytes) = host.receive();
+    let (settings, request) = expect_capability(frame, &bytes);
+    assert_eq!(settings.authority(), render);
+    assert_eq!(request, HostCallRequest::GetSettings(()));
+    let defaults = source
+        .settings
+        .into_iter()
+        .map(|setting| {
+            let junban_plugin_sdk::SettingSchema::Integer { default, .. } = setting.schema else {
+                panic!("expected integer Pomodoro setting");
+            };
+            body::NamedSetting {
+                id: setting.id,
+                value: body::SettingValue::Integer(default),
+            }
+        })
+        .collect();
+    host.reply(
+        settings,
+        HostCallReply::GetSettings(body::WitResult::Ok(defaults)),
+    );
+    let (frame, bytes) = host.receive();
+    let (kv, request) = expect_capability(frame, &bytes);
+    assert_eq!(kv.authority(), render);
+    assert!(matches!(request, HostCallRequest::GetKv(_)));
+    host.reply(kv, HostCallReply::GetKv(body::WitResult::Ok(Vec::new())));
+    let (frame, bytes) = host.receive();
+    let InvocationOutcome::RenderSurface(body::WitResult::Ok(surface)) =
+        expect_outcome(frame, &bytes)
+    else {
+        panic!("trimmed Pomodoro must render");
+    };
+    assert_eq!(surface.surface_id, "timer");
+    assert!(surface.nodes.iter().any(|node| {
+        matches!(&node.content, body::UiContent::Metric(metric) if metric.value == "25:00")
+    }));
     host.shutdown();
 }
 

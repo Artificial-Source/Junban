@@ -97,11 +97,19 @@ pub async fn create_voice_transcription(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<TranscriptionResponse>, ApiError> {
-    let initial = state.service.get_settings().await
+    let initial = state
+        .service
+        .get_settings()
+        .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let (upload, format, audio) = ingest_transcription(
-        state.speech_runtime(), &initial.voice, &headers, body, &request_id,
-    ).await?;
+        state.speech_runtime(),
+        &initial.voice,
+        &headers,
+        body,
+        &request_id,
+    )
+    .await?;
     let serial = state.ai_reconfigure.lock().await;
     let settings = state
         .service
@@ -109,10 +117,15 @@ pub async fn create_voice_transcription(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let voice = &settings.voice;
-    if !voice.cloud_speech_enabled || voice.stt_provider != initial.voice.stt_provider
-        || voice.stt_model != initial.voice.stt_model || voice.stt_credential_id != initial.voice.stt_credential_id
+    if !voice.cloud_speech_enabled
+        || voice.stt_provider != initial.voice.stt_provider
+        || voice.stt_model != initial.voice.stt_model
+        || voice.stt_credential_id != initial.voice.stt_credential_id
     {
-        return Err(config_error("confirmed transcription destination changed during upload", &request_id));
+        return Err(config_error(
+            "confirmed transcription destination changed during upload",
+            &request_id,
+        ));
     }
     let provider = voice.stt_provider;
     let model = voice.stt_model.as_ref().ok_or_else(|| {
@@ -168,13 +181,25 @@ pub(super) async fn ingest_transcription<'a>(
     body: Body,
     request_id: &RequestId,
 ) -> Result<(tokio::sync::SemaphorePermit<'a>, SpeechAudioFormat, Bytes), ApiError> {
-    let permit = runtime.try_admit_upload().map_err(|error| speech_runtime_error(error, request_id))?;
-    if !voice.cloud_speech_enabled || !matches!(voice.stt_provider, SpeechProviderPreset::OpenAi | SpeechProviderPreset::Groq)
-        || voice.stt_model.is_none() || voice.stt_credential_id.is_none()
+    let permit = runtime
+        .try_admit_upload()
+        .map_err(|error| speech_runtime_error(error, request_id))?;
+    if !voice.cloud_speech_enabled
+        || !matches!(
+            voice.stt_provider,
+            SpeechProviderPreset::OpenAi | SpeechProviderPreset::Groq
+        )
+        || voice.stt_model.is_none()
+        || voice.stt_credential_id.is_none()
     {
-        return Err(config_error("cloud transcription requires a confirmed provider, model and credential", request_id));
+        return Err(config_error(
+            "cloud transcription requires a confirmed provider, model and credential",
+            request_id,
+        ));
     }
-    let bytes = to_bytes(body, MAX_SPEECH_MULTIPART_BODY_BYTES).await.map_err(|_| body_too_large(request_id))?;
+    let bytes = to_bytes(body, MAX_SPEECH_MULTIPART_BODY_BYTES)
+        .await
+        .map_err(|_| body_too_large(request_id))?;
     let (format, audio) = parse_audio_multipart(headers, &bytes, request_id)?;
     Ok((permit, format, audio))
 }

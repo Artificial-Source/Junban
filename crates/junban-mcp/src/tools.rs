@@ -108,13 +108,24 @@ pub fn to_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
 }
 
 /// Build one MCP tool body, deep-cloning schemas into Arc-backed maps once.
-fn build_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
-    let input = schema_object(&tool.input_schema)
+fn build_mcp_tool(tool: &'static ToolDefinition) -> Result<Tool, String> {
+    let mut input = schema_object(&tool.input_schema)
         .ok_or_else(|| format!("tool '{}' input schema is not an object", tool.name))?;
+    if is_staged_data_tool(&tool.name) {
+        let output_path = Arc::get_mut(&mut input)
+            .and_then(|schema| schema.get_mut("properties"))
+            .and_then(|properties| properties.get_mut("output_path"))
+            .ok_or_else(|| format!("tool '{}' missing output_path input", tool.name))?;
+        *output_path = serde_json::json!({
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$",
+            "description": "A single filename in the host-selected export directory. No directories or links; overwrite is opt-in."
+        });
+    }
     let output = schema_object(&tool.output_schema)
         .ok_or_else(|| format!("tool '{}' output schema is not an object", tool.name))?;
     Ok(
-        Tool::new(tool.name.clone(), tool.description.clone(), input)
+        Tool::new(tool.name.as_str(), tool.description.as_str(), input)
             .with_raw_output_schema(output)
             .with_annotations(ToolAnnotations::from_raw(
                 None,
@@ -131,11 +142,8 @@ fn schema_object(value: &Value) -> Option<Arc<JsonObject>> {
 }
 
 /// Decode and bound MCP tool arguments after JSON-RPC parse.
-pub fn decode_arguments(arguments: Option<&Map<String, Value>>) -> Result<Value, CliError> {
-    let value = match arguments {
-        None => Value::Object(Map::new()),
-        Some(map) => Value::Object(map.clone()),
-    };
+pub fn decode_arguments(arguments: Option<Map<String, Value>>) -> Result<Value, CliError> {
+    let value = Value::Object(arguments.unwrap_or_default());
     let encoded = serde_json::to_vec(&value)
         .map_err(|error| CliError::usage("invalid_arguments", error.to_string()))?;
     if encoded.len() > MAX_MCP_ARGUMENT_BYTES {
@@ -179,28 +187,16 @@ pub fn ensure_call_tool_result_within_bound(result: &CallToolResult) -> Result<(
 }
 
 pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
-    let payload = serde_json::to_value(error.to_json()).unwrap_or_else(|_| {
-        serde_json::json!({
-            "error": {
-                "code": "internal_error",
-                "message": "failed to encode tool error"
-            }
-        })
-    });
-    // Errors are intentionally small; still fail closed if encoding ever balloons.
-    let result = CallToolResult::structured_error(payload);
-    match ensure_call_tool_result_within_bound(&result) {
-        Ok(()) => result,
-        Err(bound_error) => {
-            let fallback = serde_json::json!({
-                "error": {
-                    "code": bound_error.code(),
-                    "message": bound_error.to_string(),
-                }
-            });
-            CallToolResult::structured_error(fallback)
-        }
-    }
+    // The advertised outputSchema describes success, not this error envelope.
+    // Legacy Inspectors validate structuredContent even on isError=true.
+    let mut payload = error.to_json();
+    payload.error.details = None;
+    payload
+        .error
+        .message
+        .truncate(payload.error.message.floor_char_boundary(2048));
+    let text = serde_json::to_string(&payload).expect("bounded CLI error JSON serializes");
+    CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
 pub fn success_result(value: Value) -> CallToolResult {
@@ -463,10 +459,16 @@ mod tests {
         for (cached, definition) in cache.iter().zip(catalog().tools.iter()) {
             assert_eq!(cached.tool.name.as_ref(), definition.name);
             assert_eq!(cached.access, definition.access);
-            assert_eq!(
-                cached.tool.input_schema.as_ref(),
-                definition.input_schema.as_object().unwrap()
-            );
+            if is_staged_data_tool(&definition.name) {
+                assert!(
+                    cached.tool.input_schema["properties"]["output_path"]["pattern"].is_string()
+                );
+            } else {
+                assert_eq!(
+                    cached.tool.input_schema.as_ref(),
+                    definition.input_schema.as_object().unwrap()
+                );
+            }
             assert_eq!(
                 cached.tool.output_schema.as_ref().unwrap().as_ref(),
                 definition.output_schema.as_object().unwrap()
@@ -479,7 +481,7 @@ mod tests {
         let oversized = "x".repeat(MAX_MCP_ARGUMENT_BYTES + 1);
         let mut map = Map::new();
         map.insert("title".into(), json!(oversized));
-        let error = decode_arguments(Some(&map)).unwrap_err();
+        let error = decode_arguments(Some(map)).unwrap_err();
         assert_eq!(error.code(), "arguments_too_large");
     }
 
@@ -506,10 +508,10 @@ mod tests {
 
         let result = success_result(oversized);
         assert_eq!(result.is_error, Some(true));
-        assert_eq!(
-            result.structured_content.as_ref().unwrap()["error"]["code"],
-            "result_too_large"
-        );
+        assert!(result.structured_content.is_none());
+        let payload: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(payload["error"]["code"], "result_too_large");
         let error_wire = serde_json::to_vec(&result).unwrap().len();
         assert!(
             error_wire <= MAX_MCP_RESULT_BYTES,

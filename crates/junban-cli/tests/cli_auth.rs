@@ -336,7 +336,10 @@ fn local_rotation_publishes_the_owners_exact_token_to_a_basename() {
         let path = root.join(basename);
         let issued = fs::read(&path).unwrap();
         assert!(issued != previous, "rotation did not change the token");
-        assert!(issued == fs::read(&owner_token).unwrap(), "token bytes differ");
+        assert!(
+            issued == fs::read(&owner_token).unwrap(),
+            "token bytes differ"
+        );
         assert!(
             !root
                 .join(format!("{basename}.junban-token-rotation.pending.json"))
@@ -378,7 +381,10 @@ fn backup_publishes_and_overwrites_relative_output_without_changing_parent() {
     assert!(status.success(), "backup failed: {result}");
     let original = fs::read(&backup).unwrap();
     assert!(original.starts_with(b"JNBK"));
-    assert_eq!(result["bytes_written"].as_u64(), Some(original.len() as u64));
+    assert_eq!(
+        result["bytes_written"].as_u64(),
+        Some(original.len() as u64)
+    );
 
     fs::write(&backup, b"existing backup fixture").unwrap();
     let (status, result) = run_backup("./profile.junban-backup", false);
@@ -390,7 +396,10 @@ fn backup_publishes_and_overwrites_relative_output_without_changing_parent() {
     assert!(status.success(), "overwrite failed: {result}");
     let replaced = fs::read(&backup).unwrap();
     assert!(replaced.starts_with(b"JNBK"));
-    assert_eq!(result["bytes_written"].as_u64(), Some(replaced.len() as u64));
+    assert_eq!(
+        result["bytes_written"].as_u64(),
+        Some(replaced.len() as u64)
+    );
     #[cfg(unix)]
     {
         assert_eq!(

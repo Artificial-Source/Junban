@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use crate::commands::{call_and_emit, require_confirm};
+use crate::commands::{call_and_emit, emit_value_view, require_confirm};
 use crate::error::CliError;
 use crate::output::OutputMode;
+use crate::render::HumanView;
 use crate::session::Session;
 
 pub async fn hosts_get(session: &mut Session, mode: OutputMode) -> Result<(), CliError> {
@@ -70,5 +71,6 @@ pub async fn maintenance(session: &mut Session, mode: OutputMode) -> Result<(), 
 }
 
 pub async fn recovery_status(session: &mut Session, mode: OutputMode) -> Result<(), CliError> {
-    call_and_emit(session, mode, "get_recovery_status", json!({})).await
+    let value = session.get_json_public("/api/v1/recovery/status").await?;
+    emit_value_view(mode, &value, HumanView::Auto)
 }

@@ -5115,6 +5115,56 @@
         ]
       }
     },
+    "/api/v1/plugins/contributions/events": {
+      "get": {
+        "tags": ["routes"],
+        "operationId": "plugin_contribution_events",
+        "responses": {
+          "200": {
+            "description": "Ephemeral contribution invalidations",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginContributionEventDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/plugins/packages/inspect": {
       "post": {
         "tags": ["routes_plugins"],
@@ -5970,6 +6020,15 @@
             }
           },
           "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13398,7 +13457,9 @@
           "action_hash": {
             "type": "string"
           },
-          "arguments": {},
+          "arguments": {
+            "description": "Canonical arguments covered by `action_hash`. New calendar replan proposals\ninclude `action`, `as_of_date` (YYYY-MM-DD), and ordered `candidate_ids` (UUIDs)."
+          },
           "created_at": {
             "type": "string"
           },
@@ -13711,6 +13772,60 @@
             ]
           }
         }
+      },
+      "AiCredentialDestinationDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["provider", "base_url", "target"],
+            "properties": {
+              "base_url": {
+                "type": ["string", "null"]
+              },
+              "provider": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AiProviderPresetDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target": {
+                "type": "string",
+                "enum": ["ai_provider"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["provider", "target"],
+            "properties": {
+              "provider": {
+                "$ref": "#/components/schemas/SpeechProviderPresetDto"
+              },
+              "target": {
+                "type": "string",
+                "enum": ["voice_stt"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["provider", "target"],
+            "properties": {
+              "provider": {
+                "$ref": "#/components/schemas/SpeechProviderPresetDto"
+              },
+              "target": {
+                "type": "string",
+                "enum": ["voice_tts"]
+              }
+            }
+          }
+        ],
+        "description": "Destination displayed when the operator entered the credential."
       },
       "AiCredentialMetadataDto": {
         "type": "object",
@@ -15594,11 +15709,17 @@
       },
       "HealthResponse": {
         "type": "object",
-        "required": ["status", "instance_id"],
+        "required": ["status", "instance_id", "maintenance_active", "restart_required"],
         "properties": {
           "instance_id": {
             "type": "string",
             "description": "Random per-process id mirrored from private runtime metadata."
+          },
+          "maintenance_active": {
+            "type": "boolean"
+          },
+          "restart_required": {
+            "type": "boolean"
           },
           "status": {
             "type": "string"
@@ -15622,8 +15743,22 @@
       "HostListResponse": {
         "type": "object",
         "description": "Effective Host allowlist (CLI hosts plus persisted extras).",
-        "required": ["hosts"],
+        "required": ["hosts", "cli_hosts", "custom_hosts"],
         "properties": {
+          "cli_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Listener/configuration authorities that cannot be removed via this endpoint."
+          },
+          "custom_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Persisted hostnames which can be replaced by a PUT."
+          },
           "hosts": {
             "type": "array",
             "items": {
@@ -15716,6 +15851,7 @@
           "version",
           "package_sha256",
           "publisher_key_id",
+          "provenance",
           "package_generation",
           "activation_epoch",
           "desired_enabled",
@@ -15783,6 +15919,9 @@
           },
           "plugin_id": {
             "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/PluginProvenanceDto"
           },
           "publisher_key_id": {
             "type": "string"
@@ -16491,6 +16630,12 @@
             "format": "int32",
             "minimum": 0
           },
+          "expected_revision": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "If present, reject a new edit unless the stored task still has this revision.",
+            "minimum": 0
+          },
           "parent_id": {
             "type": ["string", "null"],
             "format": "uuid"
@@ -16707,6 +16852,27 @@
           "logging"
         ]
       },
+      "PluginCommandInputDto": {
+        "type": "object",
+        "required": ["id", "label", "description", "kind", "required"],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      },
       "PluginContributionDto": {
         "type": "object",
         "required": [
@@ -16716,6 +16882,7 @@
           "kind",
           "title",
           "actions",
+          "inputs",
           "package_generation",
           "activation_epoch",
           "host_session_id"
@@ -16741,6 +16908,12 @@
           "host_session_id": {
             "type": "string"
           },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginCommandInputDto"
+            }
+          },
           "kind": {
             "type": "string"
           },
@@ -16760,6 +16933,16 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "PluginContributionEventDto": {
+        "type": "object",
+        "description": "A null ID requests a full refresh after connect or lag; otherwise only the named plugin changed.",
+        "required": ["plugin_id"],
+        "properties": {
+          "plugin_id": {
+            "type": ["string", "null"]
           }
         }
       },
@@ -17238,6 +17421,10 @@
           }
         ]
       },
+      "PluginProvenanceDto": {
+        "type": "string",
+        "enum": ["bundled", "community"]
+      },
       "PluginScalarNamedValueDto": {
         "type": "object",
         "required": ["name", "value"],
@@ -17530,6 +17717,73 @@
           }
         ]
       },
+      "PluginSummaryDto": {
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "name",
+          "version",
+          "package_generation",
+          "activation_epoch",
+          "desired_enabled",
+          "runtime_state",
+          "requested_capabilities",
+          "granted_capabilities",
+          "dependencies",
+          "dependencies_satisfied"
+        ],
+        "properties": {
+          "activation_epoch": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencies_satisfied": {
+            "type": "boolean"
+          },
+          "desired_enabled": {
+            "type": "boolean"
+          },
+          "granted_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last_error_code": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "package_generation": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "requested_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "runtime_state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "PluginTextSettingSchemaDto": {
         "type": "object",
         "required": ["type", "min_bytes", "max_bytes", "secret"],
@@ -17704,8 +17958,11 @@
       },
       "PutAiCredentialRequest": {
         "type": "object",
-        "required": ["kind", "secret"],
+        "required": ["kind", "expected_destination", "secret"],
         "properties": {
+          "expected_destination": {
+            "$ref": "#/components/schemas/AiCredentialDestinationDto"
+          },
           "kind": {
             "$ref": "#/components/schemas/AiSecretKindDto"
           },
@@ -18351,6 +18608,19 @@
                 "$ref": "#/components/schemas/TimeSlotDto"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["plugin", "resource_type"],
+            "properties": {
+              "plugin": {
+                "$ref": "#/components/schemas/PluginSummaryDto"
+              },
+              "resource_type": {
+                "type": "string",
+                "enum": ["plugin"]
+              }
+            }
           }
         ]
       },
@@ -18371,7 +18641,8 @@
           "settings",
           "ai_session",
           "ai_memory",
-          "ai_approval"
+          "ai_approval",
+          "plugin"
         ]
       },
       "RestoreResponse": {

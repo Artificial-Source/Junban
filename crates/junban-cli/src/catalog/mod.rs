@@ -220,6 +220,8 @@ pub enum WrapperKind {
     ConfirmOnly,
     /// Requires confirmation only when the nested bulk action is delete.
     BulkTasks,
+    /// Requires confirmation only when the time-block replan action is delete.
+    ReplanTimeBlocks,
 }
 
 /// Typed execution mapping for one catalog entry.
@@ -457,7 +459,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
     use ResponseMode::{Download, Empty, Json as JsonResp};
     use TimeoutClass::{Mutation, ShortRead, StagedData};
     use ToolKind::{Mutation as Mut, Read};
-    use WrapperKind::{BulkTasks, ConfirmOnly, DownloadPath, RestoreUpload, RotateToken};
+    use WrapperKind::{
+        BulkTasks, ConfirmOnly, DownloadPath, ReplanTimeBlocks, RestoreUpload, RotateToken,
+    };
 
     let read = |description: &'static str| InventoryMeta {
         description,
@@ -655,7 +659,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         // Reminders (user-facing only)
         "list_task_reminders" => read("List reminders for a task"),
         "reschedule_reminder" => mutation(
-            "Reschedule (snooze) the active reminder on a task",
+            "Set a reminder for a task, or replace/snooze its existing reminder. Does not change the task's due date.",
             false,
             false,
         ),
@@ -692,8 +696,15 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         },
         "move_time_block" => mutation("Move a time block", false, false),
         "resize_time_block" => mutation("Resize a time block", false, false),
-        "preview_replan_time_blocks" => read("Preview a time-block replan"),
-        "replan_time_blocks" => mutation("Apply a time-block replan", false, false),
+        "preview_replan_time_blocks" => read(
+            "Preview unlocked time blocks in the prior seven complete civil days and get the exact date and IDs needed for replan",
+        ),
+        "replan_time_blocks" => InventoryMeta {
+            description: "Move or delete unlocked time blocks in the prior seven complete civil days. Use the exact date and candidate IDs from preview_replan_time_blocks; deleting requires confirm=\"delete\".",
+            wrapper: Some(ReplanTimeBlocks),
+            confirm_value: Some("delete"),
+            ..mutation("Apply a time-block replan", true, false)
+        },
         "list_time_slots" => read("List time slots in a civil date range"),
         "create_time_slot" => mutation("Create a time slot", false, false),
         "patch_time_slot" => mutation("Patch a time slot by exact ID", false, false),
@@ -815,7 +826,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             never_retry: false,
             confirm_value: Some("rotate-token"),
         },
-        "get_allowed_hosts" => read("Get the persisted Host allowlist (operator only)"),
+        "get_allowed_hosts" => {
+            read("Get effective allowed hosts and separately editable hostnames (operator only)")
+        }
         "put_allowed_hosts" => mutation(
             "Replace the persisted Host allowlist (operator only)",
             false,

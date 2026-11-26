@@ -279,6 +279,21 @@ fn invalid_inputs_are_rejected() {
 }
 
 #[test]
+fn legacy_timezone_can_be_read_but_must_resolve_to_schedule() {
+    let legacy: LocalDueTime =
+        serde_json::from_str(r#"{"time":"09:30:00","time_zone":"America/NewYork"}"#).unwrap();
+    assert_eq!(legacy.time_zone.as_str(), "America/NewYork");
+    assert_eq!(
+        legacy.time_zone.resolve().unwrap_err(),
+        ValidationError::Invalid {
+            field: "time_zone",
+            reason: "unknown IANA timezone",
+        }
+    );
+    assert!(serde_json::from_str::<TimeZoneName>(r#""not a zone""#).is_err());
+}
+
+#[test]
 fn manual_anchor_reset_helper_uses_occurrence_day() {
     let reset = MonthlyAnchorDay::from_date(date(2026, 4, 15));
     assert_eq!(reset.get(), 15);

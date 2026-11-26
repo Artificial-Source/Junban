@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn routine_server_error_codes_are_owned_and_credential_echo_is_redacted() {
-        let body = br#"{"request_id":"request-7","error":{"code":"routine_fixture_error","message":"sent fixture-bearer","retryable":true}}"#;
+        let body = br#"{"request_id":"request-7","error":{"code":"routine_fixture_error","message":"sent fixture-bearer","retryable":true,"fields":{"title":"sent fixture-bearer","fixture-bearer":"not a safe key"}}}"#;
         for _ in 0..8 {
             let error = map_error_envelope_for_bearer(
                 StatusCode::CONFLICT,
@@ -1315,6 +1315,7 @@ mod tests {
             assert_eq!(error.request_id(), Some("request-7"));
             assert_eq!(error.retryable(), Some(true));
             assert!(!error.to_string().contains("fixture-bearer"));
+            assert_eq!(error.details(), Some(&json!({"title": "sent [REDACTED]"})));
             assert!(matches!(
                 error,
                 CliError::Runtime { code: Cow::Owned(code), .. } if code == "routine_fixture_error"

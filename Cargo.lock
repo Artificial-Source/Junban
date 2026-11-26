@@ -1529,11 +1529,14 @@ dependencies = [
 name = "junban-cli"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "cap-std",
  "clap",
  "futures-util",
  "jiff",
  "junban-server",
  "junban-storage",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

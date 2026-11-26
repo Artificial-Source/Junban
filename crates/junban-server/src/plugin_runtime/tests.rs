@@ -3623,6 +3623,24 @@ async fn starting_dependency_waits_without_graph_fencing_after_provider_failure(
 }
 
 #[cfg(unix)]
+fn assert_replacement_activates_only_after_resync(frames: &[Value]) {
+    let mut invokes = frames
+        .iter()
+        .rev()
+        .filter(|capture| capture["frame"]["type"] == "invoke");
+    let activation = invokes.next().expect("replacement must activate");
+    assert_eq!(activation["launch"], 1);
+    assert_eq!(activation["frame"]["kind"], "activate");
+    let mut resyncs = 0;
+    for capture in invokes {
+        assert_eq!(capture["launch"], 1);
+        assert_eq!(capture["frame"]["kind"], "resync");
+        resyncs += 1;
+    }
+    assert!(resyncs > 0, "activation must follow resync");
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn sqlite_retention_loss_rotates_then_resyncs_without_rerunning_guest_work() {
     let profile_dir = unique_root("sqlite-retention-loss");
@@ -3670,25 +3688,7 @@ async fn sqlite_retention_loss_rotates_then_resyncs_without_rerunning_guest_work
     assert!(!cursor.resync_required);
     assert!(runtime.fence_requests.lock().unwrap().is_empty());
 
-    let invocations: Vec<_> = fixture
-        .captured_frames()
-        .into_iter()
-        .filter(|capture| capture["frame"]["type"] == "invoke")
-        .filter_map(|capture| capture["frame"]["kind"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(
-        invocations
-            .iter()
-            .filter(|kind| kind.as_str() == "activate")
-            .count(),
-        2
-    );
-    assert!(invocations.iter().any(|kind| kind == "resync"));
-    assert!(
-        invocations
-            .iter()
-            .all(|kind| matches!(kind.as_str(), "activate" | "resync"))
-    );
+    assert_replacement_activates_only_after_resync(&fixture.captured_frames());
 
     let connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     let (receipt_count, raw_session_count): (i64, i64) = connection
@@ -3783,23 +3783,7 @@ async fn sqlite_resync_final_tail_invalidation_restarts_at_a_fresh_head_then_act
         "expected two fresh resync operations from {resync_invocations} calls"
     );
     assert_eq!(resync_invocations, 10);
-    assert!(
-        frames
-            .iter()
-            .filter(|capture| {
-                capture["frame"]["type"] == "invoke" && capture["frame"]["kind"] == "resync"
-            })
-            .all(|capture| capture["launch"] == 1)
-    );
-    assert_eq!(
-        frames
-            .iter()
-            .filter(|capture| {
-                capture["frame"]["type"] == "invoke" && capture["frame"]["kind"] == "activate"
-            })
-            .count(),
-        2
-    );
+    assert_replacement_activates_only_after_resync(&frames);
     let connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     assert_eq!(
         connection
@@ -3892,7 +3876,11 @@ async fn sqlite_repeated_resync_final_invalidation_stops_at_the_fresh_head_bound
 
     assert_eq!(
         supervisor.shutdown().await.unwrap_err(),
-        PluginRuntimeError::Closed
+        PluginRuntimeError::Fenced
+    );
+    assert_eq!(
+        supervisor.reconcile().await.unwrap_err(),
+        PluginRuntimeError::Fenced
     );
     wait_pids_reaped(&fixture.pid_file).await;
     drop(supervisor);

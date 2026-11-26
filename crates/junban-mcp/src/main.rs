@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use junban_cli::TargetOptions;
+use junban_cli::executor::ExportDirectory;
 use junban_mcp::serve_stdio;
 
 #[derive(Debug, Parser)]
@@ -19,6 +20,10 @@ struct Args {
     /// Private credential file for explicit --server targets (or JUNBAN_CREDENTIAL_FILE).
     #[arg(long)]
     credential_file: Option<PathBuf>,
+    /// Existing, dedicated owner-private directory for MCP exports and backups.
+    /// Without this option the MCP download tools are disabled.
+    #[arg(long)]
+    export_dir: Option<PathBuf>,
 }
 
 // Single-threaded runtime: MCP stdio handling is session-serialized, and the
@@ -35,7 +40,19 @@ async fn main() -> ExitCode {
 
     let args = Args::parse();
     let options = TargetOptions::with_defaults(args.data_dir, args.server, args.credential_file);
-    match serve_stdio(options).await {
+    let directory = match args
+        .export_dir
+        .as_deref()
+        .map(ExportDirectory::open)
+        .transpose()
+    {
+        Ok(directory) => directory,
+        Err(error) => {
+            eprintln!("junban-mcp error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match serve_stdio(options, directory).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("junban-mcp error: {error}");

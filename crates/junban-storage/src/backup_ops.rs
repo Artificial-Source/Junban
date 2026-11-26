@@ -1,7 +1,7 @@
 //! Complete profile backup and atomic restore via private disk staging.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -30,8 +30,10 @@ use junban_domain::{
     validate_backup_header, validate_task_tags, write_backup_header,
 };
 use rusqlite::{
-    Connection, MAIN_DB, OptionalExtension, Transaction,
+    Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction,
     backup::{Backup, NO_PROGRESS},
+    config::DbConfig,
+    limits::Limit,
     params,
 };
 use sha2::{Digest, Sha256};
@@ -39,7 +41,7 @@ use sha2::{Digest, Sha256};
 use crate::migration::{self, CURRENT_SCHEMA_VERSION};
 use crate::plugin_validation;
 use crate::rows::storage_error;
-use crate::{advise_dont_need_pages, ensure_private_dir, set_private_file_permissions};
+use crate::{advise_dont_need_pages, ensure_private_dir};
 
 const BACKUPS_DIR: &str = "backups";
 const SETTINGS_KEY: &str = "settings_json";
@@ -53,9 +55,9 @@ pub(crate) fn create_backup(
     profile_dir: &Path,
 ) -> Result<StagedFile, RepositoryError> {
     ensure_backup_dir(profile_dir)?;
+    assert_canonical_schema(connection, profile_dir)?;
     assert_integrity(connection)?;
     assert_foreign_keys_clean(connection)?;
-    assert_canonical_schema(connection, profile_dir)?;
     validate_authoritative_rows(connection)?;
 
     let inventory = read_inventory(connection)?;
@@ -65,24 +67,20 @@ pub(crate) fn create_backup(
             "cannot backup schema version {schema_version}; expected {CURRENT_SCHEMA_VERSION}"
         )));
     }
-    let _settings = read_settings(connection)?;
 
     let payload_path = temp_backup_path(profile_dir, "payload", "sqlite3");
-    if let Err(error) = connection.backup(MAIN_DB, &payload_path, NO_PROGRESS) {
-        let _ = fs::remove_file(&payload_path);
-        return Err(storage_error(error));
-    }
-    set_private_file_permissions(&payload_path).map_err(storage_error)?;
-    let payload = StagedFile::new(
-        payload_path.clone(),
-        fs::metadata(&payload_path).map_err(storage_error)?.len(),
-    );
+    drop(crate::create_owner_private_file(&payload_path).map_err(storage_error)?);
+    let payload = StagedFile::new(payload_path, 0);
+    connection
+        .backup(MAIN_DB, payload.path(), NO_PROGRESS)
+        .map_err(storage_error)?;
 
     let snapshot = Connection::open(payload.path()).map_err(storage_error)?;
     snapshot
         .pragma_update(None, "foreign_keys", true)
         .map_err(storage_error)?;
     normalize_runtime_state(&snapshot)?;
+    normalize_reconciliation_subjects(&snapshot, None)?;
     checkpoint_wal(&snapshot)?;
     assert_integrity(&snapshot)?;
     assert_foreign_keys_clean(&snapshot)?;
@@ -117,7 +115,12 @@ pub(crate) fn create_backup(
     }
 
     let artifact_path = temp_backup_path(profile_dir, "download", "junban-backup");
-    let mut artifact = create_private_new(&artifact_path).map_err(storage_error)?;
+    let artifact_file = crate::create_owner_private_file(&artifact_path).map_err(storage_error)?;
+    let artifact = StagedFile::new(
+        artifact_path,
+        BACKUP_HEADER_LEN as u64 + u64::from(manifest_len) + payload_len,
+    );
+    let mut file = artifact_file;
     let header = BackupHeader {
         magic: *junban_domain::BACKUP_MAGIC,
         version: BACKUP_VERSION,
@@ -125,17 +128,20 @@ pub(crate) fn create_backup(
         manifest_sha256: sha256_bytes(&manifest_json),
         payload_len,
     };
-    if let Err(error) = (|| -> io::Result<()> {
-        write_backup_header(&header, &mut artifact)?;
-        artifact.write_all(&manifest_json)?;
-        io::copy(&mut File::open(payload.path())?, &mut artifact)?;
-        artifact.sync_all()
-    })() {
-        let _ = fs::remove_file(&artifact_path);
-        return Err(storage_error(error));
+    write_backup_header(&header, &mut file).map_err(storage_error)?;
+    file.write_all(&manifest_json).map_err(storage_error)?;
+    let copied = io::copy(
+        &mut File::open(payload.path()).map_err(storage_error)?,
+        &mut file,
+    )
+    .map_err(storage_error)?;
+    if copied != payload_len {
+        return Err(RepositoryError::Storage(
+            "backup snapshot length changed".into(),
+        ));
     }
-    let len = fs::metadata(&artifact_path).map_err(storage_error)?.len();
-    Ok(StagedFile::new(artifact_path, len))
+    file.sync_all().map_err(storage_error)?;
+    Ok(artifact)
 }
 
 /// Fully validate a staged envelope and return its epoch-rotated SQLite candidate.
@@ -180,26 +186,21 @@ pub(crate) fn prepare_restore(
         .map_err(|error| map_backup_error(BackupError::InvalidManifest(error.to_string())))?;
     validate_manifest_basics(&manifest)?;
 
-    let candidate_path = temp_backup_path(profile_dir, "candidate", "sqlite3");
-    let mut candidate_file = create_private_new(&candidate_path).map_err(storage_error)?;
     let expected_payload_hash =
         decode_sha256_hex(&manifest.payload_sha256).map_err(map_backup_error)?;
-    let actual_payload_hash =
-        match copy_exact_hashed(&mut source, &mut candidate_file, header.payload_len) {
-            Ok(hash) => hash,
-            Err(error) => {
-                let _ = fs::remove_file(&candidate_path);
-                return Err(map_backup_error(BackupError::Io(error)));
-            }
-        };
+    let candidate_path = temp_backup_path(profile_dir, "candidate", "sqlite3");
+    let file = crate::create_owner_private_file(&candidate_path).map_err(storage_error)?;
+    let candidate = StagedFile::new(candidate_path, header.payload_len);
+    // The open handle must drop before cleanup (including on Windows).
+    let mut file = file;
+    let actual_payload_hash = copy_exact_hashed(&mut source, &mut file, header.payload_len)
+        .map_err(BackupError::from)
+        .map_err(map_backup_error)?;
     if actual_payload_hash != expected_payload_hash {
-        let _ = fs::remove_file(&candidate_path);
         return Err(map_backup_error(BackupError::PayloadHashMismatch));
     }
-    candidate_file.sync_all().map_err(storage_error)?;
-    drop(candidate_file);
-
-    let candidate = StagedFile::new(candidate_path, header.payload_len);
+    sync_candidate(&file).map_err(storage_error)?;
+    drop(file);
     let validated = open_and_validate_payload(candidate.path(), &manifest, profile_dir)?;
 
     // The candidate carries its fresh epoch through the SQLite backup cutover. There is no
@@ -218,10 +219,12 @@ pub(crate) fn prepare_restore(
     }
     // Candidate restore validation clears credential bindings and forces AI/cloud
     // speech disabled while preserving non-secret preferences/chat/memory data.
+    normalize_runtime_state(&validated)?;
     sanitize_restored_ai_state(&validated)?;
     sanitize_restored_plugin_state(&validated, &event_epoch)?;
+    normalize_reconciliation_subjects(&validated, None)?;
     checkpoint_wal(&validated)?;
-    validate_payload(&validated, &manifest, profile_dir)?;
+    validate_payload(&validated, &manifest)?;
     drop(validated);
     Ok(candidate)
 }
@@ -236,23 +239,13 @@ pub(crate) fn restore_backup(
     candidate: StagedFile,
 ) -> Result<(), RepositoryError> {
     ensure_backup_dir(profile_dir)?;
-    let validated = Connection::open(candidate.path()).map_err(storage_error)?;
-    validated
-        .pragma_update(None, "foreign_keys", true)
-        .map_err(storage_error)?;
-    assert_integrity(&validated)?;
-    assert_foreign_keys_clean(&validated)?;
-    assert_canonical_schema(&validated, profile_dir)?;
-    let _settings = read_settings(&validated)?;
-    validate_authoritative_rows(&validated)?;
+    let validated = open_catalog_verified(candidate.path(), profile_dir)?;
+    validate_recovery_database(&validated)?;
 
     checkpoint_wal(connection)?;
     let rollback_path = temp_backup_path(profile_dir, "rollback", "sqlite3");
+    drop(crate::create_owner_private_file(&rollback_path).map_err(storage_error)?);
     if let Err(error) = connection.backup(MAIN_DB, &rollback_path, NO_PROGRESS) {
-        let _ = fs::remove_file(&rollback_path);
-        return Err(storage_error(error));
-    }
-    if let Err(error) = set_private_file_permissions(&rollback_path) {
         let _ = fs::remove_file(&rollback_path);
         return Err(storage_error(error));
     }
@@ -348,42 +341,86 @@ fn rollback_live(live: &mut Connection, rollback_path: &Path) -> Result<(), Repo
     Ok(())
 }
 
+// The SQLite limits also apply while preparing the very first statement, when
+// SQLite itself parses DDL. None of these catalog-only budgets limit user data.
+const CATALOG_OBJECTS_MAX: i32 = 256;
+const CATALOG_ROW_BYTES_MAX: i32 = 16 * 1024;
+
+fn open_catalog_verified(path: &Path, profile_dir: &Path) -> Result<Connection, RepositoryError> {
+    let mut catalog = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(storage_error)?;
+    for (config, enabled) in [
+        (DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true),
+        (DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false),
+        (DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false),
+        (DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false),
+    ] {
+        catalog
+            .set_db_config(config, enabled)
+            .map_err(storage_error)?;
+    }
+    for (limit, bound) in [
+        (Limit::SQLITE_LIMIT_SCHEMA, CATALOG_OBJECTS_MAX),
+        (Limit::SQLITE_LIMIT_LENGTH, CATALOG_ROW_BYTES_MAX),
+        (Limit::SQLITE_LIMIT_SQL_LENGTH, CATALOG_ROW_BYTES_MAX),
+        (Limit::SQLITE_LIMIT_COLUMN, 128),
+        (Limit::SQLITE_LIMIT_EXPR_DEPTH, 64),
+        (Limit::SQLITE_LIMIT_PARSER_DEPTH, 128),
+        (Limit::SQLITE_LIMIT_ATTACHED, 0),
+    ] {
+        catalog.set_limit(limit, bound).map_err(storage_error)?;
+    }
+    let mut ticks = 0;
+    catalog
+        .progress_handler(
+            1000,
+            Some(move || {
+                ticks += 1;
+                ticks > 1000
+            }),
+        )
+        .map_err(storage_error)?;
+    assert_canonical_schema(&catalog, profile_dir)?;
+    drop(catalog);
+
+    open_verified_connection(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+fn open_verified_connection(path: &Path, flags: OpenFlags) -> Result<Connection, RepositoryError> {
+    let connection = Connection::open_with_flags(path, flags).map_err(storage_error)?;
+    connection
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
+        .map_err(storage_error)?;
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(storage_error)?;
+    Ok(connection)
+}
+
 fn open_and_validate_payload(
     path: &Path,
     manifest: &BackupManifest,
     profile_dir: &Path,
 ) -> Result<Connection, RepositoryError> {
-    let connection = Connection::open(path).map_err(storage_error)?;
-    connection
-        .pragma_update(None, "foreign_keys", true)
-        .map_err(storage_error)?;
-
-    // The framed payload and its hash have already been authenticated. Current-v7
-    // restore preflight is validation-only and never repairs missing schema objects.
-    assert_integrity(&connection).map_err(|_| invalid_backup())?;
-    let schema_version = read_schema_version(&connection).map_err(|_| invalid_backup())?;
-    if schema_version != manifest.schema_version || schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(invalid_backup());
-    }
-    validate_payload(&connection, manifest, profile_dir)?;
-    Ok(connection)
+    let connection = open_catalog_verified(path, profile_dir).map_err(|_| invalid_backup())?;
+    validate_payload(&connection, manifest)?;
+    drop(connection);
+    // No writable open until the private candidate has passed the full preflight.
+    open_verified_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
 }
 
 fn validate_payload(
     connection: &Connection,
     manifest: &BackupManifest,
-    profile_dir: &Path,
 ) -> Result<(), RepositoryError> {
     assert_integrity(connection).map_err(|_| invalid_backup())?;
     assert_foreign_keys_clean(connection).map_err(|_| invalid_backup())?;
-    assert_canonical_schema(connection, profile_dir).map_err(|_| invalid_backup())?;
 
     let schema_version = read_schema_version(connection).map_err(|_| invalid_backup())?;
     if schema_version != manifest.schema_version || schema_version != CURRENT_SCHEMA_VERSION {
         return Err(invalid_backup());
     }
 
-    let _settings = read_settings(connection).map_err(|_| invalid_backup())?;
     validate_authoritative_rows(connection).map_err(|_| invalid_backup())?;
     let inventory = read_inventory(connection).map_err(|_| invalid_backup())?;
     if inventory.task_count != manifest.task_count
@@ -398,6 +435,10 @@ fn validate_payload(
 }
 
 fn validate_manifest_basics(manifest: &BackupManifest) -> Result<(), RepositoryError> {
+    manifest
+        .created_at
+        .parse::<Timestamp>()
+        .map_err(|_| invalid_backup())?;
     if manifest.artifact_version != BACKUP_VERSION {
         return Err(map_backup_error(BackupError::UnsupportedVersion(
             manifest.artifact_version,
@@ -1383,17 +1424,29 @@ fn validate_relation_and_control_rows(
         while let Some(row) = rows.next().map_err(storage_error)? {
             let revision = u64::try_from(row.get::<_, i64>(0).map_err(storage_error)?)
                 .map_err(storage_error)?;
-            OperationId::parse(&row.get::<_, String>(1).map_err(storage_error)?)
-                .map_err(storage_error)?;
-            validate_event_type(&row.get::<_, String>(2).map_err(storage_error)?)?;
-            validate_subject(
-                row.get::<_, Option<String>>(3).map_err(storage_error)?,
-                row.get::<_, Option<String>>(4).map_err(storage_error)?,
-            )?;
-            row.get::<_, String>(5)
+            let operation_id = OperationId::parse(row_text(row, 1)?).map_err(storage_error)?;
+            let kind = row_text(row, 2)?;
+            validate_event_type(kind)?;
+            let subject_type = row
+                .get_ref(3)
                 .map_err(storage_error)?
+                .as_str_or_null()
+                .map_err(storage_error)?;
+            let subject_id = row
+                .get_ref(4)
+                .map_err(storage_error)?
+                .as_str_or_null()
+                .map_err(storage_error)?;
+            let created_at = row_text(row, 5)?
                 .parse::<Timestamp>()
                 .map_err(storage_error)?;
+            if (subject_type, subject_id) == (Some("plugin"), Some(LEGACY_RECONCILIATION_SUBJECT))
+                && kind == EventType::PLUGIN_HEALTH_CHANGED
+            {
+                validate_legacy_reconciliation(tx, operation_id, revision, created_at)?;
+            } else {
+                validate_subject(subject_type, subject_id)?;
+            }
             count += 1;
             last = revision;
         }
@@ -1426,60 +1479,37 @@ fn validate_event_rows(tx: &Transaction<'_>, head: u64) -> Result<(), Repository
     let mut after = 0_u64;
     let mut first = None;
     let mut count = 0_u64;
-    loop {
-        let mut statement = tx
-            .prepare(
-                "SELECT revision, event_type, operation_id, event_json, occurred_at
-                 FROM events WHERE revision > ?1 ORDER BY revision LIMIT ?2",
-            )
-            .map_err(storage_error)?;
-        let rows = statement
-            .query_map(
-                params![
-                    i64::try_from(after).map_err(storage_error)?,
-                    VALIDATION_PAGE_ROWS
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?;
-        if rows.is_empty() {
-            break;
+    let mut statement = tx
+        .prepare(
+            "SELECT revision, event_type, operation_id, event_json, occurred_at
+                  FROM events ORDER BY revision",
+        )
+        .map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let revision =
+            u64::try_from(row.get::<_, i64>(0).map_err(storage_error)?).map_err(storage_error)?;
+        first.get_or_insert(revision);
+        let json = row_text(row, 3)?;
+        if json.len() > crate::tx::EVENT_JSON_MAX_BYTES {
+            return Err(RepositoryError::Storage(
+                "event payload is oversized".into(),
+            ));
         }
-        for (revision, event_type, operation_id, json, occurred_at) in &rows {
-            let revision = u64::try_from(*revision).map_err(storage_error)?;
-            first.get_or_insert(revision);
-            if json.len() > crate::tx::EVENT_JSON_MAX_BYTES {
-                return Err(RepositoryError::Storage(
-                    "event payload is oversized".to_owned(),
-                ));
-            }
-            let event: CommittedEvent = serde_json::from_str(json).map_err(storage_error)?;
-            validate_committed_event(&event)?;
-            if event.revision != revision
-                || event.event_type.as_str() != event_type
-                || event.operation_id.to_string() != *operation_id
-                || event.occurred_at.to_string() != *occurred_at
-            {
-                return Err(RepositoryError::Storage(
-                    "event columns disagree with serialized event".to_owned(),
-                ));
-            }
-            after = revision;
-            count += 1;
+        let event: CommittedEvent = serde_json::from_str(json).map_err(storage_error)?;
+        validate_committed_event(&event)?;
+        crate::transfer_ops::validate_legacy_import_tag_history(tx, &event)?;
+        if event.revision != revision
+            || event.event_type.as_str() != row_text(row, 1)?
+            || event.operation_id.to_string() != row_text(row, 2)?
+            || event.occurred_at.to_string() != row_text(row, 4)?
+        {
+            return Err(RepositoryError::Storage(
+                "event columns disagree with serialized event".into(),
+            ));
         }
-        if rows.len() < VALIDATION_PAGE_ROWS as usize {
-            break;
-        }
+        after = revision;
+        count += 1;
     }
     if head == 0 {
         if count != 0 {
@@ -1521,6 +1551,7 @@ fn validate_receipt_mutation(
     expected_operation_id: Option<OperationId>,
 ) -> Result<(), RepositoryError> {
     validate_committed_event(&response.event)?;
+    crate::transfer_ops::validate_legacy_import_tag_history(tx, &response.event)?;
     if expected_operation_id.is_some_and(|operation_id| response.event.operation_id != operation_id)
         || response.event.revision > head
     {
@@ -1587,35 +1618,26 @@ fn validate_plugin_invocation_receipt(
     Ok(())
 }
 
+fn row_text<'a>(row: &'a rusqlite::Row<'_>, column: usize) -> Result<&'a str, RepositoryError> {
+    row.get_ref(column)
+        .map_err(storage_error)?
+        .as_str()
+        .map_err(storage_error)
+}
+
 fn validate_receipt_rows(tx: &Transaction<'_>, head: u64) -> Result<(), RepositoryError> {
-    let mut after: Option<String> = None;
-    loop {
+    {
         let mut statement = tx
             .prepare(
                 "SELECT operation_id, request_json, response_json, created_at, expires_at
-                 FROM operation_receipts
-                 WHERE (?1 IS NULL OR operation_id > ?1)
-                 ORDER BY operation_id LIMIT ?2",
+                      FROM operation_receipts ORDER BY operation_id",
             )
             .map_err(storage_error)?;
-        let rows = statement
-            .query_map(params![after.as_deref(), VALIDATION_PAGE_ROWS], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            })
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?;
-        if rows.is_empty() {
-            break;
-        }
-        for (operation_id, request_json, response_json, created_at, expires_at) in &rows {
-            let operation_id = OperationId::parse(operation_id).map_err(storage_error)?;
+        let mut rows = statement.query([]).map_err(storage_error)?;
+        while let Some(row) = rows.next().map_err(storage_error)? {
+            let operation_id = OperationId::parse(row_text(row, 0)?).map_err(storage_error)?;
+            let request_json = row_text(row, 1)?;
+            let response_json = row_text(row, 2)?;
             let request: serde_json::Value =
                 serde_json::from_str(request_json).map_err(storage_error)?;
             if !request.is_object() {
@@ -1662,7 +1684,16 @@ fn validate_receipt_rows(tx: &Transaction<'_>, head: u64) -> Result<(), Reposito
                     }
                 }
             }
-            match (created_at, expires_at) {
+            match (
+                row.get_ref(3)
+                    .map_err(storage_error)?
+                    .as_str_or_null()
+                    .map_err(storage_error)?,
+                row.get_ref(4)
+                    .map_err(storage_error)?
+                    .as_str_or_null()
+                    .map_err(storage_error)?,
+            ) {
                 (Some(created), Some(expires)) => {
                     created.parse::<Timestamp>().map_err(storage_error)?;
                     expires.parse::<Timestamp>().map_err(storage_error)?;
@@ -1674,10 +1705,6 @@ fn validate_receipt_rows(tx: &Transaction<'_>, head: u64) -> Result<(), Reposito
                     ));
                 }
             }
-            after = Some(operation_id.to_string());
-        }
-        if rows.len() < VALIDATION_PAGE_ROWS as usize {
-            break;
         }
     }
 
@@ -1823,8 +1850,11 @@ fn validate_relation_graph(tx: &Transaction<'_>) -> Result<(), RepositoryError> 
                 )
                 .map_err(storage_error)?;
             if cycle {
-                return Err(RepositoryError::Storage(
-                    "persisted relation graph contains a cycle".to_owned(),
+                return Err(RepositoryError::Validation(
+                    junban_domain::ValidationError::Invalid {
+                        field: "task_relations",
+                        reason: "a blocking cycle was preserved; inspect task relations and explicitly remove the edge(s) you choose before retrying backup",
+                    },
                 ));
             }
         }
@@ -1953,11 +1983,172 @@ fn validate_event_type(raw: &str) -> Result<(), RepositoryError> {
     }
 }
 
-fn validate_subject(
-    subject_type: Option<String>,
-    subject_id: Option<String>,
+// Some v7 reconciliation activities used display text instead of the typed primary
+// plugin ID. Only this historic subject can use independent retained evidence.
+const LEGACY_RECONCILIATION_SUBJECT: &str = "plugin reconciliation changed material health";
+
+fn validate_legacy_reconciliation(
+    tx: &Transaction<'_>,
+    operation_id: OperationId,
+    revision: u64,
+    created_at: Timestamp,
+) -> Result<junban_plugin_sdk::PluginId, RepositoryError> {
+    let invalid =
+        || RepositoryError::Storage("uncorroborated plugin reconciliation activity".into());
+    let revision_i64 = i64::try_from(revision).map_err(storage_error)?;
+    // Normal-open repair uses this proof too, before any bulk backup size scan.
+    // A present but mismatched/oversized row must never count as absent evidence.
+    let mut retained = tx
+        .prepare(
+            "SELECT CASE WHEN operation_id = ?2 AND occurred_at = ?3 AND event_type = ?4
+             AND octet_length(event_json) <= ?5 THEN event_json END
+         FROM events WHERE revision = ?1",
+        )
+        .map_err(storage_error)?;
+    let mut rows = retained
+        .query(params![
+            revision_i64,
+            operation_id.to_string(),
+            created_at.to_string(),
+            EventType::PLUGIN_HEALTH_CHANGED,
+            crate::tx::EVENT_JSON_MAX_BYTES as i64
+        ])
+        .map_err(storage_error)?;
+    let event: Option<CommittedEvent> = rows
+        .next()
+        .map_err(storage_error)?
+        .map(|row| serde_json::from_str(row_text(row, 0)?).map_err(storage_error))
+        .transpose()?;
+    let mut receipt = tx.prepare(
+        "SELECT CASE WHEN octet_length(request_json) <= ?2 THEN request_json END,
+                CASE WHEN octet_length(request_json) + octet_length(response_json) <= ?2 THEN response_json END
+         FROM operation_receipts WHERE operation_id = ?1",
+    ).map_err(storage_error)?;
+    let mut receipts = receipt
+        .query(params![
+            operation_id.to_string(),
+            crate::tx::RECEIPT_MATERIAL_MAX_BYTES as i64
+        ])
+        .map_err(storage_error)?;
+    let response = if let Some(row) = receipts.next().map_err(storage_error)? {
+        let response: CommittedMutation =
+            serde_json::from_str(row_text(row, 1)?).map_err(storage_error)?;
+        if !crate::plugin_ops::valid_reconciliation_health_request(
+            operation_id,
+            row_text(row, 0)?,
+            &response.event.affected.plugin_ids,
+        ) || event.as_ref().is_some_and(|event| event != &response.event)
+        {
+            return Err(invalid());
+        }
+        Some(response.event)
+    } else {
+        None
+    };
+    let mut event = event.or(response).ok_or_else(invalid)?;
+    validate_committed_event(&event)?;
+    let Some(ResourceSnapshot::Plugin { plugin }) = event.snapshot else {
+        return Err(invalid());
+    };
+    let affected = std::mem::take(&mut event.affected.plugin_ids);
+    if operation_id.as_uuid().get_version_num() != 8
+        || event.operation_id != operation_id
+        || event.revision != revision
+        || event.occurred_at != created_at
+        || event.event_type.as_str() != EventType::PLUGIN_HEALTH_CHANGED
+        || affected.first() != Some(&plugin.plugin_id)
+        || event.affected != junban_app::AffectedIds::default()
+        || event.resync != junban_app::ResyncScope::PLUGINS
+        || !matches!(
+            (plugin.runtime_state, plugin.last_error_code.as_deref()),
+            (
+                junban_app::PluginRuntimeState::Suspended,
+                Some("dependency_failed" | "http_ambiguous")
+            ) | (
+                junban_app::PluginRuntimeState::ReverifyRequired,
+                Some("package_invalid")
+            )
+        )
+    {
+        return Err(invalid());
+    }
+    Ok(plugin.plugin_id)
+}
+
+/// Repair only the historical display-text subject when independent retained
+/// material still identifies it. Unprovable rows stay untouched for diagnosis.
+pub(crate) fn repair_legacy_reconciliation_subjects(
+    connection: &Connection,
+    profile_dir: &Path,
 ) -> Result<(), RepositoryError> {
-    match (subject_type.as_deref(), subject_id.as_deref()) {
+    normalize_reconciliation_subjects(connection, Some(profile_dir))
+}
+
+fn normalize_reconciliation_subjects(
+    connection: &Connection,
+    mut preserve_original_in: Option<&Path>,
+) -> Result<(), RepositoryError> {
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    {
+        // Keyset iteration permits an in-place correction without relying on the
+        // behavior of SQLite cursors over rows being updated, or collecting a history.
+        let mut scan = tx
+            .prepare(
+                "SELECT revision, operation_id, created_at FROM activity
+             WHERE revision > ?1 AND kind = ?2 AND subject_type = 'plugin' AND subject_id = ?3
+             ORDER BY revision LIMIT 1",
+            )
+            .map_err(storage_error)?;
+        let mut update = tx
+            .prepare("UPDATE activity SET subject_id = ?1 WHERE revision = ?2")
+            .map_err(storage_error)?;
+        let mut after = 0_i64;
+        loop {
+            let mut rows = scan
+                .query(params![
+                    after,
+                    EventType::PLUGIN_HEALTH_CHANGED,
+                    LEGACY_RECONCILIATION_SUBJECT
+                ])
+                .map_err(storage_error)?;
+            let Some(row) = rows.next().map_err(storage_error)? else {
+                break;
+            };
+            after = row.get(0).map_err(storage_error)?;
+            let Some((operation, created)) = row_text(row, 1)
+                .ok()
+                .and_then(|s| OperationId::parse(s).ok())
+                .zip(row_text(row, 2).ok().and_then(|s| parse_timestamp(s).ok()))
+            else {
+                continue;
+            };
+            drop(rows);
+            if let Ok(plugin_id) =
+                validate_legacy_reconciliation(&tx, operation, after as u64, created)
+            {
+                if let Some(profile_dir) = preserve_original_in.take() {
+                    migration::create_verified_pre_migration_backup(
+                        &tx,
+                        profile_dir,
+                        CURRENT_SCHEMA_VERSION,
+                        "pre-reconciliation-repair-",
+                    )
+                    .map_err(storage_error)?;
+                }
+                update
+                    .execute(params![plugin_id.as_str(), after])
+                    .map_err(storage_error)?;
+            }
+        }
+    }
+    tx.commit().map_err(storage_error)
+}
+
+fn validate_subject(
+    subject_type: Option<&str>,
+    subject_id: Option<&str>,
+) -> Result<(), RepositoryError> {
+    match (subject_type, subject_id) {
         (None, None) => Ok(()),
         (Some("task"), Some(id)) => TaskId::parse(id).map(|_| ()).map_err(storage_error),
         (Some("project"), Some(id)) => ProjectId::parse(id).map(|_| ()).map_err(storage_error),
@@ -2025,21 +2216,24 @@ pub(crate) fn validate_committed_event(event: &CommittedEvent) -> Result<(), Rep
             "event affected plugin IDs exceed the bounded contract".to_owned(),
         ));
     }
-    for count in [
-        event.affected.project_ids.len(),
-        event.affected.section_ids.len(),
-        event.affected.tag_ids.len(),
-        event.affected.template_ids.len(),
-        event.affected.saved_filter_ids.len(),
-        event.affected.comment_ids.len(),
-        event.affected.time_block_ids.len(),
-        event.affected.time_slot_ids.len(),
-    ] {
-        if count > junban_domain::MAX_BULK_IDS {
-            return Err(RepositoryError::Storage(
-                "event affected IDs exceed the bounded contract".to_owned(),
-            ));
-        }
+    let oversized_tags = event.affected.tag_ids.len() > junban_domain::MAX_BULK_IDS
+        && !event.has_legacy_import_tag_history_shape();
+    if oversized_tags
+        || [
+            event.affected.project_ids.len(),
+            event.affected.section_ids.len(),
+            event.affected.template_ids.len(),
+            event.affected.saved_filter_ids.len(),
+            event.affected.comment_ids.len(),
+            event.affected.time_block_ids.len(),
+            event.affected.time_slot_ids.len(),
+        ]
+        .into_iter()
+        .any(|count| count > junban_domain::MAX_BULK_IDS)
+    {
+        return Err(RepositoryError::Storage(
+            "event affected IDs exceed the bounded contract".to_owned(),
+        ));
     }
     if let Some(snapshot) = &event.snapshot {
         match snapshot {
@@ -2102,23 +2296,11 @@ pub(crate) fn validate_committed_event(event: &CommittedEvent) -> Result<(), Rep
                     <= junban_plugin_sdk::PLUGIN_DEPENDENCIES_MAX
                     && plugin.dependencies.windows(2).all(|pair| pair[0] < pair[1])
                     && !plugin.dependencies.contains(&plugin.plugin_id);
-                let runtime_state_consistent = match plugin.runtime_state {
-                    junban_app::PluginRuntimeState::Disabled => {
-                        !plugin.desired_enabled && plugin.last_error_code.is_none()
-                    }
-                    junban_app::PluginRuntimeState::Starting
-                    | junban_app::PluginRuntimeState::Active => {
-                        plugin.desired_enabled && plugin.last_error_code.is_none()
-                    }
-                    junban_app::PluginRuntimeState::Degraded
-                    | junban_app::PluginRuntimeState::Failed => {
-                        plugin.desired_enabled && plugin.last_error_code.is_some()
-                    }
-                    junban_app::PluginRuntimeState::Suspended => {
-                        !plugin.desired_enabled && plugin.last_error_code.is_some()
-                    }
-                    junban_app::PluginRuntimeState::ReverifyRequired => !plugin.desired_enabled,
-                };
+                let runtime_state_consistent = plugin_validation::valid_runtime_health_summary(
+                    plugin.runtime_state,
+                    plugin.desired_enabled,
+                    plugin.last_error_code.as_deref(),
+                );
                 if plugin.name.is_empty()
                     || plugin.name.len() > 128
                     || plugin.name != plugin.name.trim()
@@ -2140,10 +2322,6 @@ pub(crate) fn validate_committed_event(event: &CommittedEvent) -> Result<(), Rep
                     || !runtime_state_consistent
                     || (plugin.runtime_state == junban_app::PluginRuntimeState::Active
                         && !plugin.dependencies_satisfied)
-                    || plugin
-                        .last_error_code
-                        .as_deref()
-                        .is_some_and(|code| !plugin_validation::valid_error_code(code))
                 {
                     return Err(RepositoryError::Storage(
                         "invalid plugin event snapshot".to_owned(),
@@ -2614,12 +2792,12 @@ fn normalize_runtime_state(connection: &Connection) -> Result<(), RepositoryErro
     connection
         .execute(
             "UPDATE reminder_occurrences
-             SET state = CASE WHEN state = 'claimed' THEN 'pending' ELSE state END,
-                 claim_term = NULL,
-                 claim_expires_at = NULL
-             WHERE claim_term IS NOT NULL
-                OR claim_expires_at IS NOT NULL
-                OR state = 'claimed'",
+             SET state = CASE WHEN EXISTS (
+                     SELECT 1 FROM tasks WHERE tasks.id = reminder_occurrences.task_id
+                     AND tasks.status = 'pending' AND tasks.remind_at = reminder_occurrences.remind_at
+                 ) THEN 'pending' ELSE 'cancelled' END,
+                 claim_term = NULL, claim_expires_at = NULL
+             WHERE state = 'claimed'",
             [],
         )
         .map_err(storage_error)?;
@@ -2648,23 +2826,31 @@ fn sanitize_restored_plugin_state(
             "plugin activation epoch exhausted while sanitizing restore candidate".to_owned(),
         ));
     }
-    let now = Timestamp::now().to_string();
+    let now = Timestamp::now();
     // Invocation rows fence the old activation epoch, so remove them before advancing
     // plugin epochs in this same transaction.
     transaction
         .execute("DELETE FROM plugin_invocations", [])
         .map_err(storage_error)?;
+    // A single normalization instant must not predate any plugin/cursor it replaces.
+    // SQLite text order differs from instant order for variable fractional seconds.
+    let normalized_at = {
+        let mut scan = transaction.prepare(
+            "SELECT updated_at FROM plugins UNION ALL SELECT updated_at FROM plugin_event_cursors",
+        ).map_err(storage_error)?;
+        let mut rows = scan.query([]).map_err(storage_error)?;
+        let mut latest = now;
+        while let Some(row) = rows.next().map_err(storage_error)? {
+            latest = latest.max(parse_timestamp(row_text(row, 0)?)?);
+        }
+        latest.to_string()
+    };
     transaction
         .execute(
-            "UPDATE plugins
-             SET desired_enabled = 0,
-                 activation_epoch = activation_epoch + 1,
-                 runtime_state = 'reverify_required',
-                 failure_count = 0,
-                 last_error_code = NULL,
-                 next_retry_at = NULL,
-                 updated_at = ?1",
-            [now.as_str()],
+            "UPDATE plugins SET desired_enabled = 0, activation_epoch = activation_epoch + 1,
+            runtime_state = 'reverify_required', failure_count = 0, last_error_code = NULL,
+            next_retry_at = NULL, updated_at = ?1",
+            [&normalized_at],
         )
         .map_err(storage_error)?;
     let head: i64 = transaction
@@ -2678,14 +2864,13 @@ fn sanitize_restored_plugin_state(
         .execute(
             "UPDATE plugin_event_cursors
              SET event_epoch = ?1, revision = ?2, resync_required = 1, updated_at = ?3",
-            params![event_epoch, head, now],
+            params![event_epoch, head, normalized_at],
         )
         .map_err(storage_error)?;
     transaction.commit().map_err(storage_error)
 }
 
-/// Clear credential bindings, force AI/cloud speech disabled, and recover ephemeral
-/// approval/run authority on a restore candidate. Never touches `ai-secrets.json`.
+/// Clear restored credentials and ephemeral dispatch authority without touching AI secrets.
 fn sanitize_restored_ai_state(connection: &Connection) -> Result<(), RepositoryError> {
     let now = Timestamp::now();
     let mut settings = read_settings(connection)?;
@@ -2703,59 +2888,57 @@ fn sanitize_restored_ai_state(connection: &Connection) -> Result<(), RepositoryE
             "settings_json row missing while sanitizing restore candidate".into(),
         ));
     }
-    crate::ai_ops::expire_ai_runtime_state(connection, now)?;
+    crate::ai_ops::cancel_restored_ai_runtime_state(connection)?;
     crate::ai_ops::recompute_ai_quotas(connection)?;
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct SchemaObject {
-    object_type: String,
-    name: String,
-    table_name: String,
-    sql: String,
-}
+const CATALOG_SQL: &str = "SELECT name, type, tbl_name, sql FROM main.sqlite_schema";
 
 fn assert_canonical_schema(
     connection: &Connection,
     profile_dir: &Path,
 ) -> Result<(), RepositoryError> {
-    let canonical_path = temp_backup_path(profile_dir, "canonical-schema", "sqlite3");
-    let mut canonical = Connection::open(&canonical_path).map_err(storage_error)?;
-    let canonical_file = StagedFile::new(canonical_path, 0);
+    let mut canonical = Connection::open_in_memory().map_err(storage_error)?;
     migration::migrate(&mut canonical, profile_dir).map_err(storage_error)?;
-    let expected = read_user_schema(&canonical)?;
-    let actual = read_user_schema(connection)?;
-    drop(canonical);
-    drop(canonical_file);
-    if actual != expected {
-        return Err(RepositoryError::Storage(
-            "backup payload schema does not match the canonical schema".into(),
-        ));
+    let mut expected = std::collections::HashMap::new();
+    let mut statement = canonical.prepare(CATALOG_SQL).map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        expected.insert(
+            row.get::<_, String>(0).map_err(storage_error)?,
+            (
+                row.get::<_, String>(1).map_err(storage_error)?,
+                row.get::<_, String>(2).map_err(storage_error)?,
+                row.get::<_, Option<String>>(3).map_err(storage_error)?,
+            ),
+        );
+    }
+
+    // Scan the physical catalog directly; never sort or collect uploaded SQL.
+    let mismatch = || {
+        RepositoryError::Storage("backup payload schema does not match the canonical schema".into())
+    };
+    let mut statement = connection.prepare(CATALOG_SQL).map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let (kind, table, sql) = expected.remove(row_text(row, 0)?).ok_or_else(mismatch)?;
+        if row_text(row, 1)? != kind
+            || row_text(row, 2)? != table
+            || row
+                .get_ref(3)
+                .map_err(storage_error)?
+                .as_str_or_null()
+                .map_err(storage_error)?
+                != sql.as_deref()
+        {
+            return Err(mismatch());
+        }
+    }
+    if !expected.is_empty() {
+        return Err(mismatch());
     }
     Ok(())
-}
-
-fn read_user_schema(connection: &Connection) -> Result<Vec<SchemaObject>, RepositoryError> {
-    let mut statement = connection
-        .prepare(
-            "SELECT type, name, tbl_name, sql
-             FROM sqlite_schema
-             WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
-             ORDER BY type, name",
-        )
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(SchemaObject {
-                object_type: row.get(0)?,
-                name: row.get(1)?,
-                table_name: row.get(2)?,
-                sql: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-            })
-        })
-        .map_err(storage_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
 }
 
 fn checkpoint_wal(connection: &Connection) -> Result<(), RepositoryError> {
@@ -2820,30 +3003,14 @@ fn temp_backup_path(profile_dir: &Path, kind: &str, extension: &str) -> PathBuf 
         .join(format!(".{kind}-{stamp}-{unique}.{extension}"))
 }
 
-fn create_private_new(path: &Path) -> io::Result<File> {
-    if let Some(parent) = path.parent() {
-        ensure_private_dir(parent)?;
-    }
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true).read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    set_private_file_permissions(path)?;
-    Ok(file)
-}
-
 pub(crate) fn recovery_candidate_identity(
     path: &Path,
     profile_dir: &Path,
 ) -> Result<(u64, String, i64, String), RepositoryError> {
     let len = fs::metadata(path).map_err(storage_error)?.len();
     let sha256 = hex_digest(hash_file(path)?);
-    let connection = Connection::open(path).map_err(storage_error)?;
-    validate_recovery_database(&connection, profile_dir)?;
+    let connection = open_catalog_verified(path, profile_dir)?;
+    validate_recovery_database(&connection)?;
     let schema_version = read_schema_version(&connection)?;
     let event_epoch: String = connection
         .query_row(
@@ -2870,8 +3037,8 @@ pub(crate) fn validate_recovery_candidate(
             "recovery candidate identity does not match cutover marker".to_owned(),
         ));
     }
-    let connection = Connection::open(path).map_err(storage_error)?;
-    validate_recovery_database(&connection, profile_dir)?;
+    let connection = open_catalog_verified(path, profile_dir)?;
+    validate_recovery_database(&connection)?;
     let schema_version = read_schema_version(&connection)?;
     let event_epoch: String = connection
         .query_row(
@@ -2888,20 +3055,21 @@ pub(crate) fn validate_recovery_candidate(
     Ok(())
 }
 
-fn validate_recovery_database(
-    connection: &Connection,
-    profile_dir: &Path,
-) -> Result<(), RepositoryError> {
+fn validate_recovery_database(connection: &Connection) -> Result<(), RepositoryError> {
     assert_integrity(connection)?;
     assert_foreign_keys_clean(connection)?;
-    assert_canonical_schema(connection, profile_dir)?;
     if read_schema_version(connection)? != CURRENT_SCHEMA_VERSION {
         return Err(RepositoryError::Storage(
             "recovery candidate schema version is unsupported".to_owned(),
         ));
     }
-    let _ = read_settings(connection)?;
-    validate_authoritative_rows(connection)?;
+    validate_authoritative_rows(connection).map_err(|error| match error {
+        RepositoryError::Validation(junban_domain::ValidationError::Invalid {
+            field: "task_relations",
+            ..
+        }) => invalid_backup(),
+        other => other,
+    })?;
     Ok(())
 }
 
@@ -2974,6 +3142,19 @@ fn map_backup_error(error: BackupError) -> RepositoryError {
     }
 }
 
+fn sync_candidate(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if FAIL_CANDIDATE_SYNC.with(|fail| fail.get()) {
+        return Err(io::Error::other("injected candidate sync failure"));
+    }
+    file.sync_all()
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_CANDIDATE_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[cfg(test)]
 pub(crate) static RESTORE_FAULT_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
@@ -3040,6 +3221,448 @@ mod tests {
     impl TempDir {
         fn path(&self) -> &Path {
             &self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_rejects_invalid_manifest_and_sync_failure_without_leaking_candidate() {
+        let (dir, owner) = temp_profile();
+        let repo = owner.repository();
+        let initial = repo.get_sync_state().await.unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        let (mut manifest, payload) =
+            parse_backup_envelope(&fs::read(backup.path()).unwrap()).unwrap();
+        manifest.payload_sha256 = "not a sha256".into();
+        let json = serde_json::to_vec(&manifest).unwrap();
+        let mut envelope = Vec::new();
+        write_backup_header(
+            &BackupHeader {
+                magic: *junban_domain::BACKUP_MAGIC,
+                version: BACKUP_VERSION,
+                manifest_len: json.len() as u32,
+                manifest_sha256: sha256_bytes(&json),
+                payload_len: payload.len() as u64,
+            },
+            &mut envelope,
+        )
+        .unwrap();
+        envelope.extend_from_slice(&json);
+        envelope.extend_from_slice(&payload);
+        let upload = dir.path().join("invalid-hash.backup");
+        fs::write(&upload, &envelope).unwrap();
+        let staging = || {
+            fs::read_dir(dir.path().join(BACKUPS_DIR))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let before = staging();
+        assert!(matches!(
+            repo.prepare_restore(StagedFile::new(upload, envelope.len() as u64))
+                .await,
+            Err(RepositoryError::Validation(_))
+        ));
+        assert_eq!(staging(), before);
+        let upload = dir.path().join("sync-fault.backup");
+        fs::copy(backup.path(), &upload).unwrap();
+        FAIL_CANDIDATE_SYNC.with(|fail| fail.set(true));
+        let result = prepare_restore(dir.path(), StagedFile::new(upload, backup.len()));
+        FAIL_CANDIDATE_SYNC.with(|fail| fail.set(false));
+        assert!(matches!(result, Err(RepositoryError::Storage(_))));
+        assert_eq!(staging(), before);
+        assert_eq!(repo.get_sync_state().await.unwrap(), initial);
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        drop(candidate);
+    }
+
+    #[tokio::test]
+    async fn restore_catalog_gate_rejects_inert_noncanonical_and_oversized_metadata() {
+        let (dir, owner) = temp_profile();
+        let repo = owner.repository();
+        let before = repo.get_sync_state().await.unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        for metadata in [
+            "inert".to_string(),
+            "x".repeat(CATALOG_ROW_BYTES_MAX as usize),
+        ] {
+            let upload = rewrite_backup_payload(
+                &dir,
+                &backup,
+                &format!("CREATE TABLE extra_metadata(value TEXT DEFAULT '{metadata}')"),
+            );
+            // Reject at the read-only physical gate itself, without call-through to
+            // integrity_check, schema_migrations, inventory, or candidate sanitization.
+            assert!(
+                open_catalog_verified(&dir.path().join("hostile.sqlite3"), dir.path()).is_err()
+            );
+            assert!(matches!(
+                repo.prepare_restore(upload).await,
+                Err(RepositoryError::Validation(_))
+            ));
+        }
+        assert_eq!(repo.get_sync_state().await.unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn backup_streams_large_rows_and_checks_the_row_after_the_old_page_boundary() {
+        let (dir, owner) = temp_profile();
+        let mut connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        let now = Timestamp::now();
+        connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for i in 1..=VALIDATION_PAGE_ROWS + 1 {
+            let id = OperationId::parse(&uuid::Uuid::from_u128(i as u128).to_string()).unwrap();
+            let mut draft = TaskDraft::new(TaskTitle::new("receipt fixture").unwrap());
+            draft.description = MarkdownText::new("x".repeat(if i > VALIDATION_PAGE_ROWS {
+                10_000
+            } else {
+                4096
+            }))
+            .unwrap();
+            crate::task_ops::create_task(&mut connection, id, TaskId::new(), draft, now).unwrap();
+        }
+        connection.execute_batch("COMMIT").unwrap();
+        let row_bytes: usize = connection.query_row(
+            "SELECT MAX(octet_length(request_json) + octet_length(response_json)) FROM operation_receipts",
+            [], |row| row.get::<_, u32>(0),
+        ).unwrap() as usize;
+        // Measure the previous reader's retained raw String allocations on exactly
+        // this small fixture. The streaming reader borrows only the current pair.
+        let page_bytes: usize = {
+            let mut stmt = connection.prepare(
+                "SELECT request_json, response_json FROM operation_receipts ORDER BY operation_id LIMIT ?1",
+            ).unwrap();
+            let page = stmt
+                .query_map([VALIDATION_PAGE_ROWS], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            page.iter()
+                .map(|(request, response)| request.capacity() + response.capacity())
+                .sum()
+        };
+        eprintln!(
+            "receipt raw material: largest borrowed pair {row_bytes} bytes; old page String capacities {page_bytes} bytes (not RSS)"
+        );
+        assert!(row_bytes > 20_000 && page_bytes > row_bytes * 40);
+        let repo = owner.repository();
+        let backup = repo.create_backup().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        drop(candidate);
+        let last = VALIDATION_PAGE_ROWS + 1;
+        let bad_receipt_id =
+            OperationId::parse(&uuid::Uuid::from_u128(last as u128).to_string()).unwrap();
+        connection
+            .execute(
+                "UPDATE events SET event_json = '{}' WHERE revision = ?1",
+                [last],
+            )
+            .unwrap();
+        assert!(repo.create_backup().await.is_err());
+        connection
+            .execute(
+                "UPDATE events SET event_json = json_extract(
+            (SELECT response_json FROM operation_receipts WHERE operation_id = ?1), '$.event')
+            WHERE revision = ?2",
+                params![bad_receipt_id.to_string(), last],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE operation_receipts SET request_json = '[]' WHERE operation_id = ?1",
+                [bad_receipt_id.to_string()],
+            )
+            .unwrap();
+        let tx = connection.unchecked_transaction().unwrap();
+        validate_event_rows(&tx, last as u64).unwrap();
+        assert!(validate_receipt_rows(&tx, last as u64).is_err());
+    }
+
+    #[tokio::test]
+    async fn restore_preserves_ahead_of_clock_plugin_timestamps_and_rotates_epoch() {
+        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
+        let (dir, owner) = temp_profile();
+        seed_plugin_backup_rows(&dir, 4);
+        let db = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        db.execute_batch(
+            "DELETE FROM plugin_invocations;
+            UPDATE plugins SET installed_at = '2099-01-01T00:00:00Z',
+                updated_at = '2099-01-01T00:00:00.001Z', next_retry_at = '2099-01-01T00:01:00Z';
+            UPDATE plugin_grants SET granted_at = '2099-01-01T00:00:00Z';
+            UPDATE plugin_kv SET updated_at = '2099-01-01T00:00:00Z';
+            UPDATE plugin_event_cursors SET updated_at = '2099-01-01T00:00:00Z';",
+        )
+        .unwrap();
+        drop(db);
+        let repo = owner.repository();
+        let before = repo.get_sync_state().await.unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        drop(repo);
+        drop(owner);
+        let owner = ProfileOwner::open(dir.path()).unwrap();
+        let repo = owner.repository();
+        let plugin = repo
+            .get_installed_plugin(junban_plugin_sdk::PluginId::parse("restore-plugin").unwrap())
+            .await
+            .unwrap();
+        assert_ne!(
+            repo.get_sync_state().await.unwrap().event_epoch,
+            before.event_epoch
+        );
+        assert_eq!(plugin.updated_at.to_string(), "2099-01-01T00:00:00.001Z");
+        assert_eq!(plugin.activation_epoch, 5);
+        assert_eq!(
+            plugin.runtime_state,
+            junban_app::PluginRuntimeState::ReverifyRequired
+        );
+        assert!(!plugin.desired_enabled);
+    }
+
+    #[tokio::test]
+    async fn restore_accepts_only_corroborated_legacy_plugin_reconciliation() {
+        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
+        let (dir, owner) = temp_profile();
+        seed_plugin_backup_rows(&dir, 2);
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let changes = repo.reconcile_plugin_packages(now).await.unwrap();
+        assert_eq!(changes.disabled.len(), 1);
+        let connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        let subject: String = connection
+            .query_row(
+                "SELECT subject_id FROM activity WHERE kind = 'plugin.health_changed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(subject, "restore-plugin");
+        drop(connection);
+        repo.create_task(
+            OperationId::new(),
+            TaskId::new(),
+            TaskDraft::new(TaskTitle::new("after reconciliation").unwrap()),
+            now,
+        )
+        .await
+        .unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        let backup_copy = dir.path().join("new-reconciliation.backup");
+        fs::copy(backup.path(), &backup_copy).unwrap();
+        let candidate = repo
+            .prepare_restore(StagedFile::new(backup_copy, backup.len()))
+            .await
+            .unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        let historic = format!(
+            "UPDATE activity SET subject_id = '{LEGACY_RECONCILIATION_SUBJECT}' WHERE revision = 1;"
+        );
+        for prune in [
+            "",
+            "DELETE FROM events WHERE revision = 1;",
+            "DELETE FROM operation_receipts WHERE operation_id = (SELECT operation_id FROM activity WHERE revision = 1);",
+        ] {
+            let upload = rewrite_backup_and_manifest(&dir, &backup, |connection, manifest| {
+                connection
+                    .execute_batch(&format!("{historic}{prune}"))
+                    .unwrap();
+                manifest.event_count = table_count(connection, "events").unwrap();
+            });
+            let candidate = repo.prepare_restore(upload).await.unwrap();
+            let db = Connection::open(candidate.path()).unwrap();
+            let canonical: String = db
+                .query_row(
+                    "SELECT subject_id FROM activity WHERE revision = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(canonical, "restore-plugin");
+            drop(db);
+            repo.restore_backup(candidate).await.unwrap();
+        }
+        for bad in [
+            "UPDATE activity SET subject_id = 'unrelated bad ID' WHERE revision = 1;",
+            "UPDATE operation_receipts SET request_json = '{}' WHERE operation_id = (SELECT operation_id FROM activity WHERE revision = 1);",
+            "DELETE FROM events WHERE revision = 1; DELETE FROM operation_receipts WHERE operation_id = (SELECT operation_id FROM activity WHERE revision = 1);",
+        ] {
+            let upload = rewrite_backup_payload(&dir, &backup, &format!("{historic}{bad}"));
+            assert!(matches!(
+                repo.prepare_restore(upload).await,
+                Err(RepositoryError::Validation(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_open_preserves_original_before_correcting_legacy_reconciliation() {
+        let (dir, owner) = temp_profile();
+        seed_plugin_backup_rows(&dir, 2);
+        let repo = owner.repository();
+        repo.reconcile_plugin_packages(Timestamp::now())
+            .await
+            .unwrap();
+        drop(repo);
+        drop(owner);
+        let path = dir.path().join(crate::DATABASE_FILE);
+        let db = Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE activity SET subject_id = ?1 WHERE revision = 1",
+            [LEGACY_RECONCILIATION_SUBJECT],
+        )
+        .unwrap();
+        drop(db);
+        let owner = ProfileOwner::open(dir.path()).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let subject = |db: &Connection| {
+            db.query_row(
+                "SELECT subject_id FROM activity WHERE revision = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(subject(&db), "restore-plugin");
+        let original = fs::read_dir(dir.path().join("backups/pre-migration"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("pre-reconciliation-repair-")
+            })
+            .expect("verified original before label correction");
+        assert_eq!(
+            subject(&Connection::open(original.path()).unwrap()),
+            LEGACY_RECONCILIATION_SUBJECT
+        );
+        // Once repaired the label no longer depends on retention of the receipt or event.
+        let repo = owner.repository();
+        repo.create_task(
+            OperationId::new(),
+            TaskId::new(),
+            TaskDraft::new(TaskTitle::new("later").unwrap()),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        db.execute_batch("DELETE FROM events WHERE revision = 1;
+            DELETE FROM operation_receipts WHERE operation_id = (SELECT operation_id FROM activity WHERE revision = 1);").unwrap();
+        drop(db);
+        let backup = repo.create_backup().await.unwrap();
+        drop(backup);
+    }
+
+    #[tokio::test]
+    async fn backup_restores_a_scheduled_retry_but_rejects_an_active_error_snapshot() {
+        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
+        let (dir, owner) = temp_profile();
+        seed_plugin_backup_rows(&dir, 2);
+        let repo = owner.repository();
+        let plugin_id = junban_plugin_sdk::PluginId::parse("restore-plugin").unwrap();
+        let retry_at: Timestamp = "2020-08-04T12:01:00Z".parse().unwrap();
+        let mut retry = repo
+            .retry_due_plugin(
+                OperationId::new(),
+                junban_app::DuePluginRetryRequest {
+                    plugin_id: plugin_id.clone(),
+                    package_generation: 1,
+                    activation_epoch: 2,
+                    expected_runtime_state: junban_app::PluginRuntimeState::Failed,
+                    expected_next_retry_at: retry_at,
+                },
+                retry_at,
+            )
+            .await
+            .unwrap();
+        let Some(ResourceSnapshot::Plugin { plugin }) = &mut retry.event.snapshot else {
+            panic!("retry missing plugin snapshot");
+        };
+        assert_eq!(
+            plugin.runtime_state,
+            junban_app::PluginRuntimeState::Starting
+        );
+        assert_eq!(plugin.last_error_code.as_deref(), Some("guest_trap"));
+        plugin.runtime_state = junban_app::PluginRuntimeState::Active;
+        assert!(validate_committed_event(&retry.event).is_err());
+        let backup = repo.create_backup().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        let restored = repo.get_installed_plugin(plugin_id).await.unwrap();
+        assert!(!restored.desired_enabled);
+        assert_eq!(
+            restored.runtime_state,
+            junban_app::PluginRuntimeState::ReverifyRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn restored_reminder_claims_follow_current_tasks_and_keep_terminal_history() {
+        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
+        let (dir, owner) = temp_profile();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let current = TaskId::new();
+        let dismissed = TaskId::new();
+        let delivered = TaskId::new();
+        for id in [current, dismissed, delivered] {
+            let mut draft = TaskDraft::new(TaskTitle::new("reminder").unwrap());
+            draft.remind_at = Some(now);
+            repo.create_task(OperationId::new(), id, draft, now)
+                .await
+                .unwrap();
+        }
+        let lease = repo.acquire_reminder_lease(now, 90).await.unwrap();
+        let claims = repo
+            .claim_due_reminders(lease.fence_term.clone(), now, 3, 60)
+            .await
+            .unwrap();
+        assert_eq!(claims.len(), 3);
+        let settled = claims
+            .iter()
+            .find(|claim| claim.task_id == delivered)
+            .unwrap();
+        repo.settle_reminder_delivered(
+            lease.fence_term,
+            delivered,
+            now,
+            settled.claim_attempt,
+            junban_domain::ReminderChannel::InApp,
+            now,
+        )
+        .await
+        .unwrap();
+        // Older owners could leave a live claim behind after its task was dismissed.
+        let db = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        db.execute(
+            "UPDATE tasks SET remind_at = NULL WHERE id = ?1",
+            [dismissed.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        let backup = repo.create_backup().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        let lease = repo.acquire_reminder_lease(now, 90).await.unwrap();
+        let valid = repo
+            .claim_due_reminders(lease.fence_term, now, 3, 60)
+            .await
+            .unwrap();
+        assert_eq!(valid.len(), 1);
+        assert_eq!(valid[0].task_id, current);
+        let db = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        for (id, state) in [(dismissed, "cancelled"), (delivered, "delivered")] {
+            let stored: String = db
+                .query_row(
+                    "SELECT state FROM reminder_occurrences WHERE task_id = ?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored, state);
         }
     }
 
@@ -3401,12 +4024,20 @@ mod tests {
         backup: &StagedFile,
         rewrite: impl FnOnce(&Connection),
     ) -> StagedFile {
+        rewrite_backup_and_manifest(dir, backup, |connection, _| rewrite(connection))
+    }
+
+    fn rewrite_backup_and_manifest(
+        dir: &TempDir,
+        backup: &StagedFile,
+        rewrite: impl FnOnce(&Connection, &mut BackupManifest),
+    ) -> StagedFile {
         let bytes = fs::read(backup.path()).unwrap();
         let (mut manifest, payload) = parse_backup_envelope(&bytes).unwrap();
         let sqlite_path = dir.path().join("hostile.sqlite3");
         fs::write(&sqlite_path, payload).unwrap();
         let connection = Connection::open(&sqlite_path).unwrap();
-        rewrite(&connection);
+        rewrite(&connection, &mut manifest);
         drop(connection);
         let payload = fs::read(&sqlite_path).unwrap();
         manifest.payload_sha256 = sha256_hex(&payload);
@@ -3433,6 +4064,7 @@ mod tests {
         connection
             .pragma_update(None, "foreign_keys", true)
             .unwrap();
+        let public_key = vec![9_u8; 32];
         let manifest = RuntimeManifest {
             schema_version: 1,
             id: "restore-plugin".into(),
@@ -3442,7 +4074,7 @@ mod tests {
             publisher: Publisher {
                 id: "restore-publisher".into(),
                 name: "Restore Publisher".into(),
-                key_id: "22".repeat(32),
+                key_id: sha256_hex(&public_key),
             },
             license: "MIT".into(),
             junban_compatibility: "^0.1".into(),
@@ -3549,7 +4181,6 @@ mod tests {
                 ],
             )
             .unwrap();
-        let public_key = vec![9_u8; 32];
         connection
             .execute(
                 "INSERT INTO plugin_publisher_trust(
@@ -3717,7 +4348,7 @@ mod tests {
         drop(owner);
         assert!(matches!(
             ProfileOwner::open(dir.path()),
-            Err(crate::OpenError::Database(_))
+            Err(crate::OpenError::RecoveryRequired)
         ));
         let recovery = crate::RecoveryOwner::open(dir.path()).unwrap();
         assert!(
@@ -3792,7 +4423,7 @@ mod tests {
             }
             assert!(matches!(
                 ProfileOwner::open(dir.path()),
-                Err(crate::OpenError::Database(_))
+                Err(crate::OpenError::RecoveryRequired)
             ));
 
             let recovery = crate::RecoveryOwner::open(dir.path()).unwrap();

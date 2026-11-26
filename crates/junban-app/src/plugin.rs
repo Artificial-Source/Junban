@@ -394,12 +394,16 @@ pub fn bundled_plugin_entry(
     package_sha256: &str,
     publisher_key_id: &str,
 ) -> Option<&'static junban_plugin_sdk::RegistryEntry> {
-    bundled_plugin_registry()?.index().entries.iter().find(|entry| {
-        entry.plugin_id == plugin_id.as_str()
-            && entry.version == version
-            && entry.package_sha256 == package_sha256
-            && entry.publisher_key_id == publisher_key_id
-    })
+    bundled_plugin_registry()?
+        .index()
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.plugin_id == plugin_id.as_str()
+                && entry.version == version
+                && entry.package_sha256 == package_sha256
+                && entry.publisher_key_id == publisher_key_id
+        })
 }
 
 /// Nonserializable proof that one staged package matches the release registry.
@@ -419,7 +423,9 @@ impl VerifiedBundledPluginAdmission {
         if bundled_plugin_registry()
             .is_none_or(|pinned| pinned.index_sha256() != registry.index_sha256())
         {
-            return Err(SdkError::Registry { field: "bundled index" });
+            return Err(SdkError::Registry {
+                field: "bundled index",
+            });
         }
         let entry = bundled_plugin_entry(
             plugin_id,
@@ -437,9 +443,10 @@ impl VerifiedBundledPluginAdmission {
             || entry.author != manifest.publisher.name
             || entry.license != manifest.license
             || entry.runtime_profile != manifest.runtime_profile
-            || entry.requested_capabilities.iter().copied().ne(
-                manifest.permissions.iter().map(|permission| permission.capability),
-            )
+            || entry.requested_capabilities.iter().copied().ne(manifest
+                .permissions
+                .iter()
+                .map(|permission| permission.capability))
             || entry.filename
                 != junban_plugin_sdk::registry_package_path(package.package_sha256().as_str())?
         {

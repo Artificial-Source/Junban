@@ -628,7 +628,9 @@ impl PluginRuntimeSupervisor {
         Err(PluginRuntimeError::Closed)
     }
 
-    pub(crate) async fn next_reconcile_retry_at(&self) -> Result<Option<Timestamp>, PluginRuntimeError> {
+    pub(crate) async fn next_reconcile_retry_at(
+        &self,
+    ) -> Result<Option<Timestamp>, PluginRuntimeError> {
         if self.fenced.load(Ordering::Acquire) {
             return Err(PluginRuntimeError::Fenced);
         }
@@ -768,6 +770,12 @@ impl PluginRuntimeSupervisor {
         Ok(())
     }
 
+    /// A failed hook is not a veto once the child is reaped and its old
+    /// authority was durably fenced.
+    pub(crate) async fn stop_for_reconfigure(&self) -> Result<(), PluginRuntimeError> {
+        self.stop_actor(StopReason::Reconfigure).await
+    }
+
     pub async fn shutdown(&self) -> Result<(), PluginRuntimeError> {
         self.stop_actor(StopReason::Shutdown).await
     }
@@ -874,6 +882,9 @@ impl PluginRuntimeSupervisor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match actor.take() {
+                None if self.fenced.load(Ordering::Acquire) => {
+                    return Err(PluginRuntimeError::Fenced);
+                }
                 None => return Ok(()),
                 Some(ActorLifecycle::Stopping(completion)) => {
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
@@ -883,6 +894,7 @@ impl PluginRuntimeSupervisor {
                     let (completed, completion) = watch::channel(None);
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
                     let lifecycle = Arc::clone(&self.actor);
+                    let fenced = Arc::clone(&self.fenced);
                     tokio::spawn(async move {
                         let (reply, response) = oneshot::channel();
                         let sent = owner
@@ -890,12 +902,20 @@ impl PluginRuntimeSupervisor {
                             .send(ActorCommand::Stop { reason, reply })
                             .await
                             .is_ok();
-                        let result = if sent {
-                            response.await.unwrap_or(Err(PluginRuntimeError::Closed))
-                        } else {
+                        let result = if sent { response.await.ok() } else { None };
+                        let result = if owner.join.await.is_err() || fenced.load(Ordering::Acquire)
+                        {
+                            fenced.store(true, Ordering::Release);
+                            Err(PluginRuntimeError::Fenced)
+                        } else if let Some(result) = result {
+                            result
+                        } else if !sent || reason == StopReason::Reconfigure {
+                            // The actor completed its terminal drain before it
+                            // could process the queued stop.
                             Ok(())
+                        } else {
+                            Err(PluginRuntimeError::Closed)
                         };
-                        let _ = owner.join.await;
                         {
                             let mut actor = lifecycle
                                 .lock()
@@ -1029,31 +1049,22 @@ async fn sanitize_profile(
     let mut due: Vec<_> = profile
         .plugins
         .iter()
-        .filter(|plugin| {
-            plugin.desired_enabled
-                && matches!(
-                    plugin.runtime_state,
-                    PluginRuntimeState::Degraded | PluginRuntimeState::Failed
-                )
-                && plugin.next_retry_at.is_some_and(|retry_at| retry_at <= now)
+        .filter_map(|plugin| {
+            let retry_at = scheduled_retry_at(plugin).filter(|retry_at| *retry_at <= now)?;
+            Some(DuePluginRetryRequest {
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                expected_runtime_state: plugin.runtime_state,
+                expected_next_retry_at: retry_at,
+            })
         })
-        .cloned()
         .collect();
     due.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
     let had_due = !due.is_empty();
-    for plugin in due {
+    for retry in due {
         service
-            .retry_due(
-                OperationId::new(),
-                DuePluginRetryRequest {
-                    plugin_id: plugin.plugin_id,
-                    package_generation: plugin.package_generation,
-                    activation_epoch: plugin.activation_epoch,
-                    expected_runtime_state: plugin.runtime_state,
-                    expected_next_retry_at: plugin.next_retry_at.expect("due retry has timestamp"),
-                },
-                now,
-            )
+            .retry_due(OperationId::new(), retry, now)
             .await
             .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
     }
@@ -1068,97 +1079,78 @@ async fn sanitize_profile(
 
 impl RuntimePlan {
     fn from_profile(profile: InstalledPluginProfile) -> Result<Self, PluginRuntimeError> {
-        let by_id: BTreeMap<_, _> = profile
-            .plugins
-            .iter()
-            .map(|plugin| (plugin.plugin_id.as_str(), plugin))
-            .collect();
-        let candidates: BTreeSet<_> = profile
-            .plugins
-            .iter()
-            .filter(|plugin| {
-                plugin.desired_enabled
-                    && plugin.dependencies_satisfied
-                    && matches!(
-                        plugin.runtime_state,
-                        PluginRuntimeState::Starting | PluginRuntimeState::Active
-                    )
-            })
-            .map(|plugin| plugin.plugin_id.clone())
-            .collect();
-        let mut selected_ids = BTreeSet::new();
-        for plugin_id in &profile.activation_order {
-            let Some(plugin) = by_id.get(plugin_id.as_str()).copied() else {
-                return Err(PluginRuntimeError::AuthorityRejected);
-            };
-            if candidates.contains(plugin_id)
-                && plugin.manifest.dependencies.iter().all(|dependency| {
-                    selected_ids
-                        .iter()
-                        .any(|selected: &PluginId| selected.as_str() == dependency.id)
-                })
-            {
-                selected_ids.insert(plugin_id.clone());
-            }
-        }
-        let selected = profile
-            .activation_order
-            .iter()
-            .filter(|id| selected_ids.contains(*id))
-            .map(|id| {
-                by_id
-                    .get(id.as_str())
-                    .copied()
-                    .cloned()
-                    .ok_or(PluginRuntimeError::AuthorityRejected)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let selected = Self::select(&profile, |_| false)?
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
         if selected.len() > junban_plugin_sdk::HOST_RUNTIME_ENTRIES_MAX {
             return Err(PluginRuntimeError::AuthorityRejected);
         }
         Ok(Self { profile, selected })
     }
 
+    fn select(
+        profile: &InstalledPluginProfile,
+        retain_failed: impl Fn(&InstalledPlugin) -> bool,
+    ) -> Result<Vec<&InstalledPlugin>, PluginRuntimeError> {
+        let by_id: BTreeMap<_, _> = profile
+            .plugins
+            .iter()
+            .map(|plugin| (plugin.plugin_id.as_str(), plugin))
+            .collect();
+        let mut selected_ids = BTreeSet::new();
+        let mut selected = Vec::new();
+        for plugin_id in &profile.activation_order {
+            let plugin = by_id
+                .get(plugin_id.as_str())
+                .copied()
+                .ok_or(PluginRuntimeError::AuthorityRejected)?;
+            let runnable = match plugin.runtime_state {
+                PluginRuntimeState::Starting | PluginRuntimeState::Active => true,
+                PluginRuntimeState::Degraded | PluginRuntimeState::Failed => retain_failed(plugin),
+                _ => false,
+            };
+            if plugin.policy_eligible
+                && plugin.desired_enabled
+                && plugin.dependencies_satisfied
+                && runnable
+                && plugin
+                    .manifest
+                    .dependencies
+                    .iter()
+                    .all(|dependency| selected_ids.contains(dependency.id.as_str()))
+            {
+                selected_ids.insert(plugin_id.as_str());
+                selected.push(plugin);
+            }
+        }
+        Ok(selected)
+    }
+
     fn exact_graph_matches(&self, nodes: &BTreeMap<PluginId, LoadedNode>) -> bool {
         if self.selected.is_empty() && !nodes.is_empty() {
             return false;
         }
-        let configured: BTreeSet<_> = self
-            .profile
-            .plugins
-            .iter()
-            .filter(|plugin| {
-                plugin.desired_enabled
-                    && plugin.dependencies_satisfied
-                    && matches!(
-                        plugin.runtime_state,
-                        PluginRuntimeState::Starting
-                            | PluginRuntimeState::Active
-                            | PluginRuntimeState::Degraded
-                            | PluginRuntimeState::Failed
-                    )
-            })
-            .map(|plugin| plugin.plugin_id.clone())
-            .collect();
-        if configured.len() != nodes.len() {
-            return false;
-        }
-        configured.into_iter().all(|plugin_id| {
-            let current = nodes.get(&plugin_id);
-            let target = self
-                .profile
-                .plugins
-                .iter()
-                .find(|plugin| plugin.plugin_id == plugin_id);
-            matches!((current, target), (Some(current), Some(target))
-                if current.plugin.package_generation == target.package_generation
-                    && current.plugin.activation_epoch == target.activation_epoch)
+        // Keep a locally failed loaded node during its cooldown. A failed
+        // node that was never loaded must not force an unrelated relaunch.
+        Self::select(&self.profile, |plugin| {
+            nodes.contains_key(&plugin.plugin_id)
+        })
+        .is_ok_and(|configured| {
+            configured.len() == nodes.len()
+                && configured.into_iter().all(|target| {
+                    nodes.get(&target.plugin_id).is_some_and(|current| {
+                        current.plugin.package_generation == target.package_generation
+                            && current.plugin.activation_epoch == target.activation_epoch
+                    })
+                })
         })
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum StopReason {
+    Reconfigure,
     Restore,
     Shutdown,
 }
@@ -1326,7 +1318,7 @@ struct PendingStop {
 enum FenceCompletion {
     None,
     Reconfigure(oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>),
-    Stop(oneshot::Sender<Result<(), PluginRuntimeError>>),
+    Stop(PendingStop),
 }
 
 enum DrainPurpose {
@@ -1440,7 +1432,10 @@ impl RuntimeActor {
                             None => std::future::pending().await,
                         }
                     } => {
-                        if let Some(event) = event { self.handle_driver_event(event).await; }
+                        match event {
+                            Some(event) => self.handle_driver_event(event).await,
+                            None => self.handle_driver_closed(Err(PluginHostProcessError::CleanupFailed)).await,
+                        }
                     }
                     event = self.internal.recv() => {
                         if let Some(event) = event { self.handle_internal(event).await; }
@@ -1465,7 +1460,10 @@ impl RuntimeActor {
                             None => std::future::pending().await,
                         }
                     } => {
-                        if let Some(event) = event { self.handle_driver_event(event).await; }
+                        match event {
+                            Some(event) => self.handle_driver_event(event).await,
+                            None => self.handle_driver_closed(Err(PluginHostProcessError::CleanupFailed)).await,
+                        }
                     }
                     event = self.internal.recv() => {
                         if let Some(event) = event { self.handle_internal(event).await; }
@@ -1490,7 +1488,10 @@ impl RuntimeActor {
                 };
                 match event {
                     Some(event) => self.handle_driver_event(event).await,
-                    None => break,
+                    None => {
+                        self.handle_driver_closed(Err(PluginHostProcessError::CleanupFailed))
+                            .await
+                    }
                 }
             }
         }
@@ -1611,7 +1612,7 @@ impl RuntimeActor {
                     .await;
                 }
                 Err(error) => {
-                    if self.drain.is_none() {
+                    if self.driver.is_some() && self.drain.is_none() {
                         self.enter_fenced();
                         self.begin_drain(DrainPurpose::Fenced).await;
                     }
@@ -1706,7 +1707,7 @@ impl RuntimeActor {
                 .await;
             }
             Err(error) => {
-                if self.drain.is_none() {
+                if self.driver.is_some() && self.drain.is_none() {
                     self.enter_fenced();
                     self.begin_drain(DrainPurpose::Fenced).await;
                 }
@@ -1762,7 +1763,7 @@ impl RuntimeActor {
             }
             None => false,
         };
-        if fenced {
+        if fenced && !failure.cleanup_failed {
             self.lifecycle = PluginRuntimeLifecycle::Dormant;
         } else {
             self.enter_fenced();
@@ -1784,7 +1785,8 @@ impl RuntimeActor {
             {
                 return Err(PluginRuntimeError::AuthorityRejected);
             }
-            if !plugin.desired_enabled
+            if !plugin.policy_eligible
+                || !plugin.desired_enabled
                 || !plugin.dependencies_satisfied
                 || !matches!(
                     plugin.runtime_state,
@@ -1860,6 +1862,9 @@ impl RuntimeActor {
                     }
                 }
             } else {
+                if !starting && !self.activate_plugin_instance(&plugin).await? {
+                    continue 'plugins;
+                }
                 let mode = if starting {
                     junban_app::PluginDeliveryMode::StartingCatchUp
                 } else {
@@ -1879,57 +1884,8 @@ impl RuntimeActor {
             if !starting {
                 continue;
             }
-            if !self
-                .nodes
-                .get(&plugin.plugin_id)
-                .is_some_and(|node| node.activated)
-            {
-                let activation = self
-                    .execute_transient_inline(
-                        plugin.plugin_id.clone(),
-                        InvocationRequest::activate(None),
-                        PluginTransientCall::Activate,
-                    )
-                    .await;
-                match activation {
-                    Ok(GuestInvocationOutcome::Activate(WitResult::Ok(()))) => {
-                        let Some(node) = self.nodes.get_mut(&plugin.plugin_id) else {
-                            return Err(PluginRuntimeError::AuthorityRejected);
-                        };
-                        node.activated = true;
-                    }
-                    Ok(_) => {
-                        self.service
-                            .record_failure(
-                                OperationId::new(),
-                                RecordPluginAttemptFailureRequest {
-                                    plugin_id: plugin.plugin_id.clone(),
-                                    package_generation: plugin.package_generation,
-                                    activation_epoch: plugin.activation_epoch,
-                                    cause: PluginAttemptFailureCause::ActivationFailed,
-                                },
-                                Timestamp::now(),
-                            )
-                            .await
-                            .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
-                        self.refresh_loaded_profile().await?;
-                        continue 'plugins;
-                    }
-                    Err(error) => {
-                        self.refresh_loaded_profile().await?;
-                        if self.nodes.get(&plugin.plugin_id).is_some_and(|node| {
-                            matches!(
-                                node.plugin.runtime_state,
-                                PluginRuntimeState::Degraded
-                                    | PluginRuntimeState::Failed
-                                    | PluginRuntimeState::Suspended
-                            )
-                        }) {
-                            continue 'plugins;
-                        }
-                        return Err(error);
-                    }
-                }
+            if !self.activate_plugin_instance(&plugin).await? {
+                continue 'plugins;
             }
             self.service
                 .complete_activation(
@@ -1982,6 +1938,68 @@ impl RuntimeActor {
             node.plugin = plugin.clone();
         }
         Ok(ReadyActivationOutcome::Ready(current))
+    }
+
+    async fn activate_plugin_instance(
+        &mut self,
+        plugin: &InstalledPlugin,
+    ) -> Result<bool, PluginRuntimeError> {
+        if self
+            .nodes
+            .get(&plugin.plugin_id)
+            .is_some_and(|node| node.activated)
+        {
+            return Ok(true);
+        }
+        match self
+            .execute_transient_inline(
+                plugin.plugin_id.clone(),
+                InvocationRequest::activate(None),
+                PluginTransientCall::Activate,
+            )
+            .await
+        {
+            Ok(GuestInvocationOutcome::Activate(WitResult::Ok(()))) => {
+                self.nodes
+                    .get_mut(&plugin.plugin_id)
+                    .ok_or(PluginRuntimeError::AuthorityRejected)?
+                    .activated = true;
+                Ok(true)
+            }
+            Ok(_) => {
+                self.service
+                    .record_failure(
+                        OperationId::new(),
+                        RecordPluginAttemptFailureRequest {
+                            plugin_id: plugin.plugin_id.clone(),
+                            package_generation: plugin.package_generation,
+                            activation_epoch: plugin.activation_epoch,
+                            cause: PluginAttemptFailureCause::ActivationFailed,
+                        },
+                        Timestamp::now(),
+                    )
+                    .await
+                    .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
+                self.refresh_loaded_profile().await?;
+                Ok(false)
+            }
+            Err(error) if self.drain.is_none() && self.driver.is_some() => {
+                self.refresh_loaded_profile().await?;
+                if self.nodes.get(&plugin.plugin_id).is_some_and(|node| {
+                    matches!(
+                        node.plugin.runtime_state,
+                        PluginRuntimeState::Degraded
+                            | PluginRuntimeState::Failed
+                            | PluginRuntimeState::Suspended
+                    )
+                }) {
+                    Ok(false)
+                } else {
+                    Err(error)
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn drive_plugin_resync(
@@ -2217,7 +2235,9 @@ impl RuntimeActor {
                                 CatchUpWork::Deliver(handle)
                             }
                             Ok(junban_app::PluginActiveEvent::Irrelevant) => CatchUpWork::Skip,
-                            Err(_) => CatchUpWork::Invalidating,
+                            Ok(junban_app::PluginActiveEvent::ResyncRequired) | Err(_) => {
+                                CatchUpWork::Invalidating
+                            }
                         }
                     }
                     junban_app::PluginDeliveryMode::StartingCatchUp => {
@@ -2542,7 +2562,7 @@ impl RuntimeActor {
                     return Err(PluginRuntimeError::SessionLost);
                 }
             }
-            if self.lifecycle != PluginRuntimeLifecycle::Running || self.driver.is_none() {
+            if !self.is_ordinary_drain() || self.driver.is_none() {
                 return Err(PluginRuntimeError::SessionLost);
             }
         }
@@ -2560,11 +2580,26 @@ impl RuntimeActor {
             }
             node.admitting = false;
         }
-        for node in self.nodes.values_mut() {
-            node.admitting = node.activated
+        for plugin_id in &self.activation_order {
+            let Some(node) = self.nodes.get(plugin_id) else {
+                continue;
+            };
+            let admitting = node.activated
+                && node.plugin.policy_eligible
                 && node.plugin.desired_enabled
                 && node.plugin.dependencies_satisfied
-                && node.plugin.runtime_state == PluginRuntimeState::Active;
+                && node.plugin.runtime_state == PluginRuntimeState::Active
+                && node.plugin.manifest.dependencies.iter().all(|dependency| {
+                    PluginId::parse(dependency.id.as_str()).is_ok_and(|id| {
+                        self.nodes
+                            .get(&id)
+                            .is_some_and(|dependency| dependency.admitting)
+                    })
+                });
+            self.nodes
+                .get_mut(plugin_id)
+                .expect("loaded node")
+                .admitting = admitting;
         }
         self.lifecycle = PluginRuntimeLifecycle::Running;
     }
@@ -3925,13 +3960,17 @@ impl RuntimeActor {
             .nodes
             .get(plugin_id)
             .ok_or(PluginRuntimeError::NotAdmitting)?;
-        let admits = if starting {
-            node.plugin.desired_enabled && node.plugin.runtime_state == PluginRuntimeState::Starting
-        } else if internal_active {
-            node.plugin.desired_enabled && node.plugin.runtime_state == PluginRuntimeState::Active
-        } else {
-            node.admitting
-        };
+        let admits = node.plugin.policy_eligible
+            && if starting {
+                node.plugin.desired_enabled
+                    && node.plugin.runtime_state == PluginRuntimeState::Starting
+            } else if internal_active {
+                node.activated
+                    && node.plugin.desired_enabled
+                    && node.plugin.runtime_state == PluginRuntimeState::Active
+            } else {
+                node.admitting
+            };
         if !admits {
             return Err(PluginRuntimeError::NotAdmitting);
         }
@@ -4096,8 +4135,10 @@ impl RuntimeActor {
         cancel_requested: Arc<AtomicBool>,
         terminal: Option<oneshot::Sender<InvocationOutcome>>,
     ) -> Result<(), PluginRuntimeError> {
-        if self.lifecycle != PluginRuntimeLifecycle::Running
-            || self.drain.is_some()
+        let lifecycle_hook_admitted =
+            matches!(&call, PluginTransientCall::Deactivate) && self.is_ordinary_drain();
+        if (!lifecycle_hook_admitted
+            && (self.lifecycle != PluginRuntimeLifecycle::Running || self.drain.is_some()))
             || self.invocations.contains_key(&operation_id)
             || self.cancelled_reservations.contains_key(&operation_id)
             || self.invocations.len()
@@ -4124,8 +4165,13 @@ impl RuntimeActor {
             .ok_or(PluginRuntimeError::NotAdmitting)?;
         let admitted = match &call {
             PluginTransientCall::Activate => {
-                node.plugin.desired_enabled
-                    && node.plugin.runtime_state == PluginRuntimeState::Starting
+                !node.activated
+                    && node.plugin.policy_eligible
+                    && node.plugin.desired_enabled
+                    && matches!(
+                        node.plugin.runtime_state,
+                        PluginRuntimeState::Starting | PluginRuntimeState::Active
+                    )
             }
             PluginTransientCall::Deactivate => node.activated,
             PluginTransientCall::RenderSurface { .. } | PluginTransientCall::ValidateSettings => {
@@ -4566,9 +4612,20 @@ impl RuntimeActor {
         let sender = self.internal_sender.clone();
         // KV-only effects deliberately do not advance the workspace revision.
         let material = &request.request;
-        let changes = (material.kv_patch.as_ref().is_some_and(|p| !p.set.is_empty() || !p.delete.is_empty())
-            || matches!(material.resync_kv, Some(junban_app::PluginResyncKvCommit::Replace(_))))
-            .then(|| (self.contribution_changes.clone(), material.plugin_id.clone()));
+        let changes = (material
+            .kv_patch
+            .as_ref()
+            .is_some_and(|p| !p.set.is_empty() || !p.delete.is_empty())
+            || matches!(
+                material.resync_kv,
+                Some(junban_app::PluginResyncKvCommit::Replace(_))
+            ))
+        .then(|| {
+            (
+                self.contribution_changes.clone(),
+                material.plugin_id.clone(),
+            )
+        });
         self.background.spawn(async move {
             let material = &request.request;
             let readonly = material.child_operation_id.is_none()
@@ -4615,7 +4672,11 @@ impl RuntimeActor {
                 service.commit_invocation(request, Timestamp::now()).await
             };
             if let Some((updates, plugin_id)) = changes
-                && result.as_ref().is_ok_and(|receipt| !receipt.replayed && receipt.rejection.is_none() && receipt.outcome == PluginInvocationPublicOutcome::Completed)
+                && result.as_ref().is_ok_and(|receipt| {
+                    !receipt.replayed
+                        && receipt.rejection.is_none()
+                        && receipt.outcome == PluginInvocationPublicOutcome::Completed
+                })
             {
                 let _ = updates.send(plugin_id);
             }
@@ -4963,7 +5024,7 @@ impl RuntimeActor {
             let previous = std::mem::replace(&mut drain.purpose, DrainPurpose::Fenced);
             match previous {
                 DrainPurpose::Reconfigure(pending) => FenceCompletion::Reconfigure(pending.reply),
-                DrainPurpose::Stop(pending) => FenceCompletion::Stop(pending.reply),
+                DrainPurpose::Stop(pending) => FenceCompletion::Stop(pending),
                 DrainPurpose::DetachedStop => FenceCompletion::None,
                 previous @ DrainPurpose::Fence { .. } | previous @ DrainPurpose::Fenced => {
                     drain.purpose = previous;
@@ -5019,10 +5080,6 @@ impl RuntimeActor {
         for node in self.nodes.values_mut() {
             node.admitting = false;
         }
-        let ordinary = matches!(
-            &purpose,
-            DrainPurpose::Reconfigure(_) | DrainPurpose::Stop(_) | DrainPurpose::DetachedStop
-        );
         let skip_deactivation = matches!(
             &purpose,
             DrainPurpose::Reconfigure(PendingReconfigure {
@@ -5030,13 +5087,15 @@ impl RuntimeActor {
                 ..
             })
         );
-        if !ordinary {
+        // An inline pump can consume the only Closed event. Register its
+        // transition owner before sending cancellation or running guest hooks.
+        self.lifecycle = PluginRuntimeLifecycle::Draining;
+        self.drain = Some(DrainState {
+            purpose,
+            deadline: tokio::time::Instant::now() + DRAIN_DEADLINE,
+        });
+        if !self.is_ordinary_drain() {
             self.terminalize_invocations(InvocationOutcome::Failed(InvocationFailure::SessionLost));
-            self.lifecycle = PluginRuntimeLifecycle::Draining;
-            self.drain = Some(DrainState {
-                purpose,
-                deadline: tokio::time::Instant::now() + DRAIN_DEADLINE,
-            });
             if let Some(driver) = self.driver.as_ref() {
                 let _ = driver.commands.fatal_close();
             }
@@ -5048,13 +5107,9 @@ impl RuntimeActor {
             self.cancel_invocation(id);
         }
         if self.pump_until_invocations_quiescent().await.is_err() {
-            if self.drain.is_none() {
-                self.drain = Some(DrainState {
-                    purpose,
-                    deadline: tokio::time::Instant::now() + DRAIN_DEADLINE,
-                });
+            if self.driver.is_some() {
+                self.begin_graph_fatal(None);
             }
-            self.begin_graph_fatal(None);
             return;
         }
         if !skip_deactivation {
@@ -5077,11 +5132,12 @@ impl RuntimeActor {
                     deactivated,
                     Ok(GuestInvocationOutcome::Deactivate(WitResult::Ok(())))
                 ) {
-                    self.drain = Some(DrainState {
-                        purpose,
-                        deadline: tokio::time::Instant::now() + DRAIN_DEADLINE,
-                    });
-                    self.begin_graph_fatal(Some((plugin_id, PluginGraphFenceCause::ChildFatal)));
+                    if self.driver.is_some() {
+                        self.begin_graph_fatal(Some((
+                            plugin_id,
+                            PluginGraphFenceCause::ChildFatal,
+                        )));
+                    }
                     return;
                 }
                 if let Some(node) = self.nodes.get_mut(&plugin_id) {
@@ -5089,11 +5145,6 @@ impl RuntimeActor {
                 }
             }
         }
-        self.lifecycle = PluginRuntimeLifecycle::Draining;
-        self.drain = Some(DrainState {
-            purpose,
-            deadline: tokio::time::Instant::now() + DRAIN_DEADLINE,
-        });
         if let Some(driver) = self.driver.as_ref() {
             if driver.commands.shutdown().is_err() {
                 self.begin_graph_fatal(None);
@@ -5103,16 +5154,19 @@ impl RuntimeActor {
         }
     }
 
+    fn is_ordinary_drain(&self) -> bool {
+        matches!(
+            self.drain.as_ref().map(|drain| &drain.purpose),
+            Some(DrainPurpose::Reconfigure(_) | DrainPurpose::Stop(_) | DrainPurpose::DetachedStop)
+        )
+    }
+
     async fn handle_driver_closed(&mut self, result: Result<(), PluginHostProcessError>) {
         let pending_trigger = self
             .pending_body
             .take()
             .map(|pending| (pending.plugin_id, PluginGraphFenceCause::ChildFatal));
-        let ordinary_drain = matches!(
-            self.drain.as_ref().map(|drain| &drain.purpose),
-            Some(DrainPurpose::Reconfigure(_) | DrainPurpose::Stop(_) | DrainPurpose::DetachedStop)
-        );
-        if self.drain.is_none() || (result.is_err() && ordinary_drain) {
+        if self.drain.is_none() || (result.is_err() && self.is_ordinary_drain()) {
             self.prepare_graph_fence(pending_trigger);
         }
         self.terminalize_invocations(InvocationOutcome::Failed(InvocationFailure::SessionLost));
@@ -5144,13 +5198,15 @@ impl RuntimeActor {
             }
             DrainPurpose::Stop(pending) => {
                 self.lifecycle = match pending.reason {
-                    StopReason::Restore => PluginRuntimeLifecycle::Dormant,
+                    StopReason::Reconfigure | StopReason::Restore => {
+                        PluginRuntimeLifecycle::Dormant
+                    }
                     StopReason::Shutdown => PluginRuntimeLifecycle::Shutdown,
                 };
-                let response = if result.is_ok() {
-                    Ok(())
+                let response = if self.fenced.load(Ordering::Acquire) {
+                    Err(PluginRuntimeError::Fenced)
                 } else {
-                    Err(PluginRuntimeError::Closed)
+                    result.map_err(|_| PluginRuntimeError::Closed)
                 };
                 let _ = pending.reply.send(response);
                 self.exit_when_idle = true;
@@ -5168,26 +5224,34 @@ impl RuntimeActor {
                 let fenced = self
                     .fence_current_graph(&graph, trigger, host_session_id)
                     .await;
-                if !fenced {
-                    self.enter_fenced();
-                } else {
+                let isolated = fenced
+                    && !matches!(result, Err(PluginHostProcessError::CleanupFailed))
+                    && !self.fenced.load(Ordering::Acquire);
+                if isolated {
                     self.lifecycle = PluginRuntimeLifecycle::Dormant;
+                } else {
+                    self.enter_fenced();
                 }
                 match completion {
                     FenceCompletion::None => {}
                     FenceCompletion::Reconfigure(reply) => {
-                        let _ = reply.send(Err(if fenced {
+                        let _ = reply.send(Err(if isolated {
                             PluginRuntimeError::SessionLost
                         } else {
                             PluginRuntimeError::Fenced
                         }));
                     }
-                    FenceCompletion::Stop(reply) => {
-                        let _ = reply.send(Err(if fenced {
-                            PluginRuntimeError::Closed
+                    FenceCompletion::Stop(pending) => {
+                        let _ = pending.reply.send(if !isolated {
+                            Err(PluginRuntimeError::Fenced)
+                        } else if pending.reason == StopReason::Reconfigure {
+                            tracing::warn!(
+                                "plugin host was fenced and reaped during reconfiguration"
+                            );
+                            Ok(())
                         } else {
-                            PluginRuntimeError::Fenced
-                        }));
+                            Err(PluginRuntimeError::Closed)
+                        });
                     }
                 }
                 self.exit_when_idle = true;
@@ -5198,6 +5262,11 @@ impl RuntimeActor {
             }
         }
         self.background.abort_all();
+        for (_, pending) in self.cancelled_reservations.drain() {
+            if let Some(terminal) = pending.terminal {
+                let _ = terminal.send(InvocationOutcome::Failed(InvocationFailure::SessionLost));
+            }
+        }
     }
 
     async fn fence_current_graph(
@@ -5257,15 +5326,39 @@ impl RuntimeActor {
         reason: StopReason,
         reply: oneshot::Sender<Result<(), PluginRuntimeError>>,
     ) {
-        if self.driver.is_some() {
-            self.begin_drain(DrainPurpose::Stop(PendingStop { reason, reply }))
-                .await;
+        let pending = PendingStop { reason, reply };
+        if let Some(drain) = self.drain.as_mut() {
+            match &mut drain.purpose {
+                DrainPurpose::Fence { completion, .. } => {
+                    let previous = std::mem::replace(completion, FenceCompletion::Stop(pending));
+                    if let FenceCompletion::Reconfigure(reply) = previous {
+                        let _ = reply.send(Err(PluginRuntimeError::Closed));
+                    }
+                }
+                DrainPurpose::Reconfigure(_) | DrainPurpose::DetachedStop => {
+                    let previous =
+                        std::mem::replace(&mut drain.purpose, DrainPurpose::Stop(pending));
+                    if let DrainPurpose::Reconfigure(previous) = previous {
+                        let _ = previous.reply.send(Err(PluginRuntimeError::Closed));
+                    }
+                }
+                DrainPurpose::Stop(_) | DrainPurpose::Fenced => {
+                    let _ = pending.reply.send(Err(PluginRuntimeError::Fenced));
+                }
+            }
+        } else if self.driver.is_some() {
+            self.begin_drain(DrainPurpose::Stop(pending)).await;
         } else {
             self.lifecycle = match reason {
-                StopReason::Restore => PluginRuntimeLifecycle::Dormant,
+                StopReason::Reconfigure | StopReason::Restore => PluginRuntimeLifecycle::Dormant,
                 StopReason::Shutdown => PluginRuntimeLifecycle::Shutdown,
             };
-            let _ = reply.send(Ok(()));
+            let result = if self.fenced.load(Ordering::Acquire) {
+                Err(PluginRuntimeError::Fenced)
+            } else {
+                Ok(())
+            };
+            let _ = pending.reply.send(result);
             self.exit_when_idle = true;
         }
     }
@@ -5320,6 +5413,7 @@ struct LaunchFailure {
     failing_plugin: Option<PluginId>,
     cause: PluginGraphFenceCause,
     package_fault: bool,
+    cleanup_failed: bool,
 }
 
 impl LaunchFailure {
@@ -5329,6 +5423,7 @@ impl LaunchFailure {
             failing_plugin: None,
             cause: PluginGraphFenceCause::SessionLost,
             package_fault: false,
+            cleanup_failed: true,
         }
     }
 }
@@ -5347,6 +5442,7 @@ fn launch_process(
                 failing_plugin: Some(source_id),
                 cause: PluginGraphFenceCause::CompileLoad,
                 package_fault: true,
+                cleanup_failed: false,
             });
         }
     }
@@ -5360,6 +5456,7 @@ fn launch_process(
             failing_plugin: None,
             cause: PluginGraphFenceCause::CompileLoad,
             package_fault: true,
+            cleanup_failed: false,
         });
     }
     // Session generation is intentionally adjacent to connect, after the
@@ -5368,11 +5465,12 @@ fn launch_process(
         .next_session_id()
         .map_err(|_| LaunchFailure::worker())?;
     let session_string = session.hyphenated().to_string();
-    let mut process = policy.connect(session).map_err(|_| LaunchFailure {
+    let mut process = policy.connect(session).map_err(|error| LaunchFailure {
         host_session_id: Some(session_string.clone()),
         failing_plugin: None,
         cause: PluginGraphFenceCause::SessionLost,
         package_fault: false,
+        cleanup_failed: matches!(error, PluginHostProcessError::CleanupFailed),
     })?;
     let mut nodes = Vec::with_capacity(plugins.len());
     for plugin in &plugins {
@@ -5382,12 +5480,12 @@ fn launch_process(
         if source.package_generation() != plugin.package_generation
             || source.activation_epoch() != plugin.activation_epoch
         {
-            let _ = process.fatal_close();
             return Err(LaunchFailure {
                 host_session_id: Some(session_string),
                 failing_plugin: Some(plugin.plugin_id.clone()),
                 cause: PluginGraphFenceCause::CompileLoad,
                 package_fault: true,
+                cleanup_failed: process.fatal_close().is_err(),
             });
         }
         let length = usize::try_from(source.component_length()).map_err(|_| LaunchFailure {
@@ -5395,17 +5493,18 @@ fn launch_process(
             failing_plugin: Some(plugin.plugin_id.clone()),
             cause: PluginGraphFenceCause::CompileLoad,
             package_fault: true,
+            cleanup_failed: process.fatal_close().is_err(),
         })?;
         let mut component = vec![0_u8; length];
         if source.read_exact(&mut component).is_err()
             || Sha256Digest::of(&component) != *source.component_sha256()
         {
-            let _ = process.fatal_close();
             return Err(LaunchFailure {
                 host_session_id: Some(session_string),
                 failing_plugin: Some(plugin.plugin_id.clone()),
                 cause: PluginGraphFenceCause::CompileLoad,
                 package_fault: true,
+                cleanup_failed: process.fatal_close().is_err(),
             });
         }
         let load_invocation = OperationId::new();
@@ -5422,6 +5521,7 @@ fn launch_process(
                 failing_plugin: Some(plugin.plugin_id.clone()),
                 cause: PluginGraphFenceCause::CompileLoad,
                 package_fault: false,
+                cleanup_failed: process.fatal_close().is_err(),
             })?;
         let load_frame = ParentFrame::Load {
             fence: fence.clone(),
@@ -5445,9 +5545,7 @@ fn launch_process(
         if let Err(error) = process.load(load) {
             let correlated = matches!(
                 error,
-                PluginHostProcessError::CompileLoadTimeout
-                    | PluginHostProcessError::LoadFailed(_)
-                    | PluginHostProcessError::ProtocolRejected
+                PluginHostProcessError::CompileLoadTimeout | PluginHostProcessError::LoadFailed(_)
             );
             return Err(LaunchFailure {
                 host_session_id: Some(session_string),
@@ -5462,26 +5560,31 @@ fn launch_process(
                     PluginHostProcessError::LoadFailed(HostFailureCode::InvalidPackage)
                         | PluginHostProcessError::LoadFailed(HostFailureCode::InvalidComponent)
                 ),
+                cleanup_failed: matches!(error, PluginHostProcessError::CleanupFailed)
+                    || process.fatal_close().is_err(),
             });
         }
         nodes.push(LoadedNode {
             plugin: plugin.clone(),
             load_frame,
-            activated: plugin.runtime_state == PluginRuntimeState::Active,
+            activated: false,
             admitting: false,
         });
     }
-    process.finish_loading().map_err(|_| LaunchFailure {
+    process.finish_loading().map_err(|error| LaunchFailure {
         host_session_id: Some(session_string.clone()),
         failing_plugin: None,
         cause: PluginGraphFenceCause::SessionLost,
         package_fault: false,
+        cleanup_failed: matches!(error, PluginHostProcessError::CleanupFailed)
+            || process.fatal_close().is_err(),
     })?;
     let (commands, events) = process.into_runtime_driver().map_err(|_| LaunchFailure {
         host_session_id: Some(session_string.clone()),
         failing_plugin: None,
         cause: PluginGraphFenceCause::SessionLost,
         package_fault: false,
+        cleanup_failed: true,
     })?;
     Ok(LaunchedProcess {
         host_session_id: session_string,

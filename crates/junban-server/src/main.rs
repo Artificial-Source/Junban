@@ -146,7 +146,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await;
     #[cfg(feature = "plugin-sdk")]
     {
-        plugin_startup.await?;
+        if plugin_startup.await.is_err() {
+            tracing::warn!("optional plugin startup task ended unexpectedly");
+        }
         state.shutdown_plugin_runtime().await;
     }
     state.stop_reminder_coordinator().await;

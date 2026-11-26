@@ -634,8 +634,14 @@ async fn undispatched_connection_failure_remains_retryable() {
     socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
     let url = format!("http://{}", socket.local_addr().unwrap());
     let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
-    let error = ProviderRuntime::new().chat(&endpoint, &simple_request(), &RunCancel::new()).await.unwrap_err();
-    assert!(matches!(classify_retry(RequestBodyPhase::PreBody, &error, 1), RetryDecision::RetryAfter(_)));
+    let error = ProviderRuntime::new()
+        .chat(&endpoint, &simple_request(), &RunCancel::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        classify_retry(RequestBodyPhase::PreBody, &error, 1),
+        RetryDecision::RetryAfter(_)
+    ));
 }
 
 #[tokio::test]
@@ -653,16 +659,23 @@ async fn accepted_post_without_response_headers_is_not_replayed() {
             }
             let head = String::from_utf8(head).unwrap();
             assert!(head.starts_with("POST "));
-            let size: usize = head.lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse().unwrap())
-            }).unwrap();
+            let size: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
             socket.read_exact(&mut vec![0; size]).await.unwrap();
             seen.fetch_add(1, Ordering::SeqCst);
         }
     });
     let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
-    let error = ProviderRuntime::new().chat(&endpoint, &simple_request(), &RunCancel::new()).await.unwrap_err();
+    let error = ProviderRuntime::new()
+        .chat(&endpoint, &simple_request(), &RunCancel::new())
+        .await
+        .unwrap_err();
     assert!(matches!(error, ProviderError::Stream { .. }));
     assert_eq!(hits.load(Ordering::SeqCst), 1);
     peer.abort();

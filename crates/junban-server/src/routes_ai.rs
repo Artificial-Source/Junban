@@ -558,12 +558,21 @@ pub enum AiCredentialDestinationDto {
         #[schema(required = true)]
         base_url: Option<String>,
     },
-    VoiceStt { provider: SpeechProviderPresetDto },
-    VoiceTts { provider: SpeechProviderPresetDto },
+    VoiceStt {
+        provider: SpeechProviderPresetDto,
+    },
+    VoiceTts {
+        provider: SpeechProviderPresetDto,
+    },
 }
 
 impl AiCredentialDestinationDto {
-    fn matches(&self, target: AiCredentialTargetDto, ai: &AiSettings, voice: &VoiceSettings) -> bool {
+    fn matches(
+        &self,
+        target: AiCredentialTargetDto,
+        ai: &AiSettings,
+        voice: &VoiceSettings,
+    ) -> bool {
         match (self, target) {
             (Self::AiProvider { provider, base_url }, AiCredentialTargetDto::AiProvider) => {
                 *provider == ai.provider.map(Into::into)
@@ -2296,6 +2305,9 @@ mod tests {
     fn credential_request_debug_is_redacted() {
         let request = PutAiCredentialRequest {
             kind: AiSecretKindDto::ApiKey,
+            expected_destination: AiCredentialDestinationDto::VoiceStt {
+                provider: SpeechProviderPresetDto::Groq,
+            },
             secret: "route-secret-marker".to_owned(),
         };
         assert!(!format!("{request:?}").contains("route-secret-marker"));

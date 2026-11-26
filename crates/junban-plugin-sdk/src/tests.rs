@@ -219,6 +219,15 @@ fn exact_wit_parses_and_valid_component_has_structural_guest_abi() {
     )
     .unwrap();
     assert_eq!(
+        inspect_component_reader(
+            &mut Cursor::new(&component),
+            component.len() as u64,
+            &consumer_manifest(&component, RuntimeProfile::Rust),
+        )
+        .unwrap(),
+        inspection,
+    );
+    assert_eq!(
         inspection.imports,
         [
             "junban:plugin/host-log@0.1.0",
@@ -258,6 +267,15 @@ fn exact_wit_parses_and_valid_component_has_structural_guest_abi() {
     let typescript_manifest = consumer_manifest(typescript, RuntimeProfile::Typescript);
     let typescript_inspection = inspect_component(typescript, &typescript_manifest).unwrap();
     assert_eq!(
+        inspect_component_reader(
+            &mut Cursor::new(typescript),
+            typescript.len() as u64,
+            &typescript_manifest,
+        )
+        .unwrap(),
+        typescript_inspection,
+    );
+    assert_eq!(
         typescript_inspection.imports,
         [
             "junban:plugin/host-log@0.1.0",
@@ -277,6 +295,74 @@ fn exact_wit_parses_and_valid_component_has_structural_guest_abi() {
     assert_eq!(
         verify_package(&typescript_package).unwrap().component_bytes,
         typescript
+    );
+}
+
+#[test]
+#[ignore = "requires an optimized wasm32-wasip2 Pomodoro build without list-kv and monotonic-ms"]
+fn optimized_trimmed_pomodoro_packs_and_verifies_with_existing_permissions() {
+    let component = std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
+    let source = SourceManifest::parse(include_bytes!(
+        "../../../plugins/reference/pomodoro-rust/plugin-source.json"
+    ))
+    .unwrap();
+    let key = test_key();
+    let manifest = source
+        .derive_runtime_manifest(&component, &key.verifying_key().to_bytes())
+        .unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&component).unwrap()
+    else {
+        panic!("Pomodoro must be a component");
+    };
+    for (interface, function) in [
+        ("junban:plugin/host-clock@0.1.0", "wall-now"),
+        ("junban:plugin/host-storage@0.1.0", "get-kv"),
+    ] {
+        let functions = resolve.worlds[world]
+            .imports
+            .iter()
+            .find_map(|(name, item)| match item {
+                wit_parser::WorldItem::Interface { id, .. }
+                    if resolve.name_world_key(name) == interface =>
+                {
+                    Some(&resolve.interfaces[*id].functions)
+                }
+                _ => None,
+            })
+            .expect("required trimmed interface");
+        assert_eq!(functions.len(), 1);
+        assert!(functions.contains_key(function));
+    }
+
+    let packed = pack_package(&manifest, &component, &key).unwrap();
+    let inspected = inspect_and_verify_package(
+        &packed,
+        &[SignerTrustRecord {
+            key_id: &manifest.publisher.key_id,
+            trust: SignerTrust::LocalExplicit,
+        }],
+    )
+    .unwrap();
+    assert_eq!(inspected.package.component_bytes, component);
+    assert_eq!(
+        inspect_component_reader(&mut Cursor::new(&component), component.len() as u64, &manifest)
+            .unwrap(),
+        inspected.component,
+    );
+    let grants = &source.permissions;
+    assert_eq!(
+        inspect_component_for_runtime(&component, RuntimeProfile::Rust, grants).unwrap(),
+        inspected.component,
+    );
+    let grants_without_storage: Vec<_> = grants
+        .iter()
+        .filter(|permission| permission.capability != Capability::Storage)
+        .cloned()
+        .collect();
+    assert_eq!(
+        inspect_component_for_runtime(&component, RuntimeProfile::Rust, &grants_without_storage),
+        Err(SdkError::Permission),
     );
 }
 

@@ -173,8 +173,17 @@ test("keyboard: task input is focusable and operable", async ({ page }) => {
 
   // Type and submit
   await input.fill("Keyboard test task");
-  await input.press("Enter");
-  await expect(page.getByText("Keyboard test task")).toBeVisible({ timeout: 5000 });
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/v1/tasks",
+    ),
+    input.press("Enter"),
+  ]);
+  expect(created.status()).toBe(201);
+  await expect(input).toHaveValue("");
+  await expect(page.getByText("Keyboard test task", { exact: true })).toBeVisible();
 });
 
 test("keyboard: task dialog traps focus, escapes, and restores its opener", async ({ page }) => {

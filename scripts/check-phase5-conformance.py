@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Cross-surface conformance harness for the frozen Phase 5 corpus.
 
-Default mode preserves the immutable Phase 5 protocol identity
-(`junban-phase5-conformance-v1`, schema v5 evidence path). Pass `--phase6` to
-rerun the same 17-revision corpus against current head binaries under the
-Phase 6 schema-v6 authority and write Phase 6-labeled evidence.
+By default, exercise current binaries and schema. To reproduce a historical
+run, pass --phase5 or --phase6 with the matching binaries and frontend.
+All modes run the same 17-revision corpus and use distinct evidence paths.
 
 Surfaces:
 
@@ -45,21 +44,18 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 # ── Protocol constants ───────────────────────────────────────────────────────
-# Phase 5 defaults remain the frozen historical identity. Phase 6 mode overrides
-# protocol name, expected schema, work-root label, and default evidence path only.
-
-PHASE5_PROTOCOL_NAME = "junban-phase5-conformance-v1"
-PHASE6_PROTOCOL_NAME = "junban-phase6-conformance-v1"
+# Never infer the expected schema from the backup under test.
+AUTHORITIES = {
+    "current": ("junban-conformance-v1", 7, "conformance.json"),
+    "phase5": ("junban-phase5-conformance-v1", 5, "phase-5-conformance.json"),
+    "phase6": ("junban-phase6-conformance-v1", 6, "phase-6-conformance.json"),
+}
 PROTOCOL_VERSION = 1
 EXPECTED_FINAL_REVISION = 17
 EXPECTED_EVENT_COUNT = 17
-PHASE5_SCHEMA_VERSION = 5
-PHASE6_SCHEMA_VERSION = 6
 
-# Active run authority. Defaults preserve Phase 5; main() sets Phase 6 explicitly.
-PROTOCOL_NAME = PHASE5_PROTOCOL_NAME
-SCHEMA_VERSION = PHASE5_SCHEMA_VERSION
-EVIDENCE_PHASE = "phase5"
+EVIDENCE_PHASE = "current"
+PROTOCOL_NAME, SCHEMA_VERSION, _ = AUTHORITIES[EVIDENCE_PHASE]
 
 BACKUP_MAGIC = b"JNBK"
 BACKUP_VERSION = 1
@@ -887,7 +883,6 @@ def normalize_error_envelope(payload: Any, *, http_status: int | None = None) ->
     if not isinstance(payload, dict):
         raise HarnessError(f"error payload is not an object: {payload!r}")
 
-    # MCP: structuredContent already {"error":{...}} or nested.
     error_obj = payload.get("error")
     if not isinstance(error_obj, dict):
         raise HarnessError(f"error payload missing error object: {payload!r}")
@@ -1373,6 +1368,7 @@ class McpRunner(SurfaceRunner):
         data_dir: Path,
         server_url: str,
         credential_file: Path,
+        export_dir: Path,
         secrets: set[str],
     ) -> None:
         self.binaries = binaries
@@ -1388,6 +1384,7 @@ class McpRunner(SurfaceRunner):
                 server_url,
                 "--credential-file",
                 str(credential_file),
+                *(["--export-dir", str(export_dir)] if EVIDENCE_PHASE == "current" else []),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -1488,17 +1485,34 @@ class McpRunner(SurfaceRunner):
         result = response.get("result")
         if not isinstance(result, dict):
             raise HarnessError(f"mcp tools/call missing result: {response}")
-        is_error = bool(result.get("isError"))
+        if EVIDENCE_PHASE != "current":
+            # The historical MCP wire format used structuredContent even on failures.
+            structured = result.get("structuredContent")
+            if structured is None:
+                raise HarnessError("historical MCP tool result missing structuredContent")
+            failed = result.get("isError") is True or (
+                isinstance(structured, dict) and set(structured) == {"error"}
+            )
+            return CallResult(ok=not failed, value=structured)
+        if result.get("isError") is True:
+            content = result.get("content")
+            if (
+                "structuredContent" in result
+                or not isinstance(content, list)
+                or len(content) != 1
+                or not isinstance(content[0], dict)
+                or content[0].get("type") != "text"
+                or not isinstance(content[0].get("text"), str)
+            ):
+                raise HarnessError("MCP tool error must be a single JSON text block")
+            try:
+                payload = json.loads(content[0]["text"])
+            except json.JSONDecodeError as error:
+                raise HarnessError("MCP tool error does not contain JSON") from error
+            return CallResult(ok=False, value=payload)
         structured = result.get("structuredContent")
-        if structured is None:
-            raise HarnessError(f"mcp tools/call missing structuredContent: {result}")
-        if is_error:
-            return CallResult(ok=False, value=structured)
-        if isinstance(structured, dict) and "error" in structured and set(structured) <= {
-            "error"
-        }:
-            # Defensive: some paths might omit isError.
-            return CallResult(ok=False, value=structured)
+        if not isinstance(structured, dict) or "error" in structured:
+            raise HarnessError("MCP tool success must contain its structured result")
         return CallResult(ok=True, value=structured)
 
     def close(self) -> None:
@@ -1979,6 +1993,11 @@ class CorpusDriver:
         if int(final_sync.get("revision", -1)) != EXPECTED_FINAL_REVISION:
             raise HarnessError(f"final sync revision {final_sync}")
 
+        def output_argument(path: Path) -> str:
+            if self.runner.name == "mcp" and EVIDENCE_PHASE == "current":
+                return path.name
+            return str(path)
+
         # 24 exports
         for fmt in ("json", "csv", "markdown"):
             out = self.artifact_dir / f"export.{fmt if fmt != 'markdown' else 'md'}"
@@ -1987,7 +2006,7 @@ class CorpusDriver:
             result = self._call_ok(
                 f"24_export_{fmt}",
                 "export_tasks",
-                {"format": fmt, "output_path": str(out)},
+                {"format": fmt, "output_path": output_argument(out)},
             )
             self.success_steps.append(
                 StepOutcome(
@@ -2014,7 +2033,7 @@ class CorpusDriver:
         result = self._call_ok(
             "25_create_backup",
             "create_backup",
-            {"output_path": str(backup_path)},
+            {"output_path": output_argument(backup_path)},
         )
         self.success_steps.append(
             StepOutcome(
@@ -2446,6 +2465,7 @@ def run_surface_fixed(
                     data_dir=profile,
                     server_url=server.base_url,
                     credential_file=cred_path,
+                    export_dir=artifacts,
                     secrets=secrets_acc,
                 )
             else:
@@ -2599,21 +2619,12 @@ def run_self_check() -> int:
         except HarnessError:
             check("backup bad magic", True)
 
-    # Phase authority binding must not silently reinterpret Phase 5 evidence.
-    apply_phase_authority(phase6=False)
-    check("phase5 protocol default", PROTOCOL_NAME == PHASE5_PROTOCOL_NAME)
-    check("phase5 schema default", SCHEMA_VERSION == PHASE5_SCHEMA_VERSION)
-    apply_phase_authority(phase6=True)
-    check("phase6 protocol override", PROTOCOL_NAME == PHASE6_PROTOCOL_NAME)
-    check("phase6 schema override", SCHEMA_VERSION == PHASE6_SCHEMA_VERSION)
-    apply_phase_authority(phase6=False)
-    check("phase5 authority restore", SCHEMA_VERSION == PHASE5_SCHEMA_VERSION)
+    for args, label, version in [([], "current", 7), (["--phase5"], "phase5", 5), (["--phase6"], "phase6", 6)]:
+        apply_authority(parse_args(args).mode)
+        check(f"{label} mode and schema", EVIDENCE_PHASE == label and SCHEMA_VERSION == version)
     repo = default_repo_root()
-    check(
-        "phase evidence paths distinct",
-        default_evidence_path(repo, phase6=False)
-        != default_evidence_path(repo, phase6=True),
-    )
+    check("distinct evidence paths", len({default_evidence_path(repo, key) for key in AUTHORITIES}) == 3)
+    apply_authority("current")
 
     return 1 if failures else 0
 
@@ -2621,32 +2632,19 @@ def run_self_check() -> int:
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 
-def default_evidence_path(repo: Path, *, phase6: bool) -> Path:
-    name = (
-        "phase-6-conformance.json" if phase6 else "phase-5-conformance.json"
-    )
-    return repo / "goals" / "rust-rewrite" / "evidence" / name
+def default_evidence_path(repo: Path, mode: str) -> Path:
+    return repo / "goals" / "rust-rewrite" / "evidence" / AUTHORITIES[mode][2]
 
 
-def apply_phase_authority(*, phase6: bool) -> None:
-    """Bind module-level protocol authority for one harness invocation."""
+def apply_authority(mode: str) -> None:
     global PROTOCOL_NAME, SCHEMA_VERSION, EVIDENCE_PHASE
-    if phase6:
-        PROTOCOL_NAME = PHASE6_PROTOCOL_NAME
-        SCHEMA_VERSION = PHASE6_SCHEMA_VERSION
-        EVIDENCE_PHASE = "phase6"
-    else:
-        PROTOCOL_NAME = PHASE5_PROTOCOL_NAME
-        SCHEMA_VERSION = PHASE5_SCHEMA_VERSION
-        EVIDENCE_PHASE = "phase5"
+    EVIDENCE_PHASE = mode
+    PROTOCOL_NAME, SCHEMA_VERSION, _ = AUTHORITIES[mode]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=(
-            "Junban cross-surface conformance harness "
-            "(Phase 5 corpus; use --phase6 for schema-v6 head rerun)"
-        ),
+        description="Run the frozen cross-surface corpus against the current Junban build.",
     )
     parser.add_argument(
         "--repo",
@@ -2668,17 +2666,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run cargo build --release for server/cli/mcp before the run",
     )
-    parser.add_argument(
-        "--phase6",
-        action="store_true",
-        help=(
-            "Phase 6 schema-v6 head rerun of the frozen Phase 5 corpus. "
-            "Expects schema version 6, labels evidence as "
-            f"{PHASE6_PROTOCOL_NAME}, and defaults --output to "
-            "goals/rust-rewrite/evidence/phase-6-conformance.json. "
-            "Does not rewrite immutable Phase 5 evidence."
-        ),
-    )
+    history = parser.add_mutually_exclusive_group()
+    for mode in ("phase5", "phase6"):
+        history.add_argument(
+            f"--{mode}", action="store_const", dest="mode", const=mode,
+            help=f"Use matching historical binaries and schema v{AUTHORITIES[mode][1]}",
+        )
+    parser.set_defaults(mode="current")
     parser.add_argument(
         "--output",
         type=Path,
@@ -2719,7 +2713,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_check:
         return run_self_check()
 
-    apply_phase_authority(phase6=bool(args.phase6))
+    apply_authority(args.mode)
 
     repo = (args.repo or default_repo_root()).resolve()
     if not (repo / "Cargo.toml").is_file():
@@ -2730,26 +2724,15 @@ def main(argv: list[str] | None = None) -> int:
         eprint("error: authoritative mode requires a clean git working tree")
         return 2
 
-    # Refuse to silently overwrite immutable Phase 5 evidence from a Phase 6 run
-    # (or the reverse). Callers must pass an explicit matching --output path.
+    # Keep reports for incompatible schemas and wire formats distinct.
     output_path = args.output
     if output_path is None and args.authoritative:
-        output_path = default_evidence_path(repo, phase6=bool(args.phase6))
+        output_path = default_evidence_path(repo, args.mode)
     if output_path is not None:
         output_path = output_path.resolve()
-        phase5_path = default_evidence_path(repo, phase6=False).resolve()
-        phase6_path = default_evidence_path(repo, phase6=True).resolve()
-        if args.phase6 and output_path == phase5_path:
-            eprint(
-                "error: --phase6 must not write immutable Phase 5 evidence; "
-                f"use {phase6_path} or another non-Phase-5 path"
-            )
-            return 2
-        if not args.phase6 and output_path == phase6_path:
-            eprint(
-                "error: Phase 5 mode must not write Phase 6 evidence; "
-                "pass --phase6 for schema-v6 head reruns"
-            )
+        other_paths = {default_evidence_path(repo, m).resolve() for m in AUTHORITIES if m != args.mode}
+        if output_path in other_paths:
+            eprint(f"error: {args.mode} mode must not overwrite evidence for another protocol")
             return 2
 
     try:

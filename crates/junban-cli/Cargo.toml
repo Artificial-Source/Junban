@@ -13,6 +13,7 @@ name = "junban"
 path = "src/main.rs"
 
 [dependencies]
+cap-std = "3.4.6"
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 jiff = { workspace = true }
@@ -30,10 +31,14 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thr
 url = { version = "2.5.9", default-features = false }
 uuid = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+axum.workspace = true
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 uuid = { workspace = true }

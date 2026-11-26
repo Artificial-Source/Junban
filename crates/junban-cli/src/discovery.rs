@@ -60,7 +60,7 @@ pub enum RuntimeHint {
     Present(RuntimeMetadata),
 }
 
-/// Strict health payload used only for instance matching.
+/// Health confirms readiness and instance continuity, not transport identity.
 #[derive(Debug, Deserialize)]
 pub struct HealthPayload {
     pub status: String,
@@ -152,7 +152,7 @@ pub fn load_credential_file(path: &Path) -> Result<String, CliError> {
     Ok(token.to_owned())
 }
 
-/// Load the local operator token only after instance-matched discovery succeeds.
+/// Local automatic attachment loads this only after pinned TLS succeeds.
 pub fn load_operator_token(profile_dir: &Path) -> Result<String, CliError> {
     let path = profile_dir.join(junban_server::TOKEN_FILE);
     let raw = fs::read_to_string(&path).map_err(|error| {

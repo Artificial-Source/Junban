@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Circle, CheckCircle2 } from "lucide-react";
+import { Circle, CheckCircle2, XCircle } from "lucide-react";
 import type { ProjectDto, TagDto, TaskDto } from "../../api/client";
 import { TaskMutationFeedback } from "../../components/TaskMutationFeedback";
 
@@ -47,13 +47,17 @@ export function CalendarTaskCard({
   draggable = false,
 }: CalendarTaskCardProps) {
   const isCompleted = task.status === "completed";
+  const isCancelled = task.status === "cancelled";
+  const isPending = task.status === "pending";
   const priority = task.priority ?? null;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const errorId = `${useId()}-calendar-task-feedback`;
+  const feedbackId = useId();
+  const errorId = `${feedbackId}-calendar-task-feedback`;
+  const statusId = `${feedbackId}-calendar-task-status`;
 
   const priorityBorder =
-    !isCompleted && priority
+    isPending && priority
       ? (PRIORITY_COLORS[priority] ?? "border-l-transparent")
       : "border-l-transparent";
 
@@ -64,7 +68,7 @@ export function CalendarTaskCard({
   const isDay = size === "day";
 
   const handleToggle = async () => {
-    if (pending) return;
+    if (pending || isCancelled) return;
     setPending(true);
     setError(null);
     try {
@@ -79,44 +83,56 @@ export function CalendarTaskCard({
 
   return (
     <div
-      draggable={draggable && !isCompleted}
+      draggable={draggable && isPending}
       onDragStart={(e) => {
-        if (!draggable || isCompleted) return;
+        if (!draggable || !isPending) return;
         e.dataTransfer.setData("text/junban-task-id", task.id);
         e.dataTransfer.effectAllowed = "move";
         onDragStart?.(task.id);
       }}
       className={`group relative ${
         isDay ? "rounded-lg border-l-3" : "rounded-md border-l-2"
-      } ${priorityBorder} transition-[box-shadow,opacity] ${isCompleted ? "opacity-50" : "hover:shadow-sm"}`}
+      } ${priorityBorder} transition-shadow hover:shadow-sm`}
     >
       <div className="flex items-start">
-        <button
-          type="button"
-          onClick={() => void handleToggle()}
-          disabled={pending}
-          aria-busy={pending || undefined}
-          aria-describedby={error ? errorId : undefined}
-          aria-label={completionLabel}
-          className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
-            isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
-          }`}
-        >
-          {isCompleted ? (
-            <CheckCircle2
-              size={isDay ? 18 : 14}
-              className="text-accent-foreground md:h-3 md:w-3"
-              aria-hidden="true"
-            />
-          ) : (
-            <Circle size={isDay ? 18 : 14} className="md:h-3 md:w-3" aria-hidden="true" />
-          )}
-        </button>
+        {isCancelled ? (
+          <span
+            className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center text-on-surface-muted ${
+              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
+            }`}
+            aria-hidden="true"
+          >
+            <XCircle size={isDay ? 18 : 14} className="md:h-3 md:w-3" />
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleToggle()}
+            disabled={pending}
+            aria-busy={pending || undefined}
+            aria-describedby={error ? errorId : undefined}
+            aria-label={completionLabel}
+            className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
+              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
+            }`}
+          >
+            {isCompleted ? (
+              <CheckCircle2
+                size={isDay ? 18 : 14}
+                className="text-accent-foreground md:h-3 md:w-3"
+                aria-hidden="true"
+              />
+            ) : (
+              <Circle size={isDay ? 18 : 14} className="md:h-3 md:w-3" aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"
           onClick={() => onSelectTask(task.id)}
           aria-label={openLabel}
+          aria-describedby={isCancelled ? statusId : undefined}
           className={`min-w-0 flex-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
             isCompleted
               ? "bg-surface-secondary/50"
@@ -129,11 +145,16 @@ export function CalendarTaskCard({
         >
           <span
             className={`block line-clamp-2 break-words [overflow-wrap:anywhere] ${
-              isCompleted ? "text-on-surface-muted line-through" : "text-on-surface"
+              isPending ? "text-on-surface" : "text-on-surface-muted line-through"
             }`}
           >
             {task.title}
           </span>
+          {isCancelled && (
+            <span id={statusId} className="text-xs text-on-surface-muted">
+              Cancelled
+            </span>
+          )}
 
           {isDay ? (
             <span className="mt-1 flex flex-wrap items-center gap-2">
@@ -148,7 +169,7 @@ export function CalendarTaskCard({
                   {project.name}
                 </span>
               )}
-              {!isCompleted && priority && (
+              {isPending && priority && (
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                     PRIORITY_TAG_COLORS[priority] ?? ""

@@ -122,9 +122,15 @@ export function PluginProvider({
     return subscribeControlEvents("/api/v1/plugins/contributions/events", (payload) => {
       if (!payload || typeof payload !== "object" || !("plugin_id" in payload)) return;
       const pluginId = payload.plugin_id;
-      if (pluginId === null || typeof pluginId === "string") invalidateSurface(pluginId);
+      if (pluginId === null) {
+        // Connect/lag may have missed additions, removals, or authority changes.
+        void refreshContributions();
+        invalidateSurface(null);
+      } else if (typeof pluginId === "string") {
+        invalidateSurface(pluginId);
+      }
     });
-  }, [watchEvents, invalidateSurface]);
+  }, [watchEvents, invalidateSurface, refreshContributions]);
 
   const refreshOnStale = useCallback((err: unknown) => {
     // Keep identities while rediscovering. If the server reports the same

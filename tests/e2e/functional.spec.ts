@@ -939,12 +939,12 @@ test("Smart Nudge session dismissal", async ({ page }) => {
   // Session-local: in-app navigation keeps the dismissal for this tab session.
   await page
     .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Today" })
+    .getByRole("link", { name: "Today" })
     .click();
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await page
     .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Stats" })
+    .getByRole("link", { name: "Stats" })
     .click();
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible();
   await page.waitForTimeout(1500);

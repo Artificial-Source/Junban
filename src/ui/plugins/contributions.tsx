@@ -3,6 +3,7 @@
  */
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ApiError } from "../api/client";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { DeclarativeRenderer } from "./DeclarativeRenderer";
 import { contributionKey, invocationProblem, partitionContributions, usePlugins } from "./PluginProvider";
@@ -20,10 +21,24 @@ export function pluginCommandPaletteEntries(
   }));
 }
 
+async function waitForPlugin(signal: AbortSignal, delay: number) {
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener("abort", finish, { once: true });
+    if (signal.aborted) finish();
+  });
+}
+
 function SurfaceBody({ contribution }: { contribution: PluginContribution }) {
   const { renderSurface, invokeAction, surfaceVersions, watchSurface } = usePlugins();
-  const latest = useRef(contribution);
-  latest.current = contribution;
+  // The caller keys this body by its admitted identity. A rediscovery that
+  // returns the same fence must not retry a failed request indefinitely.
+  const [admitted] = useState(contribution);
   const [rendered, setRendered] = useState<RenderedContribution | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -38,19 +53,34 @@ function SurfaceBody({ contribution }: { contribution: PluginContribution }) {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    void renderSurface(latest.current, controller.signal).then((result) => {
-      if (controller.signal.aborted) return;
-      if (!result) throw new Error("This plugin surface is unavailable.");
-      setRendered(result);
-      setLoading(false);
-    }).catch((err: unknown) => {
-      if (controller.signal.aborted) return;
-      setRendered(null);
-      setError(err instanceof Error ? err.message : "Could not load the plugin surface.");
-      setLoading(false);
-    });
+    const load = async () => {
+      for (const retryDelay of [150, 350, null]) {
+        if (controller.signal.aborted) return;
+        try {
+          const result = await renderSurface(admitted, controller.signal);
+          if (controller.signal.aborted) return;
+          if (!result) throw new Error("This plugin surface is unavailable.");
+          setRendered(result);
+          setLoading(false);
+          return;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          // The host admits one hook per plugin. An independent panel may have
+          // raced our read; retry only this explicit, pre-dispatch refusal.
+          if (retryDelay !== null && err instanceof ApiError && err.status === 429 && err.code === "plugin_busy") {
+            await waitForPlugin(controller.signal, retryDelay);
+            continue;
+          }
+          setRendered(null);
+          setError(err instanceof Error ? err.message : "Could not load the plugin surface.");
+          setLoading(false);
+          return;
+        }
+      }
+    };
+    void load();
     return () => controller.abort();
-  }, [renderSurface, attempt, globalVersion, pluginVersion]);
+  }, [admitted, renderSurface, attempt, globalVersion, pluginVersion]);
 
   async function runAction(actionId: string, values: ScalarNamedValue[]) {
     if (pending || loading) return;

@@ -2,16 +2,14 @@
  * Filters & Labels view: query bar, tags management, saved filters CRUD.
  * Preserves the legacy layout with query input, tag list, and saved filter list.
  */
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { SlidersHorizontal, Hash, Plus, Trash2, Save } from "lucide-react";
-import type { TagDto, SavedFilterDto, ParsedFilterResponse, TaskListParams } from "../api/client";
+import type { TagDto, SavedFilterDto, ParsedFilterResponse } from "../api/client";
 import { parseFilter } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
-import { useViewTasks } from "../hooks/useViewTasks";
-import { TaskList } from "../components/TaskList";
+import { FilterResults } from "./FilterView";
 import { TemplatesSection } from "../components/TemplatesSection";
-import { useToday } from "../hooks/useToday";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 import { isVisualFixture } from "../lib/visualFixture";
 import type { AppRoute } from "../hooks/useRouting";
@@ -40,50 +38,38 @@ export function FiltersLabels({
   const { catalog } = useWorkspace();
   const { createTag, deleteTag, createSavedFilter } = useCatalogMutations();
   const preservePhase2TemplateScene = isVisualFixture(window.location.search, "phase-2");
-  const today = useToday();
 
   const [query, setQuery] = useState("");
   const [parsedFilter, setParsedFilter] = useState<ParsedFilterResponse | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
+  const parseRun = useRef(0);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [filterName, setFilterName] = useState("");
   const [newTagName, setNewTagName] = useState("");
   const [newTagColor, setNewTagColor] = useState("#8a2be2");
 
   const tags = useMemo(
-    () => (catalog?.tags ?? []).sort((a, b) => a.name.localeCompare(b.name)),
+    () => [...(catalog?.tags ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     [catalog],
   );
 
   const savedFilters = useMemo(
-    () => (catalog?.saved_filters ?? []).sort((a, b) => a.sort_order - b.sort_order),
+    () => [...(catalog?.saved_filters ?? [])].sort((a, b) => a.sort_order - b.sort_order),
     [catalog],
   );
 
   const handleParse = async () => {
-    if (!query.trim()) {
-      setParsedFilter(null);
-      setParseError(null);
-      return;
-    }
+    const run = ++parseRun.current;
+    setParsedFilter(null);
+    setParseError(null);
+    if (!query.trim()) return;
     try {
       const result = await parseFilter({ input: query.trim() });
-      if (!catalog) {
-        setParsedFilter(null);
-        setParseError("Catalog is still loading.");
-        return;
-      }
-      const resolved = taskListParamsFromParsedFilter(result.filter, catalog);
-      if (!resolved.ok) {
-        setParsedFilter(null);
-        setParseError(resolved.error);
-        return;
-      }
+      if (run !== parseRun.current) return;
       setParsedFilter(result);
-      setParseError(null);
     } catch (err) {
+      if (run !== parseRun.current) return;
       setParseError(err instanceof Error ? err.message : "Invalid filter query.");
-      setParsedFilter(null);
     }
   };
 
@@ -101,19 +87,11 @@ export function FiltersLabels({
   };
 
   // Resolve names against the live catalog so list requests only carry UUIDs.
-  const queryParams = useMemo((): TaskListParams | undefined => {
-    if (!parsedFilter || !catalog) return undefined;
-    const resolved = taskListParamsFromParsedFilter(parsedFilter.filter, catalog);
-    return resolved.ok ? resolved.params : undefined;
-  }, [parsedFilter, catalog]);
-
-  const resolveError = useMemo(() => {
-    if (!parsedFilter || !catalog) return null;
-    const resolved = taskListParamsFromParsedFilter(parsedFilter.filter, catalog);
-    return resolved.ok ? null : resolved.error;
-  }, [parsedFilter, catalog]);
-
-  const { tasks, loading, error } = useViewTasks(queryParams);
+  const resolved = useMemo(
+    () => parsedFilter && catalog ? taskListParamsFromParsedFilter(parsedFilter.filter, catalog) : null,
+    [parsedFilter, catalog],
+  );
+  const resolveError = resolved?.ok === false ? resolved.error : null;
 
   return (
     <div>
@@ -129,13 +107,14 @@ export function FiltersLabels({
             type="text"
             value={query}
             onChange={(e) => {
+              parseRun.current += 1;
               setQuery(e.target.value);
               if (parseError) setParseError(null);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleParse();
             }}
-            placeholder='Filter tasks… (e.g., "p1 overdue #work")'
+            placeholder='Filter tasks… (e.g., "p:1 overdue #work")'
             aria-label="Filter query"
             className="flex-1 px-3 py-2 border border-border rounded-lg bg-surface text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-focus"
           />
@@ -160,7 +139,7 @@ export function FiltersLabels({
             {parseError ?? resolveError}
           </p>
         )}
-        {parsedFilter && !resolveError && (
+        {parsedFilter && resolved?.ok && (
           <p className="mt-1 text-xs text-on-surface-muted" aria-live="polite">
             Filter active: {parsedFilter.filter.statuses.join(", ") || "all statuses"}
             {parsedFilter.filter.priority && ` · P${parsedFilter.filter.priority}`}
@@ -203,31 +182,17 @@ export function FiltersLabels({
       )}
 
       {/* Live results */}
-      {parsedFilter && !resolveError && queryParams && (
+      {resolved?.ok && (
         <div className="mb-6">
-          <h2 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
-            Results ({tasks.length})
-          </h2>
-          {loading ? (
-            <p className="text-sm text-on-surface-muted" role="status">
-              Loading…
-            </p>
-          ) : error ? (
-            <p role="alert" className="text-sm text-error">
-              {error}
-            </p>
-          ) : (
-            <TaskList
-              tasks={tasks}
-              onToggle={onToggleTask}
-              onSelect={onSelectTask}
-              selectedTaskId={selectedTaskId}
-              selectedTaskIds={selectedTaskIds}
-              onMultiSelect={onMultiSelect}
-              emptyMessage="No matching tasks"
-              todayKey={today}
-            />
-          )}
+          <FilterResults
+            params={resolved.params}
+            showCount
+            onToggleTask={onToggleTask}
+            onSelectTask={onSelectTask}
+            selectedTaskId={selectedTaskId}
+            selectedTaskIds={selectedTaskIds}
+            onMultiSelect={onMultiSelect}
+          />
         </div>
       )}
 

@@ -20,6 +20,7 @@ import {
 } from "./parsers";
 import type {
   CommunityPolicy,
+  CommandValue,
   ContributionFence,
   InstalledPlugin,
   PluginContribution,
@@ -381,7 +382,7 @@ export async function invokeCommand(
   pluginId: string,
   commandId: string,
   fence: ContributionFence,
-  values: unknown[] = [],
+  values: CommandValue[] = [],
   options?: PluginTransportOptions,
 ): Promise<PluginInvocationResult> {
   return run(async () => {

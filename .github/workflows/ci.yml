@@ -127,9 +127,15 @@ jobs:
         with:
           toolchain: "1.100.0"
 
-      - name: Run Windows Ctrl-Break lifecycle regression
+      - name: Verify Windows owner lifecycle, attachment, and private files
         if: runner.os == 'Windows'
-        run: cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+        shell: bash
+        run: |
+          cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+          cargo test --locked -p junban-cli --test discovery_session every_new_connection_requires_the_discovered_owner_key -- --exact
+          cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
+          cargo test --locked -p junban-storage --lib private_artifact_denies_second_open_until_acl_is_installed
+          cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
 
       # The retained TypeScript guest has a separate, exact toolchain.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

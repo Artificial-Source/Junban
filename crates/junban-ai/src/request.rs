@@ -20,6 +20,8 @@ pub enum ChatRole {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub call_id: String,
+    /// Optional native ID for wire formats where the local correlation ID may be synthetic.
+    pub provider_call_id: Option<String>,
     pub name: String,
     pub arguments: String,
 }

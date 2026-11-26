@@ -31,7 +31,8 @@ fn normalize_model_path(model: &str) -> String {
 pub fn build_gemini_body(request: &ProviderChatRequest) -> Result<Value, ProviderError> {
     let mut system_instruction = None;
     let mut contents = Vec::new();
-    for message in &request.messages {
+    let mut messages = request.messages.iter();
+    while let Some(message) = messages.next() {
         match message.role {
             ChatRole::System => {
                 system_instruction = Some(json!({
@@ -52,35 +53,38 @@ pub fn build_gemini_body(request: &ProviderChatRequest) -> Result<Value, Provide
                 for call in &message.tool_calls {
                     let args = serde_json::from_str::<Value>(&call.arguments)
                         .unwrap_or_else(|_| json!({}));
-                    parts.push(json!({
-                        "functionCall": {
-                            "name": call.name,
-                            "args": args,
-                        }
-                    }));
+                    let mut function_call = json!({ "name": call.name, "args": args });
+                    if let Some(id) = &call.provider_call_id {
+                        function_call["id"] = json!(id);
+                    }
+                    parts.push(json!({ "functionCall": function_call }));
                 }
                 contents.push(json!({
                     "role": "model",
                     "parts": parts,
                 }));
-            }
-            ChatRole::Tool => {
-                let name = message
-                    .tool_call_id
-                    .clone()
-                    .unwrap_or_else(|| "tool".to_owned());
-                let response = serde_json::from_str::<Value>(&message.content)
-                    .unwrap_or_else(|_| json!({ "result": message.content }));
-                contents.push(json!({
-                    "role": "user",
-                    "parts": [{
-                        "functionResponse": {
-                            "name": name,
-                            "response": response,
+                if !message.tool_calls.is_empty() {
+                    let mut parts = Vec::with_capacity(message.tool_calls.len());
+                    for call in &message.tool_calls {
+                        let result = messages
+                            .next()
+                            .filter(|result| {
+                                result.role == ChatRole::Tool
+                                    && result.tool_call_id.as_deref() == Some(call.call_id.as_str())
+                            })
+                            .ok_or_else(unmatched_tool_response)?;
+                        let response = serde_json::from_str::<Value>(&result.content)
+                            .unwrap_or_else(|_| json!({ "result": result.content }));
+                        let mut function_response = json!({ "name": call.name, "response": response });
+                        if let Some(id) = &call.provider_call_id {
+                            function_response["id"] = json!(id);
                         }
-                    }],
-                }));
+                        parts.push(json!({ "functionResponse": function_response }));
+                    }
+                    contents.push(json!({ "role": "user", "parts": parts }));
+                }
             }
+            ChatRole::Tool => return Err(unmatched_tool_response()),
         }
     }
 
@@ -106,6 +110,10 @@ pub fn build_gemini_body(request: &ProviderChatRequest) -> Result<Value, Provide
         }]);
     }
     Ok(body)
+}
+
+fn unmatched_tool_response() -> ProviderError {
+    ProviderError::invalid("messages", "Gemini tool responses must match the preceding calls")
 }
 
 fn tool_json(tool: &ToolSpec) -> Value {

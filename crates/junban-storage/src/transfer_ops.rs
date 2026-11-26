@@ -1,30 +1,31 @@
 //! Import preview and atomic apply for transfer formats.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{BufWriter, Write},
     path::Path,
 };
 
 use jiff::Timestamp;
 use junban_app::{
-    AffectedIds, CommittedMutation, EventType, ExportFormat, RepositoryError, ResyncScope,
-    StagedFile,
+    AffectedIds, CommittedEvent, CommittedMutation, EventType, ExportFormat, RepositoryError,
+    ResyncScope, StagedFile,
 };
 use junban_domain::{
-    EntityName, HexColor, MAX_BULK_IDS, OperationId, Project, ProjectId, SortOrder, Tag, TagId,
-    TagName, Task, TaskActivityAction, TaskDraft, TaskId, TransferApply, TransferFormat,
-    TransferPreview, draft_to_task_fields, preview_transfer,
+    CSV_TRANSFER_HEADER, EntityName, HexColor, MARKDOWN_TRANSFER_HEADER, MAX_BULK_IDS, OperationId,
+    Project, ProjectId, SortOrder, Tag, TagId, TagName, Task, TaskActivityAction, TaskDraft, TaskId,
+    TransferApply, TransferFormat, TransferPreview, draft_to_task_fields, preview_transfer,
+    write_csv_transfer_task, write_markdown_transfer_task,
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
     field_activity, insert_task, load_project, load_tag, normalize_tag_name, storage_error,
-    task_from_row,
+    revision_to_i64, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
 use crate::{ensure_private_dir, set_private_file_permissions};
@@ -76,39 +77,32 @@ pub(crate) fn apply_import(
             if preview.content_fingerprint != apply.fingerprint {
                 return Err(RepositoryError::Conflict);
             }
-            if preview.drafts.len() > MAX_BULK_IDS {
-                return Err(RepositoryError::OperationTooLarge);
-            }
-
             let project_map = mapping_table(&apply.project_name_mapping);
             let tag_map = mapping_table(&apply.tag_name_mapping);
 
-            let mut project_ids_by_name: HashMap<String, ProjectId> = HashMap::new();
+            let mut project_ids_by_name = HashMap::with_capacity(preview.project_names.len());
             let mut created_projects = Vec::new();
             for original in &preview.project_names {
                 let resolved = project_map
                     .get(original.as_str())
-                    .map(String::as_str)
+                    .copied()
                     .unwrap_or(original.as_str());
                 let (id, created) = ensure_project_named(tx, resolved, now)?;
-                project_ids_by_name.insert(original.clone(), id);
-                // Also index by resolved name so drafts that already carry the mapped name work.
-                project_ids_by_name.insert(resolved.to_owned(), id);
+                project_ids_by_name.insert(original.as_str(), id);
                 if created {
                     created_projects.push(load_project(tx, id)?);
                 }
             }
 
-            let mut tag_ids_by_name: HashMap<String, TagId> = HashMap::new();
+            let mut tag_ids_by_name = HashMap::with_capacity(preview.tag_names.len());
             let mut created_tags = Vec::new();
             for original in &preview.tag_names {
                 let resolved = tag_map
                     .get(original.as_str())
-                    .map(String::as_str)
+                    .copied()
                     .unwrap_or(original.as_str());
                 let (id, created) = ensure_tag_named(tx, resolved, now)?;
-                tag_ids_by_name.insert(original.clone(), id);
-                tag_ids_by_name.insert(resolved.to_owned(), id);
+                tag_ids_by_name.insert(original.as_str(), id);
                 if created {
                     created_tags.push(load_tag(tx, id)?);
                 }
@@ -121,32 +115,15 @@ pub(crate) fn apply_import(
                     draft_to_task_fields(draft).map_err(map_transfer)?;
                 let project_id = draft
                     .project_name
-                    .as_ref()
-                    .map(|name| name.trim())
-                    .filter(|name| !name.is_empty())
-                    .and_then(|name| {
-                        let resolved = project_map.get(name).map(String::as_str).unwrap_or(name);
-                        project_ids_by_name
-                            .get(name)
-                            .or_else(|| project_ids_by_name.get(resolved))
-                            .copied()
-                    });
-                let mut tag_ids = Vec::new();
-                for name in &draft.tag_names {
-                    let trimmed = name.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let resolved = tag_map.get(trimmed).map(String::as_str).unwrap_or(trimmed);
-                    if let Some(id) = tag_ids_by_name
-                        .get(trimmed)
-                        .or_else(|| tag_ids_by_name.get(resolved))
-                        .copied()
-                        && !tag_ids.contains(&id)
-                    {
-                        tag_ids.push(id);
-                    }
-                }
+                    .as_deref()
+                    .and_then(|name| project_ids_by_name.get(name.trim()).copied());
+                let mut seen_tags = HashSet::new();
+                let tag_ids = draft
+                    .tag_names
+                    .iter()
+                    .filter_map(|name| tag_ids_by_name.get(name.trim()).copied())
+                    .filter(|id| seen_tags.insert(*id))
+                    .collect();
 
                 let mut task_draft = TaskDraft::new(title);
                 task_draft.description = description;
@@ -175,10 +152,6 @@ pub(crate) fn apply_import(
                 created_tasks.push(task);
             }
 
-            if created_tasks.len() > MAX_BULK_IDS {
-                return Err(RepositoryError::OperationTooLarge);
-            }
-
             let task_ids: Vec<TaskId> = created_tasks.iter().map(|task| task.id).collect();
             let mut post = post_from_tasks(created_tasks);
             for project in &created_projects {
@@ -188,16 +161,16 @@ pub(crate) fn apply_import(
             for tag in &created_tags {
                 post.tags.insert(tag.id.to_string(), tag.clone());
             }
+            let created_project_ids = created_projects.iter().map(|item| item.id).collect();
+            let created_tag_ids = import_event_tag_ids(created_tags.iter().map(|item| item.id));
             let undo = undo_pair(
                 &Inverse::DeleteImport {
                     task_ids: task_ids.clone(),
-                    projects: created_projects.clone(),
-                    tags: created_tags.clone(),
+                    projects: created_projects,
+                    tags: created_tags,
                 },
                 &post,
             )?;
-            let created_project_ids = created_projects.iter().map(|item| item.id).collect();
-            let created_tag_ids = created_tags.iter().map(|item| item.id).collect();
 
             Ok(MutationEffect {
                 event_type: EventType::new(EventType::IMPORT_APPLIED),
@@ -211,13 +184,190 @@ pub(crate) fn apply_import(
                 },
                 resync: ResyncScope::BOTH,
                 task_activity: activity,
-                summary_subject: Some(("import".into(), apply.fingerprint.clone())),
+                summary_subject: Some(("import".into(), apply.fingerprint)),
                 undo: Some(undo),
                 mark_undone: None,
                 uncomplete_outcome: None,
             })
         },
     )
+}
+
+/// Large imports already require a catalog resync; keep the internal undo material
+/// complete, but do not advertise a partial list as the affected catalog.
+pub(crate) fn import_event_tag_ids(ids: impl ExactSizeIterator<Item = TagId>) -> Vec<TagId> {
+    if ids.len() > MAX_BULK_IDS {
+        Vec::new()
+    } else {
+        ids.collect()
+    }
+}
+
+/// Verify the historical oversized-list exception without rewriting event or receipt identities.
+pub(crate) fn validate_legacy_import_tag_history(
+    connection: &Connection,
+    event: &CommittedEvent,
+) -> Result<(), RepositoryError> {
+    if event.affected.tag_ids.len() <= MAX_BULK_IDS {
+        return Ok(());
+    }
+    let invalid = || RepositoryError::Storage("uncorroborated legacy import tag history".into());
+    // Even when only a receipt remains, its event had to fit the production
+    // event row. Each canonical UUID uses 36 bytes plus quotes and a separator.
+    if event.affected.tag_ids.len() * 39 > crate::tx::EVENT_JSON_MAX_BYTES {
+        return Err(invalid());
+    }
+    // Callers have already validated the shape and every other event field.
+    let revision = revision_to_i64(event.revision)?;
+    let operation_id = event.operation_id.to_string();
+    let (subject_type, subject_id): (String, String) = connection
+        .query_row(
+            "SELECT subject_type, subject_id FROM activity
+             WHERE revision = ?1 AND operation_id = ?2 AND kind = ?3 AND created_at = ?4",
+            params![revision, operation_id, event.event_type.as_str(), event.occurred_at.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(storage_error)?
+        .ok_or_else(invalid)?;
+    let (action, import) = match (subject_type.as_str(), event.primary.as_ref()) {
+        ("import", None)
+            if subject_id.len() == 64
+                && subject_id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            ("created", true)
+        }
+        ("operation", Some(primary)) if primary.id == subject_id => {
+            let first_task = event.affected.task_ids.first().ok_or_else(invalid)?.to_string();
+            // Start with the indexed task audit and link to the exact predecessor.
+            // Activity survives expiration of both source receipts and undo material.
+            let (source_revision, preceding_action): (i64, String) = connection
+                .query_row(
+                    "SELECT t.revision, t.action
+                     FROM task_activity t JOIN activity a ON a.revision = t.revision
+                     WHERE t.task_id = ?1 AND t.revision < ?2 AND t.operation_id = ?3
+                       AND a.operation_id = ?3
+                       AND ((a.kind = 'import.applied' AND t.action = 'created' AND t.field = 'import')
+                           OR (a.kind = 'operation.undone' AND t.action IN ('deleted', 'restored')))
+                     ORDER BY t.revision DESC LIMIT 1",
+                    params![first_task, revision, subject_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(storage_error)?
+                .ok_or_else(invalid)?;
+            let mut expected: HashSet<_> = event.affected.task_ids.iter().copied().collect();
+            let mut statement = connection
+                .prepare(
+                    "SELECT t.task_id FROM task_activity t
+                     WHERE t.revision = ?1 AND t.operation_id = ?2 AND t.action = ?3
+                       AND EXISTS (
+                         SELECT 1 FROM task_activity root JOIN activity origin ON origin.revision = root.revision
+                         WHERE root.task_id = t.task_id AND root.revision <= t.revision
+                           AND root.action = 'created' AND root.field = 'import'
+                           AND origin.kind = 'import.applied' AND origin.operation_id = root.operation_id)",
+                )
+                .map_err(storage_error)?;
+            let mut rows = statement
+                .query(params![source_revision, subject_id, preceding_action])
+                .map_err(storage_error)?;
+            while let Some(row) = rows.next().map_err(storage_error)? {
+                let id = TaskId::parse(row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?)
+                    .map_err(storage_error)?;
+                if !expected.remove(&id) {
+                    return Err(invalid());
+                }
+            }
+            if !expected.is_empty() {
+                return Err(invalid());
+            }
+            (if preceding_action == "deleted" { "restored" } else { "deleted" }, false)
+        }
+        _ => return Err(invalid()),
+    };
+
+    {
+        let mut statement = connection
+            .prepare(
+                "SELECT operation_id, task_id, action, field FROM task_activity
+                 WHERE revision = ?1 ORDER BY sequence",
+            )
+            .map_err(storage_error)?;
+        let mut rows = statement.query([revision]).map_err(storage_error)?;
+        for expected in &event.affected.task_ids {
+            let row = rows.next().map_err(storage_error)?.ok_or_else(invalid)?;
+            if row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)? != operation_id
+                || TaskId::parse(row.get_ref(1).map_err(storage_error)?.as_str().map_err(storage_error)?)
+                    .map_err(storage_error)? != *expected
+                || row.get_ref(2).map_err(storage_error)?.as_str().map_err(storage_error)? != action
+                || row.get::<_, Option<String>>(3).map_err(storage_error)?.as_deref()
+                    != import.then_some("import")
+            {
+                return Err(invalid());
+            }
+        }
+        if rows.next().map_err(storage_error)?.is_some() {
+            return Err(invalid());
+        }
+    }
+
+    // Old events may outlive requests, but retained requests must agree with the audit.
+    #[derive(Deserialize)]
+    struct LegacyRequest<'a> {
+        op: &'a str,
+        fingerprint: Option<&'a str>,
+        source_operation_id: Option<&'a str>,
+    }
+    {
+        let mut statement = connection
+            .prepare("SELECT request_json FROM operation_receipts WHERE operation_id = ?1")
+            .map_err(storage_error)?;
+        let mut rows = statement.query([&operation_id]).map_err(storage_error)?;
+        if let Some(row) = rows.next().map_err(storage_error)? {
+            let json = row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?;
+            if json.len() > crate::tx::RECEIPT_MATERIAL_MAX_BYTES {
+                return Err(invalid());
+            }
+            let request: LegacyRequest<'_> = serde_json::from_str(json).map_err(storage_error)?;
+            let correct = if import {
+                request.op == "apply_import" && request.fingerprint == Some(subject_id.as_str())
+            } else {
+                request.source_operation_id == Some(subject_id.as_str())
+            };
+            if !correct {
+                return Err(invalid());
+            }
+        }
+    }
+
+    // If the inverse still exists, corroborate exact tag IDs, not just source shape.
+    #[derive(Deserialize)]
+    struct InverseTags<'a> {
+        kind: &'a str,
+        tags: Vec<InverseTag>,
+    }
+    #[derive(Deserialize)]
+    struct InverseTag {
+        id: TagId,
+    }
+    let mut statement = connection
+        .prepare("SELECT inverse_json FROM operation_undo WHERE source_operation_id = ?1")
+        .map_err(storage_error)?;
+    let mut rows = statement.query([&operation_id]).map_err(storage_error)?;
+    if let Some(row) = rows.next().map_err(storage_error)? {
+        let json = row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?;
+        if json.len() > crate::tx::RECEIPT_MATERIAL_MAX_BYTES {
+            return Err(invalid());
+        }
+        let inverse: InverseTags<'_> = serde_json::from_str(json).map_err(storage_error)?;
+        let expected_kind = if action == "deleted" { "restore_import" } else { "delete_import" };
+        if inverse.kind != expected_kind
+            || !inverse.tags.iter().map(|tag| tag.id).eq(event.affected.tag_ids.iter().copied())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 const EXPORT_PAGE_SIZE: usize = 128;
@@ -374,85 +524,31 @@ fn json_task_entry(
     serde_json::Value::Object(entry)
 }
 
-fn write_csv_export(connection: &Connection, writer: &mut File) -> Result<usize, RepositoryError> {
-    writer
-        .write_all(b"title,description,priority,due_date,project,tags\n")
-        .map_err(storage_error)?;
-    for_each_task_page(connection, |tasks, project_names, tag_names| {
+fn write_csv_export(connection: &Connection, file: &mut File) -> Result<usize, RepositoryError> {
+    let mut writer = BufWriter::new(file);
+    writer.write_all(CSV_TRANSFER_HEADER.as_bytes()).map_err(storage_error)?;
+    let pages = for_each_task_page(connection, |tasks, project_names, tag_names| {
         for task in tasks {
-            let priority = task
-                .priority
-                .map(|value| value.get().to_string())
-                .unwrap_or_default();
-            let due = task
-                .due_date
-                .map(|value| value.to_string())
-                .unwrap_or_default();
-            let project = task
-                .project_id
-                .and_then(|id| project_names.get(&id))
-                .map(String::as_str)
-                .unwrap_or_default();
-            let tags = task
-                .tag_ids
-                .iter()
-                .filter_map(|id| tag_names.get(id).map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(",");
-            write_csv_row(
-                writer,
-                &[
-                    task.title.as_str(),
-                    task.description.as_str(),
-                    &priority,
-                    &due,
-                    project,
-                    &tags,
-                ],
-            )?;
-        }
-        Ok(())
-    })
-}
-
-fn write_csv_row(writer: &mut File, fields: &[&str]) -> Result<(), RepositoryError> {
-    for (index, field) in fields.iter().enumerate() {
-        if index > 0 {
-            writer.write_all(b",").map_err(storage_error)?;
-        }
-        let quote = field.contains([',', '"', '\n', '\r']);
-        if quote {
-            writer.write_all(b"\"").map_err(storage_error)?;
-            writer
-                .write_all(field.replace('"', "\"\"").as_bytes())
+            write_csv_transfer_task(&mut writer, task, project_names, tag_names)
                 .map_err(storage_error)?;
-            writer.write_all(b"\"").map_err(storage_error)?;
-        } else {
-            writer.write_all(field.as_bytes()).map_err(storage_error)?;
-        }
-    }
-    writer.write_all(b"\n").map_err(storage_error)
-}
-
-fn write_markdown_export(
-    connection: &Connection,
-    writer: &mut File,
-) -> Result<usize, RepositoryError> {
-    for_each_task_page(connection, |tasks, _, _| {
-        for task in tasks {
-            let mark = match task.status {
-                junban_domain::TaskStatus::Completed => "x",
-                junban_domain::TaskStatus::Pending | junban_domain::TaskStatus::Cancelled => " ",
-            };
-            writeln!(writer, "- [{mark}] {}", task.title.as_str()).map_err(storage_error)?;
-            if !task.description.is_empty() {
-                for line in task.description.as_str().lines() {
-                    writeln!(writer, "  {line}").map_err(storage_error)?;
-                }
-            }
         }
         Ok(())
-    })
+    })?;
+    writer.flush().map_err(storage_error)?;
+    Ok(pages)
+}
+
+fn write_markdown_export(connection: &Connection, file: &mut File) -> Result<usize, RepositoryError> {
+    let mut writer = BufWriter::new(file);
+    writer.write_all(MARKDOWN_TRANSFER_HEADER.as_bytes()).map_err(storage_error)?;
+    let pages = for_each_task_page(connection, |tasks, _, _| {
+        for task in tasks {
+            write_markdown_transfer_task(&mut writer, task).map_err(storage_error)?;
+        }
+        Ok(())
+    })?;
+    writer.flush().map_err(storage_error)?;
+    Ok(pages)
 }
 
 fn for_each_task_page(
@@ -576,13 +672,13 @@ fn load_page_tag_data(
     Ok(names)
 }
 
-fn mapping_table(pairs: &[(String, String)]) -> HashMap<String, String> {
+fn mapping_table(pairs: &[(String, String)]) -> HashMap<&str, &str> {
     let mut map = HashMap::with_capacity(pairs.len());
     for (from, to) in pairs {
         let from = from.trim();
         let to = to.trim();
         if !from.is_empty() && !to.is_empty() {
-            map.insert(from.to_owned(), to.to_owned());
+            map.insert(from, to);
         }
     }
     map
@@ -795,5 +891,228 @@ mod tests {
         assert!(matches!(error, RepositoryError::Validation(_)));
         let catalog = repo.list_catalog().await.unwrap();
         assert!(catalog.projects.is_empty());
+    }
+
+    #[tokio::test]
+    async fn transfer_event_tags_at_limit_and_overflow_replay_exactly() {
+        for count in [MAX_BULK_IDS, MAX_BULK_IDS + 1] {
+            let (_dir, _owner, repo) = repository();
+            let input = apply(tagged_tasks(count));
+            let now = Timestamp::now();
+            let operation = operation_id();
+            let first = repo.apply_import(operation, input.clone(), now).await.unwrap();
+            let retry = repo.apply_import(operation, input, now).await.unwrap();
+            assert!(first.newly_committed);
+            assert!(!retry.newly_committed);
+            assert_eq!(first.event, retry.event);
+            assert_eq!(first.event.resync, ResyncScope::BOTH);
+            let expected_affected = if count == MAX_BULK_IDS { count } else { 0 };
+            assert_eq!(first.event.affected.tag_ids.len(), expected_affected);
+            assert_eq!(repo.list_catalog().await.unwrap().tags.len(), count);
+            let undo = repo.undo(operation, operation_id(), now).await.unwrap();
+            assert_eq!(undo.event.affected.tag_ids.len(), expected_affected);
+            assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+            let redo = repo.undo(undo.event.operation_id, operation_id(), now).await.unwrap();
+            assert_eq!(redo.event.affected.tag_ids.len(), expected_affected);
+            assert_eq!(repo.list_catalog().await.unwrap().tags.len(), count);
+            repo.create_backup().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn transfer_historic_import_and_undo_survive_backup_restore_and_replay() {
+        let (dir, owner, source) = repository();
+        let input = apply(tagged_tasks(MAX_BULK_IDS + 1));
+        let now = Timestamp::now();
+        let imported = source.apply_import(operation_id(), input.clone(), now).await.unwrap();
+        let import_id = imported.event.operation_id;
+        let undo = source.undo(imported.event.operation_id, operation_id(), now).await.unwrap();
+        drop(source);
+        drop(owner);
+
+        // A prior release persisted the entire created tag list in both event and receipt.
+        let connection = Connection::open(dir.0.join(crate::DATABASE_FILE)).unwrap();
+        for mutation in [imported, undo.clone()] {
+            expand_to_historic_import_event(&connection, mutation);
+        }
+        // Event retention can drop the original event while its receipt still replays.
+        connection.execute("DELETE FROM events WHERE revision = 1", []).unwrap();
+        drop(connection);
+
+        let owner = ProfileOwner::open(&dir.0).unwrap();
+        let source = owner.repository();
+        let backup = source.create_backup().await.unwrap();
+        drop(source);
+        drop(owner);
+        let connection = Connection::open(dir.0.join(crate::DATABASE_FILE)).unwrap();
+        // Receipt expiry can independently drop inverse data while the undo event stays.
+        connection.execute_batch("DELETE FROM operation_undo; DELETE FROM operation_receipts;").unwrap();
+        drop(connection);
+        let owner = ProfileOwner::open(&dir.0).unwrap();
+        let source = owner.repository();
+        let expired_backup = source.create_backup().await.unwrap();
+        source.prepare_restore(expired_backup).await.unwrap();
+        drop(source);
+        drop(owner);
+        let connection = Connection::open(dir.0.join(crate::DATABASE_FILE)).unwrap();
+        connection
+            .execute("UPDATE task_activity SET field = NULL WHERE revision = 1 AND sequence = 0", [])
+            .unwrap();
+        drop(connection);
+        let owner = ProfileOwner::open(&dir.0).unwrap();
+        assert!(matches!(
+            owner.repository().create_backup().await,
+            Err(RepositoryError::Storage(message)) if message.contains("uncorroborated legacy import")
+        ));
+        let (_restored_dir, _restored_owner, restored) = repository();
+        let candidate = restored.prepare_restore(backup).await.unwrap();
+        restored.restore_backup(candidate).await.unwrap();
+        let replay = restored
+            .apply_import(import_id, input, now)
+            .await
+            .unwrap();
+        assert!(!replay.newly_committed);
+        assert_eq!(replay.event.affected.tag_ids.len(), MAX_BULK_IDS + 1);
+        let undo_replay = restored
+            .undo(replay.event.operation_id, undo.event.operation_id, now)
+            .await
+            .unwrap();
+        assert!(!undo_replay.newly_committed);
+        assert_eq!(undo_replay.event.affected.tag_ids, replay.event.affected.tag_ids);
+        let redo = restored.undo(undo.event.operation_id, operation_id(), now).await.unwrap();
+        assert!(redo.event.affected.tag_ids.is_empty());
+        assert_eq!(restored.list_catalog().await.unwrap().tags.len(), MAX_BULK_IDS + 1);
+        restored.create_backup().await.unwrap();
+    }
+
+    fn tagged_tasks(count: usize) -> String {
+        let names: Vec<_> = (0..count).map(|index| format!("Tag {index:04}")).collect();
+        let tasks: Vec<_> = names
+            .chunks(junban_domain::MAX_TAGS_PER_TASK)
+            .enumerate()
+            .map(|(index, tags)| serde_json::json!({"title": format!("Task {index}"), "tags": tags}))
+            .collect();
+        serde_json::to_string(&tasks).unwrap()
+    }
+
+    fn expand_to_historic_import_event(connection: &Connection, mut mutation: CommittedMutation) {
+        let operation = mutation.event.operation_id.to_string();
+        let inverse: String = connection
+            .query_row(
+                "SELECT inverse_json FROM operation_undo WHERE source_operation_id = ?1",
+                [&operation],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let inverse: Inverse = serde_json::from_str(&inverse).unwrap();
+        let tags = match inverse {
+            Inverse::DeleteImport { tags, .. } | Inverse::RestoreImport { tags, .. } => tags,
+            other => panic!("expected import inverse, got {other:?}"),
+        };
+        mutation.event.affected.tag_ids = tags.into_iter().map(|tag| tag.id).collect();
+        connection
+            .execute(
+                "UPDATE events SET event_json = ?1 WHERE operation_id = ?2",
+                params![canonical_json(&mutation.event).unwrap(), operation],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE operation_receipts SET response_json = ?1 WHERE operation_id = ?2",
+                params![canonical_json(&mutation).unwrap(), operation],
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn transfer_uses_only_source_names_for_swap_and_chain_mappings() {
+        let (_dir, _owner, repo) = repository();
+        let mut input = apply(
+            r#"[
+                {"title":"A","project":"A","tags":["X"]},
+                {"title":"B","project":"B","tags":["Y"]},
+                {"title":"C","project":"C","tags":["Z"]}
+            ]"#
+            .into(),
+        );
+        input.project_name_mapping = vec![("A".into(), "B".into()), ("B".into(), "A".into())];
+        input.tag_name_mapping = vec![("Y".into(), "X".into()), ("Z".into(), "Y".into())];
+        let imported = repo.apply_import(operation_id(), input, Timestamp::now()).await.unwrap();
+        let catalog = repo.list_catalog().await.unwrap();
+        for (index, (project, tag)) in [("B", "X"), ("A", "X"), ("C", "Y")].into_iter().enumerate() {
+            let task = repo.get_task(imported.event.affected.task_ids[index]).await.unwrap();
+            let assigned_project = catalog.projects.iter().find(|p| Some(p.id) == task.project_id).unwrap();
+            let assigned_tag = catalog.tags.iter().find(|t| task.tag_ids == [t.id]).unwrap();
+            assert_eq!(assigned_project.name.as_str(), project);
+            assert_eq!(assigned_tag.name.as_str(), tag);
+        }
+    }
+
+    #[tokio::test]
+    async fn transfer_paged_native_exports_reimport_lossless_text_and_tags() {
+        let (_dir, _owner, repo) = repository();
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let seed: Vec<_> = (0..EXPORT_PAGE_SIZE)
+            .map(|index| serde_json::json!({"title": format!("Seed {index:03}"), "tags": ["Home, work", "Keep; together", "Quotes \" and \\"]}))
+            .collect();
+        let seeded = repo.apply_import(operation_id(), apply(serde_json::to_string(&seed).unwrap()), now)
+            .await.unwrap();
+        let title = " Multiline \\ title\r\n日本語 ";
+        let description = "  first\r\n\n- [x] a literal checklist\n  indented notes\n\n";
+        let mut draft = TaskDraft::new(TaskTitle::new(title).unwrap());
+        draft.description = junban_domain::MarkdownText::new(description).unwrap();
+        draft.tag_ids = seeded.event.affected.tag_ids;
+        draft.sort_order = SortOrder::new(EXPORT_PAGE_SIZE as i64);
+        repo.create_task(operation_id(), TaskId::new(), draft, Timestamp::now()).await.unwrap();
+
+        for (export, format) in [
+            (ExportFormat::Csv, TransferFormat::Csv),
+            (ExportFormat::Markdown, TransferFormat::Markdown),
+        ] {
+            let artifact = repo.create_export(export).await.unwrap();
+            let mut input = apply(fs::read_to_string(artifact.path()).unwrap());
+            input.format = format;
+            let (_new_dir, _new_owner, target) = repository();
+            let applied = target.apply_import(operation_id(), input, Timestamp::now()).await.unwrap();
+            assert_eq!(applied.event.affected.task_ids.len(), EXPORT_PAGE_SIZE + 1);
+            let task = target.get_task(*applied.event.affected.task_ids.last().unwrap()).await.unwrap();
+            assert_eq!(task.title.as_str(), title);
+            assert_eq!(task.description.as_str(), description);
+            let catalog = target.list_catalog().await.unwrap();
+            let names: BTreeSet<_> = catalog.tags.iter()
+                .filter(|tag| task.tag_ids.contains(&tag.id))
+                .map(|tag| tag.name.as_str()).collect();
+            match format {
+                TransferFormat::Csv => {
+                    assert_eq!(names, BTreeSet::from(["Home, work", "Keep; together", "Quotes \" and \\"]));
+                }
+                TransferFormat::Markdown => assert!(names.is_empty()),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn transfer_decoder_limit_never_partially_applies() {
+        let (_dir, _owner, repo) = repository();
+        let inputs = [
+            (TransferFormat::Csv, format!(
+                "{CSV_TRANSFER_HEADER}One,,,,Project,[]\nTwo,,,,Project,[],extra\n"
+            )),
+            (TransferFormat::Json, format!(
+                r#"[{{"title":"One","project":"Project"}},{{"title":"Two","extra":{}0{}}}]"#,
+                "[".repeat(40), "]".repeat(40)
+            )),
+        ];
+        for (format, content) in inputs {
+            let mut input = apply(content);
+            input.format = format;
+            assert!(matches!(
+                repo.apply_import(operation_id(), input, Timestamp::now()).await,
+                Err(RepositoryError::Validation(_))
+            ));
+            assert_eq!(repo.get_sync_state().await.unwrap().revision, 0);
+            assert!(repo.list_catalog().await.unwrap().projects.is_empty());
+        }
     }
 }

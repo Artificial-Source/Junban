@@ -75,6 +75,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`security.md`](security.md): standing security posture and supply-chain policy
 - [`ai-and-voice.md`](ai-and-voice.md): optional cloud AI chat, tools/approvals, and browser-local or cloud speech
 - [`plugins.md`](plugins.md): portable package, trust, isolated runtime, registry, and operator API behavior
+- [`plugin-authoring-for-ai.md`](plugin-authoring-for-ai.md): prompt, Rust and TypeScript starters, and safe build-to-install workflow
 - [`cli.md`](cli.md): native CLI setup, catalog, commands, JSON contract, and credentials
 - [`mcp.md`](mcp.md): native MCP stdio server, scopes, resources, prompts, and lifecycle
 - [`accessibility.md`](accessibility.md): accessibility contract for UI phases

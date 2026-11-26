@@ -1,7 +1,7 @@
 //! Application use cases and persistence/event ports for Junban.
 //!
 //! Transport and SQLite details stay outside this crate. Storage implements
-//! [`Repository`]; callers publish committed events only after a successful return.
+//! [`Repository`] and publishes durable commits independently of request completion.
 
 mod ai;
 mod artifact;
@@ -41,7 +41,8 @@ pub use plugin_query::*;
 pub use plugin_resync::*;
 pub use ports::{Repository, RepositoryFuture, SyncState};
 pub use requests::{
-    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AppSettings, BulkAction, BulkSchedule, BulkTagChange,
+    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AnalysisTaskScope, AppSettings, BulkAction, BulkSchedule,
+    BulkTagChange,
     CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest, CollectedTasks, CommentPatch,
     DailyPlanPage, DismissReminder, DopamineMenuPage, EatTheFrogPage, EndOfDayPage, ExportFormat,
     ImportApplyRequest, ImportPreviewRequest, MarkOwnerLostReminders, MoveTarget, NudgesPage,

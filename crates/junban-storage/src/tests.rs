@@ -1488,6 +1488,112 @@ fn advise_dont_need_pages_succeeds_on_private_synced_file() {
 }
 
 #[test]
+fn relative_private_artifact_publication_and_removal_are_durable() {
+    // Unique relative names avoid changing the process-wide working directory.
+    for parent in ["", "."] {
+        let path = Path::new(parent).join(format!(".junban-file-test-{}", uuid::Uuid::new_v4()));
+        atomic_publish_private_bytes(&path, b"first", false).unwrap();
+        let error = atomic_publish_private_bytes(&path, b"collision", false).unwrap_err();
+        assert!(!durability_uncertain(&error));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        atomic_publish_private_bytes(&path, b"updated", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"updated");
+        remove_private_file_durable(&path).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn private_artifact_reports_post_publish_sync_failure() {
+    let directory = TestDir::new();
+    let destination = directory.0.join("artifact");
+    let (mut file, temp) = create_private_artifact_temp(&destination).unwrap();
+    io::Write::write_all(&mut file, b"committed").unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    let error = publish_private_artifact_with(&temp, &destination, false, publish_file, |_| {
+        Err(io::Error::other("directory sync failed"))
+    })
+    .unwrap_err();
+    assert!(durability_uncertain(&error));
+    assert_eq!(fs::read(&destination).unwrap(), b"committed");
+    assert!(!temp.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_file_parent_creates_only_missing_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TestDir::new();
+    fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o750)).unwrap();
+    let destination = directory.0.join("new/nested/output");
+    ensure_private_file_parent(&destination).unwrap();
+    atomic_replace_private_file(&directory.0.join("existing-parent"), b"value").unwrap();
+    for (path, mode) in [
+        (directory.0.clone(), 0o750),
+        (directory.0.join("new"), 0o700),
+        (directory.0.join("new/nested"), 0o700),
+    ] {
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, mode);
+    }
+}
+
+#[test]
+fn validated_recovery_marker_blocks_normal_open_without_creating_database() {
+    let directory = TestDir::new();
+    persist_recovery_required(&directory.0).unwrap();
+    assert!(matches!(
+        ProfileOwner::open(&directory.0),
+        Err(OpenError::RecoveryRequired)
+    ));
+    assert!(!directory.0.join(DATABASE_FILE).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn private_artifact_denies_second_open_until_acl_is_installed() {
+    let directory = TestDir::new();
+    let path = directory.0.join("artifact");
+    create_owner_private_file_with(&path, |file| {
+        let error = File::open(&path).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+        protect_file_owner_only(file)
+    })
+    .unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn custom_profile_protects_existing_directory_and_child_files() {
+    let parent = TestDir::new();
+    let profile = parent.0.join("managed");
+    fs::create_dir(&profile).unwrap(); // inherited permissions before admission
+    let owner = ProfileOwner::open(&profile).unwrap();
+    fs::write(profile.join("inherited"), b"inert").unwrap();
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(r#"
+            $ErrorActionPreference = 'Stop'
+            $sid = [System.Security.Principal.SecurityIdentifier]
+            $root = Get-Acl -LiteralPath $env:JUNBAN_ACL_TEST_DIR
+            if (-not $root.AreAccessRulesProtected) { exit 1 }
+            foreach ($name in @('.', 'profile.lock', 'junban.sqlite3', 'inherited')) {
+                $acl = Get-Acl -LiteralPath (Join-Path $env:JUNBAN_ACL_TEST_DIR $name)
+                $rules = @($acl.GetAccessRules($true, $true, $sid))
+                if ($rules.Count -ne 1 -or
+                    $rules[0].IdentityReference.Value -ne $root.GetOwner($sid).Value -or
+                    $rules[0].AccessControlType -ne 'Allow') { exit 2 }
+            }
+        "#)
+        .env("JUNBAN_ACL_TEST_DIR", &profile)
+        .status()
+        .unwrap();
+    drop(owner);
+    assert!(status.success());
+}
+
+#[test]
 fn private_artifact_privacy_failure_happens_before_write() {
     let directory = TestDir::new();
     let path = directory.0.join("artifact");
@@ -1544,6 +1650,7 @@ fn private_artifact_finalize_failure_preserves_old_destination_and_temp() {
             assert!(replace);
             Err(io::Error::other("injected finalize failure"))
         },
+        sync_directory,
     )
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Other);

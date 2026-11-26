@@ -578,7 +578,16 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
   page,
 }) => {
   const settings = await api<AppSettingsResponse>("/settings");
-  const ratio = (element: HTMLElement) => {
+  const ratio = (nodes: Element[], theme: string) => {
+    if (nodes.length !== 1) throw new Error("Expected one attached status message");
+    const element = nodes[0];
+    const root = element.ownerDocument.documentElement;
+    const actualTheme = root.classList.contains("nord")
+      ? "nord"
+      : root.classList.contains("dark")
+        ? "dark"
+        : "light";
+    if (actualTheme !== theme) throw new Error(`Expected ${theme}, found ${actualTheme}`);
     const context = document.createElement("canvas").getContext("2d");
     if (!context) throw new Error("Canvas unavailable for CSS color conversion");
     const pixel = () => [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
@@ -587,7 +596,7 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
       context.fillRect(0, 0, 1, 1);
     };
     const backgrounds: string[] = [];
-    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+    for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
       backgrounds.push(getComputedStyle(ancestor).backgroundColor);
     }
     paint("white");
@@ -642,13 +651,19 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
       });
       const warning = page.getByText(/This task changed elsewhere/);
       await expect(warning).toBeVisible();
-      expect(await warning.evaluate(ratio), `${theme} warning contrast`).toBeGreaterThanOrEqual(
-        4.5,
-      );
-      await open(page, "/matrix");
+      expect(
+        await warning.evaluateAll(ratio, theme),
+        `${theme} warning contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      // Keep the existing event stream: a cold navigation deliberately resyncs
+      // the failing query and briefly replaces its first alert with a skeleton.
+      await page.getByRole("link", { name: "Matrix", exact: true }).click();
       const error = main(page).getByRole("alert").filter({ hasText: "Read failed" });
       await expect(error).toBeVisible();
-      expect(await error.evaluate(ratio), `${theme} error contrast`).toBeGreaterThanOrEqual(4.5);
+      expect(
+        await error.evaluateAll(ratio, theme),
+        `${theme} error contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   } finally {
     await api("/settings", "PATCH", { appearance: settings.appearance });

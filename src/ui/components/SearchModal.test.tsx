@@ -1,7 +1,7 @@
 /**
  * P2-A11Y-006: SearchModal combobox accessible name.
  */
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, Fragment, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SearchModal } from "./SearchModal";
@@ -43,19 +43,27 @@ afterEach(() => {
 });
 
 describe("SearchModal accessibility (P2-A11Y-006)", () => {
-  it("exposes a labelled combobox", () => {
+  it("labels the combobox and associates each search surface with its own results", () => {
+    const props = { isOpen: true, onClose: () => {}, onSelectTask: () => {} };
     render(
-      createElement(SearchModal, {
-        isOpen: true,
-        onClose: () => {},
-        onSelectTask: () => {},
-      }),
+      createElement(
+        Fragment,
+        null,
+        createElement(SearchModal, props),
+        createElement(SearchModal, { ...props, page: true }),
+      ),
     );
 
-    const combobox = container.querySelector('[role="combobox"]') as HTMLInputElement;
-    expect(combobox).toBeTruthy();
-    expect(combobox.getAttribute("aria-label")).toBe("Search tasks");
-    expect(combobox.getAttribute("aria-controls")).toBe("search-results-list");
-    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+    const comboboxes = [...container.querySelectorAll('[role="combobox"]')];
+    const results = [...container.querySelectorAll('[role="listbox"]')];
+    expect(comboboxes).toHaveLength(2);
+    expect(results).toHaveLength(2);
+    expect(results[0].id).not.toBe(results[1].id);
+    for (const [index, combobox] of comboboxes.entries()) {
+      expect(combobox.getAttribute("aria-label")).toBe("Search tasks");
+      const controlledId = combobox.getAttribute("aria-controls");
+      expect(controlledId).toBeTruthy();
+      expect(document.getElementById(controlledId!)).toBe(results[index]);
+    }
   });
 });

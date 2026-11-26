@@ -80,23 +80,47 @@ async fn cloud_speech_routes_authorize_parse_and_validate_before_egress() {
         StatusCode::OK
     );
     for target in ["voice_stt", "voice_tts"] {
-        assert_eq!(
-            context
-                .request(
-                    operation_header(authenticated(
-                        Method::PUT,
-                        &format!("/api/v1/ai/credentials/{target}"),
-                    ))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        json!({"kind":"api_key", "secret":format!("{target}-speech-secret")})
-                            .to_string(),
-                    ))
+        let put_key = |provider: &str, marker: &str| {
+            operation_header(authenticated(
+                Method::PUT,
+                &format!("/api/v1/ai/credentials/{target}"),
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "kind": "api_key",
+                    "secret": marker,
+                    "expected_destination": { "target": target, "provider": provider }
+                })
+                .to_string(),
+            ))
+            .unwrap()
+        };
+        let current = context.request(put_key("groq", "current-fixture")).await;
+        assert_eq!(current.status(), StatusCode::OK);
+        let binding = json(current).await;
+        assert_eq!(binding["credential"]["present"], true);
+
+        // A draft for a different provider must not replace the confirmed key.
+        let private_file = context.directory.join("profile/ai-secrets.json");
+        let before = fs::read(&private_file).unwrap();
+        let stale = context.request(put_key("openai", "stale-fixture")).await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let body = json(stale).await;
+        assert_eq!(body["error"]["code"], "credential_destination_changed");
+        assert!(!body.to_string().contains("stale-fixture"));
+        assert!(fs::read(private_file).unwrap() == before);
+        let confirmed = context
+            .request(
+                authenticated(Method::GET, "/api/v1/ai/config")
+                    .body(Body::empty())
                     .unwrap(),
-                )
-                .await
-                .status(),
-            StatusCode::OK
+            )
+            .await;
+        assert_eq!(confirmed.status(), StatusCode::OK);
+        assert_eq!(
+            json(confirmed).await["credentials"][target],
+            binding["credential"]
         );
     }
 

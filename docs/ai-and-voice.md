@@ -18,9 +18,9 @@ Feature flags under Settings → **Features** control other product surfaces onl
 ## Configure cloud AI
 
 1. Open **Settings → AI**.
-2. Choose a provider, model, and (when required) paste an API key. Keys are submitted once to the server and never shown again.
-3. Optionally set custom instructions, default planning energy (1–5), daily briefing, and auto-send after voice transcription.
-4. Save. The UI applies only **server-confirmed** settings — drafts are not used for chat or speech.
+2. Choose a provider, base URL (if applicable), and model. Set any optional instructions, planning energy (1–5), daily briefing, and voice-transcription auto-send preference.
+3. Save and check the confirmed provider and destination. Unsaved settings do not configure chat or speech.
+4. If the provider needs a credential, enter it for that confirmed configuration. Keys are submitted to the server and never shown again.
 
 ### Supported chat providers
 
@@ -52,6 +52,7 @@ All provider base URLs reject URL userinfo, query strings, and fragments. Model 
 ### Credentials and privacy
 
 - Raw provider and speech secrets live only in the profile-private file `ai-secrets.json` (owner-only on Unix). Settings store a random **credential id**, never the secret.
+- A credential write names the exact destination last confirmed by the server. For chat this is the provider and stored `base_url` (which may be null); for speech it is the STT or TTS provider. A mismatch returns `409 credential_destination_changed` without replacing the existing binding. Reload the settings and review the destination before entering the key again.
 - Config and chat APIs return presence metadata only (`present: true/false`). Secrets are never logged, returned in errors, written into SQLite events/receipts, or included in complete backups.
 - Restore clears AI enablement and credential bindings from settings and does not read or write `ai-secrets.json`. Re-enter keys after restore if you still need cloud AI or cloud speech.
 - At most 32 private AI secrets per profile; each value is capped at 8 KiB.

@@ -4,8 +4,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use junban_app::{PluginQueryRepository, plugin_task_reply_bytes};
-use junban_plugin_sdk::private_body_types::{CatalogQuery, TaskQuery};
+use junban_app::PluginQueryRepository;
+use junban_plugin_sdk::{
+    CallbackFence,
+    private_body_types::{CatalogQuery, TaskQuery},
+};
 use rusqlite::params;
 
 use super::*;
@@ -724,6 +727,27 @@ fn invalid_stored_row_fails_the_complete_page_without_partial_success() {
         ),
         Err(PluginQueryError::Unavailable)
     );
+
+    // The invalid row fails only once it is part of the considered page.
+    let mut request = task_query(1);
+    let first = query_tasks_at(
+        &fixture.connection,
+        &fixture.keys,
+        normalized_task(request.clone()),
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(first.items.len(), 1);
+    request.cursor = Some(first.next_cursor.unwrap());
+    assert_eq!(
+        query_tasks_at(
+            &fixture.connection,
+            &fixture.keys,
+            normalized_task(request),
+            NOW,
+        ),
+        Err(PluginQueryError::Unavailable)
+    );
 }
 
 #[test]
@@ -783,6 +807,7 @@ fn one_read_transaction_keeps_rows_and_sampled_authority_consistent_with_writer(
             &fixture.keys,
             normalized_task(task_query(100)),
             NOW,
+            PLUGIN_QUERY_REPLY_BYTES_MAX,
             || {
                 writer
                     .execute_batch(
@@ -810,124 +835,122 @@ fn one_read_transaction_keeps_rows_and_sampled_authority_consistent_with_writer(
     assert_eq!(later.items.len(), 2);
 }
 
-fn valid_view(index: usize, description_len: usize) -> TaskView {
-    TaskView {
-        id: format!("00000000-0000-0000-0000-{index:012x}"),
-        title: "Sized task".into(),
-        description: "x".repeat(description_len),
-        status: TaskStatus::Pending,
-        priority: None,
-        due_date: None,
-        due_time: None,
-        deadline: None,
-        someday: false,
-        estimated_minutes: None,
-        actual_minutes: None,
-        dread: None,
-        project_id: None,
-        section_id: None,
-        parent_id: None,
-        tag_ids: Vec::new(),
-        sort_order: 0,
-        recurrence_rule: None,
-        remind_at: None,
-        recurrence_anchor_day: None,
-        created_at: "2026-01-01T12:00:00Z".into(),
-        updated_at: "2026-01-01T12:00:00Z".into(),
-        revision: 1,
-    }
+fn sdk_task_reply_len(page: TaskPage) -> usize {
+    HostCallReply::QueryTasks(WitResult::Ok(page))
+        .into_parent_message(CallbackFence {
+            plugin_id: "ordinary-query".to_owned(),
+            package_generation: 1,
+            activation_epoch: 1,
+            host_session_id: EPOCH.to_owned(),
+            invocation_id: EPOCH.to_owned(),
+            callback_id: 1,
+        })
+        .unwrap()
+        .body()
+        .len()
 }
 
 #[test]
 fn complete_sdk_reply_accounting_is_exact_greedy_and_never_truncates() {
     let fixture = Fixture::new();
-    let hash = [3; 32];
-    let mut exact_items = Vec::new();
-    for index in 0..100 {
-        exact_items.push(valid_view(index, 0));
-        let base = plugin_task_reply_bytes(TaskPage {
-            items: exact_items.clone(),
-            next_cursor: None,
-            revision: 1,
-        })
+    fixture.set_revision(49_999);
+    let prefix_len = 27;
+    let tail_len = 50;
+    let id = |index| format!("00000000-0000-0000-0000-{index:012x}");
+    for index in 1..=prefix_len {
+        fixture.insert_task(&basic_task(&id(index)));
+    }
+    let set_description = |id: &str, description: &str| {
+        fixture
+            .connection
+            .execute(
+                "UPDATE tasks SET description = ?2 WHERE id = ?1",
+                params![id, description],
+            )
+            .unwrap();
+    };
+    let escaped = "a\n\"\\é".repeat(500);
+    set_description(&id(1), &escaped);
+    let query = |limit, cursor| {
+        let mut request = task_query(limit);
+        request.cursor = cursor;
+        query_tasks_at(
+            &fixture.connection,
+            &fixture.keys,
+            normalized_task(request),
+            NOW,
+        )
         .unwrap()
-        .len();
-        if base <= PLUGIN_QUERY_REPLY_BYTES_MAX
-            && PLUGIN_QUERY_REPLY_BYTES_MAX - base <= exact_items.len() * 10_000
-        {
-            let mut remaining = PLUGIN_QUERY_REPLY_BYTES_MAX - base;
-            for item in &mut exact_items {
-                let amount = remaining.min(10_000);
-                item.description = "x".repeat(amount);
-                remaining -= amount;
-            }
-            assert_eq!(remaining, 0);
+    };
+    let mut prefix = query(100, None);
+    let mut remaining = PLUGIN_QUERY_REPLY_BYTES_MAX - sdk_task_reply_len(prefix.clone());
+    for item in &mut prefix.items[1..] {
+        let count = remaining.min(10_000);
+        if count == 0 {
             break;
         }
+        item.description = "x".repeat(count);
+        set_description(&item.id, &item.description);
+        remaining -= count;
     }
-    let exact = build_task_page(
-        &fixture.keys,
-        exact_items.clone(),
-        1,
-        EPOCH,
-        hash,
-        100,
-        NOW,
-        PLUGIN_QUERY_REPLY_BYTES_MAX,
-    )
-    .unwrap();
-    assert_eq!(
-        plugin_task_reply_bytes(exact).unwrap().len(),
-        PLUGIN_QUERY_REPLY_BYTES_MAX
-    );
+    assert_eq!(remaining, 0);
+    let exact = query(100, None);
+    assert_eq!(exact, prefix);
+    assert_eq!(exact.items[0].description, escaped);
+    assert_eq!(sdk_task_reply_len(exact), PLUGIN_QUERY_REPLY_BYTES_MAX);
 
-    let one = vec![valid_view(1, 10_000)];
-    let one_size = plugin_task_reply_bytes(TaskPage {
-        items: one.clone(),
-        next_cursor: None,
-        revision: 1,
-    })
-    .unwrap()
-    .len();
+    // Make room for a real continuation while keeping the first page exactly full.
+    prefix.next_cursor = Some("A".repeat(163));
+    let cursor_cost = sdk_task_reply_len(prefix.clone()) - PLUGIN_QUERY_REPLY_BYTES_MAX;
+    let item = &mut prefix.items[1];
+    item.description.truncate(item.description.len() - cursor_cost);
+    set_description(&item.id, &item.description);
+    let tail_description = "z".repeat(10_000);
+    for index in prefix_len + 1..=prefix_len + tail_len {
+        fixture.insert_task(&TaskSeed {
+            description: &tail_description,
+            ..basic_task(&id(index))
+        });
+    }
+    let exact_with_cursor = query(100, None);
+    assert_eq!(exact_with_cursor.items, prefix.items);
+    assert!(exact_with_cursor.next_cursor.is_some());
+    assert_eq!(sdk_task_reply_len(exact_with_cursor), PLUGIN_QUERY_REPLY_BYTES_MAX);
+
+    let one_item_bytes = sdk_task_reply_len(query(1, None));
     assert_eq!(
-        build_task_page(&fixture.keys, one, 1, EPOCH, hash, 1, NOW, one_size - 1,),
+        query_tasks_at_with_after_sample(
+            &fixture.connection,
+            &fixture.keys,
+            normalized_task(task_query(1)),
+            NOW,
+            one_item_bytes - 1,
+            || {},
+        ),
         Err(PluginQueryError::OperationTooLarge)
     );
 
-    let candidates = (0..100)
-        .map(|index| valid_view(index, 10_000))
-        .collect::<Vec<_>>();
-    let first = build_task_page(
-        &fixture.keys,
-        candidates.clone(),
-        1,
-        EPOCH,
-        hash,
-        100,
-        NOW,
-        PLUGIN_QUERY_REPLY_BYTES_MAX,
-    )
-    .unwrap();
-    assert!(first.items.len() < candidates.len());
-    assert!(first.next_cursor.is_some());
-    assert!(plugin_task_reply_bytes(first.clone()).unwrap().len() <= PLUGIN_QUERY_REPLY_BYTES_MAX);
+    let last = prefix.items.last_mut().unwrap();
+    last.description.push('x');
+    set_description(&last.id, &last.description);
+    let first = query(100, None);
+    assert_eq!(first.items, prefix.items[..prefix_len - 1]);
+    assert!(sdk_task_reply_len(first.clone()) <= PLUGIN_QUERY_REPLY_BYTES_MAX);
     let mut all = first.items;
-    while all.len() < candidates.len() {
-        let page = build_task_page(
-            &fixture.keys,
-            candidates[all.len()..].to_vec(),
-            1,
-            EPOCH,
-            hash,
-            100,
-            NOW,
-            PLUGIN_QUERY_REPLY_BYTES_MAX,
-        )
-        .unwrap();
+    let mut cursor = first.next_cursor;
+    while let Some(next) = cursor {
+        let page = query(100, Some(next));
         assert!(!page.items.is_empty());
+        assert!(sdk_task_reply_len(page.clone()) <= PLUGIN_QUERY_REPLY_BYTES_MAX);
         all.extend(page.items);
+        cursor = page.next_cursor;
     }
-    assert_eq!(all, candidates);
+    assert_eq!(all.len(), prefix_len + tail_len);
+    assert_eq!(all[..prefix_len], prefix.items);
+    for (offset, item) in all[prefix_len..].iter().enumerate() {
+        assert_eq!(item.id, id(prefix_len + 1 + offset));
+        assert_eq!(item.description, tail_description);
+    }
 }
 
 #[tokio::test]

@@ -213,7 +213,7 @@ impl FrameNormalizer {
                         .and_then(Value::as_str)
                         .unwrap_or("{}")
                         .to_owned();
-                    events.push(tool_proposed(call_id, name, arguments)?);
+                    events.push(tool_proposed(call_id, None, name, arguments)?);
                 }
             }
         }
@@ -267,7 +267,7 @@ impl FrameNormalizer {
             } else {
                 call.arguments
             };
-            events.push(tool_proposed(call_id, call.name, arguments)?);
+            events.push(tool_proposed(call_id, None, call.name, arguments)?);
         }
         Ok(())
     }
@@ -404,7 +404,7 @@ impl FrameNormalizer {
                         } else {
                             call.arguments
                         };
-                        events.push(tool_proposed(call.call_id, call.name, arguments)?);
+                        events.push(tool_proposed(call.call_id, None, call.name, arguments)?);
                     }
                 }
             }
@@ -488,7 +488,7 @@ impl FrameNormalizer {
                             .and_then(Value::as_str)
                             .unwrap_or("{}")
                             .to_owned();
-                        events.push(tool_proposed(call_id, name, arguments)?);
+                        events.push(tool_proposed(call_id, None, name, arguments)?);
                     }
                     Some("reasoning") => {
                         events.push(NormalizedStreamEvent::ReasoningStatus {
@@ -614,7 +614,7 @@ impl FrameNormalizer {
                     } else {
                         call.arguments
                     };
-                    events.push(tool_proposed(call.call_id, call.name, arguments)?);
+                    events.push(tool_proposed(call.call_id, None, call.name, arguments)?);
                 }
             }
             "message_delta" => {
@@ -683,7 +683,7 @@ impl FrameNormalizer {
                             .get("input")
                             .map(|input| input.to_string())
                             .unwrap_or_else(|| "{}".to_owned());
-                        events.push(tool_proposed(call_id, name, arguments)?);
+                        events.push(tool_proposed(call_id, None, name, arguments)?);
                     }
                     Some("thinking") => {
                         events.push(NormalizedStreamEvent::ReasoningStatus {
@@ -734,17 +734,17 @@ impl FrameNormalizer {
         let candidates = object
             .get("candidates")
             .and_then(Value::as_array)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         if !candidates.is_empty() {
             self.ensure_run_started(&mut events);
         }
-        for candidate in &candidates {
+        for candidate in candidates {
             let parts = candidate
                 .get("content")
                 .and_then(|content| content.get("parts"))
                 .and_then(Value::as_array)
-                .cloned()
+                .map(Vec::as_slice)
                 .unwrap_or_default();
             for part in parts {
                 if let Some(text) = part.get("text").and_then(Value::as_str)
@@ -769,18 +769,14 @@ impl FrameNormalizer {
                         .get("args")
                         .map(|args| args.to_string())
                         .unwrap_or_else(|| "{}".to_owned());
-                    let call_id = function_call
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    events.push(tool_proposed(call_id, name, arguments)?);
+                    let provider_call_id = match function_call.get("id") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
+                        Some(_) => return Err(ProviderError::stream("invalid Gemini tool call ID")),
+                    };
+                    let call_id = provider_call_id.as_deref().unwrap_or_default().to_owned();
+                    events.push(tool_proposed(call_id, provider_call_id, name, arguments)?);
                 }
-            }
-            if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str)
-                && matches!(reason, "STOP" | "MAX_TOKENS" | "FINISH_REASON_STOP")
-            {
-                // Terminal marker may arrive on the last chunk.
             }
         }
         if let Some(usage) = object
@@ -831,6 +827,7 @@ fn text_delta(text: &str) -> Result<NormalizedStreamEvent, ProviderError> {
 
 fn tool_proposed(
     call_id: String,
+    provider_call_id: Option<String>,
     name: String,
     arguments: String,
 ) -> Result<NormalizedStreamEvent, ProviderError> {
@@ -847,6 +844,7 @@ fn tool_proposed(
     };
     Ok(NormalizedStreamEvent::ToolProposed {
         call_id,
+        provider_call_id,
         name,
         arguments,
     })

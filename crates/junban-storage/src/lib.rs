@@ -46,7 +46,8 @@ use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSessionCursor, AiSessionListPage, AppSettings, BulkAction, CatalogSnapshot, CommentPatch,
+    AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction, CatalogSnapshot,
+    CommentPatch,
     CommittedMutation, EventCatchUp, ExportFormat, MoveTarget, PluginCatalogQuery,
     PluginQueryError, PluginQueryFuture, PluginQueryRepository, PluginRepository, PluginTaskQuery,
     PreparedAiResponse, ProjectDraft, ProjectListPage, ProjectPatch, ReorderScope,
@@ -958,6 +959,7 @@ pub struct SqliteRepository {
 
 struct Worker {
     _lock: File,
+    commit_subscribers: Arc<tx::CommitSubscribers>,
     sender: Mutex<Option<mpsc::SyncSender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -984,10 +986,15 @@ impl SqliteRepository {
             .to_path_buf();
         let (sender, receiver) = mpsc::sync_channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
+        let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
+        let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
             .name("junban-sqlite".to_owned())
             .spawn(move || {
-                let connection = open_connection(&database_path);
+                let connection = open_connection(&database_path).and_then(|mut connection| {
+                    tx::CommitSubscribers::attach(&mut connection, live_subscribers)?;
+                    Ok(connection)
+                });
                 match connection {
                     Ok(mut connection) => {
                         let startup = PluginPackageStore::open_for_reconciliation(&profile_dir)
@@ -1020,6 +1027,7 @@ impl SqliteRepository {
             Ok(Ok(())) => Ok(Self {
                 worker: Arc::new(Worker {
                     _lock: lock,
+                    commit_subscribers,
                     sender: Mutex::new(Some(sender)),
                     join: Mutex::new(Some(join)),
                 }),
@@ -1613,6 +1621,10 @@ impl PluginRepository for SqliteRepository {
 }
 
 impl Repository for SqliteRepository {
+    fn subscribe_to_commits(&self, sink: std::sync::Weak<dyn junban_app::EventSink>) {
+        self.worker.commit_subscribers.subscribe(sink);
+    }
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -1789,8 +1801,12 @@ impl Repository for SqliteRepository {
     ) -> RepositoryFuture<'_, TaskListPage> {
         mut_cmd!(self, ListTasks { query, as_of })
     }
-    fn list_analysis_tasks(&self, as_of: TaskListAsOf) -> RepositoryFuture<'_, TaskListPage> {
-        mut_cmd!(self, ListAnalysisTasks { as_of })
+    fn list_analysis_tasks(
+        &self,
+        as_of: TaskListAsOf,
+        scope: AnalysisTaskScope,
+    ) -> RepositoryFuture<'_, TaskListPage> {
+        mut_cmd!(self, ListAnalysisTasks { as_of, scope })
     }
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot> {
         self.request(Command::ListCatalog)
@@ -3161,6 +3177,7 @@ enum Command {
     },
     ListAnalysisTasks {
         as_of: TaskListAsOf,
+        scope: AnalysisTaskScope,
         reply: oneshot::Sender<Result<TaskListPage, RepositoryError>>,
     },
     ListCatalog(oneshot::Sender<Result<CatalogSnapshot, RepositoryError>>),
@@ -3935,8 +3952,8 @@ fn run_worker(
             } => {
                 let _ = reply.send(query_ops::list_tasks(connection, query, as_of));
             }
-            Command::ListAnalysisTasks { as_of, reply } => {
-                let _ = reply.send(query_ops::list_analysis_tasks(connection, as_of));
+            Command::ListAnalysisTasks { as_of, scope, reply } => {
+                let _ = reply.send(query_ops::list_analysis_tasks(connection, as_of, scope));
             }
             Command::ListCatalog(reply) => {
                 let _ = reply.send(catalog_ops::list_catalog(connection));

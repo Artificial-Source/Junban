@@ -146,7 +146,7 @@ async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     ];
 
     let snapshot = repository
-        .list_analysis_tasks(list_as_of_str("2026-07-28"))
+        .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
         .await
         .unwrap();
 
@@ -233,7 +233,7 @@ async fn weekly_cancellation_transition_survives_edits_reopen_recancel_and_repla
         let repository = repository.clone();
         async move {
             let tasks = repository
-                .list_analysis_tasks(list_as_of_str(today))
+                .list_analysis_tasks(list_as_of_str(today), AnalysisTaskScope::History)
                 .await
                 .unwrap()
                 .tasks;
@@ -310,11 +310,119 @@ async fn analysis_snapshot_rejects_more_than_the_task_read_limit() {
 
     assert_eq!(
         repository
-            .list_analysis_tasks(list_as_of_str("2026-07-28"))
+            .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
             .await,
         Err(RepositoryError::OperationTooLarge)
     );
     assert_eq!(MAX_ANALYSIS_TASK_READ, 20_000);
+}
+
+struct PlanningReadSink;
+
+impl junban_app::EventSink for PlanningReadSink {
+    fn publish(&self, _: junban_app::CommittedEvent) {
+        panic!("a planning read must not publish an event");
+    }
+}
+
+#[tokio::test]
+async fn daily_planning_limits_candidates_not_workspace_history() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH RECURSIVE history(value) AS (
+                 VALUES(1) UNION ALL SELECT value + 1 FROM history WHERE value < 20001
+             )
+             INSERT INTO tasks(id, title, status, due_date, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', value),
+                    'history', 'completed', '2026-07-28',
+                    '2026-07-27T12:00:00Z', '2026-07-01T12:00:00Z', '2026-07-27T12:00:00Z', 1
+             FROM history;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 7, 28);
+    let mut actionable = draft("Actionable");
+    actionable.description = MarkdownText::new("Keep this body").unwrap();
+    actionable.due_date = Some(today);
+    let focus_id = create_draft(&repository, actionable).await;
+    let focus = repository.get_task(focus_id).await.unwrap();
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository.clone()),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+
+    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+    assert!(page.overdue_tasks.is_empty());
+
+    repository
+        .execute_batch(
+            "UPDATE tasks SET status = 'pending', completed_at = NULL,
+                    due_date = '2026-07-29' WHERE title = 'history';"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+
+    repository
+        .execute_batch(
+            "UPDATE tasks SET due_date = '2026-07-27' WHERE title = 'history';".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service.daily_plan(today, None, &TimeZone::UTC).await,
+        Err(junban_app::AppError::ResultLimitExceeded)
+    );
+}
+
+#[tokio::test]
+async fn end_of_day_snapshot_keeps_exact_local_completion_boundaries() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH completions(n, title, instant) AS (VALUES
+                 (1, 'Previous day', '2026-03-08T04:59:59.999999999Z'),
+                 (2, 'First win', '2026-03-08T05:00:00Z'),
+                 (3, 'Last win', '2026-03-09T03:59:59.999999999Z'),
+                 (4, 'Next day', '2026-03-09T04:00:00Z')
+             )
+             INSERT INTO tasks(id, title, status, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', n), title, 'completed', instant,
+                    '2026-03-07T10:00:00Z', instant, 1
+             FROM completions;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 3, 8);
+    let tomorrow = jiff::civil::date(2026, 3, 9);
+    let mut carry = draft("Carry");
+    carry.due_date = Some(today);
+    let carry_id = create_draft(&repository, carry).await;
+    let mut next = draft("Tomorrow");
+    next.due_date = Some(tomorrow);
+    let next_id = create_draft(&repository, next).await;
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let page = service.end_of_day(today, None, &zone).await.unwrap();
+    let wins: Vec<_> = page.win_tasks.iter().map(|task| task.title.as_str()).collect();
+    assert_eq!(wins, ["Last win", "First win"]);
+    assert_eq!(page.carry_over_task_ids, [carry_id]);
+    assert_eq!(page.tomorrow_task_ids, [next_id]);
 }
 
 #[tokio::test]

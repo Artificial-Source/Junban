@@ -1,9 +1,14 @@
 //! Atomic mutation transactions: receipt, effect, activity, event, revision.
 
+use std::{
+    ffi::CStr,
+    sync::{Arc, Mutex, Weak},
+};
+
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
     AffectedIds, CommittedEvent, CommittedMutation, EVENT_RETAIN_MAX_BYTES, EVENT_RETAIN_MAX_COUNT,
-    EventType, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
+    EventSink, EventType, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
 };
 use junban_domain::{OperationId, TaskActivity, UncompleteOutcome};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -14,6 +19,53 @@ use crate::rows::{activity_action_str, revision_to_i64, storage_error};
 pub(crate) const EVENT_JSON_MAX_BYTES: usize = 512 * 1024;
 pub(crate) const RECEIPT_MATERIAL_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const RECEIPT_TTL_DAYS: i64 = 30;
+
+type Subscription = Weak<dyn EventSink>;
+
+/// Attach to the live connection only: backups and restore candidates on the same
+/// worker must never emit events. SQLite owns the attached Arc until it closes.
+#[derive(Default)]
+pub(super) struct CommitSubscribers(Mutex<Arc<Vec<Subscription>>>);
+
+impl CommitSubscribers {
+    const KEY: &'static CStr = c"junban.live_commit_subscribers";
+
+    pub(super) fn attach(
+        connection: &mut Connection,
+        subscribers: Arc<Self>,
+    ) -> rusqlite::Result<()> {
+        // SAFETY: this private key is distinct from rusqlite's callback keys. Its only
+        // writer stores Arc<Self> and holds exclusive access to the live connection.
+        #[allow(unsafe_code)]
+        unsafe { connection.set_clientdata(Self::KEY, Some(subscribers)) }.map(|_| ())
+    }
+
+    pub(super) fn subscribe(&self, sink: Subscription) {
+        let mut snapshot = self.0.lock().expect("commit subscriptions poisoned");
+        if snapshot.iter().any(|existing| existing.ptr_eq(&sink)) {
+            return;
+        }
+        let subscriptions = Arc::make_mut(&mut snapshot);
+        subscriptions.retain(|existing| existing.strong_count() != 0);
+        subscriptions.push(sink);
+    }
+
+    fn publish(connection: &Connection, event: &CommittedEvent) {
+        // SAFETY: attach is the only writer for KEY, stores exactly Arc<Self>, and
+        // cannot replace it while this shared connection borrow is in use.
+        #[allow(unsafe_code)]
+        let subscribers = unsafe { connection.get_clientdata::<Arc<Self>, _>(Self::KEY) }
+            .expect("static C string key");
+        if let Some(subscribers) = subscribers {
+            // Do not hold the registration mutex while invoking a sink.
+            let snapshot =
+                Arc::clone(&subscribers.0.lock().expect("commit subscriptions poisoned"));
+            for sink in snapshot.iter().filter_map(Weak::upgrade) {
+                sink.publish(event.clone());
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct UndoRecord {
@@ -56,13 +108,19 @@ pub(crate) fn mutate(
         .map_err(storage_error)?;
     let response = mutate_in_transaction(&transaction, operation_id, request_json, now, apply)?;
     transaction.commit().map_err(storage_error)?;
+    after_mutation_commit(connection, &response);
+    Ok(response)
+}
 
-    // Event pruning is housekeeping after the mutation is durable; failure cannot
-    // roll back the committed user operation.
-    if response.newly_committed {
+/// Called only by the owner of a successful outer COMMIT, before it replies.
+/// A replay or a nested effect alone is not a new durable workspace revision.
+pub(crate) fn after_mutation_commit(connection: &Connection, mutation: &CommittedMutation) {
+    debug_assert!(connection.is_autocommit());
+    if mutation.newly_committed {
+        CommitSubscribers::publish(connection, &mutation.event);
+        // Pruning is housekeeping; failure cannot undo this durable operation.
         let _ = prune_retained_events(connection);
     }
-    Ok(response)
 }
 
 /// Apply the ordinary receipt/revision/event protocol inside a caller-owned
@@ -97,22 +155,21 @@ pub(crate) fn mutate_in_transaction(
         .ok_or_else(|| RepositoryError::Storage("global revision overflow".to_owned()))?;
 
     let effect = apply(connection, revision)?;
-    let event = CommittedEvent {
-        revision,
-        operation_id,
-        event_type: effect.event_type.clone(),
-        occurred_at: now,
-        primary: effect.primary.clone(),
-        snapshot: effect.snapshot.clone(),
-        affected: effect.affected.clone(),
-        resync: effect.resync,
-    };
     let response = CommittedMutation {
-        event: event.clone(),
+        event: CommittedEvent {
+            revision,
+            operation_id,
+            event_type: effect.event_type,
+            occurred_at: now,
+            primary: effect.primary,
+            snapshot: effect.snapshot,
+            affected: effect.affected,
+            resync: effect.resync,
+        },
         uncomplete_outcome: effect.uncomplete_outcome,
         newly_committed: true,
     };
-    let event_json = serde_json::to_string(&event).map_err(storage_error)?;
+    let event_json = serde_json::to_string(&response.event).map_err(storage_error)?;
     if event_json.len() > EVENT_JSON_MAX_BYTES {
         return Err(RepositoryError::OperationTooLarge);
     }
@@ -177,7 +234,7 @@ pub(crate) fn mutate_in_transaction(
             params![
                 revision_to_i64(revision)?,
                 operation_id.to_string(),
-                effect.event_type.as_str(),
+                response.event.event_type.as_str(),
                 subject_type,
                 subject_id,
                 now.to_string(),
@@ -191,7 +248,7 @@ pub(crate) fn mutate_in_transaction(
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 revision_to_i64(revision)?,
-                effect.event_type.as_str(),
+                response.event.event_type.as_str(),
                 operation_id.to_string(),
                 event_json,
                 now.to_string(),
@@ -479,6 +536,133 @@ mod tests {
     use rusqlite::Connection;
 
     use super::retained_event_bytes;
+
+    #[tokio::test]
+    async fn outer_commit_publishes_in_order_despite_dropped_and_reversed_replies() {
+        use std::{
+            future::Future,
+            pin::Pin,
+            sync::{Arc, Mutex, mpsc},
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        use junban_app::{CommittedEvent, EventCatchUp, EventSink, JunbanService, Repository};
+        use junban_domain::{OperationId, TaskDraft, TaskId, TaskTitle};
+
+        struct Recorder {
+            events: Mutex<Vec<CommittedEvent>>,
+            before_reply: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+        }
+        impl EventSink for Recorder {
+            fn publish(&self, event: CommittedEvent) {
+                if event.revision == 2
+                    && let Some((entered, release)) = self.before_reply.lock().unwrap().take()
+                {
+                    entered.send(()).unwrap();
+                    let _ = release.recv();
+                }
+                self.events.lock().unwrap().push(event);
+            }
+        }
+
+        fn assert_pending<F: Future + ?Sized>(future: Pin<&mut F>) {
+            assert!(
+                future
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+
+        let directory = std::env::temp_dir().join(format!("junban-commit-{}", OperationId::new()));
+        {
+            let owner = crate::ProfileOwner::open(&directory).unwrap();
+            let repo = Arc::new(owner.repository());
+            let (publishing, entered_publish) = mpsc::channel();
+            let (finish_publish, release_publish) = mpsc::channel();
+            let sink = Arc::new(Recorder {
+                events: Mutex::new(Vec::new()),
+                before_reply: Mutex::new(Some((publishing, release_publish))),
+            });
+            let service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
+            // A second facade sharing this sink must not double-register it.
+            let _second_service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
+            let create = |id, title: &str| service.create_task_simple(id, title.to_owned(), None);
+
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let mut blocked = repo.block_worker(entered_tx, release_rx);
+            assert_pending(blocked.as_mut());
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            let operations = [OperationId::new(), OperationId::new(), OperationId::new()];
+            let mut abandoned = Box::pin(create(operations[0], "abandoned caller"));
+            assert_pending(abandoned.as_mut());
+            drop(abandoned);
+            let mut second = Box::pin(create(operations[1], "second"));
+            let mut third = Box::pin(create(operations[2], "third"));
+            assert_pending(second.as_mut());
+            assert_pending(third.as_mut());
+            release_tx.send(()).unwrap();
+            // Even the second one's reply must still be pending inside its
+            // post-commit notification, not merely delivered sometime later.
+            entered_publish.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_pending(second.as_mut());
+            finish_publish.send(()).unwrap();
+            let third = third.await.unwrap();
+            let second = second.await.unwrap();
+            blocked.await.unwrap();
+            assert_eq!((second.event.revision, third.event.revision), (2, 3));
+
+            let replay = create(operations[1], "second").await.unwrap();
+            assert!(!replay.newly_committed);
+            assert_eq!(
+                serde_json::to_vec(&second).unwrap(),
+                serde_json::to_vec(&replay).unwrap()
+            );
+
+            // Stage a real nested child mutation, then discard its entire outer
+            // transaction, just as an invocation owner can do after effect validation.
+            let rejected = TaskId::new();
+            repo.plugin_request(move |connection, _| {
+                connection.execute_batch("BEGIN IMMEDIATE").map_err(crate::rows::storage_error)?;
+                let child = crate::task_ops::create_task(
+                    connection,
+                    OperationId::new(),
+                    rejected,
+                    TaskDraft::new(TaskTitle::new("rolled back").unwrap()),
+                    jiff::Timestamp::now(),
+                );
+                connection.execute_batch("ROLLBACK").map_err(crate::rows::storage_error)?;
+                child
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                repo.get_task(rejected).await.unwrap_err(),
+                junban_app::RepositoryError::NotFound,
+            );
+            let EventCatchUp::Page {
+                events,
+                latest_revision,
+                has_more,
+            } = repo.list_events(0).await.unwrap()
+            else {
+                panic!("expected retained events");
+            };
+            assert!(!has_more);
+            assert_eq!(latest_revision, 3);
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|event| (event.revision, event.operation_id))
+                    .collect::<Vec<_>>(),
+                [(1, operations[0]), (2, operations[1]), (3, operations[2])]
+            );
+            assert_eq!(*sink.events.lock().unwrap(), events);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn retained_event_budget_counts_utf8_bytes_not_characters() {

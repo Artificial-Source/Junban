@@ -359,15 +359,13 @@ pub fn sign_registry_index(
     require_publisher_authority(&current_packages, &publisher_public_key)?;
     require_index_package_agreement(verified.index(), &current_packages)?;
 
-    // Publish the public key first. A public key without an index grants no
-    // package authority. If the second no-replace publication loses a race,
-    // retain the complete first output: portable std has no conditional unlink
-    // operation that can prove it would not delete a racing replacement.
-    write_new_output(root_public_key_output, &root_public_key)?;
-    if write_new_output(index_output, &index_bytes).is_err() {
-        return Err(ArtifactError::PartialPublication);
-    }
-    Ok(())
+    publish_registry_outputs(
+        root_public_key_output,
+        &root_public_key,
+        index_output,
+        &index_bytes,
+        write_new_output,
+    )
 }
 
 /// Publicly verify registry authority and generate the exact product include
@@ -1303,6 +1301,23 @@ fn write_new_output(path: &Path, bytes: &[u8]) -> Result<(), ArtifactError> {
     )
 }
 
+fn publish_registry_outputs(
+    root_path: &Path,
+    root_bytes: &[u8; 32],
+    index_path: &Path,
+    index_bytes: &[u8],
+    mut publish: impl FnMut(&Path, &[u8]) -> Result<(), ArtifactError>,
+) -> Result<(), ArtifactError> {
+    // A public key without an index grants no package authority. Keep the
+    // first output if the index cannot be published: removing it would race
+    // with replacement, and portable std provides no conditional unlink.
+    publish(root_path, root_bytes)?;
+    match publish(index_path, index_bytes) {
+        result @ (Ok(()) | Err(ArtifactError::OutputDurability)) => result,
+        Err(_) => Err(ArtifactError::PartialPublication),
+    }
+}
+
 fn write_new_public_key_output(path: &Path, bytes: &[u8; 32]) -> Result<(), ArtifactError> {
     write_new_output_with(
         path,
@@ -1974,6 +1989,53 @@ mod tests {
         assert_eq!(result, Err(ArtifactError::OutputDurability));
         assert_eq!(fs::read(output).unwrap(), bytes);
         assert_no_output_temps(&root.0);
+    }
+
+    #[test]
+    fn registry_publication_reports_the_second_outputs_actual_state() {
+        let key_bytes = &[17; 32];
+        let index_bytes = b"complete signed index bytes";
+        for (fail_after_link, expected) in [
+            (false, ArtifactError::PartialPublication),
+            (true, ArtifactError::OutputDurability),
+        ] {
+            let root = TestDir::new();
+            let key_path = root.0.join("root.pub");
+            let index_path = root.0.join("index.jri");
+            let result = publish_registry_outputs(
+                &key_path,
+                key_bytes,
+                &index_path,
+                index_bytes,
+                |path, bytes| {
+                    if path == key_path.as_path() {
+                        return write_new_output(path, bytes);
+                    }
+                    write_new_output_with(
+                        path,
+                        bytes,
+                        |file, bytes| {
+                            if !fail_after_link {
+                                return Err(io::Error::other("injected staging write failure"));
+                            }
+                            file.write_all(bytes).and_then(|()| file.sync_all())
+                        },
+                        |_| Err(io::Error::other("injected directory sync failure")),
+                    )
+                },
+            );
+            assert_eq!(result, Err(expected));
+            assert_eq!(fs::read(&key_path).unwrap(), key_bytes);
+            if fail_after_link {
+                assert_eq!(fs::read(&index_path).unwrap(), index_bytes);
+            } else {
+                assert_eq!(
+                    fs::symlink_metadata(&index_path).unwrap_err().kind(),
+                    io::ErrorKind::NotFound,
+                );
+            }
+            assert_no_output_temps(&root.0);
+        }
     }
 
     #[test]

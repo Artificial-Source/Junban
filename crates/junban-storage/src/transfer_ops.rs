@@ -14,8 +14,8 @@ use junban_app::{
 };
 use junban_domain::{
     CSV_TRANSFER_HEADER, EntityName, HexColor, MARKDOWN_TRANSFER_HEADER, MAX_BULK_IDS, OperationId,
-    Project, ProjectId, SortOrder, Tag, TagId, TagName, Task, TaskActivityAction, TaskDraft, TaskId,
-    TransferApply, TransferFormat, TransferPreview, draft_to_task_fields, preview_transfer,
+    Project, ProjectId, SortOrder, Tag, TagId, TagName, Task, TaskActivityAction, TaskDraft,
+    TaskId, TransferApply, TransferFormat, TransferPreview, draft_to_task_fields, preview_transfer,
     write_csv_transfer_task, write_markdown_transfer_task,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    field_activity, insert_task, load_project, load_tag, normalize_tag_name, storage_error,
-    revision_to_i64, task_from_row,
+    field_activity, insert_task, load_project, load_tag, normalize_tag_name, revision_to_i64,
+    storage_error, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
 use crate::{ensure_private_dir, set_private_file_permissions};
@@ -224,7 +224,12 @@ pub(crate) fn validate_legacy_import_tag_history(
         .query_row(
             "SELECT subject_type, subject_id FROM activity
              WHERE revision = ?1 AND operation_id = ?2 AND kind = ?3 AND created_at = ?4",
-            params![revision, operation_id, event.event_type.as_str(), event.occurred_at.to_string()],
+            params![
+                revision,
+                operation_id,
+                event.event_type.as_str(),
+                event.occurred_at.to_string()
+            ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
@@ -233,12 +238,19 @@ pub(crate) fn validate_legacy_import_tag_history(
     let (action, import) = match (subject_type.as_str(), event.primary.as_ref()) {
         ("import", None)
             if subject_id.len() == 64
-                && subject_id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+                && subject_id
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
         {
             ("created", true)
         }
         ("operation", Some(primary)) if primary.id == subject_id => {
-            let first_task = event.affected.task_ids.first().ok_or_else(invalid)?.to_string();
+            let first_task = event
+                .affected
+                .task_ids
+                .first()
+                .ok_or_else(invalid)?
+                .to_string();
             // Start with the indexed task audit and link to the exact predecessor.
             // Activity survives expiration of both source receipts and undo material.
             let (source_revision, preceding_action): (i64, String) = connection
@@ -272,8 +284,13 @@ pub(crate) fn validate_legacy_import_tag_history(
                 .query(params![source_revision, subject_id, preceding_action])
                 .map_err(storage_error)?;
             while let Some(row) = rows.next().map_err(storage_error)? {
-                let id = TaskId::parse(row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?)
-                    .map_err(storage_error)?;
+                let id = TaskId::parse(
+                    row.get_ref(0)
+                        .map_err(storage_error)?
+                        .as_str()
+                        .map_err(storage_error)?,
+                )
+                .map_err(storage_error)?;
                 if !expected.remove(&id) {
                     return Err(invalid());
                 }
@@ -281,7 +298,14 @@ pub(crate) fn validate_legacy_import_tag_history(
             if !expected.is_empty() {
                 return Err(invalid());
             }
-            (if preceding_action == "deleted" { "restored" } else { "deleted" }, false)
+            (
+                if preceding_action == "deleted" {
+                    "restored"
+                } else {
+                    "deleted"
+                },
+                false,
+            )
         }
         _ => return Err(invalid()),
     };
@@ -296,11 +320,30 @@ pub(crate) fn validate_legacy_import_tag_history(
         let mut rows = statement.query([revision]).map_err(storage_error)?;
         for expected in &event.affected.task_ids {
             let row = rows.next().map_err(storage_error)?.ok_or_else(invalid)?;
-            if row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)? != operation_id
-                || TaskId::parse(row.get_ref(1).map_err(storage_error)?.as_str().map_err(storage_error)?)
-                    .map_err(storage_error)? != *expected
-                || row.get_ref(2).map_err(storage_error)?.as_str().map_err(storage_error)? != action
-                || row.get::<_, Option<String>>(3).map_err(storage_error)?.as_deref()
+            if row
+                .get_ref(0)
+                .map_err(storage_error)?
+                .as_str()
+                .map_err(storage_error)?
+                != operation_id
+                || TaskId::parse(
+                    row.get_ref(1)
+                        .map_err(storage_error)?
+                        .as_str()
+                        .map_err(storage_error)?,
+                )
+                .map_err(storage_error)?
+                    != *expected
+                || row
+                    .get_ref(2)
+                    .map_err(storage_error)?
+                    .as_str()
+                    .map_err(storage_error)?
+                    != action
+                || row
+                    .get::<_, Option<String>>(3)
+                    .map_err(storage_error)?
+                    .as_deref()
                     != import.then_some("import")
             {
                 return Err(invalid());
@@ -324,7 +367,11 @@ pub(crate) fn validate_legacy_import_tag_history(
             .map_err(storage_error)?;
         let mut rows = statement.query([&operation_id]).map_err(storage_error)?;
         if let Some(row) = rows.next().map_err(storage_error)? {
-            let json = row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?;
+            let json = row
+                .get_ref(0)
+                .map_err(storage_error)?
+                .as_str()
+                .map_err(storage_error)?;
             if json.len() > crate::tx::RECEIPT_MATERIAL_MAX_BYTES {
                 return Err(invalid());
             }
@@ -355,14 +402,26 @@ pub(crate) fn validate_legacy_import_tag_history(
         .map_err(storage_error)?;
     let mut rows = statement.query([&operation_id]).map_err(storage_error)?;
     if let Some(row) = rows.next().map_err(storage_error)? {
-        let json = row.get_ref(0).map_err(storage_error)?.as_str().map_err(storage_error)?;
+        let json = row
+            .get_ref(0)
+            .map_err(storage_error)?
+            .as_str()
+            .map_err(storage_error)?;
         if json.len() > crate::tx::RECEIPT_MATERIAL_MAX_BYTES {
             return Err(invalid());
         }
         let inverse: InverseTags<'_> = serde_json::from_str(json).map_err(storage_error)?;
-        let expected_kind = if action == "deleted" { "restore_import" } else { "delete_import" };
+        let expected_kind = if action == "deleted" {
+            "restore_import"
+        } else {
+            "delete_import"
+        };
         if inverse.kind != expected_kind
-            || !inverse.tags.iter().map(|tag| tag.id).eq(event.affected.tag_ids.iter().copied())
+            || !inverse
+                .tags
+                .iter()
+                .map(|tag| tag.id)
+                .eq(event.affected.tag_ids.iter().copied())
         {
             return Err(invalid());
         }
@@ -526,7 +585,9 @@ fn json_task_entry(
 
 fn write_csv_export(connection: &Connection, file: &mut File) -> Result<usize, RepositoryError> {
     let mut writer = BufWriter::new(file);
-    writer.write_all(CSV_TRANSFER_HEADER.as_bytes()).map_err(storage_error)?;
+    writer
+        .write_all(CSV_TRANSFER_HEADER.as_bytes())
+        .map_err(storage_error)?;
     let pages = for_each_task_page(connection, |tasks, project_names, tag_names| {
         for task in tasks {
             write_csv_transfer_task(&mut writer, task, project_names, tag_names)
@@ -538,9 +599,14 @@ fn write_csv_export(connection: &Connection, file: &mut File) -> Result<usize, R
     Ok(pages)
 }
 
-fn write_markdown_export(connection: &Connection, file: &mut File) -> Result<usize, RepositoryError> {
+fn write_markdown_export(
+    connection: &Connection,
+    file: &mut File,
+) -> Result<usize, RepositoryError> {
     let mut writer = BufWriter::new(file);
-    writer.write_all(MARKDOWN_TRANSFER_HEADER.as_bytes()).map_err(storage_error)?;
+    writer
+        .write_all(MARKDOWN_TRANSFER_HEADER.as_bytes())
+        .map_err(storage_error)?;
     let pages = for_each_task_page(connection, |tasks, _, _| {
         for task in tasks {
             write_markdown_transfer_task(&mut writer, task).map_err(storage_error)?;
@@ -900,7 +966,10 @@ mod tests {
             let input = apply(tagged_tasks(count));
             let now = Timestamp::now();
             let operation = operation_id();
-            let first = repo.apply_import(operation, input.clone(), now).await.unwrap();
+            let first = repo
+                .apply_import(operation, input.clone(), now)
+                .await
+                .unwrap();
             let retry = repo.apply_import(operation, input, now).await.unwrap();
             assert!(first.newly_committed);
             assert!(!retry.newly_committed);
@@ -912,7 +981,10 @@ mod tests {
             let undo = repo.undo(operation, operation_id(), now).await.unwrap();
             assert_eq!(undo.event.affected.tag_ids.len(), expected_affected);
             assert!(repo.list_catalog().await.unwrap().tags.is_empty());
-            let redo = repo.undo(undo.event.operation_id, operation_id(), now).await.unwrap();
+            let redo = repo
+                .undo(undo.event.operation_id, operation_id(), now)
+                .await
+                .unwrap();
             assert_eq!(redo.event.affected.tag_ids.len(), expected_affected);
             assert_eq!(repo.list_catalog().await.unwrap().tags.len(), count);
             repo.create_backup().await.unwrap();
@@ -924,9 +996,15 @@ mod tests {
         let (dir, owner, source) = repository();
         let input = apply(tagged_tasks(MAX_BULK_IDS + 1));
         let now = Timestamp::now();
-        let imported = source.apply_import(operation_id(), input.clone(), now).await.unwrap();
+        let imported = source
+            .apply_import(operation_id(), input.clone(), now)
+            .await
+            .unwrap();
         let import_id = imported.event.operation_id;
-        let undo = source.undo(imported.event.operation_id, operation_id(), now).await.unwrap();
+        let undo = source
+            .undo(imported.event.operation_id, operation_id(), now)
+            .await
+            .unwrap();
         drop(source);
         drop(owner);
 
@@ -936,7 +1014,9 @@ mod tests {
             expand_to_historic_import_event(&connection, mutation);
         }
         // Event retention can drop the original event while its receipt still replays.
-        connection.execute("DELETE FROM events WHERE revision = 1", []).unwrap();
+        connection
+            .execute("DELETE FROM events WHERE revision = 1", [])
+            .unwrap();
         drop(connection);
 
         let owner = ProfileOwner::open(&dir.0).unwrap();
@@ -946,7 +1026,9 @@ mod tests {
         drop(owner);
         let connection = Connection::open(dir.0.join(crate::DATABASE_FILE)).unwrap();
         // Receipt expiry can independently drop inverse data while the undo event stays.
-        connection.execute_batch("DELETE FROM operation_undo; DELETE FROM operation_receipts;").unwrap();
+        connection
+            .execute_batch("DELETE FROM operation_undo; DELETE FROM operation_receipts;")
+            .unwrap();
         drop(connection);
         let owner = ProfileOwner::open(&dir.0).unwrap();
         let source = owner.repository();
@@ -956,7 +1038,10 @@ mod tests {
         drop(owner);
         let connection = Connection::open(dir.0.join(crate::DATABASE_FILE)).unwrap();
         connection
-            .execute("UPDATE task_activity SET field = NULL WHERE revision = 1 AND sequence = 0", [])
+            .execute(
+                "UPDATE task_activity SET field = NULL WHERE revision = 1 AND sequence = 0",
+                [],
+            )
             .unwrap();
         drop(connection);
         let owner = ProfileOwner::open(&dir.0).unwrap();
@@ -967,10 +1052,7 @@ mod tests {
         let (_restored_dir, _restored_owner, restored) = repository();
         let candidate = restored.prepare_restore(backup).await.unwrap();
         restored.restore_backup(candidate).await.unwrap();
-        let replay = restored
-            .apply_import(import_id, input, now)
-            .await
-            .unwrap();
+        let replay = restored.apply_import(import_id, input, now).await.unwrap();
         assert!(!replay.newly_committed);
         assert_eq!(replay.event.affected.tag_ids.len(), MAX_BULK_IDS + 1);
         let undo_replay = restored
@@ -978,10 +1060,19 @@ mod tests {
             .await
             .unwrap();
         assert!(!undo_replay.newly_committed);
-        assert_eq!(undo_replay.event.affected.tag_ids, replay.event.affected.tag_ids);
-        let redo = restored.undo(undo.event.operation_id, operation_id(), now).await.unwrap();
+        assert_eq!(
+            undo_replay.event.affected.tag_ids,
+            replay.event.affected.tag_ids
+        );
+        let redo = restored
+            .undo(undo.event.operation_id, operation_id(), now)
+            .await
+            .unwrap();
         assert!(redo.event.affected.tag_ids.is_empty());
-        assert_eq!(restored.list_catalog().await.unwrap().tags.len(), MAX_BULK_IDS + 1);
+        assert_eq!(
+            restored.list_catalog().await.unwrap().tags.len(),
+            MAX_BULK_IDS + 1
+        );
         restored.create_backup().await.unwrap();
     }
 
@@ -990,7 +1081,9 @@ mod tests {
         let tasks: Vec<_> = names
             .chunks(junban_domain::MAX_TAGS_PER_TASK)
             .enumerate()
-            .map(|(index, tags)| serde_json::json!({"title": format!("Task {index}"), "tags": tags}))
+            .map(
+                |(index, tags)| serde_json::json!({"title": format!("Task {index}"), "tags": tags}),
+            )
             .collect();
         serde_json::to_string(&tasks).unwrap()
     }
@@ -1037,12 +1130,27 @@ mod tests {
         );
         input.project_name_mapping = vec![("A".into(), "B".into()), ("B".into(), "A".into())];
         input.tag_name_mapping = vec![("Y".into(), "X".into()), ("Z".into(), "Y".into())];
-        let imported = repo.apply_import(operation_id(), input, Timestamp::now()).await.unwrap();
+        let imported = repo
+            .apply_import(operation_id(), input, Timestamp::now())
+            .await
+            .unwrap();
         let catalog = repo.list_catalog().await.unwrap();
-        for (index, (project, tag)) in [("B", "X"), ("A", "X"), ("C", "Y")].into_iter().enumerate() {
-            let task = repo.get_task(imported.event.affected.task_ids[index]).await.unwrap();
-            let assigned_project = catalog.projects.iter().find(|p| Some(p.id) == task.project_id).unwrap();
-            let assigned_tag = catalog.tags.iter().find(|t| task.tag_ids == [t.id]).unwrap();
+        for (index, (project, tag)) in [("B", "X"), ("A", "X"), ("C", "Y")].into_iter().enumerate()
+        {
+            let task = repo
+                .get_task(imported.event.affected.task_ids[index])
+                .await
+                .unwrap();
+            let assigned_project = catalog
+                .projects
+                .iter()
+                .find(|p| Some(p.id) == task.project_id)
+                .unwrap();
+            let assigned_tag = catalog
+                .tags
+                .iter()
+                .find(|t| task.tag_ids == [t.id])
+                .unwrap();
             assert_eq!(assigned_project.name.as_str(), project);
             assert_eq!(assigned_tag.name.as_str(), tag);
         }
@@ -1055,15 +1163,23 @@ mod tests {
         let seed: Vec<_> = (0..EXPORT_PAGE_SIZE)
             .map(|index| serde_json::json!({"title": format!("Seed {index:03}"), "tags": ["Home, work", "Keep; together", "Quotes \" and \\"]}))
             .collect();
-        let seeded = repo.apply_import(operation_id(), apply(serde_json::to_string(&seed).unwrap()), now)
-            .await.unwrap();
+        let seeded = repo
+            .apply_import(
+                operation_id(),
+                apply(serde_json::to_string(&seed).unwrap()),
+                now,
+            )
+            .await
+            .unwrap();
         let title = " Multiline \\ title\r\n日本語 ";
         let description = "  first\r\n\n- [x] a literal checklist\n  indented notes\n\n";
         let mut draft = TaskDraft::new(TaskTitle::new(title).unwrap());
         draft.description = junban_domain::MarkdownText::new(description).unwrap();
         draft.tag_ids = seeded.event.affected.tag_ids;
         draft.sort_order = SortOrder::new(EXPORT_PAGE_SIZE as i64);
-        repo.create_task(operation_id(), TaskId::new(), draft, Timestamp::now()).await.unwrap();
+        repo.create_task(operation_id(), TaskId::new(), draft, Timestamp::now())
+            .await
+            .unwrap();
 
         for (export, format) in [
             (ExportFormat::Csv, TransferFormat::Csv),
@@ -1073,18 +1189,30 @@ mod tests {
             let mut input = apply(fs::read_to_string(artifact.path()).unwrap());
             input.format = format;
             let (_new_dir, _new_owner, target) = repository();
-            let applied = target.apply_import(operation_id(), input, Timestamp::now()).await.unwrap();
+            let applied = target
+                .apply_import(operation_id(), input, Timestamp::now())
+                .await
+                .unwrap();
             assert_eq!(applied.event.affected.task_ids.len(), EXPORT_PAGE_SIZE + 1);
-            let task = target.get_task(*applied.event.affected.task_ids.last().unwrap()).await.unwrap();
+            let task = target
+                .get_task(*applied.event.affected.task_ids.last().unwrap())
+                .await
+                .unwrap();
             assert_eq!(task.title.as_str(), title);
             assert_eq!(task.description.as_str(), description);
             let catalog = target.list_catalog().await.unwrap();
-            let names: BTreeSet<_> = catalog.tags.iter()
+            let names: BTreeSet<_> = catalog
+                .tags
+                .iter()
                 .filter(|tag| task.tag_ids.contains(&tag.id))
-                .map(|tag| tag.name.as_str()).collect();
+                .map(|tag| tag.name.as_str())
+                .collect();
             match format {
                 TransferFormat::Csv => {
-                    assert_eq!(names, BTreeSet::from(["Home, work", "Keep; together", "Quotes \" and \\"]));
+                    assert_eq!(
+                        names,
+                        BTreeSet::from(["Home, work", "Keep; together", "Quotes \" and \\"])
+                    );
                 }
                 TransferFormat::Markdown => assert!(names.is_empty()),
                 _ => unreachable!(),
@@ -1096,19 +1224,25 @@ mod tests {
     async fn transfer_decoder_limit_never_partially_applies() {
         let (_dir, _owner, repo) = repository();
         let inputs = [
-            (TransferFormat::Csv, format!(
-                "{CSV_TRANSFER_HEADER}One,,,,Project,[]\nTwo,,,,Project,[],extra\n"
-            )),
-            (TransferFormat::Json, format!(
-                r#"[{{"title":"One","project":"Project"}},{{"title":"Two","extra":{}0{}}}]"#,
-                "[".repeat(40), "]".repeat(40)
-            )),
+            (
+                TransferFormat::Csv,
+                format!("{CSV_TRANSFER_HEADER}One,,,,Project,[]\nTwo,,,,Project,[],extra\n"),
+            ),
+            (
+                TransferFormat::Json,
+                format!(
+                    r#"[{{"title":"One","project":"Project"}},{{"title":"Two","extra":{}0{}}}]"#,
+                    "[".repeat(40),
+                    "]".repeat(40)
+                ),
+            ),
         ];
         for (format, content) in inputs {
             let mut input = apply(content);
             input.format = format;
             assert!(matches!(
-                repo.apply_import(operation_id(), input, Timestamp::now()).await,
+                repo.apply_import(operation_id(), input, Timestamp::now())
+                    .await,
                 Err(RepositoryError::Validation(_))
             ));
             assert_eq!(repo.get_sync_state().await.unwrap().revision, 0);

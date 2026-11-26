@@ -476,9 +476,15 @@ async fn recover_one_dispatch(state: &ServerState, approval: AiToolApproval) -> 
         .map_err(ai_recovery_error)?;
     let context = ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings);
     let result = bound_chat_result(
-        execute_approved_tool(&state.service, action, &context, dispatch_operation_id, true)
-            .await
-            .map_err(ai_recovery_error)?,
+        execute_approved_tool(
+            &state.service,
+            action,
+            &context,
+            dispatch_operation_id,
+            true,
+        )
+        .await
+        .map_err(ai_recovery_error)?,
     )
     .map_err(ai_recovery_error)?;
     finish_dispatched_tool_result(

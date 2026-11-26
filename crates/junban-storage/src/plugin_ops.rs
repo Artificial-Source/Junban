@@ -41,9 +41,9 @@ use junban_app::{
     ResourceSnapshot, ResyncScope, RevokePluginGrantsRequest, SetPluginSettingRequest,
     TransitionPluginInvocationRequest, TrustPublisherRequest, VerifiedBundledPluginAdmission,
     VerifiedPluginCursorSkipRequest, bundled_plugin_entry, classify_plugin_resync_event,
-    convert_active_plugin_event,
-    plugin_committed_event_content_hash, plugin_invalidating_event_request_digest,
-    plugin_invocation_request_hash, plugin_manifest_entry_authority, plugin_resync_request_hash,
+    convert_active_plugin_event, plugin_committed_event_content_hash,
+    plugin_invalidating_event_request_digest, plugin_invocation_request_hash,
+    plugin_manifest_entry_authority, plugin_resync_request_hash,
     plugin_retained_event_payload_hash, plugin_retention_loss_request_digest,
 };
 use junban_domain::{OperationId, ProjectId, TagId, TaskId};
@@ -63,8 +63,8 @@ use crate::{
     rows::{load_project, load_tag, load_task, revision_to_i64, storage_error},
     task_ops,
     tx::{
-        MutationEffect, RECEIPT_MATERIAL_MAX_BYTES, canonical_json, cleanup_expired_receipts,
-        mutate, mutate_in_transaction, prune_retained_events, read_receipt_response,
+        MutationEffect, RECEIPT_MATERIAL_MAX_BYTES, after_mutation_commit, canonical_json,
+        cleanup_expired_receipts, mutate, mutate_in_transaction, read_receipt_response,
         write_receipt_response_in_transaction,
     },
 };
@@ -859,7 +859,12 @@ fn trust_allows_install(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(storage_error)?;
-    if !plugin_execution_allowed(bundled, community_enabled, publisher_active, publisher_revoked) {
+    if !plugin_execution_allowed(
+        bundled,
+        community_enabled,
+        publisher_active,
+        publisher_revoked,
+    ) {
         return Err(RepositoryError::Conflict);
     }
     Ok(())
@@ -1649,7 +1654,9 @@ pub(crate) fn retry_plugin(
                 plugins
                     .iter()
                     .find(|candidate| candidate.plugin_id == *dependency)
-                    .is_none_or(|candidate| !candidate.desired_enabled || !candidate.policy_eligible)
+                    .is_none_or(|candidate| {
+                        !candidate.desired_enabled || !candidate.policy_eligible
+                    })
             })
         {
             return Err(RepositoryError::Conflict);
@@ -2537,30 +2544,60 @@ fn validate_kv_replacement(entries: &[(String, Vec<u8>)]) -> Result<(), Reposito
     Ok(())
 }
 
+fn validate_kv_patch_quota(
+    connection: &Connection,
+    plugin_id: &PluginId,
+    patch: &PluginKvPatch,
+) -> Result<(), RepositoryError> {
+    validate_kv_patch(patch)?;
+    let (mut count, mut bytes): (i64, i64) = connection
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(value)), 0)
+             FROM plugin_kv WHERE plugin_id = ?1",
+            [plugin_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(storage_error)?;
+    if count > PLUGIN_KV_KEYS_MAX as i64 || bytes > PLUGIN_KV_BYTES_MAX as i64 {
+        return Err(RepositoryError::Storage(
+            "plugin KV bound exceeded".to_owned(),
+        ));
+    }
+    let mut old_length = connection
+        .prepare_cached("SELECT LENGTH(value) FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2")
+        .map_err(storage_error)?;
+    let mut length_at = |key: &str| {
+        old_length
+            .query_row(params![plugin_id.as_str(), key], |row| row.get::<_, i64>(0))
+            .optional()
+            .map_err(storage_error)
+    };
+    for key in &patch.delete {
+        if let Some(old) = length_at(key)? {
+            count -= 1;
+            bytes -= old;
+        }
+    }
+    for (key, value) in &patch.set {
+        if let Some(old) = length_at(key)? {
+            bytes -= old;
+        } else {
+            count += 1;
+        }
+        bytes += value.len() as i64;
+    }
+    if count > PLUGIN_KV_KEYS_MAX as i64 || bytes > PLUGIN_KV_BYTES_MAX as i64 {
+        return Err(RepositoryError::OperationTooLarge);
+    }
+    Ok(())
+}
+
 fn apply_kv_patch(
     connection: &Connection,
     plugin: &InstalledPlugin,
     patch: &PluginKvPatch,
     now: Timestamp,
-) -> Result<Vec<PluginKvEntry>, RepositoryError> {
-    validate_kv_patch(patch)?;
-    let current = list_plugin_kv(connection, plugin.plugin_id.clone())?;
-    let mut projected: BTreeMap<String, Vec<u8>> = current
-        .into_iter()
-        .map(|entry| (entry.key, entry.value))
-        .collect();
-    for key in &patch.delete {
-        projected.remove(key);
-    }
-    for (key, value) in &patch.set {
-        projected.insert(key.clone(), value.clone());
-    }
-    let bytes = projected
-        .values()
-        .fold(0_usize, |total, value| total.saturating_add(value.len()));
-    if projected.len() > PLUGIN_KV_KEYS_MAX || bytes > PLUGIN_KV_BYTES_MAX {
-        return Err(RepositoryError::OperationTooLarge);
-    }
+) -> Result<(), RepositoryError> {
     for key in &patch.delete {
         connection
             .execute(
@@ -2569,6 +2606,10 @@ fn apply_kv_patch(
             )
             .map_err(storage_error)?;
     }
+    if patch.set.is_empty() {
+        return Ok(());
+    }
+    let updated_at = now.to_string();
     for (key, value) in &patch.set {
         connection
             .execute(
@@ -2576,16 +2617,11 @@ fn apply_kv_patch(
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(plugin_id, key) DO UPDATE SET
                     value = excluded.value, updated_at = excluded.updated_at",
-                params![
-                    plugin.plugin_id.as_str(),
-                    key.as_str(),
-                    value,
-                    now.to_string(),
-                ],
+                params![plugin.plugin_id.as_str(), key, value, updated_at],
             )
             .map_err(storage_error)?;
     }
-    list_plugin_kv(connection, plugin.plugin_id.clone())
+    Ok(())
 }
 
 fn apply_kv_replacement(
@@ -2593,24 +2629,27 @@ fn apply_kv_replacement(
     plugin: &InstalledPlugin,
     entries: &[(String, Vec<u8>)],
     now: Timestamp,
-) -> Result<Vec<PluginKvEntry>, RepositoryError> {
-    validate_kv_replacement(entries)?;
+) -> Result<(), RepositoryError> {
     connection
         .execute(
             "DELETE FROM plugin_kv WHERE plugin_id = ?1",
             [plugin.plugin_id.as_str()],
         )
         .map_err(storage_error)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let updated_at = now.to_string();
     for (key, value) in entries {
         connection
             .execute(
                 "INSERT INTO plugin_kv(plugin_id, key, value, updated_at)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![plugin.plugin_id.as_str(), key, value, now.to_string()],
+                params![plugin.plugin_id.as_str(), key, value, updated_at],
             )
             .map_err(storage_error)?;
     }
-    list_plugin_kv(connection, plugin.plugin_id.clone())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2622,7 +2661,6 @@ fn patch_plugin_kv_for_test(
     patch: PluginKvPatch,
     now: Timestamp,
 ) -> Result<Vec<PluginKvEntry>, RepositoryError> {
-    validate_kv_patch(&patch)?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
@@ -2635,9 +2673,10 @@ fn patch_plugin_kv_for_test(
     {
         return Err(RepositoryError::Conflict);
     }
-    let result = apply_kv_patch(&transaction, &plugin, &patch, now)?;
+    validate_kv_patch_quota(&transaction, &plugin_id, &patch)?;
+    apply_kv_patch(&transaction, &plugin, &patch, now)?;
     transaction.commit().map_err(storage_error)?;
-    Ok(result)
+    list_plugin_kv(connection, plugin_id)
 }
 
 fn load_plugin_cursor(
@@ -3959,12 +3998,14 @@ pub(crate) fn mark_plugin_invalidating_event(
             ),
             Ok(PluginResyncEvent::Invalidating) | Err(_)
         ),
-        PluginDeliveryMode::Active => convert_active_plugin_event(
-            &request.expected_cursor.event_epoch,
-            &event,
-            &plugin.manifest.subscriptions,
-        )
-        .is_err(),
+        PluginDeliveryMode::Active => matches!(
+            convert_active_plugin_event(
+                &request.expected_cursor.event_epoch,
+                &event,
+                &plugin.manifest.subscriptions,
+            ),
+            Ok(PluginActiveEvent::ResyncRequired) | Err(_)
+        ),
         PluginDeliveryMode::StartingResync => false,
     };
     if event_epoch != request.expected_cursor.event_epoch
@@ -4792,6 +4833,7 @@ fn load_exact_retained_event(
         .ok_or(RepositoryError::Conflict)?;
     let event: CommittedEvent = serde_json::from_str(&row.3).map_err(storage_error)?;
     crate::backup_ops::validate_committed_event(&event)?;
+    crate::transfer_ops::validate_legacy_import_tag_history(connection, &event)?;
     if row.0 != revision_i64
         || event.revision != revision
         || event.event_type.as_str() != row.1
@@ -4870,6 +4912,46 @@ fn invocation_request_material(request: &ReservePluginInvocationRequest, now: Ti
         + now
             .checked_add((PLUGIN_INVOCATION_RETENTION_DAYS * 24).hours())
             .map_or(0, |value| value.to_string().len())
+}
+
+fn visit_expired_invocations(
+    connection: &Connection,
+    now: Timestamp,
+    states: [PluginInvocationState; 2],
+    mut visit: impl FnMut(&rusqlite::Row<'_>) -> Result<(), RepositoryError>,
+) -> Result<(), RepositoryError> {
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT operation_id, plugin_id, retain_until FROM plugin_invocations
+             WHERE state IN (?1, ?2) LIMIT ?3",
+        )
+        .map_err(storage_error)?;
+    let mut rows = statement
+        .query(params![
+            invocation_state_name(states[0]),
+            invocation_state_name(states[1]),
+            PLUGIN_INVOCATIONS_MAX as i64 + 1,
+        ])
+        .map_err(storage_error)?;
+    for _ in 0..PLUGIN_INVOCATIONS_MAX {
+        let Some(row) = rows.next().map_err(storage_error)? else {
+            return Ok(());
+        };
+        let retain_until = row.get_ref(2).map_err(storage_error)?;
+        let retain_until = parse_timestamp(
+            retain_until.as_str().map_err(storage_error)?,
+            "invocation retention timestamp",
+        )?;
+        if retain_until <= now {
+            visit(row)?;
+        }
+    }
+    if rows.next().map_err(storage_error)?.is_some() {
+        return Err(RepositoryError::Storage(
+            "plugin invocation bound exceeded".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -5022,13 +5104,27 @@ fn reserve_plugin_invocation_with_delivery(
         Err(error) => return Err(error),
     }
 
-    transaction
-        .execute(
-            "DELETE FROM plugin_invocations
-             WHERE retain_until <= ?1 AND state IN ('reserved', 'effect_committing')",
-            [now.to_string()],
-        )
-        .map_err(storage_error)?;
+    let mut expired = Vec::<String>::new();
+    visit_expired_invocations(
+        &transaction,
+        now,
+        [
+            PluginInvocationState::Reserved,
+            PluginInvocationState::EffectCommitting,
+        ],
+        |row| {
+            expired.push(row.get(0).map_err(storage_error)?);
+            Ok(())
+        },
+    )?;
+    if !expired.is_empty() {
+        let mut delete = transaction
+            .prepare_cached("DELETE FROM plugin_invocations WHERE operation_id = ?1")
+            .map_err(storage_error)?;
+        for operation_id in &expired {
+            delete.execute([operation_id]).map_err(storage_error)?;
+        }
+    }
     if has_other_active_invocation(&transaction, &request.plugin_id, None)? {
         return Err(RepositoryError::Conflict);
     }
@@ -5121,9 +5217,7 @@ fn reserve_plugin_invocation_with_delivery(
             },
         )?;
         transaction.commit().map_err(storage_error)?;
-        if committed.newly_committed {
-            let _ = prune_retained_events(connection);
-        }
+        after_mutation_commit(connection, &committed);
         return Err(RepositoryError::OperationTooLarge);
     }
     let retain_until = now
@@ -5843,25 +5937,8 @@ fn commit_plugin_invocation_with_delivery(
             validate_kv_replacement(entries)?;
         }
         if let Some(patch) = &request.kv_patch {
-            validate_kv_patch(patch)?;
-            // Compute all KV bounds before the child mutation performs its first write.
-            let current = list_plugin_kv(connection, plugin.plugin_id.clone())?;
-            let mut projected: BTreeMap<String, Vec<u8>> = current
-                .into_iter()
-                .map(|entry| (entry.key, entry.value))
-                .collect();
-            for key in &patch.delete {
-                projected.remove(key);
-            }
-            for (key, value) in &patch.set {
-                projected.insert(key.clone(), value.clone());
-            }
-            let bytes = projected
-                .values()
-                .fold(0_usize, |total, value| total.saturating_add(value.len()));
-            if projected.len() > PLUGIN_KV_KEYS_MAX || bytes > PLUGIN_KV_BYTES_MAX {
-                return Err(RepositoryError::OperationTooLarge);
-            }
+            // Validate the projected quota before performing any invocation effects.
+            validate_kv_patch_quota(connection, &plugin.plugin_id, patch)?;
         }
 
         let terminal_kind = if dispatching_http {
@@ -5982,12 +6059,8 @@ fn commit_plugin_invocation_with_delivery(
                 let _ = connection.execute_batch("ROLLBACK");
                 return Err(storage_error(error));
             }
-            if committed
-                .mutation
-                .as_ref()
-                .is_some_and(|mutation| mutation.newly_committed)
-            {
-                let _ = prune_retained_events(connection);
+            if let Some(mutation) = &committed.mutation {
+                after_mutation_commit(connection, mutation);
             }
             Ok(committed)
         }
@@ -6831,7 +6904,7 @@ pub(crate) fn fence_plugin_graph(
         return Err(RepositoryError::Conflict);
     }
     transaction.commit().map_err(storage_error)?;
-    let _ = prune_retained_events(connection);
+    after_mutation_commit(connection, &outcome.mutation);
     Ok(outcome)
 }
 
@@ -6905,7 +6978,6 @@ pub(crate) fn reconcile_packages(
     now: Timestamp,
 ) -> Result<PluginPackageReconciliation, RepositoryError> {
     let plugins = load_plugins(connection)?;
-    validate_current_graph(connection, &plugins)?;
     if plugins.is_empty() {
         let cleanup = store
             .cleanup_orphans(&HashSet::new())
@@ -6934,23 +7006,38 @@ pub(crate) fn reconcile_packages(
             invalid.insert(plugin.plugin_id.clone());
         }
     }
-    let mut expired_ambiguity = HashSet::new();
-    {
-        let mut statement = connection
-            .prepare(
-                "SELECT DISTINCT plugin_id FROM plugin_invocations
-                 WHERE state IN ('dispatching_http', 'ambiguous_http') AND retain_until <= ?1",
-            )
-            .map_err(storage_error)?;
-        let rows = statement
-            .query_map([now.to_string()], |row| row.get::<_, String>(0))
-            .map_err(storage_error)?;
-        for row in rows {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage_error)?;
+    transaction
+        .execute_batch("PRAGMA defer_foreign_keys = ON;")
+        .map_err(storage_error)?;
+    let policy_disabled = fence_policy_ineligible_plugins(&transaction, &plugins, now)?;
+    let plugins = if policy_disabled.is_empty() {
+        plugins
+    } else {
+        load_plugins(&transaction)?
+    };
+    validate_current_graph(&transaction, &plugins)?;
+    let mut expired_ambiguity = BTreeMap::<PluginId, Vec<String>>::new();
+    visit_expired_invocations(
+        &transaction,
+        now,
+        [
+            PluginInvocationState::DispatchingHttp,
+            PluginInvocationState::AmbiguousHttp,
+        ],
+        |row| {
+            let plugin_id = PluginId::parse(row.get::<_, String>(1).map_err(storage_error)?)
+                .map_err(storage_error)?;
             expired_ambiguity
-                .insert(PluginId::parse(row.map_err(storage_error)?).map_err(storage_error)?);
-        }
-    }
-    let (head, earliest_retained): (i64, Option<i64>) = connection
+                .entry(plugin_id)
+                .or_default()
+                .push(row.get(0).map_err(storage_error)?);
+            Ok(())
+        },
+    )?;
+    let (head, earliest_retained): (i64, Option<i64>) = transaction
         .query_row(
             "SELECT global_revision, (SELECT MIN(revision) FROM events)
              FROM app_state WHERE singleton = 1",
@@ -6964,7 +7051,7 @@ pub(crate) fn reconcile_packages(
         .transpose()?;
     let mut retention_lost = HashSet::new();
     for plugin in &plugins {
-        let cursor = load_plugin_cursor(connection, &plugin.plugin_id)?;
+        let cursor = load_plugin_cursor(&transaction, &plugin.plugin_id)?;
         if !cursor.resync_required
             && cursor.revision < head
             && earliest_retained.is_none_or(|earliest| {
@@ -6978,7 +7065,7 @@ pub(crate) fn reconcile_packages(
         }
     }
     let mut dependency_impacted = HashSet::new();
-    for root in invalid.iter().chain(&expired_ambiguity) {
+    for root in invalid.iter().chain(expired_ambiguity.keys()) {
         for dependent in dependent_closure(&plugins, root) {
             if plugins.iter().any(|plugin| {
                 plugin.plugin_id == dependent
@@ -6991,7 +7078,7 @@ pub(crate) fn reconcile_packages(
     }
     for plugin in &plugins {
         let invalid_package = invalid.contains(&plugin.plugin_id);
-        let expired_http = expired_ambiguity.contains(&plugin.plugin_id);
+        let expired_http = expired_ambiguity.contains_key(&plugin.plugin_id);
         let dependency_unavailable = dependency_impacted.contains(&plugin.plugin_id);
         let requires_new_epoch = invalid_package
             || expired_http
@@ -7005,12 +7092,6 @@ pub(crate) fn reconcile_packages(
         }
     }
 
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(storage_error)?;
-    transaction
-        .execute_batch("PRAGMA defer_foreign_keys = ON;")
-        .map_err(storage_error)?;
     // A crash after durable pre-send transition is honestly ambiguous. Other
     // in-flight states have no external uncertainty and are abandoned.
     transaction
@@ -7033,15 +7114,16 @@ pub(crate) fn reconcile_packages(
         .iter()
         .filter(|plugin| {
             invalid.contains(&plugin.plugin_id)
-                || expired_ambiguity.contains(&plugin.plugin_id)
+                || expired_ambiguity.contains_key(&plugin.plugin_id)
                 || dependency_impacted.contains(&plugin.plugin_id)
         })
         .map(|plugin| plugin.plugin_id.clone())
+        .chain(policy_disabled)
         .collect();
     let material_transitions: Vec<_> = plugins
         .iter()
         .filter_map(|plugin| {
-            let reason = if expired_ambiguity.contains(&plugin.plugin_id) {
+            let reason = if expired_ambiguity.contains_key(&plugin.plugin_id) {
                 Some(ReconciliationHealthReason::HttpAmbiguous)
             } else if dependency_impacted.contains(&plugin.plugin_id) {
                 Some(ReconciliationHealthReason::DependencyFailed)
@@ -7066,7 +7148,8 @@ pub(crate) fn reconcile_packages(
     let apply_updates = |tx: &Connection| -> Result<(), RepositoryError> {
         for plugin in &plugins {
             let invalid_package = invalid.contains(&plugin.plugin_id);
-            let expired_http = expired_ambiguity.contains(&plugin.plugin_id);
+            let expired_operations = expired_ambiguity.get(&plugin.plugin_id);
+            let expired_http = expired_operations.is_some();
             let lost_events = retention_lost.contains(&plugin.plugin_id);
             let dependency_unavailable = dependency_impacted.contains(&plugin.plugin_id);
             let restart_activation = plugin.desired_enabled
@@ -7160,13 +7243,13 @@ pub(crate) fn reconcile_packages(
                 ],
             )
             .map_err(storage_error)?;
-            if expired_http {
-                tx.execute(
-                    "DELETE FROM plugin_invocations
-                         WHERE plugin_id = ?1 AND state = 'ambiguous_http' AND retain_until <= ?2",
-                    params![plugin.plugin_id.as_str(), now.to_string()],
-                )
-                .map_err(storage_error)?;
+            if let Some(operation_ids) = expired_operations {
+                let mut delete = tx
+                    .prepare_cached("DELETE FROM plugin_invocations WHERE operation_id = ?1")
+                    .map_err(storage_error)?;
+                for operation_id in operation_ids {
+                    delete.execute([operation_id]).map_err(storage_error)?;
+                }
             }
             // Even when code, a dependency, or one older delivery becomes unavailable,
             // every still-retained HTTP ambiguity keeps its stable delivery identity.
@@ -7198,11 +7281,12 @@ pub(crate) fn reconcile_packages(
             transitions: material_transitions,
         };
         let request = canonical_json(&typed)?;
-        let operation_id =
-            derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
+        let operation_id = derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
         let ReconciliationHealthRequest::ReconcilePluginHealth { transitions } = typed;
-        let affected: Vec<_> = transitions.into_iter().map(|transition| transition.plugin_id).collect();
-        let primary_id = affected.first().cloned();
+        let affected: Vec<_> = transitions
+            .into_iter()
+            .map(|transition| transition.plugin_id)
+            .collect();
         material_commit = Some(mutate_in_transaction(
             &transaction,
             operation_id,
@@ -7210,22 +7294,19 @@ pub(crate) fn reconcile_packages(
             now,
             |tx, _| {
                 apply_updates(tx)?;
-                let primary = primary_id
-                    .as_ref()
-                    .map(|plugin_id| load_installed_plugin(tx, plugin_id))
-                    .transpose()?;
+                let primary = load_installed_plugin(tx, &affected[0])?;
                 Ok(plugin_effect(
                     EventType::PLUGIN_HEALTH_CHANGED,
-                    primary.as_ref(),
+                    Some(&primary),
                     affected,
-                    primary_id.as_ref(),
+                    Some(&primary.plugin_id),
                 ))
             },
         )?);
     }
     transaction.commit().map_err(storage_error)?;
-    if material_commit.is_some_and(|committed| committed.newly_committed) {
-        let _ = prune_retained_events(connection);
+    if let Some(committed) = &material_commit {
+        after_mutation_commit(connection, committed);
     }
     let cleanup = store
         .cleanup_orphans(&referenced)
@@ -7244,6 +7325,7 @@ mod tests {
         fs::{self, File},
         io::{Read as _, Seek as _},
         path::PathBuf,
+        sync::{Arc, Mutex},
     };
 
     use ed25519_dalek::{Signer as _, SigningKey};
@@ -7277,6 +7359,24 @@ mod tests {
 
     use super::*;
     use crate::tx::global_revision;
+
+    #[derive(Default)]
+    struct CommitRecorder(Mutex<Vec<CommittedEvent>>);
+
+    impl junban_app::EventSink for CommitRecorder {
+        fn publish(&self, event: CommittedEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    fn record_outer_commits(connection: &mut Connection) -> Arc<CommitRecorder> {
+        let recorder = Arc::new(CommitRecorder::default());
+        let sink: Arc<dyn junban_app::EventSink> = recorder.clone();
+        let subscribers = Arc::new(crate::tx::CommitSubscribers::default());
+        subscribers.subscribe(Arc::downgrade(&sink));
+        crate::tx::CommitSubscribers::attach(connection, subscribers).unwrap();
+        recorder
+    }
 
     const KEY_BYTES: [u8; 32] = [23; 32];
     static PACKAGE_MEMORY_TEST_ACTIVE: std::sync::atomic::AtomicBool =
@@ -7550,7 +7650,7 @@ mod tests {
         bytes: &[u8],
         authority: &PluginPackageAuthority,
         root_key: &SigningKey,
-    ) -> VerifiedBundledPluginAdmission {
+    ) -> Result<VerifiedBundledPluginAdmission, junban_plugin_sdk::SdkError> {
         let index = RegistryIndex {
             schema_version: 1,
             junban_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -7595,6 +7695,26 @@ mod tests {
             &registry,
             authority.plugin_id(),
             &authority.manifest().version,
+        )
+    }
+
+    fn shipped_pomodoro_admission() -> VerifiedBundledPluginAdmission {
+        let registry = junban_app::bundled_plugin_registry().unwrap();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == "pomodoro")
+            .unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/registry")
+            .join(&entry.filename);
+        let bytes = fs::read(path).unwrap();
+        VerifiedBundledPluginAdmission::new(
+            PluginPackageAdmission::inspect(stage_bytes(&bytes)).unwrap(),
+            registry,
+            &PluginId::parse("pomodoro").unwrap(),
+            &entry.version,
         )
         .unwrap()
     }
@@ -9592,7 +9712,8 @@ mod tests {
         let mut connection = profile.connection();
         let store = PluginPackageStore::open(&profile.path).unwrap();
         let now = Timestamp::constant(1_800_000_040, 0);
-        let (bytes, package, _) = package("bundled-plugin", "1.0.0");
+        let (bytes, package, _) = package("pomodoro", "0.1.0");
+        publish_bytes(&store, &bytes).unwrap();
 
         assert_eq!(
             install_plugin(
@@ -9612,27 +9733,222 @@ mod tests {
         );
 
         let root_key = SigningKey::from_bytes(&[91; 32]);
-        let admission = verified_registry_admission(&bytes, &package, &root_key);
+        assert!(verified_registry_admission(&bytes, &package, &root_key).is_err());
         assert!(
+            VerifiedBundledPluginAdmission::new(
+                PluginPackageAdmission::inspect(stage_bytes(&bytes)).unwrap(),
+                junban_app::bundled_plugin_registry().unwrap(),
+                package.plugin_id(),
+                &package.manifest().version,
+            )
+            .is_err()
+        );
+
+        let admission = shipped_pomodoro_admission();
+        let plugin_id = admission.package().plugin_id().clone();
+        let public_key = *admission.package().publisher_public_key();
+        install_bundled_plugin_admission(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            admission,
+            false,
+            false,
+            now,
+        )
+        .unwrap();
+        assert!(list_publisher_trust(&connection).unwrap().is_empty());
+        assert!(
+            !get_community_plugin_policy(&connection)
+                .unwrap()
+                .community_registry_enabled
+        );
+        let installed = get_installed_plugin(&connection, plugin_id.clone()).unwrap();
+        assert!(installed.is_bundled());
+        assert!(installed.policy_eligible);
+        let mut capabilities: Vec<_> = installed
+            .manifest
+            .permissions
+            .iter()
+            .map(|permission| permission.capability)
+            .collect();
+        capabilities.sort_unstable();
+        let granted = grant_capabilities(&mut connection, &installed, &capabilities, now);
+        let active = activate_plugin(&mut connection, &store, &granted, now);
+        assert_eq!(active.runtime_state, PluginRuntimeState::Active);
+        assert_eq!(
+            open_plugin_component_sources(
+                &mut connection,
+                &store,
+                vec![component_selection(&active)]
+            )
+            .unwrap()
+            .len(),
+            1
+        );
+
+        drop(connection);
+        let mut connection = profile.connection();
+        reconcile_packages(&mut connection, &store, now).unwrap();
+        let reopened = get_installed_plugin(&connection, plugin_id.clone()).unwrap();
+        assert!(reopened.is_bundled() && reopened.policy_eligible && reopened.desired_enabled);
+        assert_eq!(reopened.granted_capabilities, capabilities);
+        assert_eq!(
+            open_plugin_component_sources(
+                &mut connection,
+                &store,
+                vec![component_selection(&reopened)],
+            )
+            .unwrap()
+            .len(),
+            1
+        );
+
+        let trust = TrustPublisherRequest::new(public_key);
+        let key_id = trust.key_id.clone();
+        trust_publisher(&mut connection, OperationId::new(), trust, now).unwrap();
+        revoke_publisher(&mut connection, OperationId::new(), key_id, now).unwrap();
+        let revoked = get_installed_plugin(&connection, plugin_id.clone()).unwrap();
+        assert!(revoked.is_bundled());
+        assert!(!revoked.policy_eligible && !revoked.desired_enabled);
+        assert_eq!(
+            set_plugin_desired_enabled(
+                &mut connection,
+                &store,
+                OperationId::new(),
+                plugin_id,
+                true,
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
             install_bundled_plugin_admission(
                 &mut connection,
                 &store,
                 OperationId::new(),
-                admission,
-                false,
+                shipped_pomodoro_admission(),
+                true,
                 false,
                 now,
             )
-            .unwrap()
-            .committed()
-            .is_some()
+            .unwrap_err(),
+            RepositoryError::Conflict
         );
+    }
+
+    #[tokio::test]
+    async fn restricted_policy_fences_community_work_and_normal_open_repairs_legacy_state() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::now();
+        let root =
+            install_named_fixture(&mut connection, &store, "community-root", Vec::new(), now);
+        let dependent = install_named_fixture(
+            &mut connection,
+            &store,
+            "community-dependent",
+            vec![Dependency {
+                id: root.plugin_id.to_string(),
+                requirement: "^1.0".to_owned(),
+                services: Vec::new(),
+            }],
+            now,
+        );
+        let admission = shipped_pomodoro_admission();
+        let bundled_id = admission.package().plugin_id().clone();
+        install_bundled_plugin_admission(
+            &mut connection,
+            &store,
+            OperationId::new(),
+            admission,
+            false,
+            false,
+            now,
+        )
+        .unwrap();
+        let bundled = get_installed_plugin(&connection, bundled_id.clone()).unwrap();
+        let bundled = activate_plugin(&mut connection, &store, &bundled, now);
+        let root = grant_capabilities(
+            &mut connection,
+            &root,
+            &[Capability::Commands, Capability::Http],
+            now,
+        );
+        let root = activate_plugin(&mut connection, &store, &root, now);
+        let dependent = activate_plugin(&mut connection, &store, &dependent, now);
+        let request = ReservePluginInvocationRequest {
+            operation_id: OperationId::new(),
+            plugin_id: root.plugin_id.clone(),
+            package_generation: root.package_generation,
+            activation_epoch: root.activation_epoch,
+            hook_kind: PluginHookKind::InvokeCommand,
+            entry: PluginManifestEntry::Command {
+                command_id: PluginId::parse("run").unwrap(),
+            },
+            request_sha256: Sha256Digest::of(b"policy transition test"),
+            delivery_operation_id: OperationId::new(),
+            resync_session: None,
+        };
+        let ambiguous = reserve_ambiguous(&mut connection, request.clone(), now);
+        let mutation =
+            set_community_plugin_policy(&mut connection, OperationId::new(), false, now).unwrap();
         assert_eq!(
-            get_installed_plugin(&connection, package.plugin_id().clone())
-                .unwrap()
-                .plugin_id,
-            *package.plugin_id()
+            mutation.event.affected.plugin_ids,
+            [dependent.plugin_id.clone(), root.plugin_id.clone()]
         );
+        for prior in [&root, &dependent] {
+            let fenced = get_installed_plugin(&connection, prior.plugin_id.clone()).unwrap();
+            assert!(!fenced.policy_eligible && !fenced.desired_enabled);
+            assert_eq!(fenced.activation_epoch, prior.activation_epoch + 1);
+            assert_eq!(fenced.granted_capabilities, prior.granted_capabilities);
+        }
+        assert_eq!(
+            get_installed_plugin(&connection, bundled_id.clone()).unwrap(),
+            bundled
+        );
+        let pending = load_invocation(&connection, ambiguous).unwrap();
+        assert_eq!(pending.activation_epoch, root.activation_epoch + 1);
+        assert_eq!(pending.delivery_operation_id, request.delivery_operation_id);
+        assert_eq!(pending.state, PluginInvocationState::AmbiguousHttp);
+        let mut stale = request;
+        stale.operation_id = OperationId::new();
+        assert_eq!(
+            reserve_invocation_for_test(&mut connection, stale, now).unwrap_err(),
+            RepositoryError::Conflict
+        );
+
+        // Model the durable state accepted by the previous Restricted Mode
+        // route: both community rows remain enabled under the restrictive bit.
+        set_community_plugin_policy(&mut connection, OperationId::new(), true, now).unwrap();
+        let root = get_installed_plugin(&connection, root.plugin_id).unwrap();
+        let dependent = get_installed_plugin(&connection, dependent.plugin_id).unwrap();
+        // Resolve the synthetic dispatch before ordinary enable; enabling does
+        // not authorize any previously ambiguous external send.
+        connection
+            .execute("DELETE FROM plugin_invocations", [])
+            .unwrap();
+        let root = activate_plugin(&mut connection, &store, &root, now);
+        let dependent = activate_plugin(&mut connection, &store, &dependent, now);
+        connection
+            .execute("UPDATE plugin_policy SET community_enabled = 0", [])
+            .unwrap();
+        drop(connection);
+
+        let owner = crate::ProfileOwner::open(&profile.path).unwrap();
+        let repository = owner.repository();
+        for prior in [root, dependent] {
+            let fenced = repository
+                .get_installed_plugin(prior.plugin_id)
+                .await
+                .unwrap();
+            assert!(!fenced.policy_eligible && !fenced.desired_enabled);
+            assert_eq!(fenced.activation_epoch, prior.activation_epoch + 1);
+        }
+        let bundled = repository.get_installed_plugin(bundled_id).await.unwrap();
+        assert!(bundled.is_bundled() && bundled.policy_eligible && bundled.desired_enabled);
     }
 
     #[test]
@@ -9741,6 +10057,180 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn invocation_kv_exact_quota_and_one_byte_over_are_atomic() {
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::constant(1_800_000_051, 0);
+        let plugin = install_fixture(&mut connection, &store, now);
+        let plugin = grant_capabilities(
+            &mut connection,
+            &plugin,
+            &[
+                Capability::Commands,
+                Capability::EventsSubscribe,
+                Capability::Storage,
+            ],
+            now,
+        );
+        let plugin = activate_plugin(&mut connection, &store, &plugin, now);
+        let begin_effect = |connection: &mut Connection,
+                            request: ReservePluginInvocationRequest| {
+            let operation_id = request.operation_id;
+            reserve_invocation_for_test(connection, request, now).unwrap();
+            transition_invocation_for_test(
+                connection,
+                TransitionPluginInvocationRequest {
+                    operation_id,
+                    plugin_id: plugin.plugin_id.clone(),
+                    package_generation: plugin.package_generation,
+                    activation_epoch: plugin.activation_epoch,
+                    expected_state: PluginInvocationState::Reserved,
+                    next_state: PluginInvocationState::EffectCommitting,
+                },
+                now,
+            )
+            .unwrap();
+        };
+        let commit = |invocation_operation_id, patch, cursor| {
+            plan(CommitPluginInvocationRequest {
+                invocation_operation_id,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                outcome: PluginInvocationPublicOutcome::Completed,
+                child_operation_id: None,
+                domain_effect: None,
+                kv_patch: Some(patch),
+                resync_kv: None,
+                cursor,
+                resync_session: None,
+            })
+        };
+
+        task_ops::create_task(
+            &mut connection,
+            OperationId::new(),
+            TaskId::new(),
+            TaskDraft::new(TaskTitle::new("KV event").unwrap()),
+            now,
+        )
+        .unwrap();
+        let cursor = get_plugin_cursor(&connection, plugin.plugin_id.clone()).unwrap();
+        let event_id = OperationId::new();
+        begin_effect(
+            &mut connection,
+            retention_test_invocation_request(&plugin, event_id, OperationId::new()),
+        );
+        let advance = AdvancePluginCursorRequest {
+            plugin_id: plugin.plugin_id.clone(),
+            package_generation: plugin.package_generation,
+            activation_epoch: plugin.activation_epoch,
+            expected: PluginCursorPosition::from(&cursor),
+            next: PluginCursorPosition {
+                event_epoch: cursor.event_epoch.clone(),
+                revision: cursor.revision + 1,
+                resync_required: false,
+            },
+        };
+        let full = |extra_byte| {
+            let mut set = (0..32)
+                .map(|index| (format!("key/{index:02}"), vec![index as u8; 65_536]))
+                .collect::<Vec<_>>();
+            if extra_byte {
+                set.push(("new".to_owned(), vec![1]));
+            }
+            PluginKvPatch {
+                set,
+                delete: Vec::new(),
+            }
+        };
+        assert_eq!(
+            commit_invocation_for_test(
+                &mut connection,
+                commit(event_id, full(true), Some(advance.clone())),
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::OperationTooLarge
+        );
+        assert!(
+            list_plugin_kv(&connection, plugin.plugin_id.clone())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            get_plugin_cursor(&connection, plugin.plugin_id.clone()).unwrap(),
+            cursor
+        );
+        let committed = commit_invocation_for_test(
+            &mut connection,
+            commit(event_id, full(false), Some(advance)),
+            now,
+        )
+        .unwrap();
+        assert_eq!(committed.cursor.unwrap().revision, cursor.revision + 1);
+        let at_limit = list_plugin_kv(&connection, plugin.plugin_id.clone()).unwrap();
+        assert_eq!(
+            at_limit
+                .iter()
+                .map(|entry| entry.value.len())
+                .sum::<usize>(),
+            2_097_152
+        );
+
+        let command = ReservePluginInvocationRequest {
+            operation_id: OperationId::new(),
+            plugin_id: plugin.plugin_id.clone(),
+            package_generation: plugin.package_generation,
+            activation_epoch: plugin.activation_epoch,
+            hook_kind: PluginHookKind::InvokeCommand,
+            entry: PluginManifestEntry::Command {
+                command_id: PluginId::parse("run").unwrap(),
+            },
+            request_sha256: Sha256Digest::of(b"kv quota"),
+            delivery_operation_id: OperationId::new(),
+            resync_session: None,
+        };
+        begin_effect(&mut connection, command.clone());
+        let replace = |length| PluginKvPatch {
+            set: vec![
+                ("key/00".to_owned(), vec![42; 65_535]),
+                ("moved".to_owned(), vec![7; 65_536]),
+                ("new".to_owned(), vec![1; length]),
+            ],
+            delete: vec!["key/31".to_owned(), "missing".to_owned()],
+        };
+        assert_eq!(
+            commit_invocation_for_test(
+                &mut connection,
+                commit(command.operation_id, replace(2), None),
+                now,
+            )
+            .unwrap_err(),
+            RepositoryError::OperationTooLarge
+        );
+        assert_eq!(
+            list_plugin_kv(&connection, plugin.plugin_id.clone()).unwrap(),
+            at_limit
+        );
+        assert!(matches!(
+            reserve_invocation_for_test(&mut connection, command.clone(), now).unwrap(),
+            ReservedPluginInvocation::InFlightReplay(_),
+        ));
+        commit_invocation_for_test(
+            &mut connection,
+            commit(command.operation_id, replace(1), None),
+            now,
+        )
+        .unwrap();
+        assert!(matches!(
+            reserve_invocation_for_test(&mut connection, command, now).unwrap(),
+            ReservedPluginInvocation::TerminalReplay(_),
+        ));
     }
 
     #[test]
@@ -10790,12 +11280,14 @@ mod tests {
             plan_result(combined_effect),
             Err(RepositoryError::Conflict)
         ));
+        let recorder = record_outer_commits(&mut connection);
         assert!(
             commit_plugin_invocation_with(&mut connection, plan(request.clone()), now, || Err(
                 RepositoryError::Storage("injected terminal failure".to_owned())
             ),)
             .is_err()
         );
+        assert!(recorder.0.lock().unwrap().is_empty());
         assert_eq!(
             connection
                 .query_row::<i64, _, _>(
@@ -10818,10 +11310,9 @@ mod tests {
         );
 
         let committed = commit_invocation_for_test(&mut connection, plan(request), now).unwrap();
-        assert_eq!(
-            committed.mutation.unwrap().event.revision,
-            revision_before as u64 + 1
-        );
+        let event = committed.mutation.unwrap().event;
+        assert_eq!(event.revision, revision_before as u64 + 1);
+        assert_eq!(recorder.0.lock().unwrap().as_slice(), &[event]);
         assert_eq!(committed.cursor.unwrap().revision, cursor.revision + 1);
         assert_eq!(
             task_ops::get_task(&connection, task_id)
@@ -16081,25 +16572,34 @@ mod tests {
             now,
         );
         let plugin = activate_plugin(&mut connection, &store, &granted, now);
-        let operation_id = OperationId::new();
-        reserve_invocation_for_test(
-            &mut connection,
-            ReservePluginInvocationRequest {
-                operation_id,
-                plugin_id: plugin.plugin_id.clone(),
-                package_generation: plugin.package_generation,
-                activation_epoch: plugin.activation_epoch,
-                hook_kind: PluginHookKind::InvokeCommand,
-                entry: PluginManifestEntry::Command {
-                    command_id: PluginId::parse("run").unwrap(),
-                },
-                request_sha256: Sha256Digest::of(b"http"),
-                delivery_operation_id: OperationId::new(),
-                resync_session: None,
+        let reserve = |operation_id| ReservePluginInvocationRequest {
+            operation_id,
+            plugin_id: plugin.plugin_id.clone(),
+            package_generation: plugin.package_generation,
+            activation_epoch: plugin.activation_epoch,
+            hook_kind: PluginHookKind::InvokeCommand,
+            entry: PluginManifestEntry::Command {
+                command_id: PluginId::parse("run").unwrap(),
             },
-            now,
-        )
-        .unwrap();
+            request_sha256: Sha256Digest::of(b"http"),
+            delivery_operation_id: OperationId::new(),
+            resync_session: None,
+        };
+        let before = reserve_ambiguous(
+            &mut connection,
+            reserve(OperationId::new()),
+            Timestamp::constant(1_800_000_192, 999_999_999),
+        );
+        let after_request = reserve(OperationId::new());
+        let after_delivery = after_request.delivery_operation_id;
+        let after = reserve_ambiguous(
+            &mut connection,
+            after_request,
+            Timestamp::constant(1_800_000_193, 1),
+        );
+        let operation_id = OperationId::new();
+        let at = Timestamp::constant(1_800_000_193, 0);
+        reserve_invocation_for_test(&mut connection, reserve(operation_id), at).unwrap();
         transition_invocation_for_test(
             &mut connection,
             TransitionPluginInvocationRequest {
@@ -16110,7 +16610,7 @@ mod tests {
                 expected_state: PluginInvocationState::Reserved,
                 next_state: PluginInvocationState::DispatchingHttp,
             },
-            now,
+            at,
         )
         .unwrap();
         let revision_before: i64 = connection
@@ -16120,18 +16620,28 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let later = now.checked_add((30 * 24 + 12).hours()).unwrap();
+        let later = at
+            .checked_add((PLUGIN_INVOCATION_RETENTION_DAYS * 24).hours())
+            .unwrap();
+        let recorder = record_outer_commits(&mut connection);
         let result = reconcile_packages(&mut connection, &store, later).unwrap();
         assert_eq!(result.disabled, vec![plugin.plugin_id.clone()]);
         let suspended = get_installed_plugin(&connection, plugin.plugin_id).unwrap();
         assert_eq!(suspended.runtime_state, PluginRuntimeState::Suspended);
         assert!(!suspended.desired_enabled);
         assert_eq!(suspended.last_error_code.as_deref(), Some("http_ambiguous"));
-        assert_eq!(
-            load_invocation(&connection, operation_id).unwrap_err(),
-            RepositoryError::NotFound
-        );
-        assert!(list_plugin_invocations(&connection).unwrap().is_empty());
+        for expired in [before, operation_id] {
+            assert_eq!(
+                load_invocation(&connection, expired).unwrap_err(),
+                RepositoryError::NotFound
+            );
+        }
+        let retained = list_plugin_invocations(&connection).unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].operation_id, after);
+        assert_eq!(retained[0].delivery_operation_id, after_delivery);
+        assert_eq!(retained[0].state, PluginInvocationState::AmbiguousHttp);
+        assert_eq!(retained[0].activation_epoch, suspended.activation_epoch);
         let revision_after: i64 = connection
             .query_row(
                 "SELECT global_revision FROM app_state WHERE singleton = 1",
@@ -16140,15 +16650,31 @@ mod tests {
             )
             .unwrap();
         assert_eq!(revision_after, revision_before + 1);
-        let event_type: String = connection
+        let event = load_exact_retained_event(&connection, revision_after as u64).unwrap();
+        assert_eq!(event.event_type.as_str(), EventType::PLUGIN_HEALTH_CHANGED);
+        let (subject, request): (String, String) = connection
             .query_row(
-                "SELECT event_type FROM events WHERE revision = ?1",
-                [revision_after],
-                |row| row.get(0),
+                "SELECT activity.subject_id, receipt.request_json
+                 FROM activity
+                 JOIN operation_receipts AS receipt ON receipt.operation_id = activity.operation_id
+                 WHERE activity.operation_id = ?1",
+                [event.operation_id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(event_type, EventType::PLUGIN_HEALTH_CHANGED);
-        reconcile_packages(&mut connection, &store, later).unwrap();
+        assert_eq!(subject, suspended.plugin_id.as_str());
+        assert!(valid_reconciliation_health_request(
+            event.operation_id,
+            &request,
+            &event.affected.plugin_ids,
+        ));
+        assert!(
+            reconcile_packages(&mut connection, &store, later)
+                .unwrap()
+                .disabled
+                .is_empty()
+        );
+        assert_eq!(list_plugin_invocations(&connection).unwrap(), retained);
         assert_eq!(
             connection
                 .query_row::<i64, _, _>(
@@ -16159,6 +16685,87 @@ mod tests {
                 .unwrap(),
             revision_after
         );
+        assert_eq!(recorder.0.lock().unwrap().as_slice(), &[event]);
+    }
+
+    #[tokio::test]
+    async fn plugin_outer_reconciliation_notifies_after_a_dropped_worker_reply() {
+        use std::{
+            sync::mpsc,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        let profile = TestProfile::new();
+        let mut connection = profile.connection();
+        let store = PluginPackageStore::open(&profile.path).unwrap();
+        let now = Timestamp::now();
+        let installed = install_fixture(&mut connection, &store, now);
+        let granted = grant_capabilities(
+            &mut connection,
+            &installed,
+            &[Capability::Commands, Capability::Http],
+            now,
+        );
+        let active = activate_plugin(&mut connection, &store, &granted, now);
+        reserve_ambiguous(
+            &mut connection,
+            ReservePluginInvocationRequest {
+                operation_id: OperationId::new(),
+                plugin_id: active.plugin_id.clone(),
+                package_generation: active.package_generation,
+                activation_epoch: active.activation_epoch,
+                hook_kind: PluginHookKind::InvokeCommand,
+                entry: PluginManifestEntry::Command {
+                    command_id: PluginId::parse("run").unwrap(),
+                },
+                request_sha256: Sha256Digest::of(b"outer reconciliation test"),
+                delivery_operation_id: OperationId::new(),
+                resync_session: None,
+            },
+            now,
+        );
+        let expected_revision = global_revision(&connection).unwrap() + 1;
+        drop(connection);
+
+        let owner = crate::ProfileOwner::open(&profile.path).unwrap();
+        let repository = owner.repository();
+        let recorder = Arc::new(CommitRecorder::default());
+        let sink: Arc<dyn junban_app::EventSink> = recorder.clone();
+        repository.subscribe_to_commits(Arc::downgrade(&sink));
+        let (entered, blocked) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let mut barrier = repository.block_worker(entered, released);
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(barrier.as_mut().poll(&mut context).is_pending());
+        blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let later = now
+            .checked_add((PLUGIN_INVOCATION_RETENTION_DAYS * 24).hours())
+            .unwrap();
+        let mut abandoned = repository.reconcile_plugin_packages(later);
+        assert!(abandoned.as_mut().poll(&mut context).is_pending());
+        drop(abandoned);
+        release.send(()).unwrap();
+        barrier.await.unwrap();
+
+        let event = repository
+            .plugin_request(move |connection, _| {
+                load_exact_retained_event(connection, expected_revision)
+            })
+            .await
+            .unwrap();
+        assert_eq!(event.event_type.as_str(), EventType::PLUGIN_HEALTH_CHANGED);
+        assert_eq!(event.affected.plugin_ids.as_slice(), &[active.plugin_id]);
+        assert!(
+            repository
+                .reconcile_plugin_packages(later)
+                .await
+                .unwrap()
+                .disabled
+                .is_empty()
+        );
+        assert_eq!(recorder.0.lock().unwrap().as_slice(), &[event]);
     }
 
     #[test]
@@ -16411,12 +17018,50 @@ mod tests {
             delivery_operation_id: OperationId::new(),
             resync_session: None,
         };
-        reserve_invocation_for_test(&mut connection, reserve(OperationId::new()), now).unwrap();
-        assert_eq!(list_plugin_invocations(&connection).unwrap().len(), 1);
-        let later = now.checked_add((31 * 24).hours()).unwrap();
+        let future = OperationId::new();
+        let fractional = Timestamp::constant(1_800_000_195, 1);
+        let retention = (PLUGIN_INVOCATION_RETENTION_DAYS * 24).hours();
+        reserve_invocation_for_test(&mut connection, reserve(future), fractional).unwrap();
+        let blocked = reserve(OperationId::new());
+        let cutoff = now.checked_add(retention).unwrap();
+        assert_eq!(
+            reserve_invocation_for_test(&mut connection, blocked.clone(), cutoff).unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            list_plugin_invocations(&connection).unwrap()[0].operation_id,
+            future
+        );
+
+        let at_expiry = fractional.checked_add(retention).unwrap();
+        reserve_invocation_for_test(&mut connection, blocked.clone(), at_expiry).unwrap();
+        assert_eq!(
+            load_invocation(&connection, future).unwrap_err(),
+            RepositoryError::NotFound
+        );
+        transition_invocation_for_test(
+            &mut connection,
+            TransitionPluginInvocationRequest {
+                operation_id: blocked.operation_id,
+                plugin_id: plugin.plugin_id.clone(),
+                package_generation: plugin.package_generation,
+                activation_epoch: plugin.activation_epoch,
+                expected_state: PluginInvocationState::Reserved,
+                next_state: PluginInvocationState::EffectCommitting,
+            },
+            at_expiry,
+        )
+        .unwrap();
+        let later = at_expiry
+            .checked_add(retention)
+            .unwrap()
+            .checked_add(1.nanoseconds())
+            .unwrap();
         let current = OperationId::new();
         reserve_invocation_for_test(&mut connection, reserve(current), later).unwrap();
-        assert_eq!(list_plugin_invocations(&connection).unwrap().len(), 1);
+        let retained = list_plugin_invocations(&connection).unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].operation_id, current);
         terminalize_invocation_for_test(
             &mut connection,
             current,
@@ -16974,6 +17619,13 @@ mod tests {
         assert_eq!(retried.activation_epoch, recovered.activation_epoch + 1);
         assert_eq!(retried.last_error_code.as_deref(), Some("timeout"));
         assert_eq!(retried.next_retry_at, None);
+        let event =
+            load_exact_retained_event(&connection, global_revision(&connection).unwrap()).unwrap();
+        assert_eq!(event.event_type.as_str(), EventType::PLUGIN_RETRY_REQUESTED);
+        assert_eq!(
+            event.snapshot,
+            Some(ResourceSnapshot::plugin(retried.summary()))
+        );
         crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
     }
 

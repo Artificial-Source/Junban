@@ -7,10 +7,10 @@ use std::time::Duration;
 use junban_ai::{
     ChatMessage, ChatRole, FrameNormalizer, MAX_PROVIDER_RESPONSE_BYTES,
     MAX_PROVIDER_STREAM_FRAME_BYTES, MAX_RETRY_AFTER, ModelId, NormalizedProviderFrame,
-    NormalizedStreamEvent, ProviderChatRequest, ProviderEndpoint, ProviderError, ProviderHttpFactory,
-    ProviderKind, ProviderPreset, RequestBodyPhase, RetryDecision, RunCancel, SecretString, ToolCall,
-    bearer_authorization_header, classify_retry, consume_openai_compatible_sse, descriptor,
-    prepare_chat_request, redact_sensitive,
+    NormalizedStreamEvent, ProviderChatRequest, ProviderEndpoint, ProviderError,
+    ProviderHttpFactory, ProviderKind, ProviderPreset, RequestBodyPhase, RetryDecision, RunCancel,
+    SecretString, ToolCall, bearer_authorization_header, classify_retry,
+    consume_openai_compatible_sse, descriptor, prepare_chat_request, redact_sensitive,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -263,16 +263,21 @@ fn gemini_continuation_preserves_names_and_optional_ids() {
         max_output_tokens: None,
     };
     let first = prepare_chat_request(&endpoint, &request).unwrap();
-    assert_eq!(first.body["contents"], serde_json::json!([
-        {"role": "user", "parts": [{"text": "Read two things."}]}
-    ]));
+    assert_eq!(
+        first.body["contents"],
+        serde_json::json!([
+            {"role": "user", "parts": [{"text": "Read two things."}]}
+        ])
+    );
 
     let mut normalizer = FrameNormalizer::new(ProviderKind::GeminiGenerateContent);
     let NormalizedProviderFrame::Events(events) = normalizer
-        .push_data(r#"{"candidates":[{"content":{"parts":[
+        .push_data(
+            r#"{"candidates":[{"content":{"parts":[
             {"functionCall":{"id":"native-41","name":"list_projects","args":{}}},
             {"functionCall":{"name":"list_tags","args":{}}}
-        ]}}]}"#)
+        ]}}]}"#,
+        )
         .unwrap()
     else {
         panic!("expected tool proposals");
@@ -281,12 +286,20 @@ fn gemini_continuation_preserves_names_and_optional_ids() {
     let mut responses = Vec::new();
     for event in events {
         if let NormalizedStreamEvent::ToolProposed {
-            call_id, provider_call_id, name, arguments,
+            call_id,
+            provider_call_id,
+            name,
+            arguments,
         } = event
         {
             let response = serde_json::json!({"tool": name}).to_string();
             responses.push(ChatMessage::tool_result(call_id.clone(), response));
-            calls.push(ToolCall { call_id, provider_call_id, name, arguments });
+            calls.push(ToolCall {
+                call_id,
+                provider_call_id,
+                name,
+                arguments,
+            });
         }
     }
     request.messages.push(ChatMessage {
@@ -297,16 +310,19 @@ fn gemini_continuation_preserves_names_and_optional_ids() {
     });
     request.messages.extend(responses);
     let follow_up = prepare_chat_request(&endpoint, &request).unwrap();
-    assert_eq!(&follow_up.body["contents"].as_array().unwrap()[1..], &[
-        serde_json::json!({"role":"model","parts":[
-            {"functionCall":{"id":"native-41","name":"list_projects","args":{}}},
-            {"functionCall":{"name":"list_tags","args":{}}}
-        ]}),
-        serde_json::json!({"role":"user","parts":[
-            {"functionResponse":{"id":"native-41","name":"list_projects","response":{"tool":"list_projects"}}},
-            {"functionResponse":{"name":"list_tags","response":{"tool":"list_tags"}}}
-        ]}),
-    ]);
+    assert_eq!(
+        &follow_up.body["contents"].as_array().unwrap()[1..],
+        &[
+            serde_json::json!({"role":"model","parts":[
+                {"functionCall":{"id":"native-41","name":"list_projects","args":{}}},
+                {"functionCall":{"name":"list_tags","args":{}}}
+            ]}),
+            serde_json::json!({"role":"user","parts":[
+                {"functionResponse":{"id":"native-41","name":"list_projects","response":{"tool":"list_projects"}}},
+                {"functionResponse":{"name":"list_tags","response":{"tool":"list_tags"}}}
+            ]}),
+        ]
+    );
 }
 
 async fn stream_url(url: &str) -> Result<Vec<NormalizedStreamEvent>, ProviderError> {

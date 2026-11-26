@@ -59,9 +59,12 @@ async fn replan_events(context: &TestContext) -> Vec<junban_app::CommittedEvent>
 async fn list_time_blocks(context: &TestContext, from: &str, to: &str) -> Value {
     let response = context
         .request(
-            authenticated(Method::GET, &format!("/api/v1/time-blocks?from={from}&to={to}"))
-                .body(Body::empty())
-                .unwrap(),
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/time-blocks?from={from}&to={to}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -91,9 +94,16 @@ async fn assert_live_replan_dispatch(change_eligibility: bool) {
     let older = today.checked_sub(2.days()).unwrap().to_string();
     let newer = today.checked_sub(1.day()).unwrap().to_string();
     // Create out of chronological order: the reviewed list follows calendar order.
-    let later = create_block(&context, block_payload("Later", &newer, "09:00:00", "10:00:00")).await;
-    let earlier =
-        create_block(&context, block_payload("Earlier", &older, "09:00:00", "10:00:00")).await;
+    let later = create_block(
+        &context,
+        block_payload("Later", &newer, "09:00:00", "10:00:00"),
+    )
+    .await;
+    let earlier = create_block(
+        &context,
+        block_payload("Earlier", &older, "09:00:00", "10:00:00"),
+    )
+    .await;
     let expected = replan_payload(&context, "delete").await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let session_id = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
@@ -234,7 +244,8 @@ async fn consume_replan_for_recovery(
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
-    let session = AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap()).unwrap();
+    let session =
+        AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap()).unwrap();
     let identity = AiResponseIdentity::derive(OperationId::new());
     seed_ai_response_preflight(context, session, identity, 3).await;
     let round = identity.round(1);
@@ -346,8 +357,7 @@ async fn assert_replan_recovery(legacy: bool, already_committed: bool) {
     let view = get_approval(&reopened, &approval_id).await;
     let hash = view["approval"]["action_hash"].as_str().unwrap();
     assert_eq!(view["approval"]["arguments"], arguments);
-    let replay =
-        approve_replan(&reopened, &approval_id, hash, &caller_operation.to_string()).await;
+    let replay = approve_replan(&reopened, &approval_id, hash, &caller_operation.to_string()).await;
     assert_eq!(replay, view);
     let result = &view["result"];
     let events = replan_events(&reopened).await;
@@ -362,7 +372,10 @@ async fn assert_replan_recovery(legacy: bool, already_committed: bool) {
         assert_eq!(view["run"]["state"], "completed");
         assert_eq!(result["outcome"], "success");
         assert_eq!(result["operation_id"], child_id.to_string());
-        assert_eq!(result["data"]["affected"]["time_block_ids"], json!([block_id]));
+        assert_eq!(
+            result["data"]["affected"]["time_block_ids"],
+            json!([block_id])
+        );
         assert_eq!(events.len(), 1);
         assert_eq!(result["revision"], events[0].revision);
         if let Some(revision) = already_committed_revision {

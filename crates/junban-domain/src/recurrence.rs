@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LocalDueTime, RecurrenceRule, ValidationError};
 
 /// Intended day-of-month for monthly (and leap-day yearly) lineage, range 1..=31.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct MonthlyAnchorDay(u8);
 
@@ -41,6 +41,15 @@ impl MonthlyAnchorDay {
     #[must_use]
     pub const fn get(self) -> u8 {
         self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for MonthlyAnchorDay {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Self::new(u8::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
@@ -255,11 +264,7 @@ pub fn resolve_due_instant(
     due_date: Date,
     due_time: &LocalDueTime,
 ) -> Result<Timestamp, ValidationError> {
-    let zone =
-        TimeZone::get(due_time.time_zone.as_str()).map_err(|_| ValidationError::Invalid {
-            field: "time_zone",
-            reason: "unknown IANA timezone",
-        })?;
+    let zone = due_time.time_zone.resolve()?;
     let civil = due_date.to_datetime(due_time.time);
     let zoned = zone
         .to_zoned_datetime(civil)

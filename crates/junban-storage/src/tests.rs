@@ -146,7 +146,7 @@ async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     ];
 
     let snapshot = repository
-        .list_analysis_tasks(list_as_of_str("2026-07-28"))
+        .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
         .await
         .unwrap();
 
@@ -233,7 +233,7 @@ async fn weekly_cancellation_transition_survives_edits_reopen_recancel_and_repla
         let repository = repository.clone();
         async move {
             let tasks = repository
-                .list_analysis_tasks(list_as_of_str(today))
+                .list_analysis_tasks(list_as_of_str(today), AnalysisTaskScope::History)
                 .await
                 .unwrap()
                 .tasks;
@@ -310,11 +310,119 @@ async fn analysis_snapshot_rejects_more_than_the_task_read_limit() {
 
     assert_eq!(
         repository
-            .list_analysis_tasks(list_as_of_str("2026-07-28"))
+            .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
             .await,
         Err(RepositoryError::OperationTooLarge)
     );
     assert_eq!(MAX_ANALYSIS_TASK_READ, 20_000);
+}
+
+struct PlanningReadSink;
+
+impl junban_app::EventSink for PlanningReadSink {
+    fn publish(&self, _: junban_app::CommittedEvent) {
+        panic!("a planning read must not publish an event");
+    }
+}
+
+#[tokio::test]
+async fn daily_planning_limits_candidates_not_workspace_history() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH RECURSIVE history(value) AS (
+                 VALUES(1) UNION ALL SELECT value + 1 FROM history WHERE value < 20001
+             )
+             INSERT INTO tasks(id, title, status, due_date, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', value),
+                    'history', 'completed', '2026-07-28',
+                    '2026-07-27T12:00:00Z', '2026-07-01T12:00:00Z', '2026-07-27T12:00:00Z', 1
+             FROM history;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 7, 28);
+    let mut actionable = draft("Actionable");
+    actionable.description = MarkdownText::new("Keep this body").unwrap();
+    actionable.due_date = Some(today);
+    let focus_id = create_draft(&repository, actionable).await;
+    let focus = repository.get_task(focus_id).await.unwrap();
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository.clone()),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+
+    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+    assert!(page.overdue_tasks.is_empty());
+
+    repository
+        .execute_batch(
+            "UPDATE tasks SET status = 'pending', completed_at = NULL,
+                    due_date = '2026-07-29' WHERE title = 'history';"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+
+    repository
+        .execute_batch(
+            "UPDATE tasks SET due_date = '2026-07-27' WHERE title = 'history';".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service.daily_plan(today, None, &TimeZone::UTC).await,
+        Err(junban_app::AppError::ResultLimitExceeded)
+    );
+}
+
+#[tokio::test]
+async fn end_of_day_snapshot_keeps_exact_local_completion_boundaries() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH completions(n, title, instant) AS (VALUES
+                 (1, 'Previous day', '2026-03-08T04:59:59.999999999Z'),
+                 (2, 'First win', '2026-03-08T05:00:00Z'),
+                 (3, 'Last win', '2026-03-09T03:59:59.999999999Z'),
+                 (4, 'Next day', '2026-03-09T04:00:00Z')
+             )
+             INSERT INTO tasks(id, title, status, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', n), title, 'completed', instant,
+                    '2026-03-07T10:00:00Z', instant, 1
+             FROM completions;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 3, 8);
+    let tomorrow = jiff::civil::date(2026, 3, 9);
+    let mut carry = draft("Carry");
+    carry.due_date = Some(today);
+    let carry_id = create_draft(&repository, carry).await;
+    let mut next = draft("Tomorrow");
+    next.due_date = Some(tomorrow);
+    let next_id = create_draft(&repository, next).await;
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let page = service.end_of_day(today, None, &zone).await.unwrap();
+    let wins: Vec<_> = page.win_tasks.iter().map(|task| task.title.as_str()).collect();
+    assert_eq!(wins, ["Last win", "First win"]);
+    assert_eq!(page.carry_over_task_ids, [carry_id]);
+    assert_eq!(page.tomorrow_task_ids, [next_id]);
 }
 
 #[tokio::test]
@@ -1488,6 +1596,112 @@ fn advise_dont_need_pages_succeeds_on_private_synced_file() {
 }
 
 #[test]
+fn relative_private_artifact_publication_and_removal_are_durable() {
+    // Unique relative names avoid changing the process-wide working directory.
+    for parent in ["", "."] {
+        let path = Path::new(parent).join(format!(".junban-file-test-{}", uuid::Uuid::new_v4()));
+        atomic_publish_private_bytes(&path, b"first", false).unwrap();
+        let error = atomic_publish_private_bytes(&path, b"collision", false).unwrap_err();
+        assert!(!durability_uncertain(&error));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        atomic_publish_private_bytes(&path, b"updated", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"updated");
+        remove_private_file_durable(&path).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn private_artifact_reports_post_publish_sync_failure() {
+    let directory = TestDir::new();
+    let destination = directory.0.join("artifact");
+    let (mut file, temp) = create_private_artifact_temp(&destination).unwrap();
+    io::Write::write_all(&mut file, b"committed").unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    let error = publish_private_artifact_with(&temp, &destination, false, publish_file, |_| {
+        Err(io::Error::other("directory sync failed"))
+    })
+    .unwrap_err();
+    assert!(durability_uncertain(&error));
+    assert_eq!(fs::read(&destination).unwrap(), b"committed");
+    assert!(!temp.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_file_parent_creates_only_missing_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TestDir::new();
+    fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o750)).unwrap();
+    let destination = directory.0.join("new/nested/output");
+    ensure_private_file_parent(&destination).unwrap();
+    atomic_replace_private_file(&directory.0.join("existing-parent"), b"value").unwrap();
+    for (path, mode) in [
+        (directory.0.clone(), 0o750),
+        (directory.0.join("new"), 0o700),
+        (directory.0.join("new/nested"), 0o700),
+    ] {
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, mode);
+    }
+}
+
+#[test]
+fn validated_recovery_marker_blocks_normal_open_without_creating_database() {
+    let directory = TestDir::new();
+    persist_recovery_required(&directory.0).unwrap();
+    assert!(matches!(
+        ProfileOwner::open(&directory.0),
+        Err(OpenError::RecoveryRequired)
+    ));
+    assert!(!directory.0.join(DATABASE_FILE).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn private_artifact_denies_second_open_until_acl_is_installed() {
+    let directory = TestDir::new();
+    let path = directory.0.join("artifact");
+    create_owner_private_file_with(&path, |file| {
+        let error = File::open(&path).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+        protect_file_owner_only(file)
+    })
+    .unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn custom_profile_protects_existing_directory_and_child_files() {
+    let parent = TestDir::new();
+    let profile = parent.0.join("managed");
+    fs::create_dir(&profile).unwrap(); // inherited permissions before admission
+    let owner = ProfileOwner::open(&profile).unwrap();
+    fs::write(profile.join("inherited"), b"inert").unwrap();
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(r#"
+            $ErrorActionPreference = 'Stop'
+            $sid = [System.Security.Principal.SecurityIdentifier]
+            $root = Get-Acl -LiteralPath $env:JUNBAN_ACL_TEST_DIR
+            if (-not $root.AreAccessRulesProtected) { exit 1 }
+            foreach ($name in @('.', 'profile.lock', 'junban.sqlite3', 'inherited')) {
+                $acl = Get-Acl -LiteralPath (Join-Path $env:JUNBAN_ACL_TEST_DIR $name)
+                $rules = @($acl.GetAccessRules($true, $true, $sid))
+                if ($rules.Count -ne 1 -or
+                    $rules[0].IdentityReference.Value -ne $root.GetOwner($sid).Value -or
+                    $rules[0].AccessControlType -ne 'Allow') { exit 2 }
+            }
+        "#)
+        .env("JUNBAN_ACL_TEST_DIR", &profile)
+        .status()
+        .unwrap();
+    drop(owner);
+    assert!(status.success());
+}
+
+#[test]
 fn private_artifact_privacy_failure_happens_before_write() {
     let directory = TestDir::new();
     let path = directory.0.join("artifact");
@@ -1544,6 +1758,7 @@ fn private_artifact_finalize_failure_preserves_old_destination_and_temp() {
             assert!(replace);
             Err(io::Error::other("injected finalize failure"))
         },
+        sync_directory,
     )
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Other);
@@ -3839,13 +4054,7 @@ async fn reminder_owner_lost_returns_pending_with_backoff_then_reclaimable() {
         .acquire_reminder_lease(later, DEFAULT_REMINDER_LEASE_SECS)
         .await
         .unwrap();
-    // No automatic retry: claim finds nothing until explicit owner-lost sweep.
-    assert!(
-        repo.claim_due_reminders(new_lease.fence_term.clone(), later, 10, 90)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // The explicit recovery endpoint remains independent of claiming.
     let marked = repo
         .mark_owner_lost_reminders(new_lease.fence_term.clone(), later, 10)
         .await
@@ -5203,6 +5412,37 @@ async fn replan_rejects_stale_date_and_candidate_expectations_atomically() {
         .await
         .unwrap();
     assert_eq!(page.blocks.len(), 2);
+}
+
+#[tokio::test]
+async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let temporal = TemporalContext::new("2026-03-15".parse().unwrap(), TimeZone::UTC);
+    let original = repo.preview_replan_past_blocks(temporal.clone()).await.unwrap();
+    assert!(original.candidate_ids.is_empty());
+    repo.execute_batch(format!(
+        "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i <= {MAX_BULK_IDS})
+         INSERT INTO time_blocks(id, title, civil_date, start_time, end_time, timezone,
+                                 created_at, updated_at, revision)
+         SELECT printf('00000000-0000-4000-8000-%012x',i), 'block', '2026-03-14',
+                '08:00:00','09:00:00','UTC','2026-03-13T00:00:00Z','2026-03-13T00:00:00Z',1
+         FROM n"
+    )).await.unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repo.replan_past_blocks(
+            operation(), junban_app::ReplanPastBlocksAction::Delete, original.as_of_date,
+            original.candidate_ids, now(), temporal.clone(),
+        ).await.unwrap_err(),
+        RepositoryError::Conflict
+    );
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(
+        repo.preview_replan_past_blocks(temporal).await.unwrap_err(),
+        RepositoryError::OperationTooLarge
+    );
 }
 
 #[tokio::test]

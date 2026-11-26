@@ -1,6 +1,6 @@
-//! Validation-before-write use cases with post-commit event publication.
+//! Validation-before-write use cases. The repository owns commit publication.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use junban_domain::{
@@ -22,9 +22,10 @@ use junban_domain::{
     validate_timeblock_date_range, weekly_review_summary,
 };
 
+use crate::requests::project_tasks;
 use crate::{
     AiCredentialBindResult, AiMemoryListPage, AiSessionListPage, AppError, BindAiCredentialRequest,
-    BulkAction, CalendarTasksPage, CancelAiResponseRequest, CatalogSnapshot,
+    AnalysisTaskScope, BulkAction, CalendarTasksPage, CancelAiResponseRequest, CatalogSnapshot,
     ClearAiCredentialRequest, ClearAiSessionRequest, CollectedTasks, CommentPatch, CommittedEvent,
     CommittedMutation, CreateAiMemoryRequest, CreateAiSessionRequest, DailyPlanPage,
     DeleteAiMemoryRequest, DeleteAiSessionRequest, DopamineMenuPage, EatTheFrogPage, EndOfDayPage,
@@ -45,6 +46,10 @@ use crate::{
 /// Cursor page size used when collecting multi-page task reads.
 pub const TASK_COLLECT_PAGE_SIZE: u32 = 100;
 
+/// Receives newly durable commits synchronously from the serialized repository worker.
+///
+/// Implementations must not block, reenter the worker, or panic. Durable catch-up
+/// is authoritative if a subscriber misses a notification.
 pub trait EventSink: Send + Sync + 'static {
     fn publish(&self, event: CommittedEvent);
 }
@@ -170,6 +175,8 @@ where
 {
     #[must_use]
     pub fn new(repository: Arc<R>, events: Arc<E>) -> Self {
+        let sink = Arc::clone(&events) as Arc<dyn EventSink>;
+        repository.subscribe_to_commits(Arc::downgrade(&sink));
         Self { repository, events }
     }
 
@@ -178,11 +185,10 @@ where
         operation_id: OperationId,
         draft: TaskDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_task(operation_id, TaskId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_task(operation_id, TaskId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Phase 1-compatible create used by the existing hosted routes.
@@ -207,11 +213,10 @@ where
         task_id: TaskId,
         patch: TaskPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_task(operation_id, task_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_task(operation_id, task_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Phase 1-compatible title/due replace.
@@ -247,11 +252,10 @@ where
         task_id: TaskId,
         temporal: TemporalContext,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .complete_task(operation_id, task_id, Timestamp::now(), temporal)
-                .await,
-        )
+        self.repository
+            .complete_task(operation_id, task_id, Timestamp::now(), temporal)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn uncomplete_task(
@@ -270,11 +274,10 @@ where
         task_id: TaskId,
         temporal: TemporalContext,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .uncomplete_task(operation_id, task_id, Timestamp::now(), temporal)
-                .await,
-        )
+        self.repository
+            .uncomplete_task(operation_id, task_id, Timestamp::now(), temporal)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn cancel_task(
@@ -282,11 +285,10 @@ where
         operation_id: OperationId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .cancel_task(operation_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .cancel_task(operation_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn reopen_task(
@@ -294,11 +296,10 @@ where
         operation_id: OperationId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .reopen_task(operation_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .reopen_task(operation_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_task(
@@ -306,11 +307,10 @@ where
         operation_id: OperationId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_task(operation_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_task(operation_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn move_task(
@@ -319,11 +319,10 @@ where
         task_id: TaskId,
         target: MoveTarget,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .move_task(operation_id, task_id, target, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .move_task(operation_id, task_id, target, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn reorder_tasks(
@@ -332,11 +331,10 @@ where
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .reorder_tasks(operation_id, scope, ordered_ids, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .reorder_tasks(operation_id, scope, ordered_ids, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn bulk_tasks(
@@ -362,11 +360,10 @@ where
         action: BulkAction,
         temporal: TemporalContext,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .bulk_tasks(operation_id, task_ids, action, Timestamp::now(), temporal)
-                .await,
-        )
+        self.repository
+            .bulk_tasks(operation_id, task_ids, action, Timestamp::now(), temporal)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_tasks(
@@ -496,11 +493,10 @@ where
         operation_id: OperationId,
         draft: ProjectDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_project(operation_id, ProjectId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_project(operation_id, ProjectId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_project(
@@ -509,11 +505,10 @@ where
         project_id: ProjectId,
         patch: ProjectPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_project(operation_id, project_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_project(operation_id, project_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_project(
@@ -521,11 +516,10 @@ where
         operation_id: OperationId,
         project_id: ProjectId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_project(operation_id, project_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_project(operation_id, project_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_section(
@@ -533,11 +527,10 @@ where
         operation_id: OperationId,
         draft: SectionDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_section(operation_id, SectionId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_section(operation_id, SectionId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_section(
@@ -546,11 +539,10 @@ where
         section_id: SectionId,
         patch: SectionPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_section(operation_id, section_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_section(operation_id, section_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_section(
@@ -558,11 +550,10 @@ where
         operation_id: OperationId,
         section_id: SectionId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_section(operation_id, section_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_section(operation_id, section_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_tag(
@@ -570,11 +561,10 @@ where
         operation_id: OperationId,
         draft: TagDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_tag(operation_id, TagId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_tag(operation_id, TagId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_tag(
@@ -583,11 +573,10 @@ where
         tag_id: TagId,
         patch: TagPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_tag(operation_id, tag_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_tag(operation_id, tag_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_tag(
@@ -595,11 +584,10 @@ where
         operation_id: OperationId,
         tag_id: TagId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_tag(operation_id, tag_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_tag(operation_id, tag_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_template(
@@ -607,11 +595,10 @@ where
         operation_id: OperationId,
         draft: TemplateDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_template(operation_id, TemplateId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_template(operation_id, TemplateId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_template(
@@ -620,11 +607,10 @@ where
         template_id: TemplateId,
         patch: TemplatePatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_template(operation_id, template_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_template(operation_id, template_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_template(
@@ -632,11 +618,10 @@ where
         operation_id: OperationId,
         template_id: TemplateId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_template(operation_id, template_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_template(operation_id, template_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn apply_template(
@@ -644,11 +629,10 @@ where
         operation_id: OperationId,
         apply: TemplateApply,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .apply_template(operation_id, TaskId::new(), apply, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .apply_template(operation_id, TaskId::new(), apply, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_saved_filter(
@@ -656,11 +640,10 @@ where
         operation_id: OperationId,
         draft: SavedFilterDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_saved_filter(operation_id, SavedFilterId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_saved_filter(operation_id, SavedFilterId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_saved_filter(
@@ -669,11 +652,10 @@ where
         filter_id: SavedFilterId,
         patch: SavedFilterPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_saved_filter(operation_id, filter_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_saved_filter(operation_id, filter_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_saved_filter(
@@ -681,11 +663,10 @@ where
         operation_id: OperationId,
         filter_id: SavedFilterId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_saved_filter(operation_id, filter_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_saved_filter(operation_id, filter_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_comment(
@@ -695,17 +676,16 @@ where
         content: String,
     ) -> Result<CommittedMutation, AppError> {
         let content = CommentBody::new(content)?;
-        self.commit(
-            self.repository
-                .create_comment(
-                    operation_id,
-                    CommentId::new(),
-                    task_id,
-                    content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .create_comment(
+                operation_id,
+                CommentId::new(),
+                task_id,
+                content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_comment(
@@ -717,11 +697,10 @@ where
         let patch = CommentPatch {
             content: Some(CommentBody::new(content)?),
         };
-        self.commit(
-            self.repository
-                .patch_comment(operation_id, comment_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_comment(operation_id, comment_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_comment(
@@ -729,11 +708,10 @@ where
         operation_id: OperationId,
         comment_id: CommentId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_comment(operation_id, comment_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_comment(operation_id, comment_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_comments(&self, task_id: TaskId) -> Result<Vec<Comment>, AppError> {
@@ -749,17 +727,16 @@ where
         from_task_id: TaskId,
         to_task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .add_relation(
-                    operation_id,
-                    from_task_id,
-                    to_task_id,
-                    RelationKind::Blocks,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .add_relation(
+                operation_id,
+                from_task_id,
+                to_task_id,
+                RelationKind::Blocks,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn remove_blocks_relation(
@@ -768,17 +745,16 @@ where
         from_task_id: TaskId,
         to_task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .remove_relation(
-                    operation_id,
-                    from_task_id,
-                    to_task_id,
-                    RelationKind::Blocks,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .remove_relation(
+                operation_id,
+                from_task_id,
+                to_task_id,
+                RelationKind::Blocks,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_relations(&self, task_id: TaskId) -> Result<Vec<TaskRelation>, AppError> {
@@ -821,11 +797,10 @@ where
         source_operation_id: OperationId,
         new_operation_id: OperationId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .undo(source_operation_id, new_operation_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .undo(source_operation_id, new_operation_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_task_reminders(
@@ -845,11 +820,10 @@ where
         task_id: TaskId,
         remind_at: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .reschedule_reminder(operation_id, task_id, remind_at, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .reschedule_reminder(operation_id, task_id, remind_at, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Alias for reschedule — snooze is the same durable schedule write.
@@ -869,11 +843,10 @@ where
         operation_id: OperationId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .dismiss_reminder(operation_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .dismiss_reminder(operation_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Control-plane lease acquire. No user revision/event is published.
@@ -1007,11 +980,10 @@ where
         operation_id: OperationId,
         draft: TimeBlockDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_time_block(operation_id, TimeBlockId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_time_block(operation_id, TimeBlockId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_time_block(
@@ -1020,11 +992,10 @@ where
         block_id: TimeBlockId,
         patch: TimeBlockPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_time_block(operation_id, block_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_time_block(operation_id, block_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_time_block(
@@ -1032,11 +1003,10 @@ where
         operation_id: OperationId,
         block_id: TimeBlockId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_time_block(operation_id, block_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_time_block(operation_id, block_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn create_time_slot(
@@ -1044,11 +1014,10 @@ where
         operation_id: OperationId,
         draft: TimeSlotDraft,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .create_time_slot(operation_id, TimeSlotId::new(), draft, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .create_time_slot(operation_id, TimeSlotId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn patch_time_slot(
@@ -1057,11 +1026,10 @@ where
         slot_id: TimeSlotId,
         patch: TimeSlotPatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .patch_time_slot(operation_id, slot_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_time_slot(operation_id, slot_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_time_slot(
@@ -1069,11 +1037,10 @@ where
         operation_id: OperationId,
         slot_id: TimeSlotId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_time_slot(operation_id, slot_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_time_slot(operation_id, slot_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn append_slot_task(
@@ -1082,11 +1049,10 @@ where
         slot_id: TimeSlotId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .append_slot_task(operation_id, slot_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .append_slot_task(operation_id, slot_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn remove_slot_task(
@@ -1095,11 +1061,10 @@ where
         slot_id: TimeSlotId,
         task_id: TaskId,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .remove_slot_task(operation_id, slot_id, task_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .remove_slot_task(operation_id, slot_id, task_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn reorder_slot_tasks(
@@ -1108,11 +1073,10 @@ where
         slot_id: TimeSlotId,
         ordered_ids: Vec<TaskId>,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .reorder_slot_tasks(operation_id, slot_id, ordered_ids, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .reorder_slot_tasks(operation_id, slot_id, ordered_ids, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn move_time_block(
@@ -1121,11 +1085,10 @@ where
         block_id: TimeBlockId,
         range: TimeBlockRangePatch,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .set_time_block_range(operation_id, block_id, range, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .set_time_block_range(operation_id, block_id, range, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn resize_time_block(
@@ -1180,18 +1143,17 @@ where
         expected_candidate_ids: Vec<TimeBlockId>,
         temporal: TemporalContext,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .replan_past_blocks(
-                    operation_id,
-                    action,
-                    expected_as_of_date,
-                    expected_candidate_ids,
-                    Timestamp::now(),
-                    temporal,
-                )
-                .await,
-        )
+        self.repository
+            .replan_past_blocks(
+                operation_id,
+                action,
+                expected_as_of_date,
+                expected_candidate_ids,
+                Timestamp::now(),
+                temporal,
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     /// Page through `list_tasks` at [`TASK_COLLECT_PAGE_SIZE`] under one sampled `as_of`.
@@ -1272,10 +1234,14 @@ where
         })
     }
 
-    async fn load_analysis_tasks(&self, as_of: TaskListAsOf) -> Result<CollectedTasks, AppError> {
+    async fn load_analysis_tasks(
+        &self,
+        as_of: TaskListAsOf,
+        scope: AnalysisTaskScope,
+    ) -> Result<CollectedTasks, AppError> {
         let page =
             self.repository
-                .list_analysis_tasks(as_of)
+                .list_analysis_tasks(as_of, scope)
                 .await
                 .map_err(|error| match error {
                     RepositoryError::OperationTooLarge => AppError::ResultLimitExceeded,
@@ -1328,11 +1294,10 @@ where
         patch: SettingsPatch,
     ) -> Result<CommittedMutation, AppError> {
         patch.validate()?;
-        self.commit(
-            self.repository
-                .patch_settings(operation_id, patch, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .patch_settings(operation_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Parse transfer content into a fingerprint-bound import preview.
@@ -1359,11 +1324,10 @@ where
         {
             return Err(AppError::Conflict);
         }
-        self.commit(
-            self.repository
-                .apply_import(operation_id, apply, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .apply_import(operation_id, apply, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Create a complete framed profile backup artifact on private staged disk.
@@ -1404,16 +1368,15 @@ where
     ) -> Result<CommittedMutation, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
-        self.commit(
-            self.repository
-                .create_ai_session(
-                    operation_id,
-                    AiSessionId::new(),
-                    request.title,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .create_ai_session(
+                operation_id,
+                AiSessionId::new(),
+                request.title,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn rename_ai_session(
@@ -1421,16 +1384,15 @@ where
         operation_id: OperationId,
         request: RenameAiSessionRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .rename_ai_session(
-                    operation_id,
-                    request.session_id,
-                    request.title,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .rename_ai_session(
+                operation_id,
+                request.session_id,
+                request.title,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_ai_session(
@@ -1438,11 +1400,10 @@ where
         operation_id: OperationId,
         request: DeleteAiSessionRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_ai_session(operation_id, request.session_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_ai_session(operation_id, request.session_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn clear_ai_session(
@@ -1450,11 +1411,10 @@ where
         operation_id: OperationId,
         request: ClearAiSessionRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .clear_ai_session(operation_id, request.session_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .clear_ai_session(operation_id, request.session_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_ai_session(&self, session_id: AiSessionId) -> Result<AiSession, AppError> {
@@ -1480,20 +1440,19 @@ where
         operation_id: OperationId,
         request: UpsertAiMessageRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .upsert_ai_message(
-                    operation_id,
-                    request.message_id,
-                    request.session_id,
-                    request.turn_id,
-                    request.role,
-                    request.status,
-                    request.content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .upsert_ai_message(
+                operation_id,
+                request.message_id,
+                request.session_id,
+                request.turn_id,
+                request.role,
+                request.status,
+                request.content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_ai_message(&self, message_id: AiMessageId) -> Result<AiMessage, AppError> {
@@ -1521,16 +1480,15 @@ where
     ) -> Result<CommittedMutation, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
-        self.commit(
-            self.repository
-                .create_ai_memory(
-                    operation_id,
-                    AiMemoryId::new(),
-                    request.content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .create_ai_memory(
+                operation_id,
+                AiMemoryId::new(),
+                request.content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn update_ai_memory(
@@ -1538,16 +1496,15 @@ where
         operation_id: OperationId,
         request: UpdateAiMemoryRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .update_ai_memory(
-                    operation_id,
-                    request.memory_id,
-                    request.content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .update_ai_memory(
+                operation_id,
+                request.memory_id,
+                request.content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_ai_memory(
@@ -1555,11 +1512,10 @@ where
         operation_id: OperationId,
         request: DeleteAiMemoryRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .delete_ai_memory(operation_id, request.memory_id, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .delete_ai_memory(operation_id, request.memory_id, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn link_ai_session_memory(
@@ -1567,16 +1523,15 @@ where
         operation_id: OperationId,
         request: LinkAiSessionMemoryRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .link_ai_session_memory(
-                    operation_id,
-                    request.session_id,
-                    request.memory_id,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .link_ai_session_memory(
+                operation_id,
+                request.session_id,
+                request.memory_id,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_ai_memory(&self, memory_id: AiMemoryId) -> Result<AiMemory, AppError> {
@@ -1613,22 +1568,21 @@ where
         operation_id: OperationId,
         request: ProposeAiApprovalRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .propose_ai_approval(
-                    operation_id,
-                    request.approval_id,
-                    request.session_id,
-                    request.turn_id,
-                    request.run_id,
-                    request.generation,
-                    request.tool_name,
-                    request.arguments_json,
-                    request.assistant_content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .propose_ai_approval(
+                operation_id,
+                request.approval_id,
+                request.session_id,
+                request.turn_id,
+                request.run_id,
+                request.generation,
+                request.tool_name,
+                request.arguments_json,
+                request.assistant_content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn set_ai_approval_status(
@@ -1636,18 +1590,17 @@ where
         operation_id: OperationId,
         request: SetAiApprovalStatusRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .set_ai_approval_status(
-                    operation_id,
-                    request.approval_id,
-                    request.status,
-                    request.dispatch_operation_id.map(|id| id.to_string()),
-                    request.assistant_content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .set_ai_approval_status(
+                operation_id,
+                request.approval_id,
+                request.status,
+                request.dispatch_operation_id.map(|id| id.to_string()),
+                request.assistant_content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_ai_approval(
@@ -1683,11 +1636,10 @@ where
         operation_id: OperationId,
         request: UpsertAiRunStateRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .upsert_ai_run_state(operation_id, request.state, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .upsert_ai_run_state(operation_id, request.state, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_ai_run_state(&self, run_id: AiRunId) -> Result<AiRunState, AppError> {
@@ -1719,15 +1671,11 @@ where
         operation_id: OperationId,
         request: ReserveDailyAiResponseRequest,
     ) -> Result<PreparedAiResponse, AppError> {
-        let result = self
+        self
             .repository
             .reserve_daily_ai_response(operation_id, request, Timestamp::now())
             .await
-            .map_err(AppError::from)?;
-        if result.mutation.newly_committed {
-            self.events.publish(result.mutation.event.clone());
-        }
-        Ok(result)
+            .map_err(AppError::from)
     }
 
     pub async fn rewrite_ai_response(
@@ -1735,15 +1683,11 @@ where
         operation_id: OperationId,
         request: RewriteAiResponseRequest,
     ) -> Result<PreparedAiResponse, AppError> {
-        let result = self
+        self
             .repository
             .rewrite_ai_response(operation_id, request, Timestamp::now())
             .await
-            .map_err(AppError::from)?;
-        if result.mutation.newly_committed {
-            self.events.publish(result.mutation.event.clone());
-        }
-        Ok(result)
+            .map_err(AppError::from)
     }
 
     pub async fn cancel_ai_response(
@@ -1751,20 +1695,19 @@ where
         operation_id: OperationId,
         request: CancelAiResponseRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .cancel_ai_response(
-                    operation_id,
-                    request.assistant_message_id,
-                    request.session_id,
-                    request.turn_id,
-                    request.run_id,
-                    request.generation,
-                    request.content,
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .cancel_ai_response(
+                operation_id,
+                request.assistant_message_id,
+                request.session_id,
+                request.turn_id,
+                request.run_id,
+                request.generation,
+                request.content,
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn finish_ai_response(
@@ -1772,23 +1715,22 @@ where
         operation_id: OperationId,
         request: FinishAiResponseRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .finish_ai_response(
-                    operation_id,
-                    request.assistant_message_id,
-                    request.session_id,
-                    request.turn_id,
-                    request.run_id,
-                    request.generation,
-                    request.message_status,
-                    request.content,
-                    request.run_phase,
-                    request.dispatch_operation_id.map(|id| id.to_string()),
-                    Timestamp::now(),
-                )
-                .await,
-        )
+        self.repository
+            .finish_ai_response(
+                operation_id,
+                request.assistant_message_id,
+                request.session_id,
+                request.turn_id,
+                request.run_id,
+                request.generation,
+                request.message_status,
+                request.content,
+                request.run_phase,
+                request.dispatch_operation_id.map(|id| id.to_string()),
+                Timestamp::now(),
+            )
+            .await
+            .map_err(AppError::from)
     }
 
     /// Read presence-only private credential metadata without publishing an event.
@@ -1815,7 +1757,7 @@ where
         operation_id: OperationId,
         request: BindAiCredentialRequest,
     ) -> Result<AiCredentialBindResult, AppError> {
-        let result = self
+        self
             .repository
             .bind_ai_credential(
                 operation_id,
@@ -1825,11 +1767,7 @@ where
                 Timestamp::now(),
             )
             .await
-            .map_err(AppError::from)?;
-        if result.mutation.newly_committed {
-            self.events.publish(result.mutation.event.clone());
-        }
-        Ok(result)
+            .map_err(AppError::from)
     }
 
     pub async fn clear_ai_credential(
@@ -1837,11 +1775,10 @@ where
         operation_id: OperationId,
         request: ClearAiCredentialRequest,
     ) -> Result<CommittedMutation, AppError> {
-        self.commit(
-            self.repository
-                .clear_ai_credential_binding(operation_id, request.target, Timestamp::now())
-                .await,
-        )
+        self.repository
+            .clear_ai_credential_binding(operation_id, request.target, Timestamp::now())
+            .await
+            .map_err(AppError::from)
     }
 
     /// Best-effort SQLite pager cache release through the profile repository worker.
@@ -1889,11 +1826,13 @@ where
             )?),
         };
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::DueThroughToday)
+            .await?;
         let summary = daily_plan_summary(&collected.tasks, date, capacity);
         Ok(DailyPlanPage::from_summary(
             summary,
-            &collected.tasks,
+            collected.tasks,
             collected.revision,
         ))
     }
@@ -1910,11 +1849,13 @@ where
             None => settings.planning.capacity_minutes,
         };
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::EndOfDay { zone: zone.clone() })
+            .await?;
         let summary = end_of_day_summary(&collected.tasks, date, zone);
         Ok(EndOfDayPage::from_summary(
             summary,
-            &collected.tasks,
+            collected.tasks,
             capacity_minutes,
             collected.revision,
         ))
@@ -1929,11 +1870,15 @@ where
         let settings = self.get_settings().await?;
         let week_start = week_start.unwrap_or(settings.date_time.week_start);
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::History)
+            .await?;
         let catalog = self.list_catalog().await?;
         if catalog.revision != collected.revision {
             // One snapshot pair only: retry analysis+catalog once on drift.
-            let collected = self.load_analysis_tasks(as_of).await?;
+            let collected = self
+                .load_analysis_tasks(as_of, AnalysisTaskScope::History)
+                .await?;
             let catalog = self.list_catalog().await?;
             if catalog.revision != collected.revision {
                 return Err(AppError::Conflict);
@@ -1957,11 +1902,15 @@ where
         let settings = self.get_settings().await?;
         let week_start = week_start.unwrap_or(settings.date_time.week_start);
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::History)
+            .await?;
         let (project_ids, projects_truncated) = referenced_project_ids(&collected.tasks);
         let projects_page = self.get_projects_by_ids(project_ids).await?;
         if projects_page.revision != collected.revision {
-            let collected = self.load_analysis_tasks(as_of).await?;
+            let collected = self
+                .load_analysis_tasks(as_of, AnalysisTaskScope::History)
+                .await?;
             let (project_ids, projects_truncated) = referenced_project_ids(&collected.tasks);
             let projects_page = self.get_projects_by_ids(project_ids).await?;
             if projects_page.revision != collected.revision {
@@ -1989,9 +1938,10 @@ where
         zone: &TimeZone,
     ) -> Result<WeeklyReviewPage, AppError> {
         let summary = weekly_review_summary(&collected.tasks, projects, date, week_start, zone)?;
-        let top_accomplishment_tasks =
-            tasks_for_ids(&collected.tasks, &summary.top_accomplishment_ids);
-        let overdue_tasks = tasks_for_ids(&collected.tasks, &summary.overdue_task_ids);
+        let [top_accomplishment_tasks, overdue_tasks] = project_tasks(
+            collected.tasks,
+            [&summary.top_accomplishment_ids, &summary.overdue_task_ids],
+        );
         Ok(WeeklyReviewPage {
             summary,
             top_accomplishment_tasks,
@@ -2009,7 +1959,9 @@ where
     ) -> Result<StatsPage, AppError> {
         validate_stats_date_range(from, to)?;
         let as_of = TaskListAsOf::for_local_date(today, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::History)
+            .await?;
         let summary = stats_summary(&collected.tasks, from, to, today, zone)?;
         Ok(StatsPage {
             summary,
@@ -2025,7 +1977,9 @@ where
     ) -> Result<NudgesPage, AppError> {
         let settings = self.get_settings().await?;
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::Pending)
+            .await?;
         // Feature visibility is UI-owned; evaluation still uses persisted capacity/rules.
         let capacity = match capacity {
             Some(value) => value,
@@ -2052,15 +2006,11 @@ where
             &enabled,
             stale_after_days,
         );
-        let mut ids = Vec::new();
-        for rule in &facts.rules {
-            for id in &rule.task_ids {
-                if !ids.contains(id) {
-                    ids.push(*id);
-                }
-            }
-        }
-        let tasks = tasks_for_ids(&collected.tasks, &ids);
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = facts.rules.iter().flat_map(|rule| rule.task_ids.iter().copied())
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let [tasks] = project_tasks(collected.tasks, [&ids]);
         Ok(NudgesPage {
             facts,
             tasks,
@@ -2081,9 +2031,11 @@ where
     ) -> Result<EatTheFrogPage, AppError> {
         // Feature visibility is UI-owned; always compute the selection from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::Dreaded)
+            .await?;
         let task = select_eat_the_frog(&collected.tasks)
-            .and_then(|id| collected.tasks.iter().find(|task| task.id == id).cloned());
+            .and_then(|id| collected.tasks.into_iter().find(|task| task.id == id));
         Ok(EatTheFrogPage {
             task,
             revision: collected.revision,
@@ -2093,9 +2045,11 @@ where
     pub async fn task_jar(&self, date: Date, zone: &TimeZone) -> Result<TaskJarPage, AppError> {
         // Feature visibility is UI-owned; always compute candidates from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::DueThroughToday)
+            .await?;
         let task_ids = task_jar_candidates(&collected.tasks, date);
-        let tasks = tasks_for_ids(&collected.tasks, &task_ids);
+        let [tasks] = project_tasks(collected.tasks, [&task_ids]);
         Ok(TaskJarPage {
             task_ids,
             tasks,
@@ -2109,9 +2063,11 @@ where
         zone: &TimeZone,
     ) -> Result<DopamineMenuPage, AppError> {
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self.load_analysis_tasks(as_of).await?;
+        let collected = self
+            .load_analysis_tasks(as_of, AnalysisTaskScope::DopamineMenu)
+            .await?;
         let task_ids = dopamine_menu_task_ids(&collected.tasks);
-        let tasks = tasks_for_ids(&collected.tasks, &task_ids);
+        let [tasks] = project_tasks(collected.tasks, [&task_ids]);
         Ok(DopamineMenuPage {
             task_ids,
             tasks,
@@ -2202,13 +2158,11 @@ where
             replace_existing,
             allow_downgrade,
         };
-        let outcome = self
+        self
             .repository
             .install_plugin_admission(operation_id, admission, request, now)
             .await
-            .map_err(AppError::from)?;
-        self.publish_plugin_outcome(&outcome);
-        Ok(outcome)
+            .map_err(AppError::from)
     }
 
     pub async fn install_bundled_plugin_admission(
@@ -2219,7 +2173,7 @@ where
         allow_downgrade: bool,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        let outcome = self
+        self
             .repository
             .install_bundled_plugin_admission(
                 operation_id,
@@ -2229,9 +2183,7 @@ where
                 now,
             )
             .await
-            .map_err(AppError::from)?;
-        self.publish_plugin_outcome(&outcome);
-        Ok(outcome)
+            .map_err(AppError::from)
     }
 
     pub async fn install_plugin(
@@ -2240,13 +2192,11 @@ where
         request: crate::InstallPluginRequest,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        let outcome = self
+        self
             .repository
             .install_plugin(operation_id, request, now)
             .await
-            .map_err(AppError::from)?;
-        self.publish_plugin_outcome(&outcome);
-        Ok(outcome)
+            .map_err(AppError::from)
     }
 
     pub async fn uninstall_plugin(
@@ -2255,13 +2205,11 @@ where
         plugin_id: junban_plugin_sdk::PluginId,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        let outcome = self
+        self
             .repository
             .uninstall_plugin(operation_id, plugin_id, now)
             .await
-            .map_err(AppError::from)?;
-        self.publish_plugin_outcome(&outcome);
-        Ok(outcome)
+            .map_err(AppError::from)
     }
 
     pub async fn set_plugin_desired_enabled(
@@ -2271,13 +2219,11 @@ where
         enabled: bool,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        let outcome = self
+        self
             .repository
             .set_plugin_desired_enabled(operation_id, plugin_id, enabled, now)
             .await
-            .map_err(AppError::from)?;
-        self.publish_plugin_outcome(&outcome);
-        Ok(outcome)
+            .map_err(AppError::from)
     }
 
     pub async fn retry_plugin(
@@ -2286,11 +2232,11 @@ where
         plugin_id: junban_plugin_sdk::PluginId,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .retry_plugin(operation_id, plugin_id, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_publisher_trust(&self) -> Result<Vec<crate::PublisherTrust>, AppError> {
@@ -2306,11 +2252,11 @@ where
         request: crate::TrustPublisherRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .trust_publisher(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn revoke_publisher(
@@ -2319,11 +2265,11 @@ where
         key_id: junban_plugin_sdk::Sha256Digest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .revoke_publisher(operation_id, key_id, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn get_community_plugin_policy(
@@ -2341,11 +2287,11 @@ where
         enabled: bool,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .set_community_plugin_policy(operation_id, enabled, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_plugin_grants(
@@ -2364,11 +2310,11 @@ where
         request: crate::ReplacePluginGrantsRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .replace_plugin_grants(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn revoke_plugin_grants(
@@ -2377,11 +2323,11 @@ where
         request: crate::RevokePluginGrantsRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .revoke_plugin_grants(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_plugin_settings(
@@ -2413,11 +2359,11 @@ where
         request: crate::SetPluginSettingRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .set_plugin_setting(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn delete_plugin_setting(
@@ -2426,11 +2372,11 @@ where
         request: crate::DeletePluginSettingRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .delete_plugin_setting(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn list_plugin_kv(
@@ -2595,17 +2541,11 @@ where
     ) -> Result<crate::CommittedPluginInvocation, AppError> {
         let planned =
             crate::plan_authorized_plugin_invocation_commit(request).map_err(AppError::from)?;
-        let committed = self
+        self
             .repository
             .commit_authorized_plugin_invocation(planned, now)
             .await
-            .map_err(AppError::from)?;
-        if let Some(mutation) = &committed.mutation
-            && mutation.newly_committed
-        {
-            self.events.publish(mutation.event.clone());
-        }
-        Ok(committed)
+            .map_err(AppError::from)
     }
 
     pub async fn retry_due_plugin(
@@ -2614,11 +2554,11 @@ where
         request: crate::DuePluginRetryRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .retry_due_plugin(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn complete_plugin_activation(
@@ -2627,11 +2567,11 @@ where
         request: crate::CompletePluginActivationRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .complete_plugin_activation(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn record_plugin_attempt_failure(
@@ -2640,11 +2580,11 @@ where
         request: crate::RecordPluginAttemptFailureRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        let result = self
+        self
             .repository
             .record_plugin_attempt_failure(operation_id, request, now)
-            .await;
-        self.commit(result)
+            .await
+            .map_err(AppError::from)
     }
 
     pub async fn fence_plugin_graph(
@@ -2652,42 +2592,12 @@ where
         request: crate::PluginGraphFenceRequest,
         now: Timestamp,
     ) -> Result<crate::PluginGraphFenceOutcome, AppError> {
-        let outcome = self
+        self
             .repository
             .fence_plugin_graph(request, now)
             .await
-            .map_err(AppError::from)?;
-        if outcome.mutation.newly_committed {
-            self.events.publish(outcome.mutation.event.clone());
-        }
-        Ok(outcome)
+            .map_err(AppError::from)
     }
-
-    fn publish_plugin_outcome(&self, outcome: &crate::PluginMutationOutcome) {
-        if let Some(mutation) = outcome.committed()
-            && mutation.newly_committed
-        {
-            self.events.publish(mutation.event.clone());
-        }
-    }
-
-    fn commit(
-        &self,
-        result: Result<CommittedMutation, RepositoryError>,
-    ) -> Result<CommittedMutation, AppError> {
-        let mutation = result.map_err(AppError::from)?;
-        // Receipt replays must not republish; only freshly committed mutations fan out.
-        if mutation.newly_committed {
-            self.events.publish(mutation.event.clone());
-        }
-        Ok(mutation)
-    }
-}
-
-fn tasks_for_ids(tasks: &[Task], ids: &[TaskId]) -> Vec<Task> {
-    ids.iter()
-        .filter_map(|id| tasks.iter().find(|task| task.id == *id).cloned())
-        .collect()
 }
 
 /// Unique project IDs referenced by tasks, sorted by UUID, capped at [`MAX_BULK_IDS`].
@@ -2780,6 +2690,7 @@ mod tests {
     struct FakeRepository {
         result: Mutex<Result<CommittedMutation, RepositoryError>>,
         calls: Mutex<Vec<&'static str>>,
+        commit_sink: Mutex<Option<std::sync::Weak<dyn EventSink>>>,
         /// When set, `list_tasks` pops pages in order (for collect-helper tests).
         list_pages: Mutex<Vec<TaskListPage>>,
         timeblocking_page: Mutex<TimeblockingRangePage>,
@@ -2791,6 +2702,7 @@ mod tests {
             Self {
                 result: Mutex::new(result),
                 calls: Mutex::new(Vec::new()),
+                commit_sink: Mutex::new(None),
                 list_pages: Mutex::new(Vec::new()),
                 timeblocking_page: Mutex::new(TimeblockingRangePage {
                     blocks: Vec::new(),
@@ -2809,6 +2721,7 @@ mod tests {
             Self {
                 result: Mutex::new(Err(RepositoryError::Storage("unused".into()))),
                 calls: Mutex::new(Vec::new()),
+                commit_sink: Mutex::new(None),
                 list_pages: Mutex::new(pages),
                 timeblocking_page: Mutex::new(TimeblockingRangePage {
                     blocks: Vec::new(),
@@ -2827,6 +2740,7 @@ mod tests {
             Self {
                 result: Mutex::new(Err(RepositoryError::Storage("unused".into()))),
                 calls: Mutex::new(Vec::new()),
+                commit_sink: Mutex::new(None),
                 list_pages: Mutex::new(Vec::new()),
                 timeblocking_page: Mutex::new(page),
                 projects_by_ids: Mutex::new(crate::ProjectListPage {
@@ -2920,6 +2834,10 @@ mod tests {
     }
 
     impl Repository for FakeRepository {
+        fn subscribe_to_commits(&self, sink: std::sync::Weak<dyn EventSink>) {
+            *self.commit_sink.lock().unwrap() = Some(sink);
+        }
+
         fn create_task(
             &self,
             _: OperationId,
@@ -3038,8 +2956,13 @@ mod tests {
         fn list_analysis_tasks(
             &self,
             _: TaskListAsOf,
+            scope: AnalysisTaskScope,
         ) -> crate::RepositoryFuture<'_, TaskListPage> {
-            self.calls.lock().unwrap().push("analysis");
+            self.calls.lock().unwrap().push(match scope {
+                AnalysisTaskScope::History => "analysis",
+                AnalysisTaskScope::Pending => "analysis_pending",
+                _ => "scoped_analysis",
+            });
             let page = {
                 let mut pages = self.list_pages.lock().unwrap();
                 if pages.is_empty() {
@@ -3914,6 +3837,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn service_keeps_repository_commit_subscription_alive_across_clones() {
+        let repository = Arc::new(FakeRepository::new(Ok(mutation())));
+        let service = JunbanService::new(Arc::clone(&repository), Arc::new(RecordingSink::default()));
+        let clone = service.clone();
+        let sink = repository.commit_sink.lock().unwrap().clone().unwrap();
+        drop(service);
+        assert!(sink.upgrade().is_some());
+        drop(clone);
+        assert!(sink.upgrade().is_none());
+    }
+
     fn operation_id() -> OperationId {
         OperationId::parse(&Uuid::new_v4().to_string()).unwrap()
     }
@@ -3942,7 +3877,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_validates_then_publishes_the_committed_event() {
+    async fn create_returns_the_repository_receipt_without_publishing() {
         let expected = mutation();
         let repository = Arc::new(FakeRepository::new(Ok(expected.clone())));
         let sink = Arc::new(RecordingSink::default());
@@ -3955,7 +3890,7 @@ mod tests {
 
         assert_eq!(actual, expected);
         assert_eq!(*repository.calls.lock().unwrap(), vec!["create"]);
-        assert_eq!(*sink.0.lock().unwrap(), vec![expected.event]);
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -3975,7 +3910,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mutations_use_repository_and_publish() {
+    async fn mutations_use_repository_without_caller_publication() {
         let repository = Arc::new(FakeRepository::new(Ok(mutation())));
         let sink = Arc::new(RecordingSink::default());
         let service = JunbanService::new(Arc::clone(&repository), Arc::clone(&sink));
@@ -3993,11 +3928,11 @@ mod tests {
             *repository.calls.lock().unwrap(),
             vec!["patch", "complete", "uncomplete", "delete"]
         );
-        assert_eq!(sink.0.lock().unwrap().len(), 4);
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn plugin_mutations_publish_only_fresh_commits() {
+    async fn plugin_mutations_leave_publication_to_repository() {
         let expected = mutation();
         let repository = Arc::new(FakeRepository::new(Ok(expected.clone())));
         let sink = Arc::new(RecordingSink::default());
@@ -4018,7 +3953,7 @@ mod tests {
             repository.calls.lock().unwrap().as_slice(),
             &["plugin-retry"]
         );
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
         service
@@ -4029,11 +3964,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn typed_plugin_lifecycle_mutations_publish_only_fresh_commits() {
+    async fn typed_plugin_lifecycle_mutations_leave_publication_to_repository() {
         let expected = mutation();
         let repository = Arc::new(FakeRepository::new(Ok(expected.clone())));
         let sink = Arc::new(RecordingSink::default());
@@ -4107,7 +4042,7 @@ mod tests {
                 "plugin-graph-fence",
             ]
         );
-        assert_eq!(sink.0.lock().unwrap().len(), 4);
+        assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
         service
@@ -4122,11 +4057,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(sink.0.lock().unwrap().len(), 4);
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn plugin_invocation_commits_publish_only_fresh_events() {
+    async fn plugin_invocation_returns_the_receipt_without_publishing() {
         let expected = mutation();
         let repository = Arc::new(FakeRepository::new(Ok(expected.clone())));
         let sink = Arc::new(RecordingSink::default());
@@ -4169,14 +4104,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(committed.mutation, Some(expected.clone()));
-        assert_eq!(sink.0.lock().unwrap().as_slice(), &[expected.event]);
+        assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
         service
             .commit_authorized_plugin_invocation(request(), Timestamp::constant(1_700_000_001, 0))
             .await
             .unwrap();
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
         assert_eq!(
             repository.calls.lock().unwrap().as_slice(),
             &["plugin-commit", "plugin-commit"]
@@ -4367,7 +4302,7 @@ mod tests {
         assert_eq!(page.tasks[1].tag_ids, vec![tag_b]);
         assert_eq!(
             *repository.calls.lock().unwrap(),
-            vec!["get_settings", "analysis"]
+            vec!["get_settings", "analysis_pending"]
         );
     }
 
@@ -4607,7 +4542,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ai_session_create_publishes_once_and_replay_does_not() {
+    async fn ai_session_create_forwards_fresh_and_replayed_receipts() {
         let repository = Arc::new(FakeRepository::new(Ok(mutation_with_flag(true))));
         let sink = Arc::new(RecordingSink::default());
         let service = JunbanService::new(repository.clone(), Arc::clone(&sink));
@@ -4621,7 +4556,7 @@ mod tests {
             .await
             .unwrap();
         assert!(first.newly_committed);
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
         let replay = service
@@ -4634,7 +4569,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!replay.newly_committed);
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
         assert_eq!(
             repository.calls.lock().unwrap().as_slice(),
             ["create_ai_session", "create_ai_session"]
@@ -4642,7 +4577,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ai_credential_bind_publishes_settings_event_once_on_fresh_commit() {
+    async fn ai_credential_bind_forwards_fresh_and_replayed_receipts() {
         let repository = Arc::new(FakeRepository::new(Ok(mutation_with_flag(true))));
         let sink = Arc::new(RecordingSink::default());
         let service = JunbanService::new(repository.clone(), Arc::clone(&sink));
@@ -4658,7 +4593,7 @@ mod tests {
             .await
             .unwrap();
         assert!(result.mutation.newly_committed);
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
         let replay = service
@@ -4673,7 +4608,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!replay.mutation.newly_committed);
-        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

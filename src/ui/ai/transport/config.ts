@@ -73,8 +73,8 @@ export async function deleteAiConfig(options: AiTransportOptions = {}): Promise<
 }
 
 /**
- * Write-only credential put. The secret is sent once and never retained by the
- * transport. Callers must not log `body.secret`.
+ * Write-only credential put, bound to the destination last confirmed by the
+ * operator's settings view. Do not replay a secret after an ambiguous failure.
  */
 export async function putAiCredential(
   target: AiCredentialTargetDto,
@@ -86,6 +86,7 @@ export async function putAiCredential(
   const requestBody: PutAiCredentialRequest = {
     kind: body.kind,
     secret: body.secret,
+    expected_destination: body.expected_destination,
   };
   try {
     return await authenticatedJson<AiCredentialBindingResponse>(
@@ -95,6 +96,7 @@ export async function putAiCredential(
         operationId,
         body: requestBody,
         signal: options.signal,
+        retryNetwork: false,
       },
     );
   } finally {

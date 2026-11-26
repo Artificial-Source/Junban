@@ -49,14 +49,6 @@ export const ChatInput = forwardRef<
     if (prefill) setInput(prefill);
   }, [prefill]);
 
-  useEffect(() => {
-    // Immutable visual fixtures must not show a focused input ring.
-    if (isPhase6VisualFixture()) return;
-    if (!isStreaming) {
-      inputRef.current?.focus();
-    }
-  }, [isStreaming]);
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();

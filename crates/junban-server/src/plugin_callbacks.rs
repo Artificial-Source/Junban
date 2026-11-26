@@ -2095,7 +2095,7 @@ fn convert_task_patch(value: wit::TaskPatch) -> Result<junban_app::TaskPatch, Pl
         recurrence_anchor_day: optional_change(value.recurrence_anchor_day, |v| {
             MonthlyAnchorDay::new(v).map_err(invalid)
         })?,
-        ..junban_app::TaskPatch::default()
+        expected_revision: None,
     })
 }
 

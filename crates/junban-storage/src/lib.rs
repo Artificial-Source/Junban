@@ -117,6 +117,8 @@ const WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = WAL_AUTOCHECKPOINT_PAGES * 4096;
 pub enum OpenError {
     #[error("profile is already owned by another Junban process")]
     AlreadyOwned,
+    #[error("profile requires recovery before normal admission")]
+    RecoveryRequired,
     #[error("could not prepare profile: {0}")]
     Io(#[from] io::Error),
     #[error("could not open database: {0}")]
@@ -227,9 +229,7 @@ impl ProfileOwner {
             fs4::TryLockError::Error(error) => OpenError::Io(error),
         })?;
         if profile_recovery_required(profile_dir)? {
-            return Err(OpenError::Database(
-                "profile requires recovery before normal admission".to_owned(),
-            ));
+            return Err(OpenError::RecoveryRequired);
         }
 
         let database_path = profile_dir.join(DATABASE_FILE);
@@ -246,30 +246,116 @@ impl ProfileOwner {
 }
 
 pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)?;
+    create_missing_private_dirs(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, WRITE_DAC,
+        };
+        let directory = OpenOptions::new()
+            .access_mode(READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !directory.metadata()?.is_dir() {
+            return Err(io::Error::other("managed profile path is not a directory"));
+        }
+        protect_owner_only_windows(&directory, true)?;
+    }
     Ok(())
 }
 
-pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        ensure_private_dir(parent)?;
+fn file_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+/// Create missing private parents for an operator-selected filename. Do not
+/// change the permissions of an existing parent (particularly `.`).
+pub fn ensure_private_file_parent(path: &Path) -> io::Result<()> {
+    create_missing_private_dirs(file_parent(path))
+}
+
+fn create_missing_private_dirs(path: &Path) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => return Ok(()),
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a directory")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(true).write(true);
+    let parent = file_parent(path);
+    create_missing_private_dirs(parent)?;
+    match create_private_directory(path) {
+        Ok(()) => sync_directory(parent),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(windows))]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
-    let mut file = options.open(path)?;
-    io::Write::write_all(&mut file, contents)?;
-    file.sync_all()?;
-    set_private_file_permissions(path)
+    builder.create(path)
+}
+
+#[cfg(windows)]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    use std::{mem::size_of, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{
+            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+            SECURITY_ATTRIBUTES,
+        },
+        Storage::FileSystem::CreateDirectoryW,
+    };
+    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if name.contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"));
+    }
+    name.push(0);
+    // OWNER RIGHTS applies to the object's owner even for a custom profile
+    // beneath a shared directory. Protect the DACL from broader parent grants.
+    let sddl = windows_sys::w!("D:P(A;OICI;FA;;;OW)");
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: SDDL is static and NUL terminated; descriptor is a writable out-pointer.
+    #[allow(unsafe_code)]
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, SDDL_REVISION_1, &mut descriptor, ptr::null_mut(),
+        )
+    } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    // SAFETY: name and descriptor are live for this call, and CreateDirectoryW
+    // copies the security descriptor when creating the new directory.
+    #[allow(unsafe_code)]
+    let created = unsafe { CreateDirectoryW(name.as_ptr(), &attributes) };
+    let result = if created == 0 { Err(io::Error::last_os_error()) } else { Ok(()) };
+    // SAFETY: successful SDDL conversion allocated this descriptor with LocalAlloc.
+    #[allow(unsafe_code)]
+    let _ = unsafe { LocalFree(descriptor) };
+    result
+}
+
+pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    atomic_replace_private_file(path, contents)
 }
 
 /// Durably replace a private file without exposing a truncated intermediate value.
@@ -300,8 +386,10 @@ fn create_owner_private_file_with(
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::WRITE_DAC};
-        options.access_mode(GENERIC_WRITE | WRITE_DAC);
+        use windows_sys::Win32::{
+            Foundation::{GENERIC_READ, GENERIC_WRITE}, Storage::FileSystem::WRITE_DAC,
+        };
+        options.access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC).share_mode(0);
     }
     let file = options.open(path)?;
     if let Err(error) = protect(&file) {
@@ -309,14 +397,12 @@ fn create_owner_private_file_with(
         let _ = fs::remove_file(path);
         return Err(error);
     }
-    #[cfg(unix)]
-    set_private_file_permissions(path)?;
     Ok(file)
 }
 
 /// Create a protected same-directory temporary file for a private artifact.
 pub fn create_private_artifact_temp(destination: &Path) -> io::Result<(File, PathBuf)> {
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let parent = file_parent(destination);
     let name = destination
         .file_name()
         .and_then(|name| name.to_str())
@@ -341,9 +427,7 @@ pub fn publish_private_artifact(
     destination: &Path,
     overwrite: bool,
 ) -> io::Result<()> {
-    publish_private_artifact_with(temp, destination, overwrite, |source, target, replace| {
-        publish_file(source, target, replace)
-    })
+    publish_private_artifact_with(temp, destination, overwrite, publish_file, sync_directory)
 }
 
 fn publish_private_artifact_with(
@@ -351,10 +435,10 @@ fn publish_private_artifact_with(
     destination: &Path,
     overwrite: bool,
     publish: impl FnOnce(&Path, &Path, bool) -> io::Result<()>,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     publish(temp, destination, overwrite)?;
-    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-    sync_directory(parent)
+    sync(file_parent(destination)).map_err(uncertain_durability)
 }
 
 /// Atomically publish private bytes without mutating an existing parent mode.
@@ -363,14 +447,24 @@ pub fn atomic_publish_private_bytes(
     contents: &[u8],
     overwrite: bool,
 ) -> io::Result<()> {
+    atomic_publish_private_bytes_with(destination, contents, overwrite, |_| Ok(()))
+}
+
+fn atomic_publish_private_bytes_with(
+    destination: &Path,
+    contents: &[u8],
+    overwrite: bool,
+    before_publish: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let (mut file, temp) = create_private_artifact_temp(destination)?;
     let result = (|| {
         io::Write::write_all(&mut file, contents)?;
         file.sync_all()?;
         drop(file);
+        before_publish(&temp)?;
         publish_private_artifact(&temp, destination, overwrite)
     })();
-    if result.is_err() {
+    if result.as_ref().is_err_and(|error| !durability_uncertain(error)) {
         let _ = fs::remove_file(&temp);
     }
     result
@@ -379,7 +473,27 @@ pub fn atomic_publish_private_bytes(
 /// Remove a private state file and durably publish the directory update on Unix.
 pub fn remove_private_file_durable(path: &Path) -> io::Result<()> {
     fs::remove_file(path)?;
-    sync_directory(path.parent().unwrap_or_else(|| Path::new(".")))
+    sync_private_file_parent(path)
+}
+
+#[derive(Debug, Error)]
+#[error("directory entry changed, but durability could not be confirmed: {0}")]
+struct DurabilityUncertain(#[source] io::Error);
+
+fn uncertain_durability(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), DurabilityUncertain(error))
+}
+
+/// Whether the directory entry was already changed before the reported error.
+#[must_use]
+pub fn durability_uncertain(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|cause| cause.is::<DurabilityUncertain>())
+}
+
+/// Flush the parent of an already-created or removed file. On failure its
+/// entry has changed, but its durability across a crash is not known.
+pub fn sync_private_file_parent(path: &Path) -> io::Result<()> {
+    sync_directory(file_parent(path)).map_err(uncertain_durability)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -533,103 +647,8 @@ fn atomic_replace_private_file_with(
     contents: &[u8],
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "private file has no parent"))?;
-    ensure_private_dir(parent)?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "private file name is not UTF-8",
-            )
-        })?;
-
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let temp_path = parent.join(format!(
-        ".{file_name}.{}.{}.tmp",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::WRITE_DAC};
-            options.access_mode(GENERIC_WRITE | WRITE_DAC);
-        }
-        let mut file = options.open(&temp_path)?;
-        // On Windows, inherited ACLs are not necessarily private. Protect the empty
-        // file before any secret or security-policy bytes are written.
-        protect_file_owner_only(&file)?;
-        io::Write::write_all(&mut file, contents)?;
-        file.sync_all()?;
-        drop(file);
-        set_private_file_permissions(&temp_path)?;
-        before_rename(&temp_path)?;
-        replace_file(&temp_path, path)?;
-        sync_directory(parent)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
-}
-
-#[cfg(unix)]
-fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(source, destination)
-}
-
-#[cfg(windows)]
-fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-
-    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
-        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-        if wide.contains(&0) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Windows path contains a NUL code unit",
-            ));
-        }
-        wide.push(0);
-        Ok(wide)
-    }
-
-    let source = wide_path(source)?;
-    let destination = wide_path(destination)?;
-    // SAFETY: both vectors are live, NUL-terminated UTF-16 strings for this call.
-    // MoveFileExW documents WRITE_THROUGH as not returning until the move is flushed.
-    #[allow(unsafe_code)]
-    let replaced = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if replaced == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(source, destination)
+    ensure_private_file_parent(path)?;
+    atomic_publish_private_bytes_with(path, contents, true, before_rename)
 }
 
 #[cfg(unix)]
@@ -698,8 +717,18 @@ fn open_private_file(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::{
+            Foundation::{GENERIC_READ, GENERIC_WRITE}, Storage::FileSystem::WRITE_DAC,
+        };
+        // Managed profile directory inheritance is already owner-only. Share
+        // the lock handle so concurrent opens can observe normal lock contention.
+        options.access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC);
+    }
     let file = options.open(path)?;
-    set_private_file_permissions(path)?;
+    protect_file_owner_only(&file)?;
     Ok(file)
 }
 
@@ -721,9 +750,14 @@ pub(crate) fn set_private_file_permissions(path: &Path) -> io::Result<()> {
 pub fn protect_file_owner_only(file: &File) -> io::Result<()> {
     #[cfg(windows)]
     {
-        protect_file_owner_only_windows(file)
+        protect_owner_only_windows(file, false)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = file;
         Ok(())
@@ -731,7 +765,7 @@ pub fn protect_file_owner_only(file: &File) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn protect_file_owner_only_windows(file: &File) -> io::Result<()> {
+fn protect_owner_only_windows(file: &File, directory: bool) -> io::Result<()> {
     use std::{mem, os::windows::io::AsRawHandle, ptr};
     use windows_sys::Win32::{
         Foundation::{ERROR_SUCCESS, LocalFree},
@@ -739,7 +773,8 @@ fn protect_file_owner_only_windows(file: &File) -> io::Result<()> {
             ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAceEx,
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo},
             DACL_SECURITY_INFORMATION, GetLengthSid, InitializeAcl, OWNER_SECURITY_INFORMATION,
-            PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+            CONTAINER_INHERIT_ACE, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, PSID,
         },
         Storage::FileSystem::FILE_ALL_ACCESS,
     };
@@ -798,9 +833,12 @@ fn protect_file_owner_only_windows(file: &File) -> io::Result<()> {
         if initialized == 0 {
             return Err(io::Error::last_os_error());
         }
+        let inheritance = if directory { CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE } else { 0 };
         // SAFETY: the initialized ACL has enough room for exactly this owner ACE.
         #[allow(unsafe_code)]
-        let added = unsafe { AddAccessAllowedAceEx(acl, ACL_REVISION, 0, FILE_ALL_ACCESS, owner) };
+        let added = unsafe {
+            AddAccessAllowedAceEx(acl, ACL_REVISION, inheritance, FILE_ALL_ACCESS, owner)
+        };
         if added == 0 {
             return Err(io::Error::last_os_error());
         }

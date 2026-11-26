@@ -1,10 +1,11 @@
 /**
- * Completed view: completed + cancelled history grouped by day.
+ * Completed view: completed-only history grouped by day.
  * Preserves the legacy CheckCircle2 header, project filter, and grouped rows.
  */
 import { useMemo, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { EmptyState } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { formatTimestampTime } from "../lib/dates";
@@ -25,8 +26,14 @@ function formatTime(isoStr: string): string {
 
 export function Completed({ onSelectTask }: CompletedProps) {
   const { catalog } = useWorkspace();
-  const { tasks, loading, error, reload } = useViewTasks({ view: "completed", limit: 100 });
   const [filterProjectId, setFilterProjectId] = useState<string | null>(null);
+  const query = useViewTasks({
+    view: "completed",
+    status: "completed",
+    project_id: filterProjectId ?? undefined,
+    limit: 100,
+  });
+  const { tasks, loading, error, nextCursor } = query;
 
   const projectMap = useMemo(() => {
     const map = new Map<string, { name: string; color: string }>();
@@ -34,47 +41,12 @@ export function Completed({ onSelectTask }: CompletedProps) {
     return map;
   }, [catalog]);
 
-  const grouped = useMemo(() => {
-    const filtered = tasks.filter((t) => {
-      if (t.status !== "completed" && t.status !== "cancelled") return false;
-      if (filterProjectId && t.project_id !== filterProjectId) return false;
-      return true;
-    });
-    return groupCompletedHistory(filtered);
-  }, [tasks, filterProjectId]);
-
-  const completedCount = useMemo(
-    () => grouped.reduce((sum, group) => sum + group.tasks.length, 0),
-    [grouped],
+  const grouped = useMemo(
+    () => groupCompletedHistory(tasks.filter((task) => task.status === "completed")),
+    [tasks],
   );
 
-  if (loading) {
-    return (
-      <div>
-        <div className="flex items-center gap-3 mb-4 md:mb-6">
-          <CheckCircle2 size={24} className="text-success" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Completed</h1>
-        </div>
-        <p className="text-sm text-on-surface-muted" role="status">
-          Loading…
-        </p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load completed tasks: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
+  const initialError = !nextCursor ? error : null;
 
   return (
     <div>
@@ -99,7 +71,11 @@ export function Completed({ onSelectTask }: CompletedProps) {
         </select>
       </div>
 
-      {completedCount === 0 ? (
+      {loading ? (
+        <p className="text-sm text-on-surface-muted" role="status">
+          Loading…
+        </p>
+      ) : initialError ? null : grouped.length === 0 ? (
         <EmptyState
           icon={<CheckCircle2 size={40} strokeWidth={1.25} />}
           title="No completed tasks yet"
@@ -156,6 +132,7 @@ export function Completed({ onSelectTask }: CompletedProps) {
           ))}
         </div>
       )}
+      <TaskPagination query={query} showInitialError />
     </div>
   );
 }

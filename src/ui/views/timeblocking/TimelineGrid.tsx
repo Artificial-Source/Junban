@@ -2,7 +2,7 @@
  * Day/Week civil-time grid with current-time line, block/slot cards,
  * pointer create/move/resize, and drop targets for sidebar tasks.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { ProjectDto, TaskDto, TimeBlockDto, TimeSlotDto } from "../../api/client";
 import { todayKey } from "../../lib/dates";
 import { TimeBlockCard } from "./TimeBlockCard";
@@ -71,7 +71,6 @@ type DragState =
       originClientY: number;
       originStart: number;
       currentStart: number;
-      columnTop: number;
     }
   | {
       type: "resize-block" | "resize-slot";
@@ -84,7 +83,6 @@ type DragState =
       originEnd: number;
       currentStart: number;
       currentEnd: number;
-      columnTop: number;
     };
 
 const DEFAULT_BLOCK_COLOR = "#6366f1";
@@ -128,8 +126,7 @@ export function TimelineGrid({
   );
   const [nowOffset, setNowOffset] = useState<number | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
-  const dragRef = useRef<DragState | null>(null);
-  dragRef.current = drag;
+  const disposeDragRef = useRef<(() => void) | null>(null);
   const today = todayKey();
 
   useEffect(() => {
@@ -155,62 +152,82 @@ export function TimelineGrid({
     return () => window.clearInterval(timer);
   }, [dates, today, workStart, workEnd, pxPerHour]);
 
-  useEffect(() => {
-    if (!drag) return;
+  useEffect(() => () => disposeDragRef.current?.(), []);
 
-    const onMove = (event: PointerEvent) => {
-      const current = dragRef.current;
-      if (!current) return;
+  function beginDrag(event: ReactPointerEvent, initial: DragState) {
+    if (mutationPending || disposeDragRef.current || !event.isPrimary || event.button !== 0) {
+      return;
+    }
+
+    const element = event.currentTarget;
+    const pointerId = event.pointerId;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal, capture: true };
+    let current = initial;
+
+    const dispose = () => {
+      disposeDragRef.current = null;
+      listeners.abort();
+      if (element.hasPointerCapture?.(pointerId)) {
+        element.releasePointerCapture(pointerId);
+      }
+    };
+
+    const cancel = () => {
+      dispose();
+      setDrag(null);
+    };
+
+    const preview = (next: DragState) => {
+      current = next;
+      setDrag(next);
+    };
+
+    const onMove = (move: PointerEvent) => {
+      if (move.pointerId !== pointerId) return;
       if (current.type === "create") {
-        const column = document.querySelector<HTMLElement>(
-          `[data-timeline-date="${current.date}"]`,
-        );
-        if (!column) return;
-        const rect = column.getBoundingClientRect();
         const minutes = offsetMinutesFromPointer(
-          event.clientY,
-          rect.top,
+          move.clientY,
+          element.getBoundingClientRect().top,
           workStart,
           pxPerHour,
           gridInterval,
         );
-        setDrag({ ...current, currentMinutes: minutes });
+        if (minutes !== current.currentMinutes) preview({ ...current, currentMinutes: minutes });
         return;
       }
 
-      const deltaMinutes = ((event.clientY - current.originClientY) / pxPerHour) * 60;
+      const deltaMinutes = ((move.clientY - current.originClientY) / pxPerHour) * 60;
       if (current.type === "move-block") {
         const nextStart = current.originStart + deltaMinutes;
-        const clamped = clampCivilRange(
+        const { start } = clampCivilRange(
           nextStart,
           nextStart + current.duration,
           workStart,
           workEnd,
           { minDuration: current.duration, gridInterval },
         );
-        setDrag({ ...current, currentStart: clamped.start });
+        if (start !== current.currentStart) preview({ ...current, currentStart: start });
         return;
       }
 
-      if (current.edge === "start") {
-        const nextStart = current.originStart + deltaMinutes;
-        const clamped = clampCivilRange(nextStart, current.originEnd, workStart, workEnd, {
-          gridInterval,
-        });
-        setDrag({ ...current, currentStart: clamped.start, currentEnd: clamped.end });
-      } else {
-        const nextEnd = current.originEnd + deltaMinutes;
-        const clamped = clampCivilRange(current.originStart, nextEnd, workStart, workEnd, {
-          gridInterval,
-        });
-        setDrag({ ...current, currentStart: clamped.start, currentEnd: clamped.end });
+      const { start, end } = clampCivilRange(
+        current.originStart + (current.edge === "start" ? deltaMinutes : 0),
+        current.originEnd + (current.edge === "end" ? deltaMinutes : 0),
+        workStart,
+        workEnd,
+        { gridInterval },
+      );
+      if (start !== current.currentStart || end !== current.currentEnd) {
+        preview({ ...current, currentStart: start, currentEnd: end });
       }
     };
 
-    const onUp = () => {
-      const current = dragRef.current;
-      setDrag(null);
-      if (!current) return;
+    const onUp = (up: PointerEvent) => {
+      if (up.pointerId !== pointerId) return;
+      cancel();
+      if (!element.isConnected) return;
+
       if (current.type === "create") {
         const lo = Math.min(current.originMinutes, current.currentMinutes);
         const hi = Math.max(current.originMinutes, current.currentMinutes);
@@ -221,45 +238,64 @@ export function TimelineGrid({
           minutesToCivilTime(clamped.start),
           minutesToCivilTime(clamped.end),
         );
-        return;
-      }
-      if (current.type === "move-block") {
-        const end = current.currentStart + current.duration;
+      } else if (current.type === "move-block") {
+        if (current.currentStart === current.originStart) return;
         onMoveBlock(
           current.ownerId,
           current.date,
           minutesToCivilTime(current.currentStart),
-          minutesToCivilTime(end),
+          minutesToCivilTime(current.currentStart + current.duration),
         );
-        return;
-      }
-      const start = minutesToCivilTime(current.currentStart);
-      const end = minutesToCivilTime(current.currentEnd);
-      if (current.type === "resize-block") {
-        onResizeBlock(current.ownerId, current.date, start, end);
       } else {
-        onResizeSlot(current.ownerId, current.date, start, end);
+        if (current.currentStart === current.originStart && current.currentEnd === current.originEnd) {
+          return;
+        }
+        const resize = current.type === "resize-block" ? onResizeBlock : onResizeSlot;
+        resize(
+          current.ownerId,
+          current.date,
+          minutesToCivilTime(current.currentStart),
+          minutesToCivilTime(current.currentEnd),
+        );
       }
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [
-    drag,
-    workStart,
-    workEnd,
-    pxPerHour,
-    gridInterval,
-    defaultDuration,
-    onCreateBlock,
-    onMoveBlock,
-    onResizeBlock,
-    onResizeSlot,
-  ]);
+    if (initial.type !== "create") event.preventDefault();
+    element.setPointerCapture?.(pointerId);
+    disposeDragRef.current = dispose;
+    setDrag(initial);
+
+    // Keep one listener set for the captured pointer, independent of preview renders.
+    window.addEventListener("pointermove", onMove, options);
+    window.addEventListener("pointerup", onUp, options);
+    window.addEventListener(
+      "pointercancel",
+      (cancelled) => {
+        if (cancelled.pointerId === pointerId) cancel();
+      },
+      options,
+    );
+    window.addEventListener(
+      "lostpointercapture",
+      (lost) => {
+        if (lost.pointerId === pointerId && (lost.target === element || !element.isConnected)) {
+          cancel();
+        }
+      },
+      options,
+    );
+    window.addEventListener("blur", cancel, { signal: listeners.signal });
+    window.addEventListener(
+      "keydown",
+      (key) => {
+        if (key.key !== "Escape") return;
+        key.preventDefault();
+        key.stopPropagation();
+        cancel();
+      },
+      options,
+    );
+  }
 
   const blockColor = (block: TimeBlockDto): string => {
     if (block.color) return block.color;
@@ -304,7 +340,7 @@ export function TimelineGrid({
 
   return (
     <div
-      className="relative top-px mr-6 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      className="relative top-px mr-6 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&_[data-resize-edge]]:[touch-action:pan-x_pinch-zoom]"
       data-testid="timeblocking-timeline"
       data-mode={mode}
     >
@@ -338,7 +374,7 @@ export function TimelineGrid({
       )}
 
       <div
-        className={`min-h-0 flex-1 ${mode === "week" ? "overflow-auto touch-pan-x touch-pan-y" : "overflow-y-auto overflow-x-hidden"}`}
+        className={`min-h-0 flex-1 ${mode === "week" ? "overflow-auto" : "overflow-y-auto overflow-x-hidden"}`}
       >
         <div
           className="relative flex"
@@ -373,7 +409,6 @@ export function TimelineGrid({
                 className="relative min-w-[80px] flex-1 border-l border-border sm:min-w-[120px]"
                 style={{ height: totalHeight }}
                 onPointerDown={(event) => {
-                  if (mutationPending) return;
                   if ((event.target as HTMLElement).closest("[data-occurrence-key]")) return;
                   const rect = event.currentTarget.getBoundingClientRect();
                   const minutes = offsetMinutesFromPointer(
@@ -383,8 +418,7 @@ export function TimelineGrid({
                     pxPerHour,
                     gridInterval,
                   );
-                  event.currentTarget.setPointerCapture?.(event.pointerId);
-                  setDrag({
+                  beginDrag(event, {
                     type: "create",
                     date,
                     originMinutes: minutes,
@@ -465,14 +499,9 @@ export function TimelineGrid({
                       onMoveTask={onReorderSlotTask}
                       onDropTask={onAppendSlotTask}
                       onResizePointerDown={(occurrenceKey, edge, event) => {
-                        if (mutationPending) return;
-                        event.preventDefault();
                         const start = civilTimeToMinutes(slot.start) ?? workStart;
                         const end = civilTimeToMinutes(slot.end) ?? start + 60;
-                        const column = event.currentTarget.closest(
-                          "[data-timeline-date]",
-                        ) as HTMLElement | null;
-                        setDrag({
+                        beginDrag(event, {
                           type: "resize-slot",
                           occurrenceKey,
                           ownerId: slot.id,
@@ -483,7 +512,6 @@ export function TimelineGrid({
                           originEnd: end,
                           currentStart: start,
                           currentEnd: end,
-                          columnTop: column?.getBoundingClientRect().top ?? 0,
                         });
                       }}
                     />
@@ -506,14 +534,9 @@ export function TimelineGrid({
                       onSelect={onSelect}
                       onOpenEditor={onOpenBlockEditor}
                       onResizePointerDown={(occurrenceKey, edge, event) => {
-                        if (mutationPending) return;
-                        event.preventDefault();
                         const start = civilTimeToMinutes(block.start) ?? workStart;
                         const end = civilTimeToMinutes(block.end) ?? start + 30;
-                        const column = event.currentTarget.closest(
-                          "[data-timeline-date]",
-                        ) as HTMLElement | null;
-                        setDrag({
+                        beginDrag(event, {
                           type: "resize-block",
                           occurrenceKey,
                           ownerId: block.id,
@@ -524,19 +547,12 @@ export function TimelineGrid({
                           originEnd: end,
                           currentStart: start,
                           currentEnd: end,
-                          columnTop: column?.getBoundingClientRect().top ?? 0,
                         });
                       }}
                       onMovePointerDown={(occurrenceKey, event) => {
-                        if (mutationPending) return;
-                        if (event.button !== 0) return;
-                        event.preventDefault();
                         const start = civilTimeToMinutes(block.start) ?? workStart;
                         const end = civilTimeToMinutes(block.end) ?? start + 30;
-                        const column = event.currentTarget.closest(
-                          "[data-timeline-date]",
-                        ) as HTMLElement | null;
-                        setDrag({
+                        beginDrag(event, {
                           type: "move-block",
                           occurrenceKey,
                           ownerId: block.id,
@@ -545,7 +561,6 @@ export function TimelineGrid({
                           originClientY: event.clientY,
                           originStart: start,
                           currentStart: start,
-                          columnTop: column?.getBoundingClientRect().top ?? 0,
                         });
                       }}
                     />

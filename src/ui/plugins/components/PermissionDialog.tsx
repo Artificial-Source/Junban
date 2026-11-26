@@ -27,6 +27,7 @@ export function PermissionDialog({
   onApprove,
   onCancel,
   pending = false,
+  error,
 }: {
   pluginName: string;
   permissions: PluginPermission[];
@@ -34,6 +35,7 @@ export function PermissionDialog({
   onApprove: (permissions: PluginPermission[]) => void;
   onCancel: () => void;
   pending?: boolean;
+  error?: string | null;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -107,6 +109,14 @@ export function PermissionDialog({
             </li>
           ))}
         </ul>
+
+        <div role="alert">
+          {error ? (
+            <p className="mb-4 rounded-md border border-error/30 bg-error/5 p-3 text-sm break-words text-error">
+              {error}
+            </p>
+          ) : null}
+        </div>
 
         <div className="flex justify-end gap-3">
           <button

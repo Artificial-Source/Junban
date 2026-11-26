@@ -19,42 +19,32 @@ interface CommandPaletteProps {
   onClose: () => void;
 }
 
-export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProps) {
+export function CommandPalette({ isOpen, commands, onClose }: CommandPaletteProps) {
+  return isOpen ? <OpenCommandPalette commands={commands} onClose={onClose} /> : null;
+}
+
+function OpenCommandPalette({ commands, onClose }: Omit<CommandPaletteProps, "isOpen">) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  useFocusTrap(dialogRef, isOpen);
-
-  useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [isOpen]);
+  useFocusTrap(dialogRef, true);
 
   const filtered = commands.filter((cmd) => cmd.name.toLowerCase().includes(query.toLowerCase()));
 
   useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     const selected = filtered[selectedIndex];
     if (!selected) return;
-    listRef.current?.querySelector<HTMLElement>(`#cmd-${selected.id}`)?.scrollIntoView?.({
-      block: "nearest",
-    });
-  }, [isOpen, filtered, selectedIndex]);
+    const option = document.getElementById(`cmd-${selected.id}`);
+    if (option && listRef.current?.contains(option)) option.scrollIntoView?.({ block: "nearest" });
+  }, [filtered, selectedIndex]);
 
   const handleSelect = useCallback(
     async (command: Command) => {
       try {
-        await command.callback();
+        const result = command.callback();
         onClose();
+        await result;
       } catch {
         // Error handled by caller
       }
@@ -67,26 +57,28 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
-          setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
+          e.stopPropagation();
+          setSelectedIndex((i) => Math.max(0, Math.min(i + 1, filtered.length - 1)));
           break;
         case "ArrowUp":
           e.preventDefault();
+          e.stopPropagation();
           setSelectedIndex((i) => Math.max(i - 1, 0));
           break;
         case "Enter":
           e.preventDefault();
+          e.stopPropagation();
           if (filtered[selectedIndex]) void handleSelect(filtered[selectedIndex]);
           break;
         case "Escape":
           e.preventDefault();
+          e.stopPropagation();
           onClose();
           break;
       }
     },
     [filtered, selectedIndex, handleSelect, onClose],
   );
-
-  if (!isOpen) return null;
 
   return (
     <div
@@ -105,10 +97,13 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
         <div className="flex items-center gap-3 px-4 border-b border-border">
           <Search size={16} className="text-on-surface-muted flex-shrink-0" />
           <input
-            ref={inputRef}
             type="text"
+            data-autofocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             placeholder="Type a command…"
             className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none rounded-sm"
             role="combobox"

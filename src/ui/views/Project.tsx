@@ -3,9 +3,9 @@
  * Preserves the legacy project header, section chrome, and task input.
  * Calendar style is absent until Phase 3.
  */
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TaskInput } from "../components/TaskInput";
-import { TaskList } from "../components/TaskList";
+import { TaskList, TaskPagination } from "../components/TaskList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -13,7 +13,8 @@ import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
-import type { ProjectDto, SectionDto, TagDto, TaskDto } from "../api/client";
+import { listTasks, TASK_PAGE_LIMIT } from "../api/client";
+import type { ProjectDto, SectionDto, TagDto, TaskDto, TaskListParams } from "../api/client";
 import { Board } from "./Board";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 
@@ -25,6 +26,7 @@ type MultiSelectHandler = (
 
 interface ProjectProps {
   project: ProjectDto;
+  forceBoard?: boolean;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -33,7 +35,45 @@ interface ProjectProps {
   onToggleTask: (id: string) => Promise<boolean>;
 }
 
-export function Project({
+export function Project(props: ProjectProps) {
+  const isBoard = props.forceBoard || props.project.view === "board";
+  return <ProjectView key={`${props.project.id}:${isBoard}`} {...props} isBoard={isBoard} />;
+}
+
+// The exact-scope reorder endpoint accepts at most 500 sibling IDs.
+const MAX_REORDER_SIBLINGS = 500;
+
+async function readReorderSiblings(
+  projectId: string,
+  sectionId: string | null,
+  parentId: string | null,
+  signal: AbortSignal,
+): Promise<TaskDto[]> {
+  const params: TaskListParams = {
+    view: "project",
+    project_id: projectId,
+    section_id: sectionId ?? "-",
+    parent_id: parentId ?? "-",
+    sort: "sort_order_asc",
+    limit: TASK_PAGE_LIMIT,
+  };
+  const siblings: TaskDto[] = [];
+  let cursor: string | undefined;
+  let revision: number | undefined;
+  for (let offset = 0; offset < MAX_REORDER_SIBLINGS; offset += TASK_PAGE_LIMIT) {
+    const page = await listTasks({ ...params, cursor }, signal);
+    if (revision !== undefined && revision !== page.revision) {
+      throw new Error("Tasks changed while loading the order. Try the move again.");
+    }
+    revision = page.revision;
+    for (const task of page.tasks) siblings.push(task);
+    cursor = page.next_cursor ?? undefined;
+    if (!cursor) return siblings;
+  }
+  throw new Error("This group has more than 500 siblings and cannot be reordered.");
+}
+
+function ProjectView({
   project,
   onSelectTask,
   selectedTaskId,
@@ -41,7 +81,8 @@ export function Project({
   onMultiSelect,
   autoFocusTrigger,
   onToggleTask,
-}: ProjectProps) {
+  isBoard,
+}: ProjectProps & { isBoard: boolean }) {
   const today = useToday();
   const { catalog } = useWorkspace();
   const { parseQuickEntry, createFromQuickEntry, moveTask, reorderTasks } = useTaskMutations();
@@ -50,6 +91,10 @@ export function Project({
   const [sectionName, setSectionName] = useState("");
   const [sectionPending, setSectionPending] = useState(false);
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<SectionDto | null>(null);
+  const [reorderPending, setReorderPending] = useState(false);
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  const reorderRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => reorderRequest.current?.abort(), []);
 
   const sections = useMemo(
     () =>
@@ -65,22 +110,83 @@ export function Project({
     return map;
   }, [catalog]);
 
-  const { tasks, loading, error, reload } = useViewTasks({
+  const query = useViewTasks({
     view: "project",
     project_id: project.id,
-    limit: 100,
+    status: "pending",
+    sort: "sort_order_asc",
+    limit: TASK_PAGE_LIMIT,
   });
-
-  const projectTasks = useMemo(() => tasks.filter((t) => t.status === "pending"), [tasks]);
+  const { tasks: projectTasks, loading, error, reload, nextCursor } = query;
+  const completedQuery = useViewTasks({
+    view: "project",
+    project_id: project.id,
+    status: "completed",
+    limit: TASK_PAGE_LIMIT,
+  });
+  const completedCount = completedQuery.tasks.length;
   const { indent, outdent } = useHierarchyActions(projectTasks);
+  const { tasksById, tasksBySection } = useMemo(() => {
+    const tasksById = new Map<string, TaskDto>();
+    const tasksBySection = new Map<string | null, TaskDto[]>();
+    for (const task of projectTasks) {
+      tasksById.set(task.id, task);
+      const sectionId = task.section_id ?? null;
+      const sectionTasks = tasksBySection.get(sectionId);
+      if (sectionTasks) sectionTasks.push(task);
+      else tasksBySection.set(sectionId, [task]);
+    }
+    return { tasksById, tasksBySection };
+  }, [projectTasks]);
+  const unsectionedTasks = tasksBySection.get(null) ?? [];
 
-  const completedCount = useMemo(
-    () => tasks.filter((t) => t.status === "completed").length,
-    [tasks],
-  );
+  const handleReorder = async (ids: string[]): Promise<boolean> => {
+    const task = tasksById.get(ids[0]);
+    if (!task || reorderRequest.current) return false;
 
-  const totalForProgress = projectTasks.length + completedCount;
-  const isBoard = project.view === "board";
+    const sectionId = task.section_id ?? null;
+    const parentId = task.parent_id ?? null;
+    const movedIds = new Set(ids);
+    const visibleOrder = (tasksBySection.get(sectionId) ?? [])
+      .filter((row) => movedIds.has(row.id))
+      .map((row) => row.id);
+    const request = new AbortController();
+    reorderRequest.current = request;
+    setReorderPending(true);
+    setReorderError(null);
+    try {
+      const siblings = await readReorderSiblings(project.id, sectionId, parentId, request.signal);
+      if (request.signal.aborted) return false;
+      // Apply the visible reorder to its existing slots only; hidden or unloaded
+      // siblings keep their slots in the exact permutation required by the API.
+      let matched = 0;
+      const orderedIds = siblings.map((sibling) => {
+        if (!movedIds.has(sibling.id)) return sibling.id;
+        if (sibling.status !== "pending" || sibling.id !== visibleOrder[matched]) {
+          throw new Error("The visible task order changed. Try the move again.");
+        }
+        return ids[matched++];
+      });
+      if (matched !== ids.length) {
+        throw new Error("The visible task order changed. Try the move again.");
+      }
+      const result = await reorderTasks({
+        ordered_ids: orderedIds,
+        project_id: project.id,
+        section_id: sectionId,
+        parent_id: parentId,
+      });
+      if (!result && !request.signal.aborted) reload();
+      return result !== null;
+    } catch (error) {
+      if (request.signal.aborted) return false;
+      setReorderError(error instanceof Error ? error.message : "The tasks could not be reordered.");
+      return false;
+    } finally {
+      reorderRequest.current = null;
+      if (!request.signal.aborted) setReorderPending(false);
+    }
+  };
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
     const parsed = await parseQuickEntry(input);
@@ -123,7 +229,7 @@ export function Project({
   if (loading) {
     return (
       <div>
-        <ProjectHeader project={project} taskCount={0} completedCount={0} totalForProgress={0} />
+        <ProjectHeader project={project} taskCount={0} completedCount={0} />
         <p className="mt-4 text-sm text-on-surface-muted" role="status">
           Loading…
         </p>
@@ -131,7 +237,7 @@ export function Project({
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load project: {error}</p>
@@ -146,14 +252,15 @@ export function Project({
   }
 
   // Board view
-  if (isBoard && sections.length > 0) {
+  if (isBoard) {
     return (
       <div>
         <ProjectHeader
           project={project}
           taskCount={projectTasks.length}
           completedCount={completedCount}
-          totalForProgress={totalForProgress}
+          partial={Boolean(nextCursor)}
+          moreCompleted={Boolean(completedQuery.nextCursor)}
         />
         <TaskInput
           onParseAndCreate={handleParseAndCreate}
@@ -175,6 +282,7 @@ export function Project({
             tagMap={tagMap}
           />
         </div>
+        <TaskPagination query={query} />
         <AddSectionControl
           adding={addingSection}
           name={sectionName}
@@ -198,18 +306,25 @@ export function Project({
         project={project}
         taskCount={projectTasks.length}
         completedCount={completedCount}
-        totalForProgress={totalForProgress}
+        partial={Boolean(nextCursor)}
+        moreCompleted={Boolean(completedQuery.nextCursor)}
       />
       <TaskInput
         onParseAndCreate={handleParseAndCreate}
         placeholder={`Add a task to ${project.name}...`}
         autoFocusTrigger={autoFocusTrigger}
       />
+      {reorderPending && (
+        <p role="status" className="text-sm text-on-surface-muted">
+          Reordering tasks…
+        </p>
+      )}
+      {reorderError && <p role="alert" className="text-sm text-error">{reorderError}</p>}
 
       {/* Unsectioned tasks */}
       {sections.length === 0 ? (
         <TaskList
-          tasks={projectTasks}
+          tasks={unsectionedTasks}
           onToggle={onToggleTask}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
@@ -223,17 +338,14 @@ export function Project({
           projectColor={() => projectColor()}
           onIndent={indent}
           onOutdent={outdent}
-          onReorder={async (ids) => {
-            const result = await reorderTasks({ ordered_ids: ids, project_id: project.id });
-            return result !== null;
-          }}
+          onReorder={handleReorder}
         />
       ) : (
         <div className="space-y-4">
           {/* Unsectioned tasks first */}
-          {projectTasks.some((t) => !t.section_id) && (
+          {unsectionedTasks.length > 0 && (
             <SectionTaskList
-              tasks={projectTasks.filter((t) => !t.section_id)}
+              tasks={unsectionedTasks}
               onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
@@ -244,17 +356,15 @@ export function Project({
               emptyMessage=""
               onIndent={indent}
               onOutdent={outdent}
-              onReorder={async (ids) => {
-                const result = await reorderTasks({ ordered_ids: ids, project_id: project.id });
-                return result !== null;
-              }}
+              onReorder={handleReorder}
             />
           )}
           {sections.map((section) => (
             <SectionGroup
               key={section.id}
               section={section}
-              tasks={projectTasks.filter((t) => t.section_id === section.id)}
+              tasks={tasksBySection.get(section.id) ?? []}
+              partial={Boolean(nextCursor)}
               onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
@@ -266,14 +376,7 @@ export function Project({
               onRequestDelete={() => setDeleteSectionTarget(section)}
               onIndent={indent}
               onOutdent={outdent}
-              onReorder={async (ids) => {
-                const result = await reorderTasks({
-                  ordered_ids: ids,
-                  project_id: project.id,
-                  section_id: section.id,
-                });
-                return result !== null;
-              }}
+              onReorder={handleReorder}
             />
           ))}
           <AddSectionControl
@@ -307,6 +410,7 @@ export function Project({
           />
         </div>
       )}
+      <TaskPagination query={query} />
 
       <ConfirmDialog
         open={deleteSectionTarget !== null}
@@ -330,11 +434,14 @@ function ProjectHeader({
   project,
   taskCount,
   completedCount,
+  partial,
+  moreCompleted,
 }: {
   project: ProjectDto;
   taskCount: number;
   completedCount: number;
-  totalForProgress: number;
+  partial?: boolean;
+  moreCompleted?: boolean;
 }) {
   return (
     <div className="mb-4 md:mb-6">
@@ -348,7 +455,8 @@ function ProjectHeader({
       </div>
       <p className="mt-1 text-sm text-on-surface-muted">
         {taskCount} {taskCount === 1 ? "task" : "tasks"}
-        {completedCount > 0 && ` · ${completedCount} completed`}
+        {partial && " loaded"}
+        {completedCount > 0 && ` · ${completedCount}${moreCompleted ? "+" : ""} completed`}
       </p>
     </div>
   );
@@ -402,6 +510,7 @@ function SectionTaskList({
 function SectionGroup({
   section,
   tasks,
+  partial,
   onToggle,
   onSelect,
   selectedTaskId,
@@ -417,6 +526,7 @@ function SectionGroup({
 }: {
   section: SectionDto;
   tasks: TaskDto[];
+  partial: boolean;
   onToggle: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
@@ -446,7 +556,10 @@ function SectionGroup({
           )}
           {section.name}
         </button>
-        <span className="ml-2 text-xs text-on-surface-muted">{tasks.length}</span>
+        <span className="ml-2 text-xs text-on-surface-muted">
+          {tasks.length}
+          {partial && " loaded"}
+        </span>
         <button
           type="button"
           onClick={onRequestDelete}
@@ -464,7 +577,7 @@ function SectionGroup({
           selectedTaskId={selectedTaskId}
           selectedTaskIds={selectedTaskIds}
           onMultiSelect={onMultiSelect}
-          emptyMessage="No tasks in this section"
+          emptyMessage={partial ? "No tasks loaded in this section" : "No tasks in this section"}
           todayKey={todayKey}
           tagMap={tagMap}
           onIndent={onIndent}

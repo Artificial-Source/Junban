@@ -20,7 +20,7 @@ export function nextStateFromRevisionSnapshot<T>(
  */
 export class RefreshCoalescer {
   private inFlight = false;
-  private queued = false;
+  private queued: (() => Promise<void>) | null = null;
   private completion: Promise<void> | null = null;
 
   get isInFlight(): boolean {
@@ -28,28 +28,36 @@ export class RefreshCoalescer {
   }
 
   get isQueued(): boolean {
-    return this.queued;
+    return this.queued !== null;
   }
 
   run(task: () => Promise<void>): Promise<void> {
-    if (this.completion) {
-      this.queued = true;
-      return this.completion;
-    }
-    this.inFlight = true;
-    const completion = (async () => {
-      try {
-        do {
-          this.queued = false;
-          await task();
-        } while (this.queued);
-      } finally {
-        this.inFlight = false;
-        this.completion = null;
-      }
-    })();
+    this.queued = task;
+    if (this.completion) return this.completion;
+    let settled!: () => void;
+    let failed!: (error: unknown) => void;
+    const completion = new Promise<void>((resolve, reject) => { settled = resolve; failed = reject; });
     this.completion = completion;
+    this.inFlight = true;
+    void this.drain().then(settled, failed);
     return completion;
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      while (this.queued) {
+        const next = this.queued;
+        this.queued = null;
+        try {
+          await next();
+        } catch (error) {
+          if (!this.queued) throw error;
+        }
+      }
+    } finally {
+      this.inFlight = false;
+      this.completion = null;
+    }
   }
 }
 

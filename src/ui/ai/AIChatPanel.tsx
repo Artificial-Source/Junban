@@ -56,9 +56,10 @@ export interface AIChatPanelProps {
   focusedTaskId?: string | null;
   focusedTaskTitle?: string | null;
   dailyBriefingEnabled?: boolean;
-  autoSend?: boolean;
-  /** Concrete prompt from launch query; only auto-sent when autoSend is true. */
-  launchPrompt?: string | null;
+  /** Confirmed auto-send preference for an explicit voice capture. */
+  voiceAutoSend?: boolean;
+  /** Navigation can provide a composer draft, never a send instruction. */
+  launchDraft?: string | null;
   welcomeStats?: WelcomeStats;
   /** Server-confirmed voice settings (never draft). */
   voiceSettings?: VoiceSettingsDto | null;
@@ -91,8 +92,8 @@ export function AIChatPanel({
   focusedTaskId = null,
   focusedTaskTitle = null,
   dailyBriefingEnabled = false,
-  autoSend = false,
-  launchPrompt = null,
+  voiceAutoSend = false,
+  launchDraft = null,
   welcomeStats,
   voiceSettings = null,
   localStt = null,
@@ -110,7 +111,8 @@ export function AIChatPanel({
   });
 
   const chatInputRef = useRef<ChatInputRef>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followLatestRef = useRef(true);
   const launchHandledRef = useRef(false);
   const [showHistory, setShowHistory] = useState(Boolean(fixture?.forceHistoryOpen));
   const [onboardingVisible, setOnboardingVisible] = useState(() => {
@@ -132,7 +134,7 @@ export function AIChatPanel({
 
   const voice = useVoiceController({
     settings: confirmedVoice,
-    autoSend,
+    autoSend: voiceAutoSend,
     messages,
     isStreaming,
     activeSessionId,
@@ -146,34 +148,36 @@ export function AIChatPanel({
     localTts: fixtureActive ? null : localTts,
   });
 
-  // Focused-task launch: prefill always; auto-send only with a concrete prompt.
   useEffect(() => {
     if (fixture || launchHandledRef.current) return;
-    if (!focusedTaskId && !launchPrompt) return;
+    if (!focusedTaskId && !launchDraft) return;
     launchHandledRef.current = true;
 
     const prefill =
-      launchPrompt?.trim() || (taskTitle ? `Help me with: ${taskTitle}` : "Help me with this task");
+      launchDraft || (taskTitle ? `Help me with: ${taskTitle}` : "Help me with this task");
+    conversation.setComposerPrefill(prefill);
+    chatInputRef.current?.setValue(prefill);
+  }, [conversation, fixture, focusedTaskId, launchDraft, taskTitle]);
 
-    if (autoSend && launchPrompt?.trim()) {
-      void conversation.sendMessage(launchPrompt.trim());
-    } else {
-      conversation.setComposerPrefill(prefill);
-      chatInputRef.current?.setValue(prefill);
-    }
-  }, [autoSend, conversation, fixture, focusedTaskId, launchPrompt, taskTitle]);
-
-  // Auto-scroll on new messages (respect reduced motion via CSS scroll-behavior).
   useEffect(() => {
-    const node = messagesEndRef.current;
-    if (node && typeof node.scrollIntoView === "function") {
-      node.scrollIntoView({ behavior: "smooth", block: "end" });
+    const transcript = transcriptRef.current;
+    if (!transcript || !followLatestRef.current || transcript.contains(document.activeElement)) {
+      return;
     }
+    // Follow only the transcript, without scrolling the rest of the page or moving focus.
+    const smooth =
+      !isStreaming && window.matchMedia?.("(prefers-reduced-motion: no-preference)")?.matches;
+    transcript.scrollTo?.({
+      top: transcript.scrollHeight,
+      behavior: smooth ? "smooth" : "instant",
+    });
   }, [messages, isStreaming]);
 
-  useEffect(() => {
-    if (!isStreaming) chatInputRef.current?.focus();
-  }, [isStreaming]);
+  const leaveVoiceTurn = () => {
+    if (voice.isCallActive) voice.endCall();
+    else if (voice.phase !== "idle") voice.stop();
+    followLatestRef.current = true;
+  };
 
   const handleSubmit = useCallback(
     (text: string) => {
@@ -204,11 +208,19 @@ export function AIChatPanel({
         <ChatHistory
           sessions={sessions}
           activeSessionId={activeSessionId}
-          onNewChat={fixtureActive ? noop : conversation.createNewSession}
+          onNewChat={
+            fixtureActive
+              ? noop
+              : () => {
+                  leaveVoiceTurn();
+                  conversation.createNewSession();
+                }
+          }
           onSwitchSession={
             fixtureActive
               ? noop
               : (id) => {
+                  leaveVoiceTurn();
                   void conversation.selectSession(id);
                 }
           }
@@ -216,6 +228,7 @@ export function AIChatPanel({
             fixtureActive
               ? noop
               : (id) => {
+                  if (id === activeSessionId) leaveVoiceTurn();
                   void conversation.deleteSession(id);
                 }
           }
@@ -272,7 +285,10 @@ export function AIChatPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (!fixtureActive) void conversation.clearSession();
+                  if (!fixtureActive) {
+                    leaveVoiceTurn();
+                    void conversation.clearSession();
+                  }
                 }}
                 title="Clear chat"
                 aria-label="Clear chat"
@@ -324,7 +340,14 @@ export function AIChatPanel({
             timeOfDayOverride={fixture?.timeOfDayOverride}
           />
         ) : (
-          <div className="flex-1 overflow-auto">
+          <div
+            ref={transcriptRef}
+            className="flex-1 overflow-auto"
+            onScroll={({ currentTarget }) => {
+              const { scrollHeight, scrollTop, clientHeight } = currentTarget;
+              followLatestRef.current = scrollHeight - scrollTop - clientHeight <= 48;
+            }}
+          >
             <div
               className={
                 chatMode === "panel"
@@ -390,7 +413,6 @@ export function AIChatPanel({
                   isStreaming={isStreaming}
                 />
               )}
-              <div ref={messagesEndRef} />
             </div>
           </div>
         )}

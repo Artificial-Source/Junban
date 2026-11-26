@@ -2,7 +2,7 @@
  * Search modal with combobox/listbox semantics and keyboard navigation.
  * Uses the server search endpoint via listTasks with search param.
  */
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, useId } from "react";
 import { Search, X } from "lucide-react";
 import type { TaskDto, ProjectDto } from "../api/client";
 import { useFocusTrap } from "../hooks/useFocusTrap";
@@ -14,19 +14,29 @@ interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectTask: (id: string) => void;
+  page?: boolean;
 }
 
-export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps) {
+export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: SearchModalProps) {
+  const id = useId();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<TaskDto[]>([]);
+  const [result, setResult] = useState<{ query: string; tasks: TaskDto[]; error: boolean } | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const term = query.trim();
+  const current = result?.query === term ? result : null;
+  const results = current?.tasks ?? [];
+  const loading = Boolean(term && !current);
+  const [attempt, setAttempt] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeQuery = (value: string) => {
+    if (value.trim() !== term) setResult(null);
+    setQuery(value);
+    setSelectedIndex(0);
+  };
   const { catalog } = useWorkspace();
-  useFocusTrap(dialogRef, isOpen);
+  useFocusTrap(dialogRef, isOpen && !page);
 
   const projectMap = useMemo(() => {
     const map = new Map<string, ProjectDto>();
@@ -35,37 +45,30 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
   }, [catalog]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
       setQuery("");
-      setResults([]);
+      setResult(null);
       setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [isOpen]);
 
   // Debounced search
   useEffect(() => {
-    if (!isOpen || !query.trim()) {
-      setResults([]);
-      return;
-    }
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    setLoading(true);
-    debounceRef.current = setTimeout(async () => {
+    if (!isOpen || !term) return;
+    const controller = new AbortController();
+    const debounce = window.setTimeout(async () => {
       try {
-        const response = await listTasks({ search: query.trim(), limit: 20 });
-        setResults(response.tasks);
-        setSelectedIndex(0);
+        const response = await listTasks({ search: term, limit: 20 }, controller.signal);
+        if (!controller.signal.aborted) setResult({ query: term, tasks: response.tasks, error: false });
       } catch {
-        setResults([]);
-      } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setResult({ query: term, tasks: [], error: true });
       }
     }, 200);
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+      window.clearTimeout(debounce);
+      controller.abort();
     };
-  }, [query, isOpen]);
+  }, [term, isOpen, attempt]);
 
   useEffect(() => {
     if (!listRef.current) return;
@@ -77,9 +80,9 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
   const handleSelect = useCallback(
     (task: TaskDto) => {
       onSelectTask(task.id);
-      onClose();
+      if (!page) onClose();
     },
-    [onSelectTask, onClose],
+    [onSelectTask, onClose, page],
   );
 
   const handleKeyDown = useCallback(
@@ -87,7 +90,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
-          setSelectedIndex((i) => Math.min(i + 1, results.length - 1));
+          setSelectedIndex((i) => Math.max(0, Math.min(i + 1, results.length - 1)));
           break;
         case "ArrowUp":
           e.preventDefault();
@@ -99,11 +102,12 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
           break;
         case "Escape":
           e.preventDefault();
+          if (page) break;
           onClose();
           break;
       }
     },
-    [results, selectedIndex, handleSelect, onClose],
+    [results, selectedIndex, handleSelect, onClose, page],
   );
 
   if (!isOpen) return null;
@@ -112,15 +116,18 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-8 md:pt-[15vh] bg-black/50 animate-fade-in"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Search tasks"
-      onClick={onClose}
+      className={page ? "w-full px-6 py-8" : "fixed inset-0 z-50 flex items-start justify-center pt-8 md:pt-[15vh] bg-black/50 animate-fade-in"}
+      role={page ? undefined : "dialog"}
+      aria-modal={page ? undefined : true}
+      aria-label={page ? undefined : "Search tasks"}
+      onClick={page ? undefined : onClose}
     >
+      {page && <h1 className="mb-4 text-lg font-semibold">Search tasks</h1>}
       <div
         ref={dialogRef}
-        className="w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"
+        className={page
+          ? "w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface"
+          : "w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
@@ -128,18 +135,18 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
           <Search size={16} className="text-on-surface-muted flex-shrink-0" />
           <input
             ref={inputRef}
+            data-autofocus
             type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => changeQuery(e.target.value)}
             placeholder="Search tasks…"
             className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none rounded-sm"
             role="combobox"
             aria-label="Search tasks"
             aria-autocomplete="list"
-            aria-expanded={results.length > 0}
-            aria-controls="search-results-list"
+            aria-controls={`${id}-list`}
+            aria-expanded={true}
             aria-activedescendant={
-              results[selectedIndex] ? `search-result-${selectedIndex}` : undefined
+              results[selectedIndex] ? `${id}-result-${selectedIndex}` : undefined
             }
           />
           {query && (
@@ -147,8 +154,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
               type="button"
               aria-label="Clear search"
               onClick={() => {
-                setQuery("");
-                inputRef.current?.focus();
+                changeQuery("");
               }}
               className="text-on-surface-muted hover:text-on-surface"
             >
@@ -158,7 +164,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
         </div>
         <div
           ref={listRef}
-          id="search-results-list"
+          id={`${id}-list`}
           role="listbox"
           aria-label="Search results"
           className="max-h-80 overflow-auto"
@@ -168,7 +174,16 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
               Searching…
             </p>
           )}
-          {!loading && query.trim() && results.length === 0 && (
+          {current?.error && (
+            <div className="flex items-center gap-2 px-4 py-3 text-sm text-error">
+              <p role="alert">Could not search tasks.</p>
+              <button type="button" className="underline" onClick={() => {
+                setResult(null);
+                setAttempt((previous) => previous + 1);
+              }}>Retry</button>
+            </div>
+          )}
+          {!loading && !current?.error && term && results.length === 0 && (
             <p className="px-4 py-3 text-sm text-on-surface-muted">No results found.</p>
           )}
           {!loading &&
@@ -180,7 +195,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask }: SearchModalProps)
                 <div
                   key={task.id}
                   data-index={index}
-                  id={`search-result-${index}`}
+                  id={`${id}-result-${index}`}
                   role="option"
                   aria-selected={index === selectedIndex}
                   onClick={() => handleSelect(task)}

@@ -8,6 +8,57 @@ import { depthsFromParentGraph } from "../lib/taskHierarchy";
 import { TaskItem } from "./TaskItem";
 import { EmptyState } from "./Skeleton";
 
+interface TaskPaginationProps {
+  query: {
+    nextCursor: string | null;
+    loadingMore: boolean;
+    error: string | null;
+    loadMore: () => Promise<void>;
+    reload: () => void;
+  };
+  showInitialError?: boolean;
+}
+
+export function TaskPagination({ query, showInitialError }: TaskPaginationProps) {
+  const { nextCursor, loadingMore, error, loadMore, reload } = query;
+  if (!nextCursor && !(showInitialError && error)) return null;
+
+  return (
+    <div className="mt-3 space-y-1">
+      {error && (
+        <p role="alert" className="text-sm text-error">
+          Could not load {nextCursor ? "more tasks" : "tasks"}: {error}
+        </p>
+      )}
+      <button
+        type="button"
+        aria-disabled={loadingMore || undefined}
+        onClick={() => {
+          if (loadingMore) return;
+          if (nextCursor) void loadMore();
+          else reload();
+        }}
+        className="min-h-8 rounded-md border border-border px-3 py-1 text-sm text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-wait aria-disabled:opacity-60"
+      >
+        {loadingMore ? "Loading more tasks…" : error ? "Retry" : "Load more tasks"}
+      </button>
+    </div>
+  );
+}
+
+function siblingIds(tasks: TaskDto[], id: string): string[] {
+  const task = tasks.find((row) => row.id === id);
+  if (!task) return [];
+  return tasks
+    .filter(
+      (row) =>
+        (row.parent_id ?? null) === (task.parent_id ?? null) &&
+        (row.project_id ?? null) === (task.project_id ?? null) &&
+        (row.section_id ?? null) === (task.section_id ?? null),
+    )
+    .map((row) => row.id);
+}
+
 interface TaskListProps {
   tasks: TaskDto[];
   onToggle: (id: string) => Promise<boolean>;
@@ -68,7 +119,7 @@ export function TaskList({
       dragOverIdRef.current = null;
       if (!draggingIdCopy || !overId || draggingIdCopy === overId || !onReorder) return;
 
-      const ids = tasks.map((t) => t.id);
+      const ids = siblingIds(tasks, draggingIdCopy);
       const fromIdx = ids.indexOf(draggingIdCopy);
       const toIdx = ids.indexOf(overId);
       if (fromIdx === -1 || toIdx === -1) return;
@@ -84,7 +135,7 @@ export function TaskList({
   const handleKeyboardMove = useCallback(
     (id: string, direction: "up" | "down") => {
       if (!onReorder) return;
-      const ids = tasks.map((t) => t.id);
+      const ids = siblingIds(tasks, id);
       const fromIdx = ids.indexOf(id);
       if (fromIdx === -1) return;
       const toIdx = direction === "up" ? fromIdx - 1 : fromIdx + 1;
@@ -121,6 +172,10 @@ export function TaskList({
           key={task.id}
           onDragOver={(e) => handleDragOver(e, task.id)}
           onDrop={handleDrop}
+          onDragEnd={() => {
+            setDraggingId(null);
+            dragOverIdRef.current = null;
+          }}
           className={draggingId === task.id ? "opacity-30" : ""}
         >
           <TaskItem

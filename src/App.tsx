@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from "react";
-import { bootstrapFragmentToken, hasStoredToken } from "./ui/api/client";
+import { bootstrapFragmentToken, hasStoredToken, onStoredTokenInvalidated } from "./ui/api/client";
 import { initTheme, applyDefaultAccentColor } from "./ui/themes/manager";
-import { useRouting } from "./ui/hooks/useRouting";
 import { WorkspaceProvider } from "./ui/context/WorkspaceContext";
 import { PluginProvider } from "./ui/plugins/PluginProvider";
 import { AppLayout } from "./ui/app/AppLayout";
@@ -31,7 +30,7 @@ const LocalVoiceAcceptanceRoot = lazy(() =>
 );
 
 export default function App() {
-  const [authenticated, setAuthenticated] = useState(false);
+  const [auth, setAuth] = useState({ connected: false, rejected: false, generation: 0 });
   // Pin fixture identity at first paint so later navigations cannot arm side effects.
   const [phase6Scene] = useState(() => readPhase6VisualScene());
   const [phase7Scene] = useState(() => readPhase7VisualScene());
@@ -46,18 +45,27 @@ export default function App() {
     }
 
     const authenticateFromLocation = () => {
-      if (bootstrapFragmentToken() || hasStoredToken()) {
-        setAuthenticated(true);
+      const replaced = bootstrapFragmentToken();
+      if (replaced || hasStoredToken()) {
+        setAuth((previous) => ({
+          connected: true,
+          rejected: false,
+          generation: previous.generation + (replaced ? 1 : 0),
+        }));
       }
     };
 
+    const unsubscribe = onStoredTokenInvalidated(() => {
+      setAuth((previous) => ({ ...previous, connected: false, rejected: true }));
+    });
     authenticateFromLocation();
     window.addEventListener("hashchange", authenticateFromLocation);
-    return () => window.removeEventListener("hashchange", authenticateFromLocation);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("hashchange", authenticateFromLocation);
+    };
   }, [phase6Scene, phase7Scene]);
 
-  // useRouting is called here to ensure the History API listener is registered early.
-  useRouting();
 
   // Explicit Phase 6 visual harness — no workspace, config, session, voice, or network.
   if (phase6Scene) {
@@ -79,8 +87,8 @@ export default function App() {
 
   // Explicit opt-in local-voice acceptance — authenticated shell without ordinary chrome.
   if (localVoiceAcceptance) {
-    if (!authenticated) {
-      return <ConnectionScreen />;
+    if (!auth.connected) {
+      return <ConnectionScreen rejected={auth.rejected} />;
     }
     return (
       <Suspense fallback={null}>
@@ -89,12 +97,12 @@ export default function App() {
     );
   }
 
-  if (!authenticated) {
-    return <ConnectionScreen />;
+  if (!auth.connected) {
+    return <ConnectionScreen rejected={auth.rejected} />;
   }
 
   return (
-    <WorkspaceProvider>
+    <WorkspaceProvider key={auth.generation}>
       <PluginProvider>
         <AppLayout />
       </PluginProvider>

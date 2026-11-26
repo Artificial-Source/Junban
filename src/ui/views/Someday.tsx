@@ -5,6 +5,7 @@
 import { useMemo } from "react";
 import { Lightbulb } from "lucide-react";
 import { EmptyState } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 
@@ -13,7 +14,8 @@ interface SomedayProps {
 }
 
 export function Someday({ onSelectTask }: SomedayProps) {
-  const { tasks, loading, error, reload } = useViewTasks({ view: "someday", limit: 100 });
+  const query = useViewTasks({ view: "someday", status: "pending", limit: 100 });
+  const { tasks, loading, error, reload, nextCursor } = query;
   const { patchTask } = useTaskMutations();
 
   const somedayTasks = useMemo(
@@ -38,7 +40,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load someday tasks: {error}</p>
@@ -96,6 +98,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
           ))}
         </div>
       )}
+      <TaskPagination query={query} />
     </div>
   );
 }

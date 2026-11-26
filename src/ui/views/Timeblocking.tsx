@@ -42,6 +42,7 @@ import {
   type TimeSlotDto,
 } from "../api/client";
 import { ViewSkeleton } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
@@ -883,15 +884,22 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!sidebarCollapsed && (
           <div
-            className="hidden w-[min(100%,280px)] shrink-0 md:flex"
+            className="hidden w-[min(100%,280px)] shrink-0 flex-col md:flex"
             data-testid="timeblocking-sidebar-shell"
           >
-            <TaskSidebar
-              tasks={taskQuery.tasks}
-              scheduledTaskIds={scheduledTaskIds}
-              onSelectTask={onSelectTask}
-              onScheduleTask={scheduleTaskNow}
-            />
+            <div className="min-h-0 flex-1">
+              <TaskSidebar
+                tasks={taskQuery.tasks}
+                scheduledTaskIds={scheduledTaskIds}
+                onSelectTask={onSelectTask}
+                onScheduleTask={scheduleTaskNow}
+              />
+            </div>
+            {(taskQuery.nextCursor || taskQuery.error) && (
+              <div className="border-r border-border bg-surface-secondary px-3 pb-3">
+                <TaskPagination query={taskQuery} showInitialError />
+              </div>
+            )}
           </div>
         )}
         {!sidebarCollapsed && (
@@ -953,6 +961,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         open={editor !== null}
         initial={editor}
         tasks={taskQuery.tasks}
+        taskPagination={<TaskPagination query={taskQuery} showInitialError />}
         projects={projects}
         slots={slots}
         pending={mutationPending}

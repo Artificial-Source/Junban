@@ -2,7 +2,7 @@
  * Task detail data hooks: comments, relations, activity.
  * Each loads lazily when a task detail panel/page is opened.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   CommentDto,
   CommentListResponse,
@@ -10,16 +10,99 @@ import type {
   TaskActivityResponse,
   TaskActivityDto,
   RelationDto,
+  TaskDto,
 } from "../api/client";
 import {
   listComments,
+  getTask,
   listRelations,
   listTaskActivity,
   ApiError,
   hasStoredToken,
 } from "../api/client";
+import { detailRefreshFromEvent } from "../app/detailRefresh";
+import { useWorkspace } from "../context/WorkspaceContext";
 
 type LoadState = "idle" | "loading" | "ready" | "error";
+
+type TaskRecord = { task: TaskDto | null; authorityEpoch: number; loading: boolean; error: string | null };
+
+/** Keep the current editor mounted while an authoritative read is in flight. */
+export function useTaskRecord(taskId: string | null) {
+  const { registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
+  const scope = useMemo(() => ({
+    taskId,
+    version: 0,
+    request: null as AbortController | null,
+    record: { task: null, authorityEpoch: 0, loading: Boolean(taskId), error: null } as TaskRecord,
+  }), [taskId]);
+  const active = useRef(scope);
+  active.current = scope;
+  const [visible, setVisible] = useState(() => ({ scope, record: scope.record }));
+
+  const publish = useCallback((record: TaskRecord) => {
+    scope.record = record;
+    if (active.current === scope) setVisible({ scope, record });
+  }, [scope]);
+
+  const reload = useCallback(async (resetEpoch = false) => {
+    if (!scope.taskId || active.current !== scope) return;
+    const version = ++scope.version;
+    scope.request?.abort();
+    const controller = new AbortController();
+    scope.request = controller;
+    const current = () => active.current === scope && version === scope.version;
+    publish({ ...scope.record, loading: true, error: null });
+    try {
+      const task = await getTask(scope.taskId, controller.signal);
+      if (!current()) return;
+      const previous = scope.record.task;
+      publish({
+        task: resetEpoch || !previous || task.revision >= previous.revision ? task : previous,
+        authorityEpoch: scope.record.authorityEpoch + Number(resetEpoch),
+        loading: false,
+        error: null,
+      });
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiError && error.status === 404) {
+        publish({ ...scope.record, task: null, loading: false, error: "Task not found." });
+        return;
+      }
+      publish({ ...scope.record, loading: false, error: "Could not load the task." });
+      throw error;
+    }
+  }, [publish, scope]);
+
+  useLayoutEffect(() => {
+    if (!taskId) return;
+    void reload().catch(() => undefined);
+    const unregisterEvent = registerTaskEventHandler((event) => {
+      const change = detailRefreshFromEvent(taskId, event);
+      if (change.kind === "refetch") return reload();
+      if (change.kind === "snapshot" && (scope.record.task?.revision ?? -1) >= change.task.revision) return;
+      if (change.kind === "snapshot" || change.kind === "close") {
+        scope.version += 1;
+        scope.request?.abort();
+        publish(change.kind === "snapshot"
+          ? { ...scope.record, task: change.task, loading: false, error: null }
+          : { ...scope.record, task: null, loading: false, error: "Task not found." });
+      }
+    });
+    const unregisterResync = registerTaskResyncHandler(reload);
+    return () => {
+      scope.version += 1;
+      scope.request?.abort();
+      unregisterEvent();
+      unregisterResync();
+    };
+  }, [publish, registerTaskEventHandler, registerTaskResyncHandler, reload, scope, taskId]);
+
+  return {
+    ...(visible.scope === scope ? visible.record : scope.record),
+    retry: () => { void reload().catch(() => undefined); },
+  };
+}
 
 export interface CommentsState {
   comments: CommentDto[];

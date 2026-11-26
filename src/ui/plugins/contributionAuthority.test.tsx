@@ -98,6 +98,29 @@ it("renders healthy panels independently and invalidates only the plugin that ch
   expect(transport.renderSurface.mock.calls.map(([id]) => id)).toEqual([a.pluginId, b.pluginId, b.pluginId]);
 });
 
+it("retries renderer admission only for a bounded busy plugin, and refreshes fences after a stream gap", async () => {
+  vi.useFakeTimers();
+  try {
+    const entry = panel("Serialized plugin");
+    transport.listContributions.mockResolvedValue([entry]);
+    const busy = new ApiError("The plugin is already running", {
+      status: 429, code: "plugin_busy", retryable: true, requestId: "plugin-test",
+    });
+    transport.renderSurface.mockRejectedValueOnce(busy).mockResolvedValueOnce(receipt(entry, "Recovered panel"));
+    await act(async () => root.render(<PluginProvider><PluginSidebarPanels /></PluginProvider>));
+    expect(container.textContent).toContain("Loading Serialized plugin…");
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(container.textContent).toContain("Recovered panel");
+    transport.listContributions.mockResolvedValue([]);
+    await act(async () => wake({ plugin_id: null }));
+    expect(container.querySelector('[data-testid="plugin-sidebar-panels"]')).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(transport.listContributions).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("does not retry a stale authority in a loop, and rejects a late response from the old fence", async () => {
   const a = panel("Example plugin");
   const b = panel(a.pluginId, 2);

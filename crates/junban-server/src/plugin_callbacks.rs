@@ -536,6 +536,7 @@ impl PluginInvocationCallbackState {
         let expected = self.authority.plugin();
         let current = &live.plugin;
         if current != expected
+            || !callback_policy_allows(&self.authority, current)
             || canonical_grants(&live.grants) != canonical_grants(self.authority.grants())
         {
             return Err(PluginCallbackError::StaleAuthority);
@@ -928,13 +929,23 @@ fn durable_hook(entry: &PluginManifestEntry) -> junban_app::PluginHookKind {
     }
 }
 
+fn callback_policy_allows(authority: &PluginCallbackAuthority, plugin: &InstalledPlugin) -> bool {
+    plugin.policy_eligible
+        || matches!(
+            &authority.invocation,
+            PluginInvocationAuthority::Transient(transient)
+                if matches!(transient.call, PluginTransientCall::Deactivate)
+        )
+}
+
 fn validate_static_authority(
     authority: &PluginCallbackAuthority,
 ) -> Result<(), PluginCallbackError> {
     let callback = &authority.callback;
     let plugin = authority.plugin();
     let grants = authority.grants();
-    if callback.callback_id != 1
+    if !callback_policy_allows(authority, plugin)
+        || callback.callback_id != 1
         || callback.plugin_id != plugin.plugin_id.as_str()
         || callback.package_generation != plugin.package_generation
         || callback.activation_epoch != plugin.activation_epoch
@@ -1027,7 +1038,10 @@ fn validate_transient_authority(
             junban_plugin_sdk::InvocationRequest::Activate(payload),
         ) => {
             admitted
-                && plugin.runtime_state == junban_app::PluginRuntimeState::Starting
+                && matches!(
+                    plugin.runtime_state,
+                    junban_app::PluginRuntimeState::Starting | junban_app::PluginRuntimeState::Active
+                )
                 && payload.entry_id().is_none()
                 && authority.ancestors.is_empty()
         }

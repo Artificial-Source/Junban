@@ -444,7 +444,8 @@ impl CommittedEvent {
             }
             _ => false,
         };
-        matches_kind && ids.tag_ids.iter().copied().collect::<HashSet<_>>().len() == ids.tag_ids.len()
+        matches_kind
+            && ids.tag_ids.iter().copied().collect::<HashSet<_>>().len() == ids.tag_ids.len()
     }
 }
 

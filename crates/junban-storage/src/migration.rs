@@ -56,7 +56,8 @@ const ORIGINAL_APP_STATE_SCHEMA: &str = "CREATE TABLE app_state (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 global_revision INTEGER NOT NULL CHECK (global_revision >= 0)
             );";
-const ADD_EVENT_EPOCH: &str = "ALTER TABLE app_state ADD COLUMN event_epoch TEXT NOT NULL DEFAULT '';";
+const ADD_EVENT_EPOCH: &str =
+    "ALTER TABLE app_state ADD COLUMN event_epoch TEXT NOT NULL DEFAULT '';";
 
 const V1_SCHEMA: &str = "
 INSERT INTO app_state(singleton, global_revision) VALUES (1, 0);
@@ -219,7 +220,9 @@ fn normalize_original_app_state(tx: &Transaction<'_>, version: i64) -> rusqlite:
         |row| row.get(0),
     )?;
     if has_attached_objects {
-        return Err(migration_err("unexpected objects attached to Phase 1 app_state"));
+        return Err(migration_err(
+            "unexpected objects attached to Phase 1 app_state",
+        ));
     }
 
     let revision: i64 = tx.query_row(
@@ -453,7 +456,9 @@ fn starting_version(connection: &Connection) -> rusqlite::Result<i64> {
             |row| row.get(0),
         )?;
         if nonempty {
-            return Err(migration_err("nonempty profile has no Junban schema version"));
+            return Err(migration_err(
+                "nonempty profile has no Junban schema version",
+            ));
         }
     }
     Ok(version)
@@ -924,9 +929,14 @@ fn upgrade_original_v1_receipt(
             draft.due_date = due_date;
             serde_json::to_string(&Req::CreateTask { draft: &draft })
         }
-        (Replaced, OriginalV1Request::Replace { task_id: target, title, due_date })
-            if target == old.task_id && matches_snapshot(&title, due_date) =>
-        {
+        (
+            Replaced,
+            OriginalV1Request::Replace {
+                task_id: target,
+                title,
+                due_date,
+            },
+        ) if target == old.task_id && matches_snapshot(&title, due_date) => {
             let patch = TaskPatch {
                 title: Some(TaskTitle::new(title).map_err(invalid_v1_title)?),
                 due_date: Some(due_date),
@@ -962,7 +972,9 @@ fn upgrade_original_v1_receipt(
                 || (matches!(old.kind, Created | Uncompleted) && task.status != TaskStatus::Pending)
                 || (matches!(old.kind, Completed) && task.completed_at != Some(old.occurred_at))
             {
-                return Err(migration_err("Phase 1 receipt task disagrees with its event"));
+                return Err(migration_err(
+                    "Phase 1 receipt task disagrees with its event",
+                ));
             }
             let mut current = Task::new(
                 task.id,
@@ -1007,8 +1019,14 @@ fn upgrade_original_v1_receipt(
     if let Some((event_type, operation, at, json)) = &retained {
         let persisted: CommittedEvent = serde_json::from_str(json)
             .map_err(|_| migration_err("invalid retained Phase 1 event"))?;
-        if event_type != original_type || operation != id || at != &occurred_at || persisted != event {
-            return Err(migration_err("Phase 1 receipt disagrees with its retained event"));
+        if event_type != original_type
+            || operation != id
+            || at != &occurred_at
+            || persisted != event
+        {
+            return Err(migration_err(
+                "Phase 1 receipt disagrees with its retained event",
+            ));
         }
     }
 
@@ -1030,7 +1048,8 @@ fn upgrade_original_v1_receipt(
     }
     let response_json = serde_json::to_string(&CommittedMutation {
         event,
-        uncomplete_outcome: matches!(old.kind, Uncompleted).then_some(UncompleteOutcome::SourceOnly),
+        uncomplete_outcome: matches!(old.kind, Uncompleted)
+            .then_some(UncompleteOutcome::SourceOnly),
         newly_committed: false,
     })
     .map_err(json_to_sqlite)?;
@@ -2014,7 +2033,8 @@ pub(super) fn create_verified_pre_migration_backup(
     let backup_dir = ensure_backup_dirs(profile_dir)?;
     let stamp = backup_timestamp_label(Timestamp::now());
     let backup_path = backup_dir.join(format!(
-        "{prefix}{stamp}-{}{PRE_MIGRATION_BACKUP_SUFFIX}", TaskId::new(),
+        "{prefix}{stamp}-{}{PRE_MIGRATION_BACKUP_SUFFIX}",
+        TaskId::new(),
     ));
     let (file, temp) = crate::create_private_artifact_temp(&backup_path).map_err(io_to_sqlite)?;
     drop(file);
@@ -2023,19 +2043,27 @@ pub(super) fn create_verified_pre_migration_backup(
         {
             let backup = Backup::new(connection, &mut copy)?;
             if !matches!(backup.step(-1)?, StepResult::Done) {
-                return Err(migration_err("SQLite did not complete the pre-migration snapshot"));
+                return Err(migration_err(
+                    "SQLite did not complete the pre-migration snapshot",
+                ));
             }
         }
         let mode: String = copy.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
         if mode != "delete" {
-            return Err(migration_err("pre-migration snapshot is not a standalone database"));
+            return Err(migration_err(
+                "pre-migration snapshot is not a standalone database",
+            ));
         }
         drop(copy);
         verify_pre_migration_backup(&temp, expected_version)?;
-        fs::OpenOptions::new().write(true).open(&temp)
-            .and_then(|file| file.sync_all()).map_err(io_to_sqlite)?;
-        crate::publish_private_artifact(&temp, &backup_path, false)
-            .map_err(|error| migration_err(format!("could not publish pre-migration snapshot: {error}")))?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&temp)
+            .and_then(|file| file.sync_all())
+            .map_err(io_to_sqlite)?;
+        crate::publish_private_artifact(&temp, &backup_path, false).map_err(|error| {
+            migration_err(format!("could not publish pre-migration snapshot: {error}"))
+        })?;
         Ok(backup_path)
     })();
     if result.is_err() {
@@ -2413,7 +2441,10 @@ mod tests {
             .execute(
                 "INSERT INTO operation_receipts(operation_id, request_json, response_json)
                  VALUES ('22222222-2222-7222-8222-222222222222', ?1, ?2)",
-                params![r#"{"action":"create","title":"Legacy task","due_date":"2026-07-28"}"#, receipt],
+                params![
+                    r#"{"action":"create","title":"Legacy task","due_date":"2026-07-28"}"#,
+                    receipt
+                ],
             )
             .unwrap();
         transaction
@@ -4924,7 +4955,10 @@ INSERT INTO task_activity(
         assert_eq!(replay[1].event.event_type.as_str(), EventType::TASK_UPDATED);
         assert_eq!(replay[1].task().unwrap().due_date, None);
         assert_eq!(replay[2].task().unwrap().status, TaskStatus::Completed);
-        assert_eq!(replay[3].uncomplete_outcome, Some(UncompleteOutcome::SourceOnly));
+        assert_eq!(
+            replay[3].uncomplete_outcome,
+            Some(UncompleteOutcome::SourceOnly)
+        );
         assert_eq!(replay[4].task().unwrap().id, deleted_task);
         assert!(replay[5].task().is_none());
         assert!(replay[5].event.resync.tasks);
@@ -4960,7 +4994,11 @@ INSERT INTO task_activity(
         let EventCatchUp::Page { events, .. } = repo.list_events(0).await.unwrap() else {
             panic!("original event history must remain readable");
         };
-        assert!(events.iter().eq(exact.iter().map(|response| &response.event)));
+        assert!(
+            events
+                .iter()
+                .eq(exact.iter().map(|response| &response.event))
+        );
         let now = Timestamp::now();
         assert_eq!(
             repo.create_task(
@@ -4990,12 +5028,18 @@ INSERT INTO task_activity(
             repo.get_task(after_backup_task).await.unwrap_err(),
             RepositoryError::NotFound
         );
-        assert_ne!(repo.get_sync_state().await.unwrap().event_epoch, before_restore.event_epoch);
+        assert_ne!(
+            repo.get_sync_state().await.unwrap().event_epoch,
+            before_restore.event_epoch
+        );
         drop(repo);
         drop(owner);
 
         let reopened = ProfileOwner::open(db.profile_dir()).unwrap();
-        assert_eq!(replay_original_receipts(&reopened.repository()).await, exact);
+        assert_eq!(
+            replay_original_receipts(&reopened.repository()).await,
+            exact
+        );
     }
 
     #[tokio::test]
@@ -5003,14 +5047,18 @@ INSERT INTO task_activity(
         for (version, prefix) in [(6, PRE_V7_BACKUP_PREFIX), (7, "pre-receipts-v7-")] {
             let db = TestDb::new();
             let mut connection = db.open();
-            connection.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            connection
+                .pragma_update(None, "wal_autocheckpoint", 0)
+                .unwrap();
             connection.execute_batch(PHASE1_ORIGINAL).unwrap();
             if version == 7 {
                 // Later v1 DDL enabled the prior upgrader to finish, but backup
                 // still couldn't read the unchanged Phase 1 receipts.
                 connection.execute_batch("DROP TABLE app_state;").unwrap();
                 connection.execute_batch(APP_STATE_SCHEMA).unwrap();
-                connection.execute_batch("INSERT INTO app_state VALUES (1, 6);").unwrap();
+                connection
+                    .execute_batch("INSERT INTO app_state VALUES (1, 6);")
+                    .unwrap();
             }
             for next in 2..=version {
                 let tx = connection.transaction().unwrap();
@@ -5028,17 +5076,26 @@ INSERT INTO task_activity(
             }
             if version == 7 {
                 // The receipt can outlive its compacted event; activity remains.
-                connection.execute_batch("DELETE FROM events WHERE revision = 1;").unwrap();
+                connection
+                    .execute_batch("DELETE FROM events WHERE revision = 1;")
+                    .unwrap();
             }
             let epoch: String = connection
-                .query_row("SELECT event_epoch FROM app_state WHERE singleton = 1", [], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT event_epoch FROM app_state WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
                 .unwrap();
             let receipts = original_receipts(&connection);
             let schema = read_user_schema(&connection).unwrap();
             // Keep the writer open so WAL-only history must be in the snapshot.
-            assert!(fs::metadata(db.path.with_extension("sqlite3-wal")).unwrap().len() > 32);
+            assert!(
+                fs::metadata(db.path.with_extension("sqlite3-wal"))
+                    .unwrap()
+                    .len()
+                    > 32
+            );
             let owner = ProfileOwner::open(db.profile_dir()).unwrap();
             drop(connection);
             let path = only_snapshot(&db, prefix);
@@ -5062,7 +5119,10 @@ INSERT INTO task_activity(
         let schema = read_user_schema(&connection).unwrap();
         drop(connection);
         *FAIL_HISTORICAL_MIGRATION_PROFILE.lock().unwrap() = Some(db.profile_dir().to_owned());
-        let failure = ProfileOwner::open(db.profile_dir()).err().unwrap().to_string();
+        let failure = ProfileOwner::open(db.profile_dir())
+            .err()
+            .unwrap()
+            .to_string();
         assert!(failure.contains("pre-commit"), "{failure}");
         let path = only_snapshot(&db, "pre-v1-");
         let filename = path.file_name().unwrap().to_str().unwrap();
@@ -5090,8 +5150,14 @@ INSERT INTO task_activity(
         let original_bytes = fs::read(&db.path).unwrap();
         fs::write(db.profile_dir().join("backups"), b"not a directory").unwrap();
 
-        let failure = ProfileOwner::open(db.profile_dir()).err().unwrap().to_string();
-        assert!(failure.contains("pre-migration backup I/O error"), "{failure}");
+        let failure = ProfileOwner::open(db.profile_dir())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            failure.contains("pre-migration backup I/O error"),
+            "{failure}"
+        );
         assert_eq!(fs::read(&db.path).unwrap(), original_bytes);
     }
 
@@ -5112,11 +5178,23 @@ INSERT INTO task_activity(
         let original = original_receipts(&connection);
         drop(connection);
 
-        let failure = ProfileOwner::open(db.profile_dir()).err().unwrap().to_string();
-        assert!(failure.contains("request disagrees with its response"), "{failure}");
+        let failure = ProfileOwner::open(db.profile_dir())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            failure.contains("request disagrees with its response"),
+            "{failure}"
+        );
         let snapshot = only_snapshot(&db, "pre-v1-");
-        assert_eq!(original_receipts(&open_readonly(&snapshot).unwrap()), original);
-        assert_eq!(current_version(&open_readonly(&db.path).unwrap()).unwrap(), 1);
+        assert_eq!(
+            original_receipts(&open_readonly(&snapshot).unwrap()),
+            original
+        );
+        assert_eq!(
+            current_version(&open_readonly(&db.path).unwrap()).unwrap(),
+            1
+        );
     }
 
     fn table_columns(connection: &Connection, table: &str) -> Vec<String> {

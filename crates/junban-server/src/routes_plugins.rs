@@ -710,6 +710,22 @@ pub struct SetPluginSettingBody {
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct PluginCommandInputDto {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    #[schema(value_type = String)]
+    pub kind: junban_plugin_sdk::DataKind,
+    pub required: bool,
+}
+
+impl From<junban_plugin_sdk::InputField> for PluginCommandInputDto {
+    fn from(input: junban_plugin_sdk::InputField) -> Self {
+        Self { id: input.id, label: input.label, description: input.description, kind: input.kind, required: input.required }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PluginContributionDto {
     pub contribution_id: String,
     pub plugin_id: String,
@@ -719,6 +735,7 @@ pub struct PluginContributionDto {
     pub description: Option<String>,
     pub location: Option<String>,
     pub actions: Vec<String>,
+    pub inputs: Vec<PluginCommandInputDto>,
     pub package_generation: u64,
     pub activation_epoch: u64,
     pub host_session_id: String,
@@ -2572,35 +2589,38 @@ pub async fn delete_plugin_setting(
 }
 
 fn contributions(
-    plugin: &InstalledPlugin,
+    plugin: InstalledPlugin,
     host_session_id: OperationId,
 ) -> Vec<PluginContributionDto> {
     let mut result = Vec::new();
-    for command in &plugin.manifest.commands {
+    let has_commands = plugin.granted_capabilities.contains(&Capability::Commands);
+    for command in plugin.manifest.commands.into_iter().filter(|_| has_commands) {
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, command.id),
             plugin_id: plugin.plugin_id.to_string(),
-            local_id: command.id.clone(),
+            local_id: command.id,
             kind: "command".to_owned(),
-            title: command.title.clone(),
-            description: Some(command.description.clone()),
+            title: command.title,
+            description: Some(command.description),
             location: None,
             actions: Vec::new(),
+            inputs: command.inputs.into_iter().map(Into::into).collect(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
             host_session_id: host_session_id.to_string(),
         });
     }
-    for surface in &plugin.manifest.surfaces {
+    for surface in plugin.manifest.surfaces {
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, surface.id),
             plugin_id: plugin.plugin_id.to_string(),
-            local_id: surface.id.clone(),
+            local_id: surface.id,
             kind: format!("{:?}", surface.kind).to_ascii_lowercase(),
-            title: surface.title.clone(),
+            title: surface.title,
             description: None,
             location: Some(format!("{:?}", surface.location).to_ascii_lowercase()),
-            actions: surface.actions.clone(),
+            actions: surface.actions,
+            inputs: Vec::new(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
             host_session_id: host_session_id.to_string(),
@@ -2634,7 +2654,7 @@ pub async fn list_plugin_contributions(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let mut values = Vec::new();
-    for plugin in &profile.plugins {
+    for plugin in profile.plugins {
         if snapshot.admitting_plugins.contains(&plugin.plugin_id) {
             values.extend(contributions(plugin, session));
         }
@@ -2719,7 +2739,17 @@ pub async fn render_plugin_surface(
     }))
 }
 
-#[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/commands/{command_id}", operation_id = "invoke_plugin_command", params(("plugin_id" = String, Path), ("command_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginCommandBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
+fn valid_command_values(fields: &[junban_plugin_sdk::InputField], values: &[NamedValue]) -> bool {
+    let mut seen = [false; 32]; // Maximum number of fields in a signed command declaration.
+    if fields.len() > seen.len() || values.len() > fields.len() { return false; }
+    for value in values {
+        let Some((index, field)) = fields.iter().enumerate().find(|(_, f)| f.id == value.name) else { return false; };
+        if std::mem::replace(&mut seen[index], true) || !crate::plugin_callbacks::data_value_matches_kind(&value.value, field.kind) { return false; }
+    }
+    fields.iter().zip(seen).all(|(field, present)| !field.required || present)
+}
+
+#[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/commands/{command_id}", operation_id = "invoke_plugin_command", params(("plugin_id" = String, Path), ("command_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginCommandBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 422, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
 pub async fn invoke_plugin_command(
     State(state): State<ServerState>,
     axum::Extension(request_id): axum::Extension<RequestId>,
@@ -2783,6 +2813,12 @@ pub async fn invoke_plugin_command(
             PluginRuntimeError::AuthorityRejected,
             &request_id,
         ));
+    }
+    let declaration = plugin.manifest.commands.iter().find(|entry| entry.id == command_id.as_str())
+        .ok_or_else(|| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
+    if !matches!(&request, InvocationRequest::InvokeCommand(call) if valid_command_values(&declaration.inputs, &call.argument().values)) {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation_error",
+            "command values must match the declared input fields", false, &request_id));
     }
     let handle = state
         .plugin_runtime
@@ -2935,6 +2971,21 @@ mod tests {
             rejection: None,
             replayed: false,
         }
+    }
+
+    #[test]
+    fn reference_bulk_complete_command_requires_typed_task_ids() {
+        let source: serde_json::Value = serde_json::from_str(include_str!("../../../plugins/reference/import-typescript/plugin-source.json")).unwrap();
+        let command: junban_plugin_sdk::CommandDeclaration = serde_json::from_value(source["commands"][0].clone()).unwrap();
+        assert_eq!(command.id, "bulk-complete");
+        let input = serde_json::to_value(PluginCommandInputDto::from(command.inputs[0].clone())).unwrap();
+        assert_eq!(input, source["commands"][0]["inputs"][0]);
+        assert!(!valid_command_values(&command.inputs, &[]));
+        let valid = NamedValue { name: "task-ids".into(), value: DataValue::TaskIdList(vec![junban_domain::TaskId::new().to_string()]) };
+        assert!(valid_command_values(&command.inputs, std::slice::from_ref(&valid)));
+        assert!(!valid_command_values(&command.inputs, &[valid.clone(), valid]));
+        let wrong = NamedValue { name: "task-ids".into(), value: DataValue::StringList(vec!["not a task".into()]) };
+        assert!(!valid_command_values(&command.inputs, &[wrong]));
     }
 
     fn response_bytes(committed: CommittedPluginInvocation) -> Vec<u8> {

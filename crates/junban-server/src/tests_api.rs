@@ -6448,7 +6448,6 @@ async fn authorization_rejects_before_oversized_body_and_maintenance() {
         json(during_maintenance).await["error"]["code"],
         "insufficient_scope"
     );
-    context.state.maintenance().leave_maintenance();
 }
 
 #[tokio::test]

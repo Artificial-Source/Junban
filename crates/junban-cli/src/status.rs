@@ -1,16 +1,25 @@
 //! `junban status` command.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::discovery::HealthPayload;
 use crate::error::CliError;
 use crate::output::{self, OutputMode};
 use crate::session::{Session, SessionMode};
+
+#[derive(Deserialize)]
+struct StatusPayload {
+    status: String,
+    instance_id: String,
+    maintenance_active: bool,
+    restart_required: bool,
+}
 
 /// Stable status document for human and JSON output.
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
     pub status: String,
+    pub maintenance_active: bool,
+    pub restart_required: bool,
     pub mode: SessionMode,
     pub address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -18,7 +27,7 @@ pub struct StatusReport {
     pub profile_dir: String,
 }
 
-/// Collect status through the shared session (health only in Wave 0).
+/// Collect connectivity and lifecycle status without sending a bearer.
 ///
 /// Uses a mutable session so discovered local handoff can replace ownership after a
 /// definitive connect failure. Reported mode/address/instance always reflect the
@@ -27,7 +36,7 @@ pub async fn collect_status(
     session: &mut Session,
     profile_dir: &std::path::Path,
 ) -> Result<StatusReport, CliError> {
-    let health: HealthPayload = session.get_json_public("/api/v1/health").await?;
+    let health: StatusPayload = session.get_json_public("/api/v1/health").await?;
     let address = session
         .base_url()
         .trim_start_matches("http://")
@@ -36,9 +45,11 @@ pub async fn collect_status(
     let instance_id = session
         .instance_id()
         .map(str::to_owned)
-        .or_else(|| Some(health.instance_id.clone()));
+        .or(Some(health.instance_id));
     Ok(StatusReport {
         status: health.status,
+        maintenance_active: health.maintenance_active,
+        restart_required: health.restart_required,
         mode: session.mode(),
         address,
         instance_id,
@@ -52,6 +63,11 @@ pub fn emit_status(mode: OutputMode, report: &StatusReport) -> Result<(), CliErr
         OutputMode::Json => output::write_json_success(report),
         OutputMode::Human => {
             output::write_human_line(&format!("status: {}", report.status))?;
+            output::write_human_line(&format!(
+                "maintenance_active: {}",
+                report.maintenance_active
+            ))?;
+            output::write_human_line(&format!("restart_required: {}", report.restart_required))?;
             output::write_human_line(&format!("mode: {}", report.mode))?;
             output::write_human_line(&format!("address: {}", report.address))?;
             if let Some(instance_id) = &report.instance_id {

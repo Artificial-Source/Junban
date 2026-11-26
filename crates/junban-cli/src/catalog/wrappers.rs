@@ -111,34 +111,39 @@ pub fn apply_wrapper_to_schema(
             )?;
             push_required_field(obj, WRAPPER_CONFIRM)?;
         }
-        WrapperKind::BulkTasks => {
+        WrapperKind::BulkTasks | WrapperKind::ReplanTimeBlocks => {
+            let (condition, description) = if wrapper == WrapperKind::BulkTasks {
+                (
+                    json!({
+                        "type": "object",
+                        "properties": { "type": { "const": "delete" } },
+                        "required": ["type"]
+                    }),
+                    "Required and must equal \"delete\" only when action.type is delete.",
+                )
+            } else {
+                (
+                    json!({ "const": "delete" }),
+                    "Required and must equal \"delete\" only when action is delete.",
+                )
+            };
             insert_prop(
                 obj,
                 WRAPPER_CONFIRM,
                 json!({
-                    "type": "string",
-                    "description": "Required and must equal \"delete\" only when action.type is delete."
+                    "const": "delete",
+                    "description": description,
                 }),
             )?;
-            obj.insert(
-                "allOf".to_owned(),
-                json!([{
-                    "if": {
-                        "properties": {
-                            "action": {
-                                "type": "object",
-                                "properties": { "type": { "const": "delete" } },
-                                "required": ["type"]
-                            }
-                        },
-                        "required": ["action"]
-                    },
-                    "then": {
-                        "properties": { "confirm": { "const": "delete" } },
-                        "required": ["confirm"]
-                    }
-                }]),
-            );
+            obj.entry("allOf")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or_else(|| "wrapper requires allOf to be an array".to_owned())?
+                .push(json!({
+                    "if": { "properties": { "action": condition }, "required": ["action"] },
+                    "then": { "required": ["confirm"] },
+                    "else": { "not": { "required": ["confirm"] } },
+                }));
         }
     }
     if let Some(required) = obj.get_mut("required").and_then(Value::as_array_mut) {
@@ -259,6 +264,21 @@ pub fn validate_wrapper_input(
                 return Err(CliError::usage(
                     "unexpected_input_field",
                     "confirm is valid only for bulk delete",
+                ));
+            }
+        }
+        WrapperKind::ReplanTimeBlocks => {
+            let action = input.get("action").and_then(Value::as_str).ok_or_else(|| {
+                CliError::usage("invalid_input_field", "replan action must be a string")
+            })?;
+            let deleting = action == "delete";
+            fields.confirm = take_optional_string_field(input, WRAPPER_CONFIRM)?;
+            if deleting {
+                expect_confirm(fields.confirm.as_deref(), confirm_value)?;
+            } else if fields.confirm.is_some() {
+                return Err(CliError::usage(
+                    "unexpected_input_field",
+                    "confirm is valid only for replan delete",
                 ));
             }
         }

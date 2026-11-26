@@ -311,14 +311,14 @@ async fn provider_reflection_never_reaches_transcript_or_backup() {
     let database =
         rusqlite::Connection::open_with_flags(sqlite, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
-    let failed_texts: Vec<String> = database
+    let failed_texts: Vec<Option<String>> = database
         .prepare("SELECT json_extract(content_json, '$.text') FROM ai_messages WHERE role='assistant' AND status='failed' ORDER BY sequence")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(failed_texts, ["Public ", ""]);
+    assert_eq!(failed_texts, [Some("Public ".to_owned()), None]);
     let proposals: i64 = database
         .query_row("SELECT COUNT(*) FROM ai_tool_approvals", [], |row| {
             row.get(0)

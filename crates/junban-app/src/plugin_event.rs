@@ -1907,7 +1907,11 @@ mod tests {
             }
             assert_eq!(
                 convert_active_plugin_event(EVENT_EPOCH, &cascade, &[subscription]).unwrap(),
-                PluginActiveEvent::Irrelevant
+                if event_type == EventType::TASK_COMPLETED {
+                    PluginActiveEvent::ResyncRequired
+                } else {
+                    PluginActiveEvent::Irrelevant
+                }
             );
             assert_eq!(
                 classify_plugin_resync_event(EVENT_EPOCH, &cascade, &[subscription]).unwrap(),
@@ -1927,7 +1931,7 @@ mod tests {
                 &[SubscriptionEventKind::TaskCompleted]
             )
             .unwrap(),
-            PluginActiveEvent::Irrelevant
+            PluginActiveEvent::ResyncRequired
         );
     }
 

@@ -90,6 +90,8 @@ cargo +1.93.0 build --manifest-path plugins/reference/automation-rust/Cargo.toml
 
 The reference READMEs document the exact retained artifact copy and reproducibility checks. A Rust guest may import only the frozen five-interface WASI baseline plus Junban interfaces justified by its manifest and runtime profile.
 
+The guest export and the profile's WASI interfaces must match the published WIT exactly. For an imported Junban host interface, an optimizing compiler may omit unused members. Every member that remains must have the canonical name, signature and nominal type identity at the exact interface version; an unknown or altered member is not an extension point. Omitting a member does not change the manifest, grant or runtime-profile checks.
+
 ### TypeScript component path
 
 The TypeScript reference uses exact Node.js 24.13.1, npm 11.18.0, TypeScript 6.0.3, JCO 1.26.1, and ComponentizeJS 0.22.0:

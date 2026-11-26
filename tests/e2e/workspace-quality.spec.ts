@@ -121,6 +121,7 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   expect(pageErrors).toEqual([]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(main(page).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await api(`/plugins/${pluginId}/disable`, "POST");
 });
 
 test("a signed Pomodoro cold link and its status update through four fenced actions", async ({ page }) => {
@@ -142,24 +143,35 @@ test("a signed Pomodoro cold link and its status update through four fenced acti
   page.on("response", (response) => {
     if (response.status() === 409 && response.url().includes("/plugins/pomodoro/surfaces/")) incompatible.push(response.url());
   });
-  await open(page, "/ext/pomodoro/timer");
-  const timer = page.getByTestId("plugin-view-host");
-  const status = page.getByTestId("plugin-status-bar");
-  await expect(timer.getByText("25:00", { exact: true })).toBeVisible();
-  for (const label of ["Start", "Pause", "Skip", "Reset"]) {
-    await expect(status.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
-    const accepted = page.waitForResponse((response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname.endsWith(`/surfaces/timer/actions/${label.toLowerCase()}`),
-    );
-    await timer.getByRole("button", { name: label, exact: true }).click();
-    const response = await accepted;
-    expect(response.ok(), `${label} returned ${response.status()}`).toBe(true);
-    expect(await response.json()).toMatchObject({ status: "completed" });
+  try {
+    await open(page, "/ext/pomodoro/timer");
+    const timer = page.getByTestId("plugin-view-host");
+    const status = page.getByTestId("plugin-status-bar");
+    await expect(timer.getByText("25:00", { exact: true })).toBeVisible();
+    for (const label of ["Start", "Pause", "Skip", "Reset"]) {
+      await expect(status.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
+      const accepted = page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith(`/surfaces/timer/actions/${label.toLowerCase()}`),
+      );
+      await timer.getByRole("button", { name: label, exact: true }).click();
+      const response = await accepted;
+      expect(response.ok(), `${label} returned ${response.status()}`).toBe(true);
+      expect(await response.json()).toMatchObject({ status: "completed" });
+    }
+    await expect(timer.getByText("Break", { exact: true })).toBeVisible();
+    await expect(status.getByText("Break", { exact: true })).toBeVisible();
+    expect(incompatible).toEqual([]);
+  } finally {
+    await api(`/plugins/${pluginId}/disable`, "POST");
   }
-  await expect(timer.getByText("Break", { exact: true })).toBeVisible();
-  await expect(status.getByText("Break", { exact: true })).toBeVisible();
-  expect(incompatible).toEqual([]);
+  let disabledRenders = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/plugins/pomodoro/surfaces/timer/render")) disabledRenders += 1;
+  });
+  await open(page, "/ext/pomodoro/timer");
+  await expect(page.getByText("This plugin view is unavailable.", { exact: true })).toBeVisible();
+  expect(disabledRenders).toBe(0);
 });
 
 test("search to task details closes with Escape and returns focus to the search opener", async ({ page }) => {

@@ -1671,15 +1671,105 @@ fn validated_recovery_marker_blocks_normal_open_without_creating_database() {
 
 #[cfg(windows)]
 #[test]
-fn private_artifact_denies_second_open_until_acl_is_installed() {
+fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child() {
+    use std::{
+        io::Read,
+        os::windows::io::{AsRawHandle, FromRawHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GENERIC_READ, INVALID_HANDLE_VALUE,
+        },
+        Security::ImpersonateAnonymousToken,
+        Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, ReOpenFile},
+    };
+
+    fn reopen_for_read(file: &File) -> io::Result<File> {
+        // Reopen the object, not a copy of the owner's access rights. This also
+        // keeps permissions on the CI runner's temp-directory ancestors out of the test.
+        // SAFETY: file owns a live CreateFile handle for the duration of the call.
+        #[allow(unsafe_code)]
+        let handle = unsafe {
+            ReOpenFile(
+                file.as_raw_handle(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: ReOpenFile returned a new owned handle; File closes it exactly once.
+        #[allow(unsafe_code)]
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    fn anonymous_read_error(control: &File, target: &File) -> io::Error {
+        let control = control.try_clone().unwrap();
+        let target = target.try_clone().unwrap();
+        let (start, ready) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut marker = [0; 5];
+            reopen_for_read(&control)
+                .unwrap()
+                .read_exact(&mut marker)
+                .unwrap();
+            assert_eq!(&marker, b"inert");
+            reopen_for_read(&target).unwrap_err()
+        });
+        // SAFETY: worker owns the live thread handle and waits at the channel.
+        // Only this disposable thread receives the built-in anonymous logon token.
+        #[allow(unsafe_code)]
+        let impersonated = unsafe { ImpersonateAnonymousToken(worker.as_raw_handle()) };
+        assert_ne!(
+            impersonated,
+            0,
+            "could not impersonate anonymous logon: {}",
+            io::Error::last_os_error()
+        );
+        start.send(()).unwrap();
+        worker.join().unwrap()
+    }
+
     let directory = TestDir::new();
+    // Grant the *distinct* anonymous SID read access to this disposable fixture
+    // only. Neither a machine-wide policy change nor another account is needed.
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&directory.0)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)RX"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let public = directory.0.join("control");
+    fs::write(&public, b"inert").unwrap();
+    let control = File::open(public).unwrap();
     let path = directory.0.join("artifact");
-    create_owner_private_file_with(&path, |file| {
-        let error = File::open(&path).unwrap_err();
-        assert_eq!(error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+    let file = create_owner_private_file_with(&path, |file| {
+        assert_eq!(
+            anonymous_read_error(&control, file).raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
         protect_file_owner_only(file)
     })
     .unwrap();
+    drop(file);
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(path).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    let profile = directory.0.join("custom-profile");
+    let _owner = ProfileOwner::open(&profile).unwrap();
+    let inherited = profile.join("inherited");
+    fs::write(&inherited, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
 }
 
 #[cfg(windows)]

@@ -175,6 +175,7 @@ fn auth_create_list_revoke_round_trip_keeps_token_off_stdout() {
     let token_path = root.join("agent.token");
 
     let create = junban()
+        .current_dir(&root)
         .args([
             "--json",
             "--data-dir",
@@ -188,7 +189,7 @@ fn auth_create_list_revoke_round_trip_keeps_token_off_stdout() {
             "--scope",
             "write",
             "--write-token",
-            token_path.to_str().unwrap(),
+            "agent.token",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -211,7 +212,7 @@ fn auth_create_list_revoke_round_trip_keeps_token_off_stdout() {
     assert!(!stdout.contains(&token));
     assert!(!stderr.contains(&token));
     assert!(!stdout.contains("jba_"));
-    assert_eq!(report["token_path"], token_path.to_str().unwrap());
+    assert_eq!(report["token_path"], "agent.token");
     assert_eq!(report["label"], "agent");
     assert!(report.get("token").is_none());
 
@@ -300,6 +301,109 @@ fn auth_create_list_revoke_round_trip_keeps_token_off_stdout() {
     // Lock released.
     let owner = ProfileOwner::open(&profile).unwrap();
     drop(owner);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_rotation_publishes_the_owners_exact_token_to_a_basename() {
+    let root = unique_temp("relative-rotation");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let owner_token = profile.join(TOKEN_FILE);
+    let mut previous = fs::read(&owner_token).unwrap();
+    for (argument, basename) in [
+        ("rotated.token", "rotated.token"),
+        ("./rotated-again.token", "rotated-again.token"),
+    ] {
+        let output = junban()
+            .current_dir(&root)
+            .args(["--json", "--data-dir"])
+            .arg(&profile)
+            .args([
+                "server",
+                "rotate-token",
+                "--write-token",
+                argument,
+                "--confirm",
+                "rotate-token",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "rotation failed for {argument}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["token_path"], argument);
+        assert!(result.get("token").is_none());
+        let path = root.join(basename);
+        let issued = fs::read(&path).unwrap();
+        assert!(issued != previous, "rotation did not change the token");
+        assert!(issued == fs::read(&owner_token).unwrap(), "token bytes differ");
+        assert!(
+            !root
+                .join(format!("{basename}.junban-token-rotation.pending.json"))
+                .exists()
+        );
+        #[cfg(windows)]
+        assert_owner_only_protected_dacl(&path);
+        previous = issued;
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn backup_publishes_and_overwrites_relative_output_without_changing_parent() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = unique_temp("relative-backup");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    #[cfg(unix)]
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o2755)).unwrap();
+    let backup = root.join("profile.junban-backup");
+    let run_backup = |argument: &str, overwrite: bool| {
+        let mut command = junban();
+        command
+            .current_dir(&root)
+            .args(["--json", "--data-dir"])
+            .arg(&profile)
+            .args(["data", "backup", "--output", argument]);
+        if overwrite {
+            command.arg("--overwrite");
+        }
+        let output = command.output().unwrap();
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status, value)
+    };
+    let (status, result) = run_backup("profile.junban-backup", false);
+    assert!(status.success(), "backup failed: {result}");
+    let original = fs::read(&backup).unwrap();
+    assert!(original.starts_with(b"JNBK"));
+    assert_eq!(result["bytes_written"].as_u64(), Some(original.len() as u64));
+
+    fs::write(&backup, b"existing backup fixture").unwrap();
+    let (status, result) = run_backup("./profile.junban-backup", false);
+    assert!(!status.success());
+    assert_eq!(result["error"]["code"], "output_exists");
+    assert_eq!(fs::read(&backup).unwrap(), b"existing backup fixture");
+
+    let (status, result) = run_backup("./profile.junban-backup", true);
+    assert!(status.success(), "overwrite failed: {result}");
+    let replaced = fs::read(&backup).unwrap();
+    assert!(replaced.starts_with(b"JNBK"));
+    assert_eq!(result["bytes_written"].as_u64(), Some(replaced.len() as u64));
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            fs::metadata(&root).unwrap().permissions().mode() & 0o7777,
+            0o2755
+        );
+        assert_eq!(
+            fs::metadata(&backup).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+    #[cfg(windows)]
+    assert_owner_only_protected_dacl(&backup);
     fs::remove_dir_all(root).unwrap();
 }
 

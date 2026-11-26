@@ -4,15 +4,19 @@
 //! from plugin resync. A continuation is opaque to the application layer; SQLite
 //! owns its authenticated snapshot and keyset semantics.
 
-use std::{future::Future, pin::Pin};
+use std::{
+    future::Future,
+    io::{self, Write},
+    pin::Pin,
+};
 
 use jiff::civil::Date;
 use junban_domain::{ProjectId, SectionId, TagId, TaskId};
 use junban_plugin_sdk::{
-    CallbackFence, HostCallReply, HostCallRequest,
+    CallbackFence, HostCallRequest,
     private_body_types::{
         CatalogQuery, ProjectPage, ProjectViewRecord, TagPage, TagView, TaskPage, TaskQuery,
-        TaskStatus, TaskView, WitResult,
+        TaskStatus, TaskView,
     },
 };
 use thiserror::Error;
@@ -261,27 +265,25 @@ pub fn plugin_catalog_query_bytes(
         .map_err(|_| PluginQueryError::InvalidInput)
 }
 
-/// Exact canonical SDK successful-reply bytes used by the page ceiling.
+/// Counts the compact JSON used by the SDK, without allocating encoded bytes.
 #[doc(hidden)]
-pub fn plugin_task_reply_bytes(page: TaskPage) -> Result<Vec<u8>, PluginQueryError> {
-    reply_bytes(HostCallReply::QueryTasks(WitResult::Ok(page)))
-}
+pub fn plugin_query_json_len(value: &impl serde::Serialize) -> Result<usize, PluginQueryError> {
+    struct ByteCount(usize);
 
-#[doc(hidden)]
-pub fn plugin_project_reply_bytes(page: ProjectPage) -> Result<Vec<u8>, PluginQueryError> {
-    reply_bytes(HostCallReply::QueryProjects(WitResult::Ok(page)))
-}
+    impl Write for ByteCount {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
 
-#[doc(hidden)]
-pub fn plugin_tag_reply_bytes(page: TagPage) -> Result<Vec<u8>, PluginQueryError> {
-    reply_bytes(HostCallReply::QueryTags(WitResult::Ok(page)))
-}
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
 
-fn reply_bytes(reply: HostCallReply) -> Result<Vec<u8>, PluginQueryError> {
-    reply
-        .into_parent_message(codec_fence())
-        .map(|message| message.into_parts().1)
-        .map_err(|_| PluginQueryError::OperationTooLarge)
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, value).map_err(|_| PluginQueryError::OperationTooLarge)?;
+    Ok(count.0)
 }
 
 #[doc(hidden)]

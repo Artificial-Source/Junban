@@ -1,10 +1,14 @@
 //! Operator credential management commands.
 
-use std::{fs, path::Path};
+use std::{io, path::Path};
 
 use jiff::Timestamp;
 use junban_server::{
     AutomationScope, mint_automation_token, validate_credential_label, validate_scope_list,
+};
+use junban_storage::{
+    create_owner_private_file, ensure_private_file_parent, remove_private_file_durable,
+    sync_private_file_parent,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -75,9 +79,6 @@ pub async fn create_credential(
     let id = Uuid::now_v7();
     let id_string = id.to_string();
     let token = mint_automation_token(&id);
-    // Durably write the one-time secret before the server can register its hash.
-    write_token_file_exclusive(write_token, &token)?;
-
     let body = serde_json::to_vec(&serde_json::json!({
         "id": &id_string,
         "label": &label,
@@ -85,10 +86,10 @@ pub async fn create_credential(
         "expires_at": expires_at,
         "token": &token,
     }))
-    .map_err(|error| {
-        let _ = fs::remove_file(write_token);
-        CliError::runtime("credential_request_encode_failed", error.to_string())
-    })?;
+    .map_err(|error| CliError::runtime("credential_request_encode_failed", error.to_string()))?;
+
+    // Sync both the secret and its directory entry before the server can register its hash.
+    write_token_file_exclusive(write_token, &token)?;
     drop(token);
     let operation_id = Uuid::now_v7().to_string();
 
@@ -118,7 +119,7 @@ pub async fn create_credential(
             }
             Err(ExactPostFailure::Local(error)) if attempt == 0 => {
                 // No request was sent, so no server can hold this credential.
-                let _ = fs::remove_file(write_token);
+                let _ = remove_private_file_durable(write_token);
                 return Err(error);
             }
             Err(ExactPostFailure::Rejected(error)) if attempt == 0 => {
@@ -215,38 +216,18 @@ pub fn emit_revoke(mode: OutputMode, id: &str) -> Result<(), CliError> {
 }
 
 fn write_token_file_exclusive(path: &Path, token: &str) -> Result<(), CliError> {
-    write_token_file_exclusive_pub(path, token)
-}
-
-/// Write a one-time secret to an exclusive owner-private path (shared with token rotation).
-pub(crate) fn write_token_file_exclusive_pub(path: &Path, token: &str) -> Result<(), CliError> {
-    write_token_file_exclusive_with(path, token, junban_storage::protect_file_owner_only)
+    write_token_file_exclusive_with(path, token, sync_private_file_parent)
 }
 
 fn write_token_file_exclusive_with(
     path: &Path,
     token: &str,
-    protect: impl FnOnce(&fs::File) -> std::io::Result<()>,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), CliError> {
-    // create_new is the authority against overwrite races.
-    use std::fs::OpenOptions;
     use std::io::Write;
 
     prepare_private_output_parent(path)?;
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::WRITE_DAC};
-        options.access_mode(GENERIC_WRITE | WRITE_DAC);
-    }
-    let mut file = options.open(path).map_err(|error| {
+    let mut file = create_owner_private_file(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             CliError::usage(
                 "token_path_exists",
@@ -259,20 +240,12 @@ fn write_token_file_exclusive_with(
             )
         }
     })?;
-    if let Err(error) = protect(&file) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(CliError::runtime(
-            "token_path_privacy_failed",
-            format!("could not protect {}: {error}", path.display()),
-        ));
-    }
     if let Err(error) = file
         .write_all(token.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
     {
         drop(file);
-        let _ = fs::remove_file(path);
+        let _ = remove_private_file_durable(path);
         return Err(CliError::runtime(
             "token_path_write_failed",
             format!("could not write {}: {error}", path.display()),
@@ -280,118 +253,31 @@ fn write_token_file_exclusive_with(
     }
     if let Err(error) = file.sync_all() {
         drop(file);
-        let _ = fs::remove_file(path);
+        let _ = remove_private_file_durable(path);
         return Err(CliError::runtime(
             "token_path_sync_failed",
             format!("could not sync {}: {error}", path.display()),
         ));
     }
     drop(file);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|error| {
-            let _ = fs::remove_file(path);
-            CliError::runtime(
-                "token_path_chmod_failed",
-                format!("could not set permissions on {}: {error}", path.display()),
-            )
-        })?;
-    }
-    Ok(())
+    sync_parent(path).map_err(|error| {
+        CliError::runtime(
+            "token_path_durability_uncertain",
+            format!(
+                "token file {} was written and retained, but its directory entry could not be synced; no registration was attempted: {error}",
+                path.display()
+            ),
+        )
+    })
 }
 
 pub(crate) fn prepare_private_output_parent(path: &Path) -> Result<(), CliError> {
-    let Some(parent) = path.parent().filter(|path| !path.as_os_str().is_empty()) else {
-        return Ok(());
-    };
-    match fs::metadata(parent) {
-        Ok(metadata) if metadata.is_dir() => return Ok(()),
-        Ok(_) => {
-            return Err(CliError::runtime(
-                "token_path_parent_failed",
-                format!("token parent {} is not a directory", parent.display()),
-            ));
-        }
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(CliError::runtime(
-                "token_path_parent_failed",
-                format!("could not inspect parent {}: {error}", parent.display()),
-            ));
-        }
-        Err(_) => {}
-    }
-
-    let mut missing = Vec::new();
-    let mut cursor = parent;
-    loop {
-        if cursor.as_os_str().is_empty() {
-            break; // relative paths are rooted at the existing current directory
-        }
-        match fs::metadata(cursor) {
-            Ok(metadata) if metadata.is_dir() => break,
-            Ok(_) => {
-                return Err(CliError::runtime(
-                    "token_path_parent_failed",
-                    format!(
-                        "token parent ancestor {} is not a directory",
-                        cursor.display()
-                    ),
-                ));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                missing.push(cursor.to_path_buf());
-                cursor = cursor.parent().ok_or_else(|| {
-                    CliError::runtime(
-                        "token_path_parent_failed",
-                        "token path has no existing directory ancestor",
-                    )
-                })?;
-            }
-            Err(error) => {
-                return Err(CliError::runtime(
-                    "token_path_parent_failed",
-                    format!("could not inspect parent {}: {error}", cursor.display()),
-                ));
-            }
-        }
-    }
-
-    for directory in missing.iter().rev() {
-        match create_private_token_directory(directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !fs::metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
-                    return Err(CliError::runtime(
-                        "token_path_parent_failed",
-                        format!("token parent {} is not a directory", directory.display()),
-                    ));
-                }
-            }
-            Err(error) => {
-                return Err(CliError::runtime(
-                    "token_path_parent_failed",
-                    format!("could not create parent {}: {error}", directory.display()),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn create_private_token_directory(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(0o700).create(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::DirBuilder::new().create(path)
-    }
+    ensure_private_file_parent(path).map_err(|error| {
+        CliError::runtime(
+            "token_path_parent_failed",
+            format!("could not prepare parent for {}: {error}", path.display()),
+        )
+    })
 }
 
 /// Parse `--scope` CLI values.
@@ -408,6 +294,7 @@ pub fn parse_expires_at(raw: &str) -> Result<Timestamp, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root(label: &str) -> std::path::PathBuf {
@@ -422,17 +309,19 @@ mod tests {
     }
 
     #[test]
-    fn privacy_failure_is_before_secret_write_and_removes_empty_file() {
-        let root = temp_root("privacy-failure");
+    fn parent_sync_failure_retains_complete_unregistered_secret() {
+        let root = temp_root("sync-failure");
         fs::create_dir_all(&root).unwrap();
         let path = root.join("credential.token");
-        let error = write_token_file_exclusive_with(&path, "not-logged-secret", |file| {
-            assert_eq!(file.metadata().unwrap().len(), 0);
-            Err(std::io::Error::other("injected ACL failure"))
+        let error = write_token_file_exclusive_with(&path, "fixture-secret", |destination| {
+            assert_eq!(destination, path.as_path());
+            assert_eq!(fs::read(destination).unwrap(), b"fixture-secret\n");
+            Err(io::Error::other("injected directory sync failure"))
         })
         .unwrap_err();
-        assert_eq!(error.code(), "token_path_privacy_failed");
-        assert!(!path.exists());
+        assert_eq!(error.code(), "token_path_durability_uncertain");
+        assert!(error.to_string().contains("no registration was attempted"));
+        assert_eq!(fs::read(&path).unwrap(), b"fixture-secret\n");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -453,12 +342,9 @@ mod tests {
                 mode
             );
 
-            let failure = root.join("failure.token");
-            let error = write_token_file_exclusive_with(&failure, "not-logged-secret", |_| {
-                Err(std::io::Error::other("injected privacy failure"))
-            })
-            .unwrap_err();
-            assert_eq!(error.code(), "token_path_privacy_failed");
+            let error = write_token_file_exclusive(&success, "different secret").unwrap_err();
+            assert_eq!(error.code(), "token_path_exists");
+            assert_eq!(fs::read(&success).unwrap(), b"not-logged-secret\n");
             assert_eq!(
                 fs::metadata(&root).unwrap().permissions().mode() & 0o7777,
                 mode

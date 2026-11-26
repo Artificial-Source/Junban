@@ -17,6 +17,7 @@ use axum::{
 };
 use futures_core::Stream;
 use http_body_util::BodyExt;
+use junban_app::Repository;
 use junban_domain::{frame_backup_envelope, parse_backup_envelope, sha256_hex};
 use junban_storage::{OpenError, ProfileOwner, RecoveryOwner};
 use tower::ServiceExt;

@@ -882,7 +882,9 @@ impl PluginRuntimeSupervisor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match actor.take() {
-                None if self.fenced.load(Ordering::Acquire) => return Err(PluginRuntimeError::Fenced),
+                None if self.fenced.load(Ordering::Acquire) => {
+                    return Err(PluginRuntimeError::Fenced);
+                }
                 None => return Ok(()),
                 Some(ActorLifecycle::Stopping(completion)) => {
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
@@ -901,7 +903,8 @@ impl PluginRuntimeSupervisor {
                             .await
                             .is_ok();
                         let result = if sent { response.await.ok() } else { None };
-                        let result = if owner.join.await.is_err() || fenced.load(Ordering::Acquire) {
+                        let result = if owner.join.await.is_err() || fenced.load(Ordering::Acquire)
+                        {
                             fenced.store(true, Ordering::Release);
                             Err(PluginRuntimeError::Fenced)
                         } else if let Some(result) = result {
@@ -1130,16 +1133,18 @@ impl RuntimePlan {
         }
         // Keep a locally failed loaded node during its cooldown. A failed
         // node that was never loaded must not force an unrelated relaunch.
-        Self::select(&self.profile, |plugin| nodes.contains_key(&plugin.plugin_id))
-            .is_ok_and(|configured| {
-                configured.len() == nodes.len()
-                    && configured.into_iter().all(|target| {
-                        nodes.get(&target.plugin_id).is_some_and(|current| {
-                            current.plugin.package_generation == target.package_generation
-                                && current.plugin.activation_epoch == target.activation_epoch
-                        })
+        Self::select(&self.profile, |plugin| {
+            nodes.contains_key(&plugin.plugin_id)
+        })
+        .is_ok_and(|configured| {
+            configured.len() == nodes.len()
+                && configured.into_iter().all(|target| {
+                    nodes.get(&target.plugin_id).is_some_and(|current| {
+                        current.plugin.package_generation == target.package_generation
+                            && current.plugin.activation_epoch == target.activation_epoch
                     })
-            })
+                })
+        })
     }
 }
 
@@ -1483,9 +1488,10 @@ impl RuntimeActor {
                 };
                 match event {
                     Some(event) => self.handle_driver_event(event).await,
-                    None => self
-                        .handle_driver_closed(Err(PluginHostProcessError::CleanupFailed))
-                        .await,
+                    None => {
+                        self.handle_driver_closed(Err(PluginHostProcessError::CleanupFailed))
+                            .await
+                    }
                 }
             }
         }
@@ -2585,10 +2591,15 @@ impl RuntimeActor {
                 && node.plugin.runtime_state == PluginRuntimeState::Active
                 && node.plugin.manifest.dependencies.iter().all(|dependency| {
                     PluginId::parse(dependency.id.as_str()).is_ok_and(|id| {
-                        self.nodes.get(&id).is_some_and(|dependency| dependency.admitting)
+                        self.nodes
+                            .get(&id)
+                            .is_some_and(|dependency| dependency.admitting)
                     })
                 });
-            self.nodes.get_mut(plugin_id).expect("loaded node").admitting = admitting;
+            self.nodes
+                .get_mut(plugin_id)
+                .expect("loaded node")
+                .admitting = admitting;
         }
         self.lifecycle = PluginRuntimeLifecycle::Running;
     }
@@ -3951,7 +3962,8 @@ impl RuntimeActor {
             .ok_or(PluginRuntimeError::NotAdmitting)?;
         let admits = node.plugin.policy_eligible
             && if starting {
-                node.plugin.desired_enabled && node.plugin.runtime_state == PluginRuntimeState::Starting
+                node.plugin.desired_enabled
+                    && node.plugin.runtime_state == PluginRuntimeState::Starting
             } else if internal_active {
                 node.activated
                     && node.plugin.desired_enabled
@@ -4123,8 +4135,8 @@ impl RuntimeActor {
         cancel_requested: Arc<AtomicBool>,
         terminal: Option<oneshot::Sender<InvocationOutcome>>,
     ) -> Result<(), PluginRuntimeError> {
-        let lifecycle_hook_admitted = matches!(&call, PluginTransientCall::Deactivate)
-            && self.is_ordinary_drain();
+        let lifecycle_hook_admitted =
+            matches!(&call, PluginTransientCall::Deactivate) && self.is_ordinary_drain();
         if (!lifecycle_hook_admitted
             && (self.lifecycle != PluginRuntimeLifecycle::Running || self.drain.is_some()))
             || self.invocations.contains_key(&operation_id)
@@ -4600,9 +4612,20 @@ impl RuntimeActor {
         let sender = self.internal_sender.clone();
         // KV-only effects deliberately do not advance the workspace revision.
         let material = &request.request;
-        let changes = (material.kv_patch.as_ref().is_some_and(|p| !p.set.is_empty() || !p.delete.is_empty())
-            || matches!(material.resync_kv, Some(junban_app::PluginResyncKvCommit::Replace(_))))
-            .then(|| (self.contribution_changes.clone(), material.plugin_id.clone()));
+        let changes = (material
+            .kv_patch
+            .as_ref()
+            .is_some_and(|p| !p.set.is_empty() || !p.delete.is_empty())
+            || matches!(
+                material.resync_kv,
+                Some(junban_app::PluginResyncKvCommit::Replace(_))
+            ))
+        .then(|| {
+            (
+                self.contribution_changes.clone(),
+                material.plugin_id.clone(),
+            )
+        });
         self.background.spawn(async move {
             let material = &request.request;
             let readonly = material.child_operation_id.is_none()
@@ -4649,7 +4672,11 @@ impl RuntimeActor {
                 service.commit_invocation(request, Timestamp::now()).await
             };
             if let Some((updates, plugin_id)) = changes
-                && result.as_ref().is_ok_and(|receipt| !receipt.replayed && receipt.rejection.is_none() && receipt.outcome == PluginInvocationPublicOutcome::Completed)
+                && result.as_ref().is_ok_and(|receipt| {
+                    !receipt.replayed
+                        && receipt.rejection.is_none()
+                        && receipt.outcome == PluginInvocationPublicOutcome::Completed
+                })
             {
                 let _ = updates.send(plugin_id);
             }
@@ -5106,7 +5133,10 @@ impl RuntimeActor {
                     Ok(GuestInvocationOutcome::Deactivate(WitResult::Ok(())))
                 ) {
                     if self.driver.is_some() {
-                        self.begin_graph_fatal(Some((plugin_id, PluginGraphFenceCause::ChildFatal)));
+                        self.begin_graph_fatal(Some((
+                            plugin_id,
+                            PluginGraphFenceCause::ChildFatal,
+                        )));
                     }
                     return;
                 }
@@ -5168,7 +5198,9 @@ impl RuntimeActor {
             }
             DrainPurpose::Stop(pending) => {
                 self.lifecycle = match pending.reason {
-                    StopReason::Reconfigure | StopReason::Restore => PluginRuntimeLifecycle::Dormant,
+                    StopReason::Reconfigure | StopReason::Restore => {
+                        PluginRuntimeLifecycle::Dormant
+                    }
                     StopReason::Shutdown => PluginRuntimeLifecycle::Shutdown,
                 };
                 let response = if self.fenced.load(Ordering::Acquire) {
@@ -5213,7 +5245,9 @@ impl RuntimeActor {
                         let _ = pending.reply.send(if !isolated {
                             Err(PluginRuntimeError::Fenced)
                         } else if pending.reason == StopReason::Reconfigure {
-                            tracing::warn!("plugin host was fenced and reaped during reconfiguration");
+                            tracing::warn!(
+                                "plugin host was fenced and reaped during reconfiguration"
+                            );
                             Ok(())
                         } else {
                             Err(PluginRuntimeError::Closed)
@@ -5302,7 +5336,8 @@ impl RuntimeActor {
                     }
                 }
                 DrainPurpose::Reconfigure(_) | DrainPurpose::DetachedStop => {
-                    let previous = std::mem::replace(&mut drain.purpose, DrainPurpose::Stop(pending));
+                    let previous =
+                        std::mem::replace(&mut drain.purpose, DrainPurpose::Stop(pending));
                     if let DrainPurpose::Reconfigure(previous) = previous {
                         let _ = previous.reply.send(Err(PluginRuntimeError::Closed));
                     }
@@ -5510,8 +5545,7 @@ fn launch_process(
         if let Err(error) = process.load(load) {
             let correlated = matches!(
                 error,
-                PluginHostProcessError::CompileLoadTimeout
-                    | PluginHostProcessError::LoadFailed(_)
+                PluginHostProcessError::CompileLoadTimeout | PluginHostProcessError::LoadFailed(_)
             );
             return Err(LaunchFailure {
                 host_session_id: Some(session_string),

@@ -726,7 +726,13 @@ pub struct PluginCommandInputDto {
 
 impl From<junban_plugin_sdk::InputField> for PluginCommandInputDto {
     fn from(input: junban_plugin_sdk::InputField) -> Self {
-        Self { id: input.id, label: input.label, description: input.description, kind: input.kind, required: input.required }
+        Self {
+            id: input.id,
+            label: input.label,
+            description: input.description,
+            kind: input.kind,
+            required: input.required,
+        }
     }
 }
 
@@ -1903,7 +1909,14 @@ async fn desired_enabled(
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
     if !enabled {
-        return remove_plugin(state, request_id, operation, plugin_id, PluginRemoval::Disable).await;
+        return remove_plugin(
+            state,
+            request_id,
+            operation,
+            plugin_id,
+            PluginRemoval::Disable,
+        )
+        .await;
     }
     let _transition = state.plugin_reconfigure.lock().await;
     stop_runtime(&state, &request_id).await?;
@@ -1972,7 +1985,14 @@ pub async fn uninstall_plugin(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
-    remove_plugin(state, request_id, operation, plugin_id, PluginRemoval::Uninstall).await
+    remove_plugin(
+        state,
+        request_id,
+        operation,
+        plugin_id,
+        PluginRemoval::Uninstall,
+    )
+    .await
 }
 
 #[derive(Debug)]
@@ -2030,7 +2050,10 @@ async fn remove_plugin(
             &request_id,
         )?;
         if resume.is_err() {
-            tracing::warn!(?removal, "plugin runtime did not resume after a committed removal");
+            tracing::warn!(
+                ?removal,
+                "plugin runtime did not resume after a committed removal"
+            );
         }
         Ok(Json(mutation.into()))
     })
@@ -2691,7 +2714,12 @@ fn contributions(
 ) -> Vec<PluginContributionDto> {
     let mut result = Vec::new();
     let has_commands = plugin.granted_capabilities.contains(&Capability::Commands);
-    for command in plugin.manifest.commands.into_iter().filter(|_| has_commands) {
+    for command in plugin
+        .manifest
+        .commands
+        .into_iter()
+        .filter(|_| has_commands)
+    {
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, command.id),
             plugin_id: plugin.plugin_id.to_string(),
@@ -2847,12 +2875,24 @@ pub async fn render_plugin_surface(
 
 fn valid_command_values(fields: &[junban_plugin_sdk::InputField], values: &[NamedValue]) -> bool {
     let mut seen = [false; 32]; // Maximum number of fields in a signed command declaration.
-    if fields.len() > seen.len() || values.len() > fields.len() { return false; }
-    for value in values {
-        let Some((index, field)) = fields.iter().enumerate().find(|(_, f)| f.id == value.name) else { return false; };
-        if std::mem::replace(&mut seen[index], true) || !crate::plugin_callbacks::data_value_matches_kind(&value.value, field.kind) { return false; }
+    if fields.len() > seen.len() || values.len() > fields.len() {
+        return false;
     }
-    fields.iter().zip(seen).all(|(field, present)| !field.required || present)
+    for value in values {
+        let Some((index, field)) = fields.iter().enumerate().find(|(_, f)| f.id == value.name)
+        else {
+            return false;
+        };
+        if std::mem::replace(&mut seen[index], true)
+            || !crate::plugin_callbacks::data_value_matches_kind(&value.value, field.kind)
+        {
+            return false;
+        }
+    }
+    fields
+        .iter()
+        .zip(seen)
+        .all(|(field, present)| !field.required || present)
 }
 
 #[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/commands/{command_id}", operation_id = "invoke_plugin_command", params(("plugin_id" = String, Path), ("command_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginCommandBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 422, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -2920,11 +2960,21 @@ pub async fn invoke_plugin_command(
             &request_id,
         ));
     }
-    let declaration = plugin.manifest.commands.iter().find(|entry| entry.id == command_id.as_str())
+    let declaration = plugin
+        .manifest
+        .commands
+        .iter()
+        .find(|entry| entry.id == command_id.as_str())
         .ok_or_else(|| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
-    if !matches!(&request, InvocationRequest::InvokeCommand(call) if valid_command_values(&declaration.inputs, &call.argument().values)) {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation_error",
-            "command values must match the declared input fields", false, &request_id));
+    if !matches!(&request, InvocationRequest::InvokeCommand(call) if valid_command_values(&declaration.inputs, &call.argument().values))
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "command values must match the declared input fields",
+            false,
+            &request_id,
+        ));
     }
     let handle = state
         .plugin_runtime
@@ -3083,16 +3133,33 @@ mod tests {
 
     #[test]
     fn reference_bulk_complete_command_requires_typed_task_ids() {
-        let source: serde_json::Value = serde_json::from_str(include_str!("../../../plugins/reference/import-typescript/plugin-source.json")).unwrap();
-        let command: junban_plugin_sdk::CommandDeclaration = serde_json::from_value(source["commands"][0].clone()).unwrap();
+        let source: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../plugins/reference/import-typescript/plugin-source.json"
+        ))
+        .unwrap();
+        let command: junban_plugin_sdk::CommandDeclaration =
+            serde_json::from_value(source["commands"][0].clone()).unwrap();
         assert_eq!(command.id, "bulk-complete");
-        let input = serde_json::to_value(PluginCommandInputDto::from(command.inputs[0].clone())).unwrap();
+        let input =
+            serde_json::to_value(PluginCommandInputDto::from(command.inputs[0].clone())).unwrap();
         assert_eq!(input, source["commands"][0]["inputs"][0]);
         assert!(!valid_command_values(&command.inputs, &[]));
-        let valid = NamedValue { name: "task-ids".into(), value: DataValue::TaskIdList(vec![junban_domain::TaskId::new().to_string()]) };
-        assert!(valid_command_values(&command.inputs, std::slice::from_ref(&valid)));
-        assert!(!valid_command_values(&command.inputs, &[valid.clone(), valid]));
-        let wrong = NamedValue { name: "task-ids".into(), value: DataValue::StringList(vec!["not a task".into()]) };
+        let valid = NamedValue {
+            name: "task-ids".into(),
+            value: DataValue::TaskIdList(vec![junban_domain::TaskId::new().to_string()]),
+        };
+        assert!(valid_command_values(
+            &command.inputs,
+            std::slice::from_ref(&valid)
+        ));
+        assert!(!valid_command_values(
+            &command.inputs,
+            &[valid.clone(), valid]
+        ));
+        let wrong = NamedValue {
+            name: "task-ids".into(),
+            value: DataValue::StringList(vec!["not a task".into()]),
+        };
         assert!(!valid_command_values(&command.inputs, &[wrong]));
     }
 

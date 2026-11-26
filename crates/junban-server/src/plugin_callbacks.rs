@@ -1040,7 +1040,8 @@ fn validate_transient_authority(
             admitted
                 && matches!(
                     plugin.runtime_state,
-                    junban_app::PluginRuntimeState::Starting | junban_app::PluginRuntimeState::Active
+                    junban_app::PluginRuntimeState::Starting
+                        | junban_app::PluginRuntimeState::Active
                 )
                 && payload.entry_id().is_none()
                 && authority.ancestors.is_empty()
@@ -1673,10 +1674,17 @@ fn validate_data_value(
     if !service_value_within_element_bounds(value) {
         return Err(PluginCallbackError::OperationTooLarge);
     }
-    if data_value_matches_kind(value, kind) { Ok(()) } else { Err(PluginCallbackError::InvalidInput) }
+    if data_value_matches_kind(value, kind) {
+        Ok(())
+    } else {
+        Err(PluginCallbackError::InvalidInput)
+    }
 }
 
-pub(crate) fn data_value_matches_kind(value: &wit::DataValue, kind: junban_plugin_sdk::DataKind) -> bool {
+pub(crate) fn data_value_matches_kind(
+    value: &wit::DataValue,
+    kind: junban_plugin_sdk::DataKind,
+) -> bool {
     use junban_plugin_sdk::DataKind as K;
     use wit::{DataValue as V, ScalarValue as S};
     match (value, kind) {

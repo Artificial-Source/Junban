@@ -1638,9 +1638,22 @@ fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
     let (settings, request) = expect_capability(frame, &bytes);
     assert_eq!(settings.authority(), render);
     assert_eq!(request, HostCallRequest::GetSettings(()));
+    let defaults = source
+        .settings
+        .into_iter()
+        .map(|setting| {
+            let junban_plugin_sdk::SettingSchema::Integer { default, .. } = setting.schema else {
+                panic!("expected integer Pomodoro setting");
+            };
+            body::NamedSetting {
+                id: setting.id,
+                value: body::SettingValue::Integer(default),
+            }
+        })
+        .collect();
     host.reply(
         settings,
-        HostCallReply::GetSettings(body::WitResult::Ok(Vec::new())),
+        HostCallReply::GetSettings(body::WitResult::Ok(defaults)),
     );
     let (frame, bytes) = host.receive();
     let (kv, request) = expect_capability(frame, &bytes);

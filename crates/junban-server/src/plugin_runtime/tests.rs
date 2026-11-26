@@ -1554,7 +1554,10 @@ fn seed_sqlite_active_plugins_with_permissions(
         )
         .unwrap();
     transaction
-        .execute("UPDATE plugin_policy SET community_enabled = 1 WHERE singleton = 1", [])
+        .execute(
+            "UPDATE plugin_policy SET community_enabled = 1 WHERE singleton = 1",
+            [],
+        )
         .unwrap();
     for index in 0..count {
         let id = format!("plugin-{index:02}");
@@ -4706,7 +4709,10 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
     ));
     service.wait_completion().await;
     assert_eq!(changes.try_recv().unwrap(), plugin.plugin_id);
-    assert!(matches!(changes.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    assert!(matches!(
+        changes.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
     {
         let state = service.lock();
         assert_eq!(state.counts.reservations, 1);
@@ -6088,7 +6094,10 @@ async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
         fixture.policy(vec![session(190)], Arc::clone(&pids)),
         Arc::new(DenyCallbacks),
     );
-    assert_eq!(supervisor.next_reconcile_retry_at().await.unwrap(), Some(retry_at));
+    assert_eq!(
+        supervisor.next_reconcile_retry_at().await.unwrap(),
+        Some(retry_at)
+    );
     let snapshot = supervisor.reconcile().await.unwrap();
     assert_eq!(snapshot.admitting_plugins.len(), 1);
     assert_eq!(supervisor.next_reconcile_retry_at().await.unwrap(), None);
@@ -6148,8 +6157,14 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
         .task()
         .unwrap()
         .id;
-    let completion = service.complete_task(OperationId::new(), parent).await.unwrap();
-    assert_eq!(completion.event.event_type.as_str(), EventType::TASK_COMPLETED);
+    let completion = service
+        .complete_task(OperationId::new(), parent)
+        .await
+        .unwrap();
+    assert_eq!(
+        completion.event.event_type.as_str(),
+        EventType::TASK_COMPLETED
+    );
     assert!(completion.event.snapshot.is_none());
     assert_eq!(completion.event.affected.task_ids.len(), 3);
     let successor = completion
@@ -6192,9 +6207,18 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
         .filter(|task| task["status"] == "completed")
         .map(|task| task["id"].as_str().unwrap().to_owned())
         .collect();
-    assert!(task_records.any(|task| task["id"] == successor.as_str() && task["status"] == "pending"));
-    assert_eq!(completed, BTreeSet::from([parent.to_string(), child.to_string()]));
-    assert!(frames.iter().all(|capture| capture["frame"]["kind"] != "handle_event"));
+    assert!(
+        task_records.any(|task| task["id"] == successor.as_str() && task["status"] == "pending")
+    );
+    assert_eq!(
+        completed,
+        BTreeSet::from([parent.to_string(), child.to_string()])
+    );
+    assert!(
+        frames
+            .iter()
+            .all(|capture| capture["frame"]["kind"] != "handle_event")
+    );
     assert_eq!(
         frames
             .iter()
@@ -6213,7 +6237,10 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
-    use axum::{body::Body, http::{Request, StatusCode}};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     for (method, path) in [
@@ -6242,7 +6269,16 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
             fixture.policy(vec![session(193)], Arc::clone(&pids)),
             Arc::new(DenyCallbacks),
         ));
-        assert_eq!(state.plugin_runtime.reconcile().await.unwrap().admitting_plugins.len(), 1);
+        assert_eq!(
+            state
+                .plugin_runtime
+                .reconcile()
+                .await
+                .unwrap()
+                .admitting_plugins
+                .len(),
+            1
+        );
         let response = crate::api_only_router(state.clone())
             .oneshot(
                 Request::builder()
@@ -6265,12 +6301,18 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
         drop(owner);
 
         let reopened = ProfileOwner::open(&profile_dir).unwrap();
-        let profile = sqlite_app_service(&reopened).get_installed_plugin_profile().await.unwrap();
+        let profile = sqlite_app_service(&reopened)
+            .get_installed_plugin_profile()
+            .await
+            .unwrap();
         if method == "DELETE" {
             assert!(profile.plugins.is_empty());
         } else {
             assert!(!profile.plugins[0].desired_enabled);
-            assert_eq!(profile.plugins[0].runtime_state, PluginRuntimeState::Disabled);
+            assert_eq!(
+                profile.plugins[0].runtime_state,
+                PluginRuntimeState::Disabled
+            );
         }
         drop(reopened);
         fs::remove_dir_all(profile_dir).unwrap();
@@ -6280,7 +6322,10 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
 #[cfg(unix)]
 #[tokio::test]
 async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
-    let fixture = HostFixture::new("failed-stop-fence", json!({"loads": 1, "deactivate": "exit"}));
+    let fixture = HostFixture::new(
+        "failed-stop-fence",
+        json!({"loads": 1, "deactivate": "exit"}),
+    );
     let service = MockService::new(
         "failed-stop-fence",
         chain_profile(1, PluginRuntimeState::Active),
@@ -6293,15 +6338,24 @@ async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
         Arc::new(DenyCallbacks),
     );
     supervisor.reconcile().await.unwrap();
-    assert_eq!(supervisor.stop_for_reconfigure().await, Err(PluginRuntimeError::Fenced));
-    assert_eq!(supervisor.stop_for_reconfigure().await, Err(PluginRuntimeError::Fenced));
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
     assert!(process_is_absent(pids.lock().unwrap()[0]));
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn slow_fenced_render_does_not_block_an_independent_render() {
-    use axum::{body::Body, http::{Request, StatusCode}};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     let profile_dir = unique_root("independent-renders");
@@ -6376,7 +6430,11 @@ async fn slow_fenced_render_does_not_block_an_independent_render() {
 #[tokio::test]
 async fn an_ineligible_dependency_does_not_load_or_restart_an_independent_plugin() {
     let mut blocked = installed_plugin(
-        "restricted-base", 1, 10, PluginRuntimeState::Active, Vec::new(),
+        "restricted-base",
+        1,
+        10,
+        PluginRuntimeState::Active,
+        Vec::new(),
     );
     blocked.policy_eligible = false;
     let dependent = installed_plugin(
@@ -6391,7 +6449,11 @@ async fn an_ineligible_dependency_does_not_load_or_restart_an_independent_plugin
         }],
     );
     let independent = installed_plugin(
-        "allowed-plugin", 3, 10, PluginRuntimeState::Active, Vec::new(),
+        "allowed-plugin",
+        3,
+        10,
+        PluginRuntimeState::Active,
+        Vec::new(),
     );
     let allowed = independent.plugin_id.clone();
     let service = MockService::new(

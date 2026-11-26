@@ -2593,7 +2593,8 @@ fn contributions(
     host_session_id: OperationId,
 ) -> Vec<PluginContributionDto> {
     let mut result = Vec::new();
-    for command in &plugin.manifest.commands {
+    let has_commands = plugin.granted_capabilities.contains(&Capability::Commands);
+    for command in plugin.manifest.commands.into_iter().filter(|_| has_commands) {
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, command.id),
             plugin_id: plugin.plugin_id.to_string(),

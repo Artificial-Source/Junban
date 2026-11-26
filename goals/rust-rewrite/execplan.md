@@ -778,6 +778,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
   - [x] Wave 5 implementation and Phase 7 closure: finalized signed references/registry, public-only checks, Linux/macOS/Windows reference and composition matrices, authoritative product dogfood, separate clean-candidate default/Rust/TypeScript reports, final security approval, docs/outcome, one squashed Phase commit, and exact-head final CI.
 - [x] 2026-11-25: refreshed host build toolchains and removed all 34 baseline Rust vulnerabilities; [Wave 1 evidence](evidence/wave-1-refresh.md) tracks validation and the sole upstream maintenance exception.
 - [ ] Wave 2 quality integration: [evidence and carry-forward decisions](evidence/wave-2-quality.md). Desktop work depends on the composed correctness, release/QA isolation, cross-platform and memory gates.
+  - [x] 2026-11-26: integrated packages A–D. All four optimized surfaces completed the frozen 17-revision corpus with identical normalized results; this is not the final CI or memory gate.
 - [ ] Phase 8 implementation.
 - [ ] Phase 9 implementation.
 - [x] User requested sequential execution through a new Phase 10 without pausing at phase boundaries.
@@ -842,6 +843,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - 2026-11-25 (owner): push work branches, test macOS and Windows on GitHub, and open stacked PRs for owner review. Do not merge into `main` or merge the existing Dependabot PRs.
 - 2026-11-25 (owner): refresh Rust to stable 1.100, Rust and frontend dependencies, and Actions; fix every security advisory. Preserve existing visual baselines during dependency upgrades.
 - 2026-11-25 (owner): reviewed visible changes and new features are explicitly approved for the overnight run. When an intentional design change lands, record the approval here and update its matching immutable baseline.
+- 2026-11-26 (Wave 2, under the owner's visible-change approval): W2-064 separates read-only CLI hosts from editable custom hostnames. The dark Hosted Settings snapshot now shows both sections and no Remove action on startup pins. Updated only the matching rewrite screenshot; preserved the independent legacy authority, original manifest, and 1% comparison limit.
 - 2026-11-25 (owner): do not publish, tag, or release. OS builds are unsigned and must be documented as such. Use only a throwaway updater test key; create the real key with the owner later.
 - 2026-11-25 (owner): retain the hosted 24 MiB maximum warm / 32 MiB peak ceilings and target about 150 MB or less for the entire Linux desktop process tree.
 - 2026-11-25 (orchestrator): retain released rmcp rather than vendoring an MCP SDK solely for transitive chrono's unmaintained notice. The only permitted advisory exception is RUSTSEC-2026-0543; remove it once rmcp drops chrono. No vulnerability exceptions.

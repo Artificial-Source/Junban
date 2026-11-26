@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::RwLock,
+    sync::{Arc, Mutex, RwLock},
 };
 
 use jiff::Timestamp;
@@ -15,6 +15,7 @@ use junban_domain::sha256_hex;
 use junban_storage::atomic_replace_private_file;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::authz::AutomationScope;
@@ -22,9 +23,12 @@ use crate::authz::AutomationScope;
 /// Private profile file holding hashed automation credentials.
 pub const AUTOMATION_CREDENTIALS_FILE: &str = "automation-credentials.json";
 /// Strict version for the durable credential document.
-pub const AUTOMATION_CREDENTIALS_VERSION: u32 = 1;
+pub const AUTOMATION_CREDENTIALS_VERSION: u32 = 2;
 /// Smallest practical operator-managed credential ceiling.
 pub const MAX_AUTOMATION_CREDENTIALS: usize = 32;
+// Retain every revoked ID for the lifetime of this profile. Never evict a receipt
+// to make room: reserve its space at create time, so revocation cannot hit this cap.
+const MAX_LIFETIME_CREDENTIAL_IDS: usize = 65_536;
 /// Maximum UTF-8 characters accepted for a credential label.
 pub const MAX_CREDENTIAL_LABEL_CHARS: usize = 100;
 /// Automation bearer prefix (`jba_` = Junban automation).
@@ -73,16 +77,33 @@ impl From<&StoredAutomationCredential> for AutomationCredentialMetadata {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AutomationCredentialsFile {
+struct AutomationCredentialsFile<C, R> {
     version: u32,
-    credentials: Vec<StoredAutomationCredential>,
+    credentials: Vec<C>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revoked_ids: Option<R>,
+}
+
+#[derive(Debug)]
+struct LiveCredential {
+    record: StoredAutomationCredential,
+    expected_hash: [u8; 32],
+    generation: CancellationToken,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CredentialSnapshot {
+    live: BTreeMap<Uuid, Arc<LiveCredential>>,
+    revoked_ids: BTreeSet<Uuid>,
 }
 
 /// In-memory authority loaded from the durable credential file.
 #[derive(Debug)]
 pub struct AutomationCredentialStore {
     path: PathBuf,
-    credentials: RwLock<BTreeMap<String, StoredAutomationCredential>>,
+    // True only when replacement succeeded but directory durability is uncertain.
+    writer: Mutex<bool>,
+    credentials: RwLock<Arc<CredentialSnapshot>>,
 }
 
 impl AutomationCredentialStore {
@@ -92,49 +113,64 @@ impl AutomationCredentialStore {
         let path = profile_dir.join(AUTOMATION_CREDENTIALS_FILE);
         let credentials = match fs::read(&path) {
             Ok(data) => parse_credentials_document(&data)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => CredentialSnapshot::default(),
             Err(error) => return Err(error),
         };
         Ok(Self {
             path,
-            credentials: RwLock::new(credentials),
+            writer: Mutex::new(false),
+            credentials: RwLock::new(Arc::new(credentials)),
         })
+    }
+
+    fn snapshot(&self) -> Arc<CredentialSnapshot> {
+        self.credentials
+            .read()
+            .expect("automation credentials poisoned")
+            .clone()
+    }
+
+    fn writer(&self) -> io::Result<std::sync::MutexGuard<'_, bool>> {
+        let mut sync_pending = self.writer.lock().expect("credential writer poisoned");
+        if *sync_pending {
+            // An exact retry must not acknowledge durability we haven't established.
+            persist_credentials(&self.path, &self.snapshot())?;
+            *sync_pending = false;
+        }
+        Ok(sync_pending)
     }
 
     /// Snapshot metadata for every stored credential (sorted by id).
     #[must_use]
     pub fn list_metadata(&self) -> Vec<AutomationCredentialMetadata> {
-        self.credentials
-            .read()
-            .expect("automation credentials poisoned")
+        self.snapshot()
+            .live
             .values()
-            .map(AutomationCredentialMetadata::from)
+            .map(|live| AutomationCredentialMetadata::from(&live.record))
             .collect()
     }
 
     /// Resolve a live automation principal from a presented bearer, or `None`.
     pub fn authenticate(&self, presented: &str, now: Timestamp) -> Option<AuthenticatedAutomation> {
-        let parsed = parse_automation_token(presented).ok()?;
-        let stored = self
-            .credentials
-            .read()
-            .expect("automation credentials poisoned")
-            .get(&parsed.id)?
-            .clone();
+        let (id, _) = automation_token_parts(presented).ok()?;
+        let snapshot = self.snapshot();
+        let live = snapshot.live.get(&id)?;
+        let stored = &live.record;
         if stored
             .expires_at
             .is_some_and(|expires_at| expires_at <= now)
         {
             return None;
         }
-        let expected = decode_sha256_hex(&stored.token_sha256)?;
         let actual = junban_domain::sha256_bytes(presented.as_bytes());
-        if !bool::from(expected.ct_eq(&actual)) {
+        if !bool::from(live.expected_hash.ct_eq(&actual)) {
             return None;
         }
         let scopes = stored.scopes.iter().copied().collect();
         Some(AuthenticatedAutomation {
-            id: stored.id,
+            id: stored.id.clone(),
+            generation: live.generation.clone(),
+            expires_at: stored.expires_at,
             scopes,
         })
     }
@@ -144,26 +180,40 @@ impl AutomationCredentialStore {
         &self,
         record: StoredAutomationCredential,
     ) -> Result<AutomationCredentialMetadata, CredentialStoreError> {
-        validate_stored_credential(&record, Timestamp::now())?;
-        let mut guard = self
-            .credentials
-            .write()
-            .expect("automation credentials poisoned");
-        if let Some(existing) = guard.get(&record.id) {
+        let (id, expected_hash) = validate_stored_credential(&record)?;
+        let mut sync_pending = self.writer()?;
+        let snapshot = self.snapshot();
+        if let Some(live) = snapshot.live.get(&id) {
+            let existing = &live.record;
             // Idempotent when id + operator metadata + hash match; created_at is server-assigned.
             if credentials_idempotent_match(existing, &record) {
                 return Ok(AutomationCredentialMetadata::from(existing));
             }
             return Err(CredentialStoreError::Conflict);
         }
-        if guard.len() >= MAX_AUTOMATION_CREDENTIALS {
+        if snapshot.revoked_ids.contains(&id) {
+            return Err(CredentialStoreError::Conflict);
+        }
+        if snapshot.live.len() >= MAX_AUTOMATION_CREDENTIALS {
             return Err(CredentialStoreError::BoundExceeded);
         }
-        let mut next = guard.clone();
-        next.insert(record.id.clone(), record.clone());
-        persist_credentials(&self.path, &next)?;
-        *guard = next;
-        Ok(AutomationCredentialMetadata::from(&record))
+        if snapshot.live.len() + snapshot.revoked_ids.len() >= MAX_LIFETIME_CREDENTIAL_IDS {
+            return Err(CredentialStoreError::Invalid(
+                "profile lifetime credential ID limit reached".to_owned(),
+            ));
+        }
+        let metadata = AutomationCredentialMetadata::from(&record);
+        let mut next = snapshot.as_ref().clone();
+        next.live.insert(
+            id,
+            Arc::new(LiveCredential {
+                expected_hash,
+                record,
+                generation: CancellationToken::new(),
+            }),
+        );
+        self.publish(next, None, &mut sync_pending, persist_credentials)?;
+        Ok(metadata)
     }
 
     /// Revoke by id. Missing ids succeed (idempotent). Persist first, then memory.
@@ -174,30 +224,50 @@ impl AutomationCredentialStore {
     fn revoke_with(
         &self,
         id: &str,
-        persist: impl FnOnce(&Path, &BTreeMap<String, StoredAutomationCredential>) -> io::Result<()>,
+        persist: impl FnOnce(&Path, &CredentialSnapshot) -> io::Result<()>,
     ) -> Result<(), CredentialStoreError> {
+        let Ok(id) = Uuid::parse_str(id) else {
+            return Ok(());
+        };
+        let mut sync_pending = self.writer()?;
+        let snapshot = self.snapshot();
+        let Some(revoked) = snapshot.live.get(&id) else {
+            return Ok(());
+        };
+        let mut next = snapshot.as_ref().clone();
+        next.live.remove(&id);
+        next.revoked_ids.insert(id);
+        self.publish(next, Some(&revoked.generation), &mut sync_pending, persist)
+    }
+
+    fn publish(
+        &self,
+        next: CredentialSnapshot,
+        revoked: Option<&CancellationToken>,
+        sync_pending: &mut bool,
+        persist: impl FnOnce(&Path, &CredentialSnapshot) -> io::Result<()>,
+    ) -> Result<(), CredentialStoreError> {
+        let result = persist(&self.path, &next);
+        if !crate::was_published(&result) {
+            return result.map_err(CredentialStoreError::Io);
+        }
+        *sync_pending = result.is_err();
         let mut guard = self
             .credentials
             .write()
             .expect("automation credentials poisoned");
-        if !guard.contains_key(id) {
-            return Ok(());
+        if let Some(revoked) = revoked {
+            revoked.cancel();
         }
-        let mut next = guard.clone();
-        next.remove(id);
-        persist(&self.path, &next)?;
-        *guard = next;
-        Ok(())
+        *guard = Arc::new(next);
+        result.map_err(CredentialStoreError::Io)
     }
 
     /// Test helper: current in-memory count.
     #[cfg(test)]
     #[must_use]
     pub fn len_for_test(&self) -> usize {
-        self.credentials
-            .read()
-            .expect("automation credentials poisoned")
-            .len()
+        self.snapshot().live.len()
     }
 
     /// Test helper: replace path contents without going through create (for load tests).
@@ -208,10 +278,12 @@ impl AutomationCredentialStore {
 }
 
 /// Successfully authenticated automation principal material.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AuthenticatedAutomation {
     pub id: String,
     pub scopes: BTreeSet<AutomationScope>,
+    pub(crate) generation: CancellationToken,
+    pub(crate) expires_at: Option<Timestamp>,
 }
 
 /// Credential store mutation failures.
@@ -232,7 +304,10 @@ impl From<io::Error> for CredentialStoreError {
 impl std::fmt::Display for CredentialStoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Conflict => write!(f, "credential id already exists with different material"),
+            Self::Conflict => write!(
+                f,
+                "credential id is revoked or in use with different material"
+            ),
             Self::BoundExceeded => write!(
                 f,
                 "at most {MAX_AUTOMATION_CREDENTIALS} automation credentials are allowed"
@@ -259,6 +334,14 @@ pub fn mint_automation_token(id: &Uuid) -> String {
 
 /// Parse and structurally validate an automation bearer (does not check the hash).
 pub fn parse_automation_token(token: &str) -> Result<ParsedAutomationToken, &'static str> {
+    let (id, secret_hex) = automation_token_parts(token)?;
+    Ok(ParsedAutomationToken {
+        id: id.to_string(),
+        secret_hex: secret_hex.to_owned(),
+    })
+}
+
+fn automation_token_parts(token: &str) -> Result<(Uuid, &str), &'static str> {
     if token.len() > MAX_AUTOMATION_TOKEN_CHARS {
         return Err("automation token exceeds maximum length");
     }
@@ -276,17 +359,13 @@ pub fn parse_automation_token(token: &str) -> Result<ParsedAutomationToken, &'st
     {
         return Err("automation token secret must be 64 lowercase hex characters");
     }
-    // Reject undersized entropy by requiring full hex width already checked above.
-    Ok(ParsedAutomationToken {
-        id: id.to_string(),
-        secret_hex: secret_hex.to_owned(),
-    })
+    Ok((id, secret_hex))
 }
 
 /// Validate a client-supplied create payload token against the declared credential id.
 pub fn validate_create_token(token: &str, expected_id: &str) -> Result<String, &'static str> {
-    let parsed = parse_automation_token(token)?;
-    if parsed.id != expected_id {
+    let (id, _) = automation_token_parts(token)?;
+    if id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) != expected_id {
         return Err("automation token id must match the credential id");
     }
     Ok(sha256_hex(token.as_bytes()))
@@ -323,16 +402,18 @@ pub fn validate_scope_list(
     Ok(ordered.into_iter().collect())
 }
 
-fn parse_credentials_document(
-    data: &[u8],
-) -> io::Result<BTreeMap<String, StoredAutomationCredential>> {
-    let document: AutomationCredentialsFile = serde_json::from_slice(data).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid automation credentials: {error}"),
-        )
-    })?;
-    if document.version != AUTOMATION_CREDENTIALS_VERSION {
+fn parse_credentials_document(data: &[u8]) -> io::Result<CredentialSnapshot> {
+    let document: AutomationCredentialsFile<StoredAutomationCredential, Vec<Uuid>> =
+        serde_json::from_slice(data).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid automation credentials: {error}"),
+            )
+        })?;
+    if !matches!(
+        (document.version, &document.revoked_ids),
+        (1, None) | (AUTOMATION_CREDENTIALS_VERSION, Some(_))
+    ) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -347,27 +428,56 @@ fn parse_credentials_document(
             format!("automation credentials exceed bound of {MAX_AUTOMATION_CREDENTIALS}"),
         ));
     }
-    let mut map = BTreeMap::new();
-    let now = Timestamp::now();
+    let revoked = document.revoked_ids.unwrap_or_default();
+    if revoked.len() + document.credentials.len() > MAX_LIFETIME_CREDENTIAL_IDS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "credential ID history exceeds limit",
+        ));
+    }
+    let revoked_count = revoked.len();
+    let revoked_ids: BTreeSet<_> = revoked.into_iter().collect();
+    if revoked_ids.len() != revoked_count {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "duplicate revoked credential id",
+        ));
+    }
+    let mut live = BTreeMap::new();
     for credential in document.credentials {
-        validate_stored_credential(&credential, now)
+        let (uuid, expected_hash) = validate_stored_credential(&credential)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        if map.insert(credential.id.clone(), credential).is_some() {
+        if revoked_ids.contains(&uuid)
+            || live
+                .insert(
+                    uuid,
+                    Arc::new(LiveCredential {
+                        expected_hash,
+                        record: credential,
+                        generation: CancellationToken::new(),
+                    }),
+                )
+                .is_some()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "automation credentials contain duplicate ids",
             ));
         }
     }
-    Ok(map)
+    Ok(CredentialSnapshot { live, revoked_ids })
 }
 
 fn validate_stored_credential(
     credential: &StoredAutomationCredential,
-    now: Timestamp,
-) -> Result<(), CredentialStoreError> {
-    Uuid::parse_str(&credential.id)
+) -> Result<(Uuid, [u8; 32]), CredentialStoreError> {
+    let id = Uuid::parse_str(&credential.id)
         .map_err(|_| CredentialStoreError::Invalid("credential id must be a UUID".to_owned()))?;
+    if id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) != credential.id.as_str() {
+        return Err(CredentialStoreError::Invalid(
+            "credential id must be a canonical UUID".to_owned(),
+        ));
+    }
     validate_credential_label(&credential.label)
         .map_err(|message| CredentialStoreError::Invalid(message.to_owned()))?;
     let scopes = validate_scope_list(&credential.scopes)
@@ -378,11 +488,9 @@ fn validate_stored_credential(
             "scopes must be sorted and deduplicated".to_owned(),
         ));
     }
-    if decode_sha256_hex(&credential.token_sha256).is_none() {
-        return Err(CredentialStoreError::Invalid(
-            "token_sha256 must be 64 lowercase hex characters".to_owned(),
-        ));
-    }
+    let expected_hash = decode_sha256_hex(&credential.token_sha256).ok_or_else(|| {
+        CredentialStoreError::Invalid("token_sha256 must be 64 lowercase hex characters".to_owned())
+    })?;
     if let Some(expires_at) = credential.expires_at
         && expires_at <= credential.created_at
     {
@@ -390,11 +498,7 @@ fn validate_stored_credential(
             "expires_at must be strictly after created_at".to_owned(),
         ));
     }
-    // Reject credentials that were already expired when written (creation-time check).
-    // Startup still loads unexpired-at-creation credentials even if now past expiry;
-    // authenticate() enforces live expiry.
-    let _ = now;
-    Ok(())
+    Ok((id, expected_hash))
 }
 
 fn credentials_idempotent_match(
@@ -408,13 +512,11 @@ fn credentials_idempotent_match(
         && existing.token_sha256 == incoming.token_sha256
 }
 
-fn persist_credentials(
-    path: &Path,
-    credentials: &BTreeMap<String, StoredAutomationCredential>,
-) -> io::Result<()> {
+fn persist_credentials(path: &Path, snapshot: &CredentialSnapshot) -> io::Result<()> {
     let document = AutomationCredentialsFile {
         version: AUTOMATION_CREDENTIALS_VERSION,
-        credentials: credentials.values().cloned().collect(),
+        credentials: snapshot.live.values().map(|live| &live.record).collect(),
+        revoked_ids: Some(&snapshot.revoked_ids),
     };
     let mut json = serde_json::to_vec_pretty(&document).map_err(io::Error::other)?;
     json.push(b'\n');
@@ -506,6 +608,7 @@ mod tests {
         let mut bad = serde_json::to_value(AutomationCredentialsFile {
             version: 1,
             credentials: vec![record.clone(), record],
+            revoked_ids: None::<Vec<Uuid>>,
         })
         .unwrap();
         // Force duplicate ids through serde value.
@@ -521,6 +624,7 @@ mod tests {
         bad = serde_json::to_value(AutomationCredentialsFile {
             version: 1,
             credentials: many,
+            revoked_ids: None::<Vec<Uuid>>,
         })
         .unwrap();
         fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
@@ -587,7 +691,47 @@ mod tests {
                 .is_none()
         );
         assert_eq!(store.list_metadata().len(), 0);
+        assert!(auth.generation.is_cancelled());
+        for store in [&store, &AutomationCredentialStore::load(&profile).unwrap()] {
+            assert!(matches!(
+                store.create(record.clone()),
+                Err(CredentialStoreError::Conflict)
+            ));
+            assert!(store.authenticate(&token, Timestamp::now()).is_none());
+        }
 
+        fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn credential_authentication_progresses_while_revocation_is_persisting() {
+        use std::{sync::mpsc, time::Duration};
+        let profile = temp_profile();
+        fs::create_dir_all(&profile).unwrap();
+        let store = AutomationCredentialStore::load(&profile).unwrap();
+        let id = Uuid::now_v7();
+        let (token, record) = sample_record(id, "reader", &[AutomationScope::Read]);
+        store.create(record).unwrap();
+        std::thread::scope(|threads| {
+            let (entered, writing) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let store_ref = &store;
+            let writer = threads.spawn(move || {
+                store_ref.revoke_with(&id.to_string(), |path, next| {
+                    entered.send(()).unwrap();
+                    released.recv_timeout(Duration::from_secs(5)).unwrap();
+                    persist_credentials(path, next)
+                })
+            });
+            writing.recv_timeout(Duration::from_secs(5)).unwrap();
+            let admitted = store.authenticate(&token, Timestamp::now()).unwrap();
+            assert_eq!(store.list_metadata().len(), 1);
+            assert!(!admitted.generation.is_cancelled());
+            release.send(()).unwrap();
+            writer.join().unwrap().unwrap();
+            assert!(admitted.generation.is_cancelled());
+            assert!(store.authenticate(&token, Timestamp::now()).is_none());
+        });
         fs::remove_dir_all(profile).unwrap();
     }
 
@@ -668,6 +812,6 @@ mod tests {
         let (_, mut record) = sample_record(id, "exp", &[AutomationScope::Read]);
         record.scopes = vec![AutomationScope::Read];
         record.expires_at = Some(record.created_at);
-        assert!(validate_stored_credential(&record, Timestamp::now()).is_err());
+        assert!(validate_stored_credential(&record).is_err());
     }
 }

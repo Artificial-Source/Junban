@@ -1226,8 +1226,16 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     };
     let discover = request(1, "server/discover", json!({}));
     let result = &discover["result"];
-    assert!(result["supportedVersions"].as_array().unwrap().contains(&json!("2026-07-28")));
-    assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "junban-mcp");
+    assert!(
+        result["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("2026-07-28"))
+    );
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "junban-mcp"
+    );
     for (index, (method, field)) in [
         ("tools/list", "tools"),
         ("resources/list", "resources"),
@@ -1302,19 +1310,31 @@ fn blank_title_and_self_relation_report_validation_fields() {
     initialize(&mut stdin, &mut reader, deadline);
     let mut call = |n, name: &str, arguments| {
         rpc(
-            &mut stdin, &mut reader, deadline, n, "tools/call",
+            &mut stdin,
+            &mut reader,
+            deadline,
+            n,
+            "tools/call",
             json!({"name": name, "arguments": arguments}),
         )
     };
     let blank = tool_error(&call(2, "create_task", json!({"title":"   "})));
     assert_eq!(blank["error"]["code"], "validation_error");
-    assert_eq!(blank["error"]["details"], json!({"title":"must not be empty"}));
+    assert_eq!(
+        blank["error"]["details"],
+        json!({"title":"must not be empty"})
+    );
     let task = extract_task_id(&call(3, "create_task", json!({"title":"Task"})));
     let relation = tool_error(&call(
-        4, "add_relation", json!({"task_id":task,"to_task_id":task,"kind":"blocks"}),
+        4,
+        "add_relation",
+        json!({"task_id":task,"to_task_id":task,"kind":"blocks"}),
     ));
     assert_eq!(relation["error"]["code"], "validation_error");
-    assert_eq!(relation["error"]["details"], json!({"task_relation":"a task cannot block itself"}));
+    assert_eq!(
+        relation["error"]["details"],
+        json!({"task_relation":"a task cannot block itself"})
+    );
     drop(stdin);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

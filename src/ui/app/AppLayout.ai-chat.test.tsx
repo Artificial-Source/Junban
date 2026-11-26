@@ -176,9 +176,8 @@ describe("AppLayout ai-chat route seam", () => {
       "Configure an AI provider in Settings to start chatting.",
     );
 
-    const aiNav = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("AI Chat"),
-    );
+    const aiNav = container.querySelector('nav[aria-label="Views"] a[href="/ai-chat"]');
+    expect(aiNav?.textContent).toContain("AI Chat");
     expect(aiNav?.getAttribute("aria-current")).toBe("page");
   });
 });

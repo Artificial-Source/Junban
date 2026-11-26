@@ -364,7 +364,7 @@ export function Sidebar({
         </button>
         <button
           onClick={onSearch}
-          aria-label="Search"
+          aria-label={collapsed ? "Search" : undefined}
           className={`mt-2 w-full flex items-center rounded-md text-sm text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors ${
             collapsed ? "justify-center p-2" : "gap-2 px-3 py-1.5"
           }`}
@@ -373,7 +373,10 @@ export function Sidebar({
           {!collapsed && (
             <>
               <span className="flex-1 text-left">Search</span>
-              <kbd className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50">
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50"
+              >
                 {isMac ? "\u2318K" : "Ctrl+K"}
               </kbd>
             </>

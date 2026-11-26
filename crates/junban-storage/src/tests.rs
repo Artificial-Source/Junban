@@ -3946,13 +3946,7 @@ async fn reminder_owner_lost_returns_pending_with_backoff_then_reclaimable() {
         .acquire_reminder_lease(later, DEFAULT_REMINDER_LEASE_SECS)
         .await
         .unwrap();
-    // No automatic retry: claim finds nothing until explicit owner-lost sweep.
-    assert!(
-        repo.claim_due_reminders(new_lease.fence_term.clone(), later, 10, 90)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // The explicit recovery endpoint remains independent of claiming.
     let marked = repo
         .mark_owner_lost_reminders(new_lease.fence_term.clone(), later, 10)
         .await

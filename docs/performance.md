@@ -207,6 +207,12 @@ python3 scripts/bench-hosted-server.py --mode phase4 --quick
 pnpm bench:phase4:quick
 ```
 
+## Cross-surface conformance
+
+`pnpm conformance` runs the frozen 17-revision corpus on current optimized binaries: authenticated HTTP, an attached CLI, a temporary-owner CLI, and persistent MCP. The harness checks resulting state, revisions, export/backup contents and the current storage schema independently. It uses the current MCP file and error contracts, not a relaxed decoder that would also accept historical results. A clean checkout is required for an authoritative report; the default destination is `goals/rust-rewrite/evidence/conformance.json`.
+
+For a historical reproduction only, use `--phase5` or `--phase6` with matching historical binaries and static assets. The corresponding package scripts retain the published protocol names and distinct historical destinations.
+
 ## Phase 5 automation harness (`junban-phase5-automation-v1`)
 
 Protocol authority: [`../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
@@ -215,7 +221,7 @@ The automation harness measures optimized `junban`, `junban-mcp`, and the owning
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
-python3 scripts/check-phase5-conformance.py --authoritative \
+python3 scripts/check-phase5-conformance.py --phase5 --authoritative \
   --output goals/rust-rewrite/evidence/phase-5-conformance.json
 python3 scripts/check-phase5-automation-budget.py \
   --output goals/rust-rewrite/evidence/phase-5-automation-owner-delta-raw.json
@@ -238,14 +244,14 @@ The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-o
 ### Quick Phase 5 smoke (not evidence)
 
 ```bash
-python3 scripts/check-phase5-conformance.py --quick
+python3 scripts/check-phase5-conformance.py --self-check
 python3 scripts/check-phase5-automation-budget.py --quick
 pnpm bench:phase5:quick
 ```
 
 ## Phase 6 schema-v6 conformance rerun (`junban-phase6-conformance-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, rerun against current optimized binaries with schema version 6 as the explicit head authority. It does not regenerate or weaken `phase-5-conformance.json`.
+Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp

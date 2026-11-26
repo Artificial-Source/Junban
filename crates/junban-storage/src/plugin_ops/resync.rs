@@ -1642,10 +1642,7 @@ mod tests {
         prepare_finalize_for_plugin, prepare_finalize_request, reserve_ambiguous,
         retention_loss_request, retention_test_invocation_request, verified_skip_request,
     };
-    use super::super::{
-        as_i64, get_installed_plugin, list_plugin_kv, set_community_plugin_policy,
-        set_plugin_desired_enabled,
-    };
+    use super::super::{as_i64, get_installed_plugin, list_plugin_kv, set_plugin_desired_enabled};
     use super::{
         PluginCursorRestartReceiptResponse, PluginInvalidatingEventReceiptRequest,
         PluginRetentionLossReceiptRequest, advance_cursor_for_test, finalize_plugin_resync,
@@ -1694,7 +1691,7 @@ mod tests {
         );
         let plugin = activate_plugin(&mut connection, &store, &granted, now);
         let cursor = get_plugin_cursor(&connection, plugin.plugin_id.clone()).unwrap();
-        set_community_plugin_policy(&mut connection, OperationId::new(), false, now).unwrap();
+        append_irrelevant_settings_event(&mut connection, now, "#112233");
         let revision_before: i64 = connection
             .query_row(
                 "SELECT global_revision FROM app_state WHERE singleton = 1",
@@ -3198,8 +3195,8 @@ mod tests {
             now,
         )
         .unwrap();
-        set_community_plugin_policy(&mut connection, OperationId::new(), false, now).unwrap();
-        set_community_plugin_policy(&mut connection, OperationId::new(), true, now).unwrap();
+        append_irrelevant_settings_event(&mut connection, now, "#112233");
+        append_irrelevant_settings_event(&mut connection, now, "#223344");
         let head: u64 = connection
             .query_row::<i64, _, _>(
                 "SELECT global_revision FROM app_state WHERE singleton = 1",
@@ -3622,7 +3619,7 @@ mod tests {
             Vec::new(),
             FinalKvChoice::LeaveKv,
         );
-        set_community_plugin_policy(&mut connection, OperationId::new(), false, now).unwrap();
+        append_irrelevant_settings_event(&mut connection, now, "#112233");
         task_ops::create_task(
             &mut connection,
             OperationId::new(),

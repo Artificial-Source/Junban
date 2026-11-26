@@ -1,19 +1,21 @@
 use std::{
     collections::BTreeSet,
     io::{Read, Seek, SeekFrom},
+    sync::LazyLock,
 };
 
 use sha2::{Digest, Sha256};
 use wasmparser::{
-    Chunk, Encoding, FuncValidatorAllocations, Parser, Payload, ValidPayload, Validator,
-    WasmFeatures,
+    Chunk, ComponentExternalKind, Encoding, FuncValidatorAllocations, Parser, Payload,
+    ValidPayload, Validator, WasmFeatures,
 };
 use wit_parser::{
-    Function, InterfaceId, Resolve, Type, TypeDefKind, WorldItem, decoding::DecodedWasm,
+    Function, InterfaceId, PackageId, PackageName, Resolve, Type, TypeDefKind, TypeOwner,
+    WorldItem, decoding::DecodedWasm,
 };
 
 use crate::{
-    authority::import_authority,
+    authority::{IMPORT_AUTHORITIES, import_authority},
     error::{Result, SdkError},
     manifest::{Capability, Permission, RuntimeManifest, RuntimeProfile},
     package::COMPONENT_BYTES_MAX,
@@ -27,6 +29,11 @@ pub const COMPONENT_NESTING_MAX: usize = 32;
 // StarlingMonkey's retained TypeScript profile has thousands of nested core
 // sections; this remains a fixed pre-iteration ceiling rather than an unbounded walk.
 pub const COMPONENT_SECTIONS_MAX: usize = 65_536;
+// Applies cumulatively to the decoded ABI, including repeated edges into the
+// same type. Even aliases, which emit no bytes, consume traversal work.
+const ABI_DEPTH_MAX: usize = 64;
+const ABI_VISITS_MAX: usize = 32_768;
+const ABI_BYTES_MAX: usize = 512 * 1024;
 // Keep the 0.248 validator proposal set. New proposals are not part of the
 // frozen guest/linker contract, even if the SDK decoder understands them.
 const COMPONENT_VALIDATION_FEATURES: WasmFeatures = WasmFeatures::all()
@@ -84,7 +91,7 @@ pub fn inspect_component(
     if component_bytes.is_empty() || component_bytes.len() > COMPONENT_BYTES_MAX {
         return Err(SdkError::Length { field: "component" });
     }
-    require_component_encoding_and_metadata_bounds(component_bytes)?;
+    let metadata_bytes = require_component_encoding_and_metadata_bounds(component_bytes)?;
     Validator::new_with_features(COMPONENT_VALIDATION_FEATURES)
         .validate_all(component_bytes)
         .map_err(|_| SdkError::ComponentMalformed)?;
@@ -95,7 +102,7 @@ pub fn inspect_component(
         manifest.runtime_profile,
         &manifest.requested_capabilities(),
         MissingImportAuthority::Undeclared,
-        authority_metadata_bytes(component_bytes)?,
+        metadata_bytes,
     )
 }
 
@@ -112,7 +119,7 @@ pub fn inspect_component_for_runtime(
     if component_bytes.is_empty() || component_bytes.len() > COMPONENT_BYTES_MAX {
         return Err(SdkError::Length { field: "component" });
     }
-    require_component_encoding_and_metadata_bounds(component_bytes)?;
+    let metadata_bytes = require_component_encoding_and_metadata_bounds(component_bytes)?;
     Validator::new_with_features(COMPONENT_VALIDATION_FEATURES)
         .validate_all(component_bytes)
         .map_err(|_| SdkError::ComponentMalformed)?;
@@ -127,7 +134,7 @@ pub fn inspect_component_for_runtime(
         runtime_profile,
         &granted,
         MissingImportAuthority::PermissionDenied,
-        authority_metadata_bytes(component_bytes)?,
+        metadata_bytes,
     )
 }
 
@@ -184,6 +191,8 @@ fn inspect_decoded_component(
         return Err(SdkError::ComponentEncoding);
     };
     let world = &resolve.worlds[world_id];
+    let contract = CANONICAL_ABI.as_ref().map_err(Clone::clone)?;
+    let mut budget = AbiBudget::new();
     let mut imports = Vec::with_capacity(world.imports.len());
     for (key, item) in &world.imports {
         let WorldItem::Interface { id, .. } = item else {
@@ -192,13 +201,18 @@ fn inspect_decoded_component(
             });
         };
         let name = resolve.name_world_key(key);
-        if let Some(expected) = expected_import_fingerprint(&name)? {
-            let actual = <[u8; 32]>::from(Sha256::digest(interface_fingerprint(&resolve, *id)?));
-            if actual != expected {
-                return Err(SdkError::ComponentAuthority {
-                    field: "import ABI",
-                });
-            }
+        if let Some(authority) = import_authority(&name) {
+            let interface = authority
+                .interface
+                .strip_prefix("junban:plugin/")
+                .and_then(|name| name.strip_suffix("@0.1.0"))
+                .and_then(|name| contract.resolve.packages[contract.package].interfaces.get(name))
+                .ok_or(SdkError::ComponentAuthority { field: "embedded WIT import" })?;
+            validate_junban_import(&resolve, *id, contract, *interface, &mut budget)?;
+        } else if let Some(expected) = expected_wasi_fingerprint(&name)?
+            && interface_fingerprint(&resolve, *id, &mut budget)? != expected
+        {
+            return Err(SdkError::ComponentAuthority { field: "import ABI" });
         }
         imports.push(name);
     }
@@ -232,14 +246,12 @@ fn inspect_decoded_component(
         .ok_or(SdkError::ComponentAuthority {
             field: "guest export",
         })?;
-    let actual_abi = interface_fingerprint(&resolve, guest_interface)?;
-    let expected_abi = expected_guest_fingerprint()?;
-    if actual_abi != expected_abi {
+    let guest_hash = interface_fingerprint(&resolve, guest_interface, &mut budget)?;
+    if guest_hash != contract.guest_fingerprint {
         return Err(SdkError::ComponentAuthority { field: "guest ABI" });
     }
     validate_imports(&imports, runtime_profile, capabilities, missing_authority)?;
 
-    let guest_hash: [u8; 32] = Sha256::digest(&actual_abi).into();
     let mut combined = Vec::new();
     put_u32(&mut combined, imports.len())?;
     for import in &imports {
@@ -348,15 +360,12 @@ fn streaming_component_metadata(mut reader: impl Read) -> Result<usize> {
                     parser = nested.clone();
                 }
                 Payload::CustomSection(section) => {
-                    let size = metadata_section_size(section.range())?;
-                    metadata_bytes = metadata_bytes.checked_add(size).ok_or(SdkError::Length {
-                        field: "component metadata",
-                    })?;
-                    if metadata_bytes > COMPONENT_AUTHORITY_METADATA_MAX {
-                        return Err(SdkError::ComponentAuthority {
-                            field: "metadata aggregate",
-                        });
-                    }
+                    count_metadata_section(&mut metadata_bytes, section.range())?;
+                }
+                Payload::ComponentImportSection(_) | Payload::ComponentExportSection(_)
+                    if nesting == 0 =>
+                {
+                    check_outer_externs(&payload)?;
                 }
                 Payload::End(_) => {
                     if let Some(parent) = parsers.pop() {
@@ -389,11 +398,12 @@ fn streaming_component_metadata(mut reader: impl Read) -> Result<usize> {
     Ok(metadata_bytes)
 }
 
-fn require_component_encoding_and_metadata_bounds(bytes: &[u8]) -> Result<()> {
+fn require_component_encoding_and_metadata_bounds(bytes: &[u8]) -> Result<usize> {
     let mut first = true;
     let mut outer_component = false;
     let mut nesting = 0_usize;
     let mut sections = 0_usize;
+    let mut metadata_bytes = 0_usize;
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(|_| SdkError::ComponentMalformed)?;
         sections = sections.checked_add(1).ok_or(SdkError::Length {
@@ -414,6 +424,14 @@ fn require_component_encoding_and_metadata_bounds(bytes: &[u8]) -> Result<()> {
                 }
             }
             Payload::End(_) if nesting > 0 => nesting -= 1,
+            Payload::CustomSection(section) => {
+                count_metadata_section(&mut metadata_bytes, section.range())?;
+            }
+            Payload::ComponentImportSection(_) | Payload::ComponentExportSection(_)
+                if nesting == 0 =>
+            {
+                check_outer_externs(&payload)?;
+            }
             _ => {}
         }
         if first {
@@ -431,8 +449,7 @@ fn require_component_encoding_and_metadata_bounds(bytes: &[u8]) -> Result<()> {
     if !outer_component {
         return Err(SdkError::ComponentEncoding);
     }
-    authority_metadata_bytes(bytes)?;
-    Ok(())
+    Ok(metadata_bytes)
 }
 
 // wasmparser uses 64-bit stream offsets even on 32-bit hosts. Enforce the
@@ -449,26 +466,51 @@ fn metadata_section_size(range: std::ops::Range<u64>) -> Result<usize> {
     Ok(size as usize)
 }
 
-fn authority_metadata_bytes(bytes: &[u8]) -> Result<usize> {
-    let mut total = 0_usize;
-    for payload in Parser::new(0).parse_all(bytes) {
-        let payload = payload.map_err(|_| SdkError::ComponentMalformed)?;
-        if let Payload::CustomSection(section) = payload {
-            // Count full custom-section authority material: name bytes + data bytes.
-            // wasmparser's range covers the exact payload (name length prefix + name + data).
-            let size = metadata_section_size(section.range())?;
-            debug_assert!(size >= section.name().len().saturating_add(section.data().len()));
-            total = total.checked_add(size).ok_or(SdkError::Length {
-                field: "component metadata",
-            })?;
-            if total > COMPONENT_AUTHORITY_METADATA_MAX {
-                return Err(SdkError::ComponentAuthority {
-                    field: "metadata aggregate",
-                });
+fn count_metadata_section(total: &mut usize, range: std::ops::Range<u64>) -> Result<()> {
+    // Both total and section size were previously bounded.
+    *total += metadata_section_size(range)?;
+    if *total > COMPONENT_AUTHORITY_METADATA_MAX {
+        return Err(SdkError::ComponentAuthority { field: "metadata aggregate" });
+    }
+    Ok(())
+}
+
+fn check_outer_externs(payload: &Payload<'_>) -> Result<()> {
+    // The WIT decoder can omit externs not representable in WIT. Apply the
+    // exact names/kinds here as well, before any decoding allocation for them.
+    match payload {
+        Payload::ComponentImportSection(section) => {
+            if section.count() as usize > IMPORT_AUTHORITIES.len() + RUST_WASI_BASELINE.len() {
+                return Err(SdkError::ComponentAuthority { field: "component imports" });
+            }
+            for import in section.clone() {
+                let import = import.map_err(|_| SdkError::ComponentMalformed)?;
+                if import.ty.kind() != ComponentExternalKind::Instance {
+                    return Err(SdkError::ComponentAuthority { field: "non-interface import" });
+                }
+                let name = import.name.name;
+                if import_authority(name).is_none() && !RUST_WASI_BASELINE.contains(&name) {
+                    return Err(SdkError::ComponentAuthority { field: "unknown import" });
+                }
             }
         }
+        Payload::ComponentExportSection(section) => {
+            if section.count() > 1 {
+                return Err(SdkError::ComponentAuthority { field: "exports" });
+            }
+            for export in section.clone() {
+                let export = export.map_err(|_| SdkError::ComponentMalformed)?;
+                if export.name.name != REQUIRED_GUEST_EXPORT {
+                    return Err(SdkError::ComponentAuthority { field: "exports" });
+                }
+                if export.kind != ComponentExternalKind::Instance {
+                    return Err(SdkError::ComponentAuthority { field: "guest export kind" });
+                }
+            }
+        }
+        _ => unreachable!("only component extern sections are checked"),
     }
-    Ok(total)
+    Ok(())
 }
 
 fn validate_imports(
@@ -507,43 +549,26 @@ fn validate_imports(
     }
 }
 
-fn embedded_contract() -> Result<(Resolve, wit_parser::PackageId)> {
+struct CanonicalAbi {
+    resolve: Resolve,
+    package: PackageId,
+    guest_fingerprint: [u8; 32],
+}
+
+static CANONICAL_ABI: LazyLock<Result<CanonicalAbi>> = LazyLock::new(|| {
     let mut resolve = Resolve::default();
     let package = resolve
         .push_str("junban-plugin.wit", WIT_SOURCE)
-        .map_err(|_| SdkError::ComponentAuthority {
-            field: "embedded WIT",
-        })?;
-    Ok((resolve, package))
-}
+        .map_err(|_| SdkError::ComponentAuthority { field: "embedded WIT" })?;
+    let guest = *resolve.packages[package]
+        .interfaces
+        .get("guest")
+        .ok_or(SdkError::ComponentAuthority { field: "embedded WIT guest" })?;
+    let guest_fingerprint = interface_fingerprint(&resolve, guest, &mut AbiBudget::new())?;
+    Ok(CanonicalAbi { resolve, package, guest_fingerprint })
+});
 
-fn expected_guest_fingerprint() -> Result<Vec<u8>> {
-    let (resolve, package) = embedded_contract()?;
-    let guest =
-        *resolve.packages[package]
-            .interfaces
-            .get("guest")
-            .ok_or(SdkError::ComponentAuthority {
-                field: "embedded WIT guest",
-            })?;
-    interface_fingerprint(&resolve, guest)
-}
-
-fn expected_import_fingerprint(name: &str) -> Result<Option<[u8; 32]>> {
-    if let Some(interface_name) = name
-        .strip_prefix("junban:plugin/")
-        .and_then(|name| name.strip_suffix("@0.1.0"))
-    {
-        let (resolve, package) = embedded_contract()?;
-        let interface = *resolve.packages[package]
-            .interfaces
-            .get(interface_name)
-            .ok_or(SdkError::ComponentAuthority {
-                field: "unknown import",
-            })?;
-        let material = interface_fingerprint(&resolve, interface)?;
-        return Ok(Some(Sha256::digest(material).into()));
-    }
+fn expected_wasi_fingerprint(name: &str) -> Result<Option<[u8; 32]>> {
     RUST_WASI_ABI_SHA256
         .iter()
         .find_map(|(interface, fingerprint)| (*interface == name).then_some(*fingerprint))
@@ -557,217 +582,286 @@ fn expected_import_fingerprint(name: &str) -> Result<Option<[u8; 32]>> {
         .transpose()
 }
 
-fn interface_fingerprint(resolve: &Resolve, interface_id: InterfaceId) -> Result<Vec<u8>> {
+fn validate_junban_import(
+    resolve: &Resolve,
+    actual: InterfaceId,
+    contract: &CanonicalAbi,
+    expected: InterfaceId,
+    budget: &mut AbiBudget,
+) -> Result<()> {
+    let actual = &resolve.interfaces[actual];
+    let expected = &contract.resolve.interfaces[expected];
+    let package = &contract.resolve.packages[contract.package].name;
+    let invalid = SdkError::ComponentAuthority { field: "import ABI" };
+    if actual.functions.len() > expected.functions.len() || actual.types.len() > expected.types.len()
+    {
+        return Err(invalid);
+    }
+    // Optimizers can remove unused methods and their type exports. Binding to
+    // the interface name does not permit extra members or structural lookalikes.
+    for (name, function) in &actual.functions {
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
+        let canonical = expected.functions.get(name).ok_or_else(|| invalid.clone())?;
+        fingerprint.function(resolve, function)?;
+        let actual = fingerprint.finish();
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
+        fingerprint.function(&contract.resolve, canonical)?;
+        if actual != fingerprint.finish() {
+            return Err(invalid);
+        }
+    }
+    for (name, id) in &actual.types {
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
+        let canonical = *expected.types.get(name).ok_or_else(|| invalid.clone())?;
+        fingerprint.ty(resolve, Type::Id(*id), 0)?;
+        let actual = fingerprint.finish();
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
+        fingerprint.ty(&contract.resolve, Type::Id(canonical), 0)?;
+        if actual != fingerprint.finish() {
+            return Err(invalid);
+        }
+    }
+    Ok(())
+}
+
+fn interface_fingerprint(
+    resolve: &Resolve,
+    interface_id: InterfaceId,
+    budget: &mut AbiBudget,
+) -> Result<[u8; 32]> {
+    // Retain exactly the frozen guest/WASI encoding, without buffering it.
     let interface = &resolve.interfaces[interface_id];
-    let mut out = Vec::new();
-    put_u32(&mut out, interface.functions.len())?;
+    let mut out = AbiFingerprint::new(budget, None);
+    out.count(interface.functions.len())?;
     for (name, function) in &interface.functions {
-        put_text(&mut out, name)?;
-        function_fingerprint(resolve, function, &mut out)?;
+        out.text(name)?;
+        out.function(resolve, function)?;
     }
-    Ok(out)
+    Ok(out.finish())
 }
 
-fn function_fingerprint(resolve: &Resolve, function: &Function, out: &mut Vec<u8>) -> Result<()> {
-    use wit_parser::FunctionKind;
-    match function.kind {
-        FunctionKind::Freestanding => out.extend_from_slice(b"freestanding;"),
-        FunctionKind::Method(resource) => {
-            out.extend_from_slice(b"method;");
-            type_fingerprint(resolve, Type::Id(resource), out, &mut BTreeSet::new())?;
-        }
-        FunctionKind::Static(resource) => {
-            out.extend_from_slice(b"static;");
-            type_fingerprint(resolve, Type::Id(resource), out, &mut BTreeSet::new())?;
-        }
-        FunctionKind::Constructor(resource) => {
-            out.extend_from_slice(b"constructor;");
-            type_fingerprint(resolve, Type::Id(resource), out, &mut BTreeSet::new())?;
-        }
-        FunctionKind::AsyncFreestanding
-        | FunctionKind::AsyncMethod(_)
-        | FunctionKind::AsyncStatic(_) => {
-            return Err(SdkError::ComponentAuthority {
-                field: "async function kind",
-            });
-        }
-        FunctionKind::Getter
-        | FunctionKind::Setter
-        | FunctionKind::MethodGetter(_)
-        | FunctionKind::MethodSetter(_)
-        | FunctionKind::StaticGetter(_)
-        | FunctionKind::StaticSetter(_) => {
-            return Err(SdkError::ComponentAuthority {
-                field: "accessor function kind",
-            });
-        }
-    }
-    put_u32(out, function.params.len())?;
-    for parameter in &function.params {
-        put_text(out, &parameter.name)?;
-        type_fingerprint(resolve, parameter.ty, out, &mut BTreeSet::new())?;
-    }
-    match function.result {
-        Some(result) => {
-            out.push(1);
-            type_fingerprint(resolve, result, out, &mut BTreeSet::new())?;
-        }
-        None => out.push(0),
-    }
-    Ok(())
+struct AbiBudget {
+    visits_left: usize,
+    bytes_left: usize,
 }
 
-fn type_fingerprint(
-    resolve: &Resolve,
-    ty: Type,
-    out: &mut Vec<u8>,
-    visiting: &mut BTreeSet<usize>,
-) -> Result<()> {
-    match ty {
-        Type::Bool => out.extend_from_slice(b"bool;"),
-        Type::U8 => out.extend_from_slice(b"u8;"),
-        Type::U16 => out.extend_from_slice(b"u16;"),
-        Type::U32 => out.extend_from_slice(b"u32;"),
-        Type::U64 => out.extend_from_slice(b"u64;"),
-        Type::S8 => out.extend_from_slice(b"s8;"),
-        Type::S16 => out.extend_from_slice(b"s16;"),
-        Type::S32 => out.extend_from_slice(b"s32;"),
-        Type::S64 => out.extend_from_slice(b"s64;"),
-        Type::F32 | Type::F64 => return Err(SdkError::ComponentAuthority { field: "float ABI" }),
-        Type::Char => out.extend_from_slice(b"char;"),
-        Type::String => out.extend_from_slice(b"string;"),
-        Type::ErrorContext => {
-            return Err(SdkError::ComponentAuthority {
-                field: "error-context ABI",
-            });
+impl AbiBudget {
+    const fn new() -> Self {
+        Self { visits_left: ABI_VISITS_MAX, bytes_left: ABI_BYTES_MAX }
+    }
+}
+
+struct AbiFingerprint<'a> {
+    digest: Sha256,
+    budget: &'a mut AbiBudget,
+    nominal_package: Option<&'a PackageName>,
+}
+
+impl<'a> AbiFingerprint<'a> {
+    fn new(budget: &'a mut AbiBudget, nominal_package: Option<&'a PackageName>) -> Self {
+        Self { digest: Sha256::new(), budget, nominal_package }
+    }
+
+    fn finish(self) -> [u8; 32] {
+        self.digest.finalize().into()
+    }
+
+    fn visit(&mut self, depth: usize) -> Result<()> {
+        if depth > ABI_DEPTH_MAX {
+            return Err(SdkError::ComponentAuthority { field: "ABI depth" });
         }
-        Type::Id(id) => {
-            if !visiting.insert(id.index()) {
-                return Err(SdkError::ComponentAuthority {
-                    field: "recursive ABI",
-                });
+        self.budget.visits_left = self.budget.visits_left.checked_sub(1)
+            .ok_or(SdkError::ComponentAuthority { field: "ABI traversal" })?;
+        Ok(())
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        self.budget.bytes_left = self.budget.bytes_left.checked_sub(bytes.len())
+            .ok_or(SdkError::ComponentAuthority { field: "ABI bytes" })?;
+        self.digest.update(bytes);
+        Ok(())
+    }
+
+    fn count(&mut self, count: usize) -> Result<()> {
+        let count = u32::try_from(count)
+            .map_err(|_| SdkError::ComponentAuthority { field: "ABI bytes" })?;
+        self.bytes(&count.to_be_bytes())
+    }
+
+    fn text(&mut self, text: &str) -> Result<()> {
+        self.count(text.len())?;
+        self.bytes(text.as_bytes())
+    }
+
+    fn function(&mut self, resolve: &Resolve, function: &Function) -> Result<()> {
+        use wit_parser::FunctionKind;
+
+        self.visit(0)?;
+        let (kind, resource) = match function.kind {
+            FunctionKind::Freestanding => (b"freestanding;".as_slice(), None),
+            FunctionKind::Method(resource) => (b"method;".as_slice(), Some(resource)),
+            FunctionKind::Static(resource) => (b"static;".as_slice(), Some(resource)),
+            FunctionKind::Constructor(resource) => (b"constructor;".as_slice(), Some(resource)),
+            FunctionKind::AsyncFreestanding
+            | FunctionKind::AsyncMethod(_)
+            | FunctionKind::AsyncStatic(_) => {
+                return Err(SdkError::ComponentAuthority { field: "async function kind" });
             }
-            let definition = &resolve.types[id];
-            // A WIT `use` is a source-level alias. Component producers may retain
-            // or erase that alias while preserving the same shared nominal type.
-            if let TypeDefKind::Type(aliased) = &definition.kind {
-                let result = type_fingerprint(resolve, *aliased, out, visiting);
-                visiting.remove(&id.index());
-                return result;
+            FunctionKind::Getter
+            | FunctionKind::Setter
+            | FunctionKind::MethodGetter(_)
+            | FunctionKind::MethodSetter(_)
+            | FunctionKind::StaticGetter(_)
+            | FunctionKind::StaticSetter(_) => {
+                return Err(SdkError::ComponentAuthority { field: "accessor function kind" });
             }
-            if let Some(name) = &definition.name {
-                put_text(out, name)?;
-            } else {
-                put_text(out, "")?;
-            }
-            match &definition.kind {
-                TypeDefKind::Record(record) => {
-                    out.extend_from_slice(b"record;");
-                    put_u32(out, record.fields.len())?;
-                    for field in &record.fields {
-                        put_text(out, &field.name)?;
-                        type_fingerprint(resolve, field.ty, out, visiting)?;
-                    }
+        };
+        self.bytes(kind)?;
+        if let Some(resource) = resource {
+            self.ty(resolve, Type::Id(resource), 1)?;
+        }
+        self.count(function.params.len())?;
+        for parameter in &function.params {
+            self.text(&parameter.name)?;
+            self.ty(resolve, parameter.ty, 1)?;
+        }
+        self.optional_type(resolve, function.result, 1)
+    }
+
+    fn ty(&mut self, resolve: &Resolve, ty: Type, depth: usize) -> Result<()> {
+        self.visit(depth)?;
+        let token = match ty {
+            Type::Bool => b"bool;".as_slice(),
+            Type::U8 => b"u8;".as_slice(),
+            Type::U16 => b"u16;".as_slice(),
+            Type::U32 => b"u32;".as_slice(),
+            Type::U64 => b"u64;".as_slice(),
+            Type::S8 => b"s8;".as_slice(),
+            Type::S16 => b"s16;".as_slice(),
+            Type::S32 => b"s32;".as_slice(),
+            Type::S64 => b"s64;".as_slice(),
+            Type::F32 | Type::F64 => return Err(SdkError::ComponentAuthority { field: "float ABI" }),
+            Type::Char => b"char;".as_slice(),
+            Type::String => b"string;".as_slice(),
+            Type::ErrorContext => return Err(SdkError::ComponentAuthority { field: "error-context ABI" }),
+            Type::Id(id) => {
+                let definition = &resolve.types[id];
+                let child_depth = depth + 1;
+                // Source-level aliases can be erased, but their final named
+                // record, enum, variant, etc. must come from the right owner.
+                if let TypeDefKind::Type(aliased) = definition.kind {
+                    return self.ty(resolve, aliased, child_depth);
                 }
-                TypeDefKind::Flags(flags) => {
-                    out.extend_from_slice(b"flags;");
-                    put_u32(out, flags.flags.len())?;
-                    for flag in &flags.flags {
-                        put_text(out, &flag.name)?;
-                    }
-                }
-                TypeDefKind::Tuple(tuple) => {
-                    out.extend_from_slice(b"tuple;");
-                    put_u32(out, tuple.types.len())?;
-                    for ty in &tuple.types {
-                        type_fingerprint(resolve, *ty, out, visiting)?;
-                    }
-                }
-                TypeDefKind::Variant(variant) => {
-                    out.extend_from_slice(b"variant;");
-                    put_u32(out, variant.cases.len())?;
-                    for case in &variant.cases {
-                        put_text(out, &case.name)?;
-                        match case.ty {
-                            Some(ty) => {
-                                out.push(1);
-                                type_fingerprint(resolve, ty, out, visiting)?;
-                            }
-                            None => out.push(0),
-                        }
-                    }
-                }
-                TypeDefKind::Enum(enumeration) => {
-                    out.extend_from_slice(b"enum;");
-                    put_u32(out, enumeration.cases.len())?;
-                    for case in &enumeration.cases {
-                        put_text(out, &case.name)?;
-                    }
-                }
-                TypeDefKind::Option(ty) => {
-                    out.extend_from_slice(b"option;");
-                    type_fingerprint(resolve, *ty, out, visiting)?;
-                }
-                TypeDefKind::Result(result) => {
-                    out.extend_from_slice(b"result;");
-                    optional_type_fingerprint(resolve, result.ok, out, visiting)?;
-                    optional_type_fingerprint(resolve, result.err, out, visiting)?;
-                }
-                TypeDefKind::List(ty) => {
-                    out.extend_from_slice(b"list;");
-                    type_fingerprint(resolve, *ty, out, visiting)?;
-                }
-                TypeDefKind::Type(_) => unreachable!("aliases returned above"),
-                TypeDefKind::Resource => out.extend_from_slice(b"resource;"),
-                TypeDefKind::Handle(handle) => {
-                    match handle {
-                        wit_parser::Handle::Own(_) => out.extend_from_slice(b"own;"),
-                        wit_parser::Handle::Borrow(_) => out.extend_from_slice(b"borrow;"),
-                    }
-                    let resource = match handle {
-                        wit_parser::Handle::Own(resource)
-                        | wit_parser::Handle::Borrow(resource) => *resource,
+                self.text(definition.name.as_deref().unwrap_or(""))?;
+                if let (Some(package), Some(_)) = (self.nominal_package, &definition.name) {
+                    let TypeOwner::Interface(owner) = definition.owner else {
+                        return Err(SdkError::ComponentAuthority { field: "import ABI" });
                     };
-                    type_fingerprint(resolve, Type::Id(resource), out, visiting)?;
+                    let interface = &resolve.interfaces[owner];
+                    if interface.package.is_none_or(|id| &resolve.packages[id].name != package) {
+                        return Err(SdkError::ComponentAuthority { field: "import ABI" });
+                    }
+                    self.text(interface.name.as_deref().ok_or(
+                        SdkError::ComponentAuthority { field: "import ABI" },
+                    )?)?;
                 }
-                TypeDefKind::Map(_, _)
-                | TypeDefKind::FixedLengthList(_, _)
-                | TypeDefKind::Future(_)
-                | TypeDefKind::Stream(_)
-                | TypeDefKind::Unknown => {
-                    return Err(SdkError::ComponentAuthority {
-                        field: "unsupported ABI type",
-                    });
+                return self.type_definition(resolve, &definition.kind, child_depth);
+            }
+        };
+        self.bytes(token)
+    }
+
+    fn type_definition(&mut self, resolve: &Resolve, kind: &TypeDefKind, depth: usize) -> Result<()> {
+        match kind {
+            TypeDefKind::Record(record) => {
+                self.bytes(b"record;")?;
+                self.count(record.fields.len())?;
+                for field in &record.fields {
+                    self.text(&field.name)?;
+                    self.ty(resolve, field.ty, depth)?;
                 }
             }
-            visiting.remove(&id.index());
+            TypeDefKind::Flags(flags) => {
+                self.bytes(b"flags;")?;
+                self.count(flags.flags.len())?;
+                for flag in &flags.flags {
+                    self.text(&flag.name)?;
+                }
+            }
+            TypeDefKind::Tuple(tuple) => {
+                self.bytes(b"tuple;")?;
+                self.count(tuple.types.len())?;
+                for ty in &tuple.types {
+                    self.ty(resolve, *ty, depth)?;
+                }
+            }
+            TypeDefKind::Variant(variant) => {
+                self.bytes(b"variant;")?;
+                self.count(variant.cases.len())?;
+                for case in &variant.cases {
+                    self.text(&case.name)?;
+                    self.optional_type(resolve, case.ty, depth)?;
+                }
+            }
+            TypeDefKind::Enum(enumeration) => {
+                self.bytes(b"enum;")?;
+                self.count(enumeration.cases.len())?;
+                for case in &enumeration.cases {
+                    self.text(&case.name)?;
+                }
+            }
+            TypeDefKind::Option(ty) => {
+                self.bytes(b"option;")?;
+                self.ty(resolve, *ty, depth)?;
+            }
+            TypeDefKind::Result(result) => {
+                self.bytes(b"result;")?;
+                self.optional_type(resolve, result.ok, depth)?;
+                self.optional_type(resolve, result.err, depth)?;
+            }
+            TypeDefKind::List(ty) => {
+                self.bytes(b"list;")?;
+                self.ty(resolve, *ty, depth)?;
+            }
+            TypeDefKind::Type(_) => unreachable!("aliases handled before definitions"),
+            TypeDefKind::Resource => self.bytes(b"resource;")?,
+            TypeDefKind::Handle(handle) => {
+                use wit_parser::Handle;
+                let resource = match handle {
+                    Handle::Own(resource) => {
+                        self.bytes(b"own;")?;
+                        resource
+                    }
+                    Handle::Borrow(resource) => {
+                        self.bytes(b"borrow;")?;
+                        resource
+                    }
+                };
+                self.ty(resolve, Type::Id(*resource), depth)?;
+            }
+            TypeDefKind::Map(_, _)
+            | TypeDefKind::FixedLengthList(_, _)
+            | TypeDefKind::Future(_)
+            | TypeDefKind::Stream(_)
+            | TypeDefKind::Unknown => {
+                return Err(SdkError::ComponentAuthority { field: "unsupported ABI type" });
+            }
+        }
+        Ok(())
+    }
+
+    fn optional_type(&mut self, resolve: &Resolve, ty: Option<Type>, depth: usize) -> Result<()> {
+        if let Some(ty) = ty {
+            self.bytes(&[1])?;
+            self.ty(resolve, ty, depth)
+        } else {
+            self.bytes(&[0])
         }
     }
-    Ok(())
-}
-
-fn optional_type_fingerprint(
-    resolve: &Resolve,
-    ty: Option<Type>,
-    out: &mut Vec<u8>,
-    visiting: &mut BTreeSet<usize>,
-) -> Result<()> {
-    match ty {
-        Some(ty) => {
-            out.push(1);
-            type_fingerprint(resolve, ty, out, visiting)
-        }
-        None => {
-            out.push(0);
-            Ok(())
-        }
-    }
-}
-
-fn put_text(out: &mut Vec<u8>, text: &str) -> Result<()> {
-    put_u32(out, text.len())?;
-    out.extend_from_slice(text.as_bytes());
-    Ok(())
 }
 
 #[must_use]
@@ -860,7 +954,7 @@ mod tests {
         let oversized_error = Err(SdkError::ComponentAuthority {
             field: "metadata section",
         });
-        assert_eq!(authority_metadata_bytes(&oversized_name), oversized_error);
+        assert_eq!(require_component_encoding_and_metadata_bounds(&oversized_name), oversized_error);
         assert_eq!(
             streaming_component_metadata(Cursor::new(&oversized_name)),
             oversized_error
@@ -885,7 +979,7 @@ mod tests {
             .unwrap();
         assert!(counted > COMPONENT_AUTHORITY_METADATA_MAX);
         assert_eq!(
-            authority_metadata_bytes(&aggregate_names),
+            require_component_encoding_and_metadata_bounds(&aggregate_names),
             Err(SdkError::ComponentAuthority {
                 field: "metadata aggregate",
             })
@@ -895,7 +989,7 @@ mod tests {
         let mut ordinary = bare_component();
         append_custom_section(&mut ordinary, b"name", 16);
         append_custom_section(&mut ordinary, b"producers", 16);
-        let total = authority_metadata_bytes(&ordinary).unwrap();
+        let total = require_component_encoding_and_metadata_bounds(&ordinary).unwrap();
         assert_eq!(
             streaming_component_metadata(Cursor::new(&ordinary)).unwrap(),
             total
@@ -916,5 +1010,100 @@ mod tests {
                 field: "metadata section"
             })
         ));
+    }
+
+    #[test]
+    fn component_abi_subset_rejects_wrong_member_signature_and_nominal_owner() {
+        let contract = CANONICAL_ABI.as_ref().unwrap();
+        let storage = contract.resolve.packages[contract.package].interfaces["host-storage"];
+        for (source, valid) in [
+            (
+                WIT_SOURCE.replace(
+                    "  list-kv: func(cursor: option<string>, limit: u8) -> result<kv-page, host-error>;\n",
+                    "",
+                ),
+                true,
+            ),
+            (WIT_SOURCE.replace("get-kv: func", "new-kv: func"), false),
+            (WIT_SOURCE.replace("get-kv: func", "peek: func(); get-kv: func"), false),
+            (
+                WIT_SOURCE.replace("get-kv: func(keys:", "get-kv: func(cursor:"),
+                false,
+            ),
+            (
+                WIT_SOURCE.replace("get-kv: func(keys: list<string>)", "get-kv: func(keys: string)"),
+                false,
+            ),
+            (
+                WIT_SOURCE.replace(
+                    "use types.{kv-entry, kv-page, host-error};",
+                    "use types.{kv-page, host-error}; record kv-entry { key: string, value: list<u8> }",
+                ),
+                false,
+            ),
+        ] {
+            let mut resolve = Resolve::default();
+            let package = resolve.push_str("subset.wit", &source).unwrap();
+            let actual = resolve.packages[package].interfaces["host-storage"];
+            let inspected =
+                validate_junban_import(&resolve, actual, contract, storage, &mut AbiBudget::new());
+            if valid {
+                assert_eq!(inspected, Ok(()));
+            } else {
+                assert_eq!(
+                    inspected,
+                    Err(SdkError::ComponentAuthority { field: "import ABI" }),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn component_abi_budget_counts_shared_expansions_depth_and_bytes() {
+        use std::fmt::Write as _;
+
+        let mut resolve = Resolve::default();
+        let mut source = String::from(
+            "package fixture:abi; interface sample {\
+             type unit = list<u8>; type pair = tuple<unit, unit>;",
+        );
+        for level in 0..=ABI_DEPTH_MAX {
+            let child = if level == 0 {
+                "pair".to_owned()
+            } else {
+                format!("layer{}", level - 1)
+            };
+            write!(source, "type layer{level} = list<{child}>;").unwrap();
+        }
+        source.push('}');
+        let package = resolve.push_str("budget.wit", &source).unwrap();
+        let types = &resolve.interfaces[resolve.packages[package].interfaces["sample"]].types;
+        let pair = Type::Id(types["pair"]);
+        let mut sufficient = AbiBudget {
+            visits_left: 5,
+            bytes_left: ABI_BYTES_MAX,
+        };
+        assert!(AbiFingerprint::new(&mut sufficient, None).ty(&resolve, pair, 0).is_ok());
+        let mut short = AbiBudget {
+            visits_left: 4,
+            bytes_left: ABI_BYTES_MAX,
+        };
+        assert_eq!(
+            AbiFingerprint::new(&mut short, None).ty(&resolve, pair, 0),
+            Err(SdkError::ComponentAuthority { field: "ABI traversal" }),
+        );
+        let mut byte_limited = AbiBudget {
+            visits_left: ABI_VISITS_MAX,
+            bytes_left: 7,
+        };
+        assert_eq!(
+            AbiFingerprint::new(&mut byte_limited, None).ty(&resolve, pair, 0),
+            Err(SdkError::ComponentAuthority { field: "ABI bytes" }),
+        );
+        let deep = Type::Id(types[&format!("layer{ABI_DEPTH_MAX}")]);
+        assert_eq!(
+            AbiFingerprint::new(&mut AbiBudget::new(), None).ty(&resolve, deep, 0),
+            Err(SdkError::ComponentAuthority { field: "ABI depth" }),
+        );
     }
 }

@@ -49,6 +49,61 @@ fn quick_entry_weekday_matrix_loop() {
 }
 
 #[test]
+fn quick_entry_parses_complete_temporal_suffixes_without_losing_title_words() {
+    let today = fixed_today();
+    for title in ["Buy Sun Bum sunscreen", "Visit Friday Harbor", "Buy Sun"] {
+        let parsed = parse_quick_entry(title, today).unwrap();
+        assert_eq!(parsed.title.as_str(), title);
+        assert_eq!(parsed.due_date, None);
+    }
+
+    let parsed = parse_quick_entry("Send report tomorrow. p2", today).unwrap();
+    assert_eq!(parsed.title.as_str(), "Send report");
+    assert_eq!(parsed.due_date, Some(date(2026, 7, 16)));
+    assert_eq!(parsed.priority.unwrap().get(), 2);
+
+    let parsed = parse_quick_entry("Send report next Wed! #work", today).unwrap();
+    assert_eq!(parsed.title.as_str(), "Send report");
+    assert_eq!(parsed.due_date, Some(date(2026, 7, 22)));
+    assert_eq!(parsed.tag_names[0].as_str(), "work");
+
+    let parsed = parse_quick_entry(r"Discuss \Friday. tomorrow.", today).unwrap();
+    assert_eq!(parsed.title.as_str(), "Discuss Friday.");
+    assert_eq!(
+        parse_quick_entry("Discuss not tomorrow", today)
+            .unwrap_err()
+            .field(),
+        "due_date"
+    );
+    assert_eq!(parsed.due_date, Some(date(2026, 7, 16)));
+}
+
+#[test]
+fn quick_entry_does_not_turn_unsupported_recurrence_into_a_one_off() {
+    let today = date(2026, 11, 27);
+    for input in [
+        "Pay every last Friday",
+        "Pay every Fri.",
+        "Pay each second Friday #bills",
+    ] {
+        assert_eq!(
+            parse_quick_entry(input, today).unwrap_err().field(),
+            "recurrence_rule",
+            "{input}",
+        );
+    }
+    let literal = parse_quick_entry(r"Discuss every last \Friday.", today).unwrap();
+    assert_eq!(literal.title.as_str(), "Discuss every last Friday.");
+    assert_eq!(literal.due_date, None);
+    assert_eq!(literal.recurrence_rule, None);
+
+    let supported = parse_quick_entry("Pay Friday every:weekly", today).unwrap();
+    assert_eq!(supported.title.as_str(), "Pay");
+    assert_eq!(supported.due_date, Some(today));
+    assert_eq!(supported.recurrence_rule.unwrap().as_str(), "weekly");
+}
+
+#[test]
 fn quick_entry_priorities_and_invalid_values() {
     let today = fixed_today();
     for level in 1..=4 {

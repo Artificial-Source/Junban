@@ -3,10 +3,22 @@
 use std::collections::BTreeSet;
 
 use junban_domain::{
-    TaskId, blocks_edge_creates_cycle, validate_parent_chain, validate_reorder_permutation,
-    validate_unique_bulk_ids,
+    MonthlyAnchorDay, TaskId, blocks_edge_creates_cycle, validate_parent_chain,
+    validate_reorder_permutation, validate_unique_bulk_ids,
 };
 use proptest::prelude::*;
+
+#[test]
+fn monthly_anchor_numeric_decode_enforces_civil_day_bounds() {
+    for (encoded, day) in [("1", 1), ("31", 31)] {
+        let anchor: MonthlyAnchorDay = serde_json::from_str(encoded).unwrap();
+        assert_eq!(anchor.get(), day);
+        assert_eq!(serde_json::to_string(&anchor).unwrap(), encoded);
+    }
+    for invalid in ["0", "32", "-1", "256", "1.0", "\"31\""] {
+        assert!(serde_json::from_str::<MonthlyAnchorDay>(invalid).is_err());
+    }
+}
 
 #[test]
 fn parent_chain_detects_cycles_and_allows_trees() {

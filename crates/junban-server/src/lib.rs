@@ -83,6 +83,7 @@ use crate::authz::{AuthorizationDecision, Principal, authorize, classify_request
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
+use crate::routes::recovery;
 use crate::routes::{
     acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import,
     apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders,
@@ -100,11 +101,11 @@ use crate::routes::{
     patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task,
     patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
     planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
-    recovery_api_unavailable, release_reminder_lease, reminder_events, remove_relation,
-    remove_time_slot_task, renew_reminder_lease, reopen_task, reorder_tasks,
-    replace_time_slot_tasks, replan_time_blocks, reschedule_reminder, resize_time_block,
-    restore_backup, revoke_automation_credential, rotate_token, settle_reminder_delivered,
-    settle_reminder_failed, stats, uncomplete_task, undo_operation,
+    release_reminder_lease, reminder_events, remove_relation, remove_time_slot_task,
+    renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks, replan_time_blocks,
+    reschedule_reminder, resize_time_block, restore_backup, revoke_automation_credential,
+    rotate_token, settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task,
+    undo_operation,
 };
 use crate::routes_ai::{
     cancel_ai_run, clear_ai_session, create_ai_memory, create_ai_response, create_ai_session,
@@ -1771,25 +1772,25 @@ pub fn api_only_router(state: ServerState) -> Router {
 /// and complete-backup restore. Every other API path fails closed with 503.
 pub fn recovery_router(state: RecoveryState, web_dir: impl Into<PathBuf>) -> Router {
     Router::new()
-        .route("/", get(routes::recovery_ui))
-        .route("/recovery.js", get(routes::recovery_script))
-        .route("/api/v1/health", get(routes::recovery_health))
-        .route("/api/v1/recovery/status", get(routes::recovery_status))
+        .route("/", get(recovery::recovery_ui))
+        .route("/recovery.js", get(recovery::recovery_script))
+        .route("/api/v1/health", get(recovery::recovery_health))
+        .route("/api/v1/recovery/status", get(recovery::recovery_status))
         .route(
             "/api/v1/maintenance/status",
-            get(routes::recovery_maintenance_status),
+            get(recovery::recovery_maintenance_status),
         )
         .route(
             "/api/v1/backup/restore",
-            post(routes::recovery_restore_backup),
+            post(recovery::recovery_restore_backup),
         )
         .route(
             "/api",
-            get(recovery_api_unavailable).fallback(recovery_api_unavailable),
+            get(recovery::recovery_api_unavailable).fallback(recovery::recovery_api_unavailable),
         )
         .route(
             "/api/{*path}",
-            get(recovery_api_unavailable).fallback(recovery_api_unavailable),
+            get(recovery::recovery_api_unavailable).fallback(recovery::recovery_api_unavailable),
         )
         .fallback_service(routes::static_assets(&web_dir.into()))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

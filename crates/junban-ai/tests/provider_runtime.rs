@@ -628,6 +628,36 @@ async fn dashscope_runtime_non_stream_tools_against_mock() {
 }
 
 #[tokio::test]
+async fn accepted_post_without_response_headers_is_not_replayed() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let peer = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.starts_with("POST "));
+            let size: usize = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse().unwrap())
+            }).unwrap();
+            socket.read_exact(&mut vec![0; size]).await.unwrap();
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
+    let error = ProviderRuntime::new().chat(&endpoint, &simple_request(), &RunCancel::new()).await.unwrap_err();
+    assert!(matches!(error, ProviderError::Stream { .. }));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    peer.abort();
+}
+
+#[tokio::test]
 async fn retry_succeeds_on_second_pre_body_503() {
     let hits = Arc::new(AtomicUsize::new(0));
     let url = spawn_flaky_then_sse(Arc::clone(&hits)).await;

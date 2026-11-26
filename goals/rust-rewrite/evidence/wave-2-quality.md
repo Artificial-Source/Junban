@@ -43,6 +43,8 @@ The Linux client checks used disposable profiles, official Python MCP SDK 2.3.0 
 - **W2-026 — public plugin schema:** signed bundled Pomodoro install, grant, enable and installed responses were validated against the generated JSON Schema with `Draft202012Validator`; no publisher row or community opt-in. The generator produced both checked artifacts at `26907b6607`; the server also compiled without default features.
 - **W2-064 — hostname policy:** `host_allowlist_persists_and_rejects_invalid_entries` checks that a port-bearing listener remains effective and only valid custom hostname additions/removals persist. The browser edits only the custom list.
 
+On clean A–D commit `4670edcc0cce35261ab2d94a2dece92b9d3c890d`, the authoritative schema-v7, 17-revision corpus passed on HTTP, remote CLI, local CLI and MCP. The normalized digest was `c700a885e5f782ce21cbae331a255f057ad0ff74d0744290ff9bbbbdbefb156d` on all four, including error details, exports, backup, cleanup and final event state. `blank_title_and_self_relation_report_validation_fields` and `tool_error_details_fit_exact_text_limit_or_are_omitted_intact` cover the MCP regression and its size boundary. No historical corpus, normalization rule or evidence file was changed to make the result match.
+
 ## Plugins, AI and speech
 
 - **W2-027 — bundled authority:** `bundled_install_requires_nonserializable_verified_registry_authority`, `restricted_policy_fences_community_work_and_normal_open_repairs_legacy_state` and `installed_provenance_is_exact_and_contributions_require_current_grants` cover trust, runtime fences and the public projection. In Chromium a fresh Restricted profile with no trusted publishers installed bundled Pomodoro, approved its five grants and rendered `25:00`; it rendered again after a process restart with a new host session.
@@ -58,6 +60,23 @@ The Linux client checks used disposable profiles, official Python MCP SDK 2.3.0 
 - **W2-054 — query/KV bounds:** `complete_sdk_reply_accounting_is_exact_greedy_and_never_truncates` and `invocation_kv_exact_quota_and_one_byte_over_are_atomic` check the boundary and rollback.
 - **W2-055 — registry publication:** `registry_publication_reports_the_second_outputs_actual_state` distinguishes partial publication from two visible files with unconfirmed durability.
 - **W2-056 — current behavior only:** `cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once` checks one bounded resync. It does not introduce a history or local-day interface. **W2-005/009/026** also cover the plugin side through `startup_reconciliation_preserves_due_failure_series_before_retry`, `plugin_outer_reconciliation_notifies_after_a_dropped_worker_reply` and `durable_invocation_projection_is_byte_stable_for_every_public_outcome`.
+
+## Browser correctness and accessibility
+
+Package D ran 172 focused Vitest cases and exercised the following flows with Chromium and disposable profiles. `tests/e2e/workspace-quality.spec.ts` uses the HTTP server, including an adjacent optimized plugin host for the signed-command flows; units cover cancellation, stale reads and boundary conditions that are difficult to schedule in a browser.
+
+- **W2-037/044 — signed commands:** keyboard selection of a real signed command with an ID containing colons; missing inputs prevented dispatch, valid IDs ran the command, and a rejected invocation surfaced as a failure.
+- **W2-038 — editing and navigation:** two tabs edited different fields without losing either change; same-field conflicts did not overwrite the other edit. A direct task page remained nonmodal; closing a search-opened overlay restored focus.
+- **W2-039 — pagination:** a project with 100 terminal tasks still showed a pending task on the first page. The reorder and mobile picker regression reached later pages without sending incomplete membership.
+- **W2-040 — obsolete reads:** delayed project, page and search responses did not replace the selected destination or open a previous search result on Enter.
+- **W2-041 — convergence:** `workspaceConvergence.test.tsx` covers local revision 12 arriving before remote 11, an epoch restart at a lower revision, and ignoring old reads. A failed resync reopened from the same cursor.
+- **W2-042 — connection lifetime:** a 503 or EOF reconnected; a definitive invalid bearer disconnected only the affected tab. Tests cover cancellation after response headers and a deadline covering finite response bodies.
+- **W2-043 — plugin surfaces:** a missing contribution settled without a render request. Four fenced Pomodoro actions updated the current instance; independent panel failures and a replaced form did not leak state into a different surface.
+- **W2-045 — AI:** opening a URL prompt left a draft and made no provider request, even with automatic sending of voice transcripts enabled.
+- **W2-046 and browser parts of W2-010/014:** the New York case preserved an unedited deadline instant, cleared due date and time together, and used the server's Today date. Snoozing an overdue reminder started at the current time.
+- **W2-047 — routes and filters:** direct search and explicit board survived reload/history, cancelled work was not labeled completed, Matrix offered Retry after a failed read, and the displayed filter example selected the intended task.
+- **W2-048 — accessibility:** the phone nudge did not cover navigation, the drawer reached five previously inaccessible views, warning/error text met 4.5:1 on the three tested themes, and Escape cancelled a timeline preview without moving its saved block.
+- **W2-027/035/036/064 — cross-surface consumers:** exercised actual provenance instead of signer prefixes, stale credential destinations without blind retries, exact replan arguments and stale terminal results, and the split between CLI and custom hostnames. Rejected host changes kept the editable draft.
 
 ## Carry-forward decisions
 

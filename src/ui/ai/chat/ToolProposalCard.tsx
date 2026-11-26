@@ -115,6 +115,26 @@ function ApplyAutoScheduleArgs({ args }: { args: Record<string, unknown> }) {
   );
 }
 
+const REPLAN_ACTION_LABELS = {
+  move_to_today: "Move to today",
+  move_to_tomorrow: "Move to tomorrow",
+  delete: "Delete",
+};
+
+function readReplanPreview(args: Record<string, unknown>) {
+  const { action, as_of_date, candidate_ids } = args;
+  if (
+    (action !== "move_to_today" && action !== "move_to_tomorrow" && action !== "delete") ||
+    typeof as_of_date !== "string" ||
+    as_of_date.trim() === "" ||
+    !Array.isArray(candidate_ids) ||
+    !candidate_ids.every((id): id is string => typeof id === "string" && id.trim() !== "")
+  ) {
+    return null;
+  }
+  return { actionLabel: REPLAN_ACTION_LABELS[action], date: as_of_date, blockIds: candidate_ids };
+}
+
 export const ToolProposalCard = memo(function ToolProposalCard({
   proposal,
   onApprove,
@@ -132,6 +152,9 @@ export const ToolProposalCard = memo(function ToolProposalCard({
   const busy = Boolean(proposal.decisionPending) || disabled;
   const headerLabel = toolDisplayLabel(proposal.tool);
   const isApplySchedule = proposal.tool === APPLY_AUTO_SCHEDULE_DAY_TOOL;
+  const isReplan = proposal.tool === "timeblocking_replan_day";
+  const replanPreview = isReplan ? readReplanPreview(proposal.arguments) : null;
+  const replanPreviewMissing = isReplan && !replanPreview;
 
   return (
     <div
@@ -150,16 +173,38 @@ export const ToolProposalCard = memo(function ToolProposalCard({
           </span>
         )}
       </div>
-      {isApplySchedule ? (
+      {replanPreview ? (
+        <div className="px-3 py-2 text-xs text-on-surface-secondary">
+          <p className="font-medium text-on-surface">{replanPreview.actionLabel}</p>
+          <p className="mt-1">
+            As of <time dateTime={replanPreview.date}>{replanPreview.date}</time>
+          </p>
+          <p className="mt-2">Affected blocks ({replanPreview.blockIds.length})</p>
+          {replanPreview.blockIds.length > 0 && (
+            <ul aria-label="Affected block IDs" className="mt-1 max-h-40 space-y-1 overflow-auto">
+              {replanPreview.blockIds.map((id, index) => (
+                <li key={index} className="break-all font-mono">
+                  {id}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : isApplySchedule ? (
         <ApplyAutoScheduleArgs args={proposal.arguments} />
       ) : (
         <GenericArgsPlain args={proposal.arguments} />
+      )}
+      {pending && replanPreviewMissing && (
+        <p className="px-3 pb-2 text-xs text-on-surface-secondary">
+          This proposal has no exact block preview. Ask for a new replan before approving.
+        </p>
       )}
       {pending && (
         <div className="flex items-center gap-2 px-3 py-2 border-t border-border/50">
           <button
             type="button"
-            disabled={busy || !onApprove}
+            disabled={busy || replanPreviewMissing || !onApprove}
             onClick={() => onApprove?.(proposal.approvalId, proposal.actionHash)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg bg-accent-action text-on-accent-action hover:bg-accent-action-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >

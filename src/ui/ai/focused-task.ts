@@ -17,7 +17,7 @@ export function readFocusedTaskId(search: string = window.location.search): stri
   return raw;
 }
 
-/** Optional concrete prompt carried with a focused-task launch. */
+/** Optional composer draft from the URL; navigation never authorizes sending it. */
 export function readFocusedTaskPrompt(search: string = window.location.search): string | null {
   const params = new URLSearchParams(search.startsWith("?") ? search : `?${search}`);
   const raw = params.get(FOCUSED_TASK_PROMPT_QUERY)?.trim() ?? "";

@@ -12,7 +12,12 @@ export const ToolResultPlain = memo(function ToolResultPlain({
 }) {
   const meta = toolMetaFor(result.tool);
   const Icon = meta.icon;
-  const body = formatStructuredPlain(result.data);
+  const staleReplan =
+    result.tool === "timeblocking_replan_day" &&
+    result.data !== null &&
+    typeof result.data === "object" &&
+    "code" in result.data &&
+    result.data.code === "stale_replan_preview";
 
   return (
     <div className="rounded-xl border border-border bg-surface shadow-sm overflow-hidden">
@@ -24,13 +29,19 @@ export const ToolResultPlain = memo(function ToolResultPlain({
           {result.tool.replace(/_/g, " ")}
         </span>
         <span className="ml-auto text-[10px] uppercase tracking-wide text-on-surface-muted">
-          {result.outcome}
+          {staleReplan ? "stale" : result.outcome}
           {result.truncated ? " · truncated" : ""}
         </span>
       </div>
-      <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words text-on-surface-secondary max-h-64 overflow-auto">
-        {body}
-      </pre>
+      {staleReplan ? (
+        <p role="status" className="p-3 text-xs text-on-surface-secondary">
+          The replan preview is no longer current. No blocks were changed. Ask for a new preview.
+        </p>
+      ) : (
+        <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words text-on-surface-secondary max-h-64 overflow-auto">
+          {formatStructuredPlain(result.data)}
+        </pre>
+      )}
     </div>
   );
 });

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
-    PluginHookKind, PluginManifestEntrySelector, RepositoryError, plugin_manifest_entry_authority,
+    PluginHookKind, PluginManifestEntrySelector, PluginRuntimeState, RepositoryError,
+    plugin_manifest_entry_authority,
 };
 use junban_domain::{OperationId, TaskId, decode_sha256_hex};
 use junban_plugin_sdk::{
@@ -106,6 +107,26 @@ pub(crate) fn validate_plugin_authority(connection: &Connection) -> Result<(), R
     Ok(())
 }
 
+pub(crate) fn valid_runtime_health_summary(
+    state: PluginRuntimeState,
+    desired_enabled: bool,
+    last_error_code: Option<&str>,
+) -> bool {
+    if last_error_code.is_some_and(|code| !valid_error_code(code)) {
+        return false;
+    }
+    match state {
+        PluginRuntimeState::Disabled => !desired_enabled && last_error_code.is_none(),
+        PluginRuntimeState::Starting => desired_enabled,
+        PluginRuntimeState::Active => desired_enabled && last_error_code.is_none(),
+        PluginRuntimeState::Degraded | PluginRuntimeState::Failed => {
+            desired_enabled && last_error_code.is_some()
+        }
+        PluginRuntimeState::Suspended => !desired_enabled && last_error_code.is_some(),
+        PluginRuntimeState::ReverifyRequired => !desired_enabled,
+    }
+}
+
 fn load_plugins(
     connection: &Connection,
     next_generation: i64,
@@ -154,16 +175,6 @@ fn load_plugins(
             || !strict_bool(row.desired_enabled)
             || row.failure_count < 0
             || row.failure_count > 3
-            || !matches!(
-                row.runtime_state.as_str(),
-                "disabled"
-                    | "starting"
-                    | "active"
-                    | "degraded"
-                    | "failed"
-                    | "suspended"
-                    | "reverify_required"
-            )
         {
             return invalid("installed plugin scalar authority");
         }
@@ -181,54 +192,31 @@ fn load_plugins(
             .as_deref()
             .map(canonical_timestamp)
             .transpose()?;
-        if row
-            .last_error_code
-            .as_deref()
-            .is_some_and(|code| !valid_error_code(code))
-        {
-            return invalid("plugin error code");
-        }
-        let runtime_state_consistent = match row.runtime_state.as_str() {
-            "disabled" => {
-                row.desired_enabled == 0
-                    && row.failure_count == 0
-                    && row.last_error_code.is_none()
-                    && row.next_retry_at.is_none()
+        let state = crate::plugin_ops::runtime_state(&row.runtime_state)?;
+        let has_error = row.last_error_code.is_some();
+        let runtime_state_consistent = match state {
+            PluginRuntimeState::Disabled | PluginRuntimeState::Active => {
+                row.failure_count == 0 && next_retry_at.is_none()
             }
-            "starting" => {
-                row.desired_enabled == 1
-                    && row.next_retry_at.is_none()
-                    && ((row.failure_count == 0 && row.last_error_code.is_none())
-                        || (matches!(row.failure_count, 1 | 2) && row.last_error_code.is_some()))
+            PluginRuntimeState::Starting => {
+                next_retry_at.is_none()
+                    && ((row.failure_count == 0 && !has_error)
+                        || (matches!(row.failure_count, 1 | 2) && has_error))
             }
-            "active" => {
-                row.desired_enabled == 1
-                    && row.failure_count == 0
-                    && row.last_error_code.is_none()
-                    && row.next_retry_at.is_none()
+            PluginRuntimeState::Degraded => row.failure_count == 1 && next_retry_at.is_some(),
+            PluginRuntimeState::Failed => row.failure_count == 2 && next_retry_at.is_some(),
+            PluginRuntimeState::Suspended => row.failure_count == 3 && next_retry_at.is_none(),
+            PluginRuntimeState::ReverifyRequired => {
+                (row.failure_count == if has_error { 3 } else { 0 }) && next_retry_at.is_none()
             }
-            "degraded" | "failed" => {
-                row.desired_enabled == 1
-                    && ((row.runtime_state == "degraded" && row.failure_count == 1)
-                        || (row.runtime_state == "failed" && row.failure_count == 2))
-                    && row.last_error_code.is_some()
-                    && next_retry_at.is_some()
-            }
-            "suspended" => {
-                row.desired_enabled == 0
-                    && row.failure_count == 3
-                    && row.last_error_code.is_some()
-                    && row.next_retry_at.is_none()
-            }
-            "reverify_required" => {
-                row.desired_enabled == 0
-                    && row.next_retry_at.is_none()
-                    && ((row.failure_count == 0 && row.last_error_code.is_none())
-                        || (row.failure_count == 3 && row.last_error_code.is_some()))
-            }
-            _ => false,
         };
-        if !runtime_state_consistent {
+        if !runtime_state_consistent
+            || !valid_runtime_health_summary(
+                state,
+                row.desired_enabled == 1,
+                row.last_error_code.as_deref(),
+            )
+        {
             return invalid("plugin failure authority");
         }
 

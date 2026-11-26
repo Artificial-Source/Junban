@@ -40,7 +40,8 @@ use junban_app::{
     RepositoryError, ReservePluginInvocationRequest, ReservedPluginInvocation, ResourceRef,
     ResourceSnapshot, ResyncScope, RevokePluginGrantsRequest, SetPluginSettingRequest,
     TransitionPluginInvocationRequest, TrustPublisherRequest, VerifiedBundledPluginAdmission,
-    VerifiedPluginCursorSkipRequest, classify_plugin_resync_event, convert_active_plugin_event,
+    VerifiedPluginCursorSkipRequest, bundled_plugin_entry, classify_plugin_resync_event,
+    convert_active_plugin_event,
     plugin_committed_event_content_hash, plugin_invalidating_event_request_digest,
     plugin_invocation_request_hash, plugin_manifest_entry_authority, plugin_resync_request_hash,
     plugin_retained_event_payload_hash, plugin_retention_loss_request_digest,
@@ -125,7 +126,7 @@ fn parse_timestamp(value: &str, field: &'static str) -> Result<Timestamp, Reposi
         .map_err(|_| RepositoryError::Storage(format!("invalid plugin {field}")))
 }
 
-fn runtime_state(value: &str) -> Result<PluginRuntimeState, RepositoryError> {
+pub(crate) fn runtime_state(value: &str) -> Result<PluginRuntimeState, RepositoryError> {
     match value {
         "disabled" => Ok(PluginRuntimeState::Disabled),
         "starting" => Ok(PluginRuntimeState::Starting),
@@ -153,8 +154,11 @@ fn load_installed_plugin(
             "SELECT manifest_json, version, package_sha256, component_sha256,
                     publisher_key_id, package_generation, activation_epoch,
                     permission_hash, compatibility, desired_enabled, runtime_state,
-                    failure_count, last_error_code, next_retry_at, installed_at, updated_at
-             FROM plugins WHERE plugin_id = ?1",
+                    failure_count, last_error_code, next_retry_at, installed_at, plugins.updated_at,
+                    (SELECT community_enabled FROM plugin_policy WHERE singleton = 1),
+                    COALESCE(trust.status = 'active', 0), COALESCE(trust.status = 'revoked', 0)
+             FROM plugins LEFT JOIN plugin_publisher_trust AS trust ON trust.key_id = publisher_key_id
+             WHERE plugin_id = ?1",
             [plugin_id.as_str()],
             |row| {
                 Ok((
@@ -174,6 +178,9 @@ fn load_installed_plugin(
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, String>(14)?,
                     row.get::<_, String>(15)?,
+                    row.get::<_, bool>(16)?,
+                    row.get::<_, bool>(17)?,
+                    row.get::<_, bool>(18)?,
                 ))
             },
         )
@@ -198,6 +205,9 @@ fn load_installed_plugin(
                 next_retry_at,
                 installed_at,
                 updated_at,
+                community_enabled,
+                publisher_active,
+                publisher_revoked,
             )| {
                 let manifest = canonical_manifest(&manifest_json)?;
                 if last_error_code
@@ -257,6 +267,13 @@ fn load_installed_plugin(
                     .map_err(storage_error)?;
                 let dependencies_satisfied = usize::try_from(active_dependency_count)
                     .is_ok_and(|count| count == manifest.dependencies.len());
+                let policy_eligible = plugin_execution_allowed(
+                    bundled_plugin_entry(plugin_id, &version, &package_sha256, &publisher_key_id)
+                        .is_some(),
+                    community_enabled,
+                    publisher_active,
+                    publisher_revoked,
+                );
                 Ok(InstalledPlugin {
                     plugin_id: plugin_id.clone(),
                     manifest,
@@ -266,6 +283,7 @@ fn load_installed_plugin(
                         .map_err(storage_error)?,
                     publisher_key_id: Sha256Digest::parse(publisher_key_id)
                         .map_err(storage_error)?,
+                    policy_eligible,
                     package_generation: parse_u64(package_generation, "package generation")?,
                     activation_epoch: parse_u64(activation_epoch, "activation epoch")?,
                     desired_enabled: desired_enabled == 1,
@@ -524,6 +542,7 @@ pub(crate) fn open_plugin_component_sources(
         if plugin.package_generation != entry.package_generation
             || plugin.activation_epoch != entry.activation_epoch
             || !plugin.desired_enabled
+            || !plugin.policy_eligible
             || !matches!(
                 plugin.runtime_state,
                 PluginRuntimeState::Starting | PluginRuntimeState::Active
@@ -575,8 +594,9 @@ pub(crate) fn open_plugin_component_sources(
             || authority.package_sha256() != &plugin.package_sha256
             || authority.component_sha256() != &plugin.component_sha256
             || authority.publisher_key_id() != &plugin.publisher_key_id
-            || authority.publisher_public_key()
-                != &active_publisher_key(&transaction, &plugin.publisher_key_id)?
+            || (!plugin.is_bundled()
+                && authority.publisher_public_key()
+                    != &active_publisher_key(&transaction, &plugin.publisher_key_id)?)
         {
             return Err(RepositoryError::Conflict);
         }
@@ -699,7 +719,7 @@ fn plugin_effect(
     event_type: &'static str,
     primary: Option<&InstalledPlugin>,
     mut affected: Vec<PluginId>,
-    subject: Option<String>,
+    subject: Option<&PluginId>,
 ) -> MutationEffect {
     affected.sort();
     affected.dedup();
@@ -713,7 +733,7 @@ fn plugin_effect(
         },
         resync: ResyncScope::PLUGINS,
         task_activity: Vec::new(),
-        summary_subject: subject.map(|id| ("plugin".to_owned(), id)),
+        summary_subject: subject.map(|id| ("plugin".to_owned(), id.to_string())),
         undo: None,
         mark_undone: None,
         uncomplete_outcome: None,
@@ -725,7 +745,7 @@ fn deleted_plugin_effect(plugin_id: &PluginId) -> MutationEffect {
         EventType::PLUGIN_UNINSTALLED,
         None,
         vec![plugin_id.clone()],
-        Some(plugin_id.to_string()),
+        Some(plugin_id),
     );
     effect.primary = Some(ResourceRef::plugin(plugin_id));
     effect
@@ -809,20 +829,13 @@ fn verify_installed_package(
     Ok(())
 }
 
-fn publisher_is_trusted(
-    connection: &Connection,
-    key_id: &Sha256Digest,
-) -> Result<bool, RepositoryError> {
-    connection
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM plugin_publisher_trust
-                WHERE key_id = ?1 AND status = 'active'
-             )",
-            [key_id.as_str()],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)
+fn plugin_execution_allowed(
+    bundled: bool,
+    community_enabled: bool,
+    publisher_active: bool,
+    publisher_revoked: bool,
+) -> bool {
+    !publisher_revoked && (bundled || (community_enabled && publisher_active))
 }
 
 fn trust_allows_install(
@@ -830,21 +843,26 @@ fn trust_allows_install(
     request: &InstallPluginRequest,
     verified_bundled: bool,
 ) -> Result<(), RepositoryError> {
-    match request.source {
-        PluginInstallSource::CommunityRegistry | PluginInstallSource::LocalPackage => {
-            let policy = get_community_plugin_policy(connection)?;
-            if !policy.community_registry_enabled
-                || !publisher_is_trusted(connection, request.package.publisher_key_id())?
-            {
-                return Err(RepositoryError::Conflict);
-            }
-            Ok(())
-        }
-        // Only the nonserializable verified-registry admission command may set
-        // this flag. A caller-selected enum remains unable to bypass Restricted Mode.
-        PluginInstallSource::BundledRegistry if verified_bundled => Ok(()),
-        PluginInstallSource::BundledRegistry => Err(RepositoryError::Conflict),
+    let bundled = request.source == PluginInstallSource::BundledRegistry;
+    // A caller-selected source cannot stand in for a pinned registry admission.
+    if bundled != verified_bundled {
+        return Err(RepositoryError::Conflict);
     }
+    let (community_enabled, publisher_active, publisher_revoked) = connection
+        .query_row(
+            "SELECT policy.community_enabled, COALESCE(trust.status = 'active', 0),
+                    COALESCE(trust.status = 'revoked', 0)
+             FROM plugin_policy AS policy
+             LEFT JOIN plugin_publisher_trust AS trust ON trust.key_id = ?1
+             WHERE policy.singleton = 1",
+            [request.package.publisher_key_id().as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(storage_error)?;
+    if !plugin_execution_allowed(bundled, community_enabled, publisher_active, publisher_revoked) {
+        return Err(RepositoryError::Conflict);
+    }
+    Ok(())
 }
 
 pub(crate) fn install_plugin(
@@ -926,6 +944,7 @@ fn install_plugin_with_authority(
                 component_sha256: request.package.component_sha256().clone(),
                 publisher_key_id: request.package.publisher_key_id().clone(),
                 package_generation: generation,
+                policy_eligible: true,
                 activation_epoch,
                 // A package generation never inherits activation or grants. The
                 // operator must review grants and explicitly enable the new authority.
@@ -1152,7 +1171,7 @@ fn install_plugin_with_authority(
                 event_type,
                 Some(&stored),
                 affected,
-                Some(plugin_id.to_string()),
+                Some(&plugin_id),
             ))
         },
     );
@@ -1200,7 +1219,7 @@ pub(crate) fn install_bundled_plugin_admission(
     allow_downgrade: bool,
     now: Timestamp,
 ) -> Result<PluginMutationOutcome, RepositoryError> {
-    let (admission, _registry_index_sha256) = admission.into_parts();
+    let admission = admission.into_admission();
     let package = admission.package().clone();
     install_plugin_admission_with_authority(
         connection,
@@ -1536,7 +1555,7 @@ pub(crate) fn set_plugin_desired_enabled(
         }
         if enabled {
             verify_installed_package(store, &plugin)?;
-            if !publisher_is_trusted(tx, &plugin.publisher_key_id)? {
+            if !plugin.policy_eligible {
                 return Err(RepositoryError::Conflict);
             }
             let dependencies = dependency_closure(&plugins, &plugin_id);
@@ -1544,7 +1563,7 @@ pub(crate) fn set_plugin_desired_enabled(
                 plugins
                     .iter()
                     .find(|item| item.plugin_id == *dependency)
-                    .is_none_or(|item| !item.desired_enabled)
+                    .is_none_or(|item| !item.desired_enabled || !item.policy_eligible)
             }) {
                 return Err(RepositoryError::Conflict);
             }
@@ -1572,7 +1591,7 @@ pub(crate) fn set_plugin_desired_enabled(
             },
             Some(&stored),
             vec![plugin_id.clone()],
-            Some(plugin_id.to_string()),
+            Some(&plugin_id),
         ))
     });
     match result {
@@ -1621,7 +1640,7 @@ pub(crate) fn retry_plugin(
             return Err(RepositoryError::OperationTooLarge);
         }
         verify_installed_package(store, &plugin)?;
-        if !publisher_is_trusted(tx, &plugin.publisher_key_id)? {
+        if !plugin.policy_eligible {
             return Err(RepositoryError::Conflict);
         }
         if dependency_closure(&plugins, &plugin_id)
@@ -1630,7 +1649,7 @@ pub(crate) fn retry_plugin(
                 plugins
                     .iter()
                     .find(|candidate| candidate.plugin_id == *dependency)
-                    .is_none_or(|candidate| !candidate.desired_enabled)
+                    .is_none_or(|candidate| !candidate.desired_enabled || !candidate.policy_eligible)
             })
         {
             return Err(RepositoryError::Conflict);
@@ -1640,7 +1659,7 @@ pub(crate) fn retry_plugin(
             EventType::PLUGIN_RETRY_REQUESTED,
             Some(&stored),
             vec![plugin_id.clone()],
-            Some(plugin_id.to_string()),
+            Some(&plugin_id),
         ))
     })
 }
@@ -1876,13 +1895,40 @@ pub(crate) fn set_community_plugin_policy(
             params![i64::from(enabled), now.to_string()],
         )
         .map_err(storage_error)?;
+        let affected = if enabled {
+            Vec::new()
+        } else {
+            fence_policy_ineligible_plugins(tx, &load_plugins(tx)?, now)?
+        };
         Ok(plugin_effect(
             EventType::PLUGIN_COMMUNITY_POLICY_UPDATED,
             None,
-            Vec::new(),
+            affected,
             None,
         ))
     })
+}
+
+fn fence_policy_ineligible_plugins(
+    connection: &Connection,
+    plugins: &[InstalledPlugin],
+    now: Timestamp,
+) -> Result<Vec<PluginId>, RepositoryError> {
+    let mut affected = BTreeSet::new();
+    for plugin in plugins.iter().filter(|plugin| !plugin.policy_eligible) {
+        affected.insert(plugin.plugin_id.clone());
+        affected.extend(dependent_closure(plugins, &plugin.plugin_id));
+    }
+    let mut disabled = Vec::new();
+    for plugin in plugins {
+        if plugin.desired_enabled && affected.contains(&plugin.plugin_id) {
+            // Abandon internal work, but retain honest ambiguity for external sends.
+            abandon_plugin_attempt(connection, &plugin.plugin_id)?;
+            fence_disabled_plugin_authority(connection, plugin, now.max(plugin.updated_at))?;
+            disabled.push(plugin.plugin_id.clone());
+        }
+    }
+    Ok(disabled)
 }
 
 fn manifest_permission_hash(manifest: &RuntimeManifest) -> Result<Sha256Digest, RepositoryError> {
@@ -2031,7 +2077,7 @@ pub(crate) fn replace_plugin_grants(
             EventType::PLUGIN_GRANTS_REPLACED,
             Some(&stored),
             vec![request.plugin_id.clone()],
-            Some(request.plugin_id.to_string()),
+            Some(&request.plugin_id),
         ))
     })
 }
@@ -2094,7 +2140,7 @@ pub(crate) fn revoke_plugin_grants(
             EventType::PLUGIN_GRANTS_REVOKED,
             Some(&stored),
             affected,
-            Some(request.plugin_id.to_string()),
+            Some(&request.plugin_id),
         ))
     })
 }
@@ -2332,7 +2378,7 @@ pub(crate) fn set_plugin_setting(
             EventType::PLUGIN_SETTING_UPDATED,
             Some(&stored),
             vec![request.plugin_id.clone()],
-            Some(request.plugin_id.to_string()),
+            Some(&request.plugin_id),
         ))
     })
 }
@@ -2370,7 +2416,7 @@ pub(crate) fn delete_plugin_setting(
             EventType::PLUGIN_SETTING_DELETED,
             Some(&stored),
             vec![request.plugin_id.clone()],
-            Some(request.plugin_id.to_string()),
+            Some(&request.plugin_id),
         ))
     })
 }
@@ -2654,6 +2700,7 @@ pub(crate) fn open_plugin_resync_session(
     if plugin.package_generation != request.package_generation
         || plugin.activation_epoch != request.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || plugin.runtime_state != PluginRuntimeState::Starting
         || !cursor.resync_required
         || cursor.event_epoch != event_epoch
@@ -2693,6 +2740,7 @@ fn validate_resync_session(
     if plugin.package_generation != session.package_generation
         || plugin.activation_epoch != session.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || plugin.runtime_state != PluginRuntimeState::Starting
         || now < plugin.updated_at
         || !session.expected_cursor.resync_required
@@ -2923,6 +2971,7 @@ fn finalize_plugin_resync_with(
         || plugin.package_generation != request.session.package_generation
         || plugin.activation_epoch != request.session.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || plugin.runtime_state != PluginRuntimeState::Starting
         || now < plugin.updated_at
         || now < invocation.updated_at
@@ -3584,6 +3633,7 @@ pub(crate) fn mark_plugin_retention_loss(
     if plugin.package_generation != request.authority.package_generation
         || plugin.activation_epoch != request.authority.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || plugin.runtime_state != mode.runtime_state()
         || now < plugin.updated_at
         || now < cursor.updated_at
@@ -3872,6 +3922,7 @@ pub(crate) fn mark_plugin_invalidating_event(
     if plugin.package_generation != request.authority.package_generation
         || plugin.activation_epoch != request.authority.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || plugin.runtime_state != mode.runtime_state()
         || now < plugin.updated_at
         || now < cursor.updated_at
@@ -4056,6 +4107,7 @@ pub(crate) fn verified_skip_plugin_cursor(
     if plugin.package_generation != request.authority.package_generation
         || plugin.activation_epoch != request.authority.activation_epoch
         || !plugin.desired_enabled
+        || !plugin.policy_eligible
         || now < plugin.updated_at
         || !runtime_admits
         || has_other_active_invocation(&transaction, &plugin.plugin_id, None)?
@@ -4694,6 +4746,9 @@ fn delivery_runtime_admits(
     delivery: Option<&PluginInvocationDelivery>,
     now: Timestamp,
 ) -> bool {
+    if !plugin.policy_eligible {
+        return false;
+    }
     let Some(delivery) = delivery else {
         return match hook {
             PluginHookKind::Resync => plugin.runtime_state == PluginRuntimeState::Starting,
@@ -5061,7 +5116,7 @@ fn reserve_plugin_invocation_with_delivery(
                     EventType::PLUGIN_HEALTH_CHANGED,
                     Some(&stored),
                     affected,
-                    Some(stored.plugin_id.to_string()),
+                    Some(&stored.plugin_id),
                 ))
             },
         )?;
@@ -6049,6 +6104,7 @@ pub(crate) fn retry_due_plugin(
             || plugin.next_retry_at != Some(request.expected_next_retry_at)
             || request.expected_next_retry_at > now
             || !plugin.desired_enabled
+            || !plugin.policy_eligible
             || !scheduled_retry_authority_is_valid(&plugin)
             || now < plugin.updated_at
         {
@@ -6101,7 +6157,7 @@ pub(crate) fn retry_due_plugin(
             EventType::PLUGIN_RETRY_REQUESTED,
             Some(&stored),
             vec![stored.plugin_id.clone()],
-            Some(stored.plugin_id.to_string()),
+            Some(&stored.plugin_id),
         ))
     })
 }
@@ -6185,6 +6241,7 @@ pub(crate) fn complete_plugin_activation(
                 || plugin.activation_epoch != request.activation_epoch
                 || plugin.runtime_state != PluginRuntimeState::Starting
                 || !plugin.desired_enabled
+                || !plugin.policy_eligible
                 || !activation_attempt_authority_is_valid(&plugin)
                 || now < plugin.updated_at
                 || now < cursor.updated_at
@@ -6235,7 +6292,7 @@ pub(crate) fn complete_plugin_activation(
                 EventType::PLUGIN_HEALTH_CHANGED,
                 Some(&stored),
                 vec![stored.plugin_id.clone()],
-                Some(stored.plugin_id.to_string()),
+                Some(&stored.plugin_id),
             ))
         },
     )
@@ -6349,7 +6406,7 @@ pub(crate) fn record_plugin_attempt_failure(
             EventType::PLUGIN_HEALTH_CHANGED,
             Some(&stored),
             affected,
-            Some(stored.plugin_id.to_string()),
+            Some(&stored.plugin_id),
         ))
     })
 }
@@ -6742,12 +6799,11 @@ pub(crate) fn fence_plugin_graph(
                 .as_ref()
                 .map(|plugin_id| load_installed_plugin(tx, plugin_id))
                 .transpose()?;
-            let subject = primary_id.as_ref().map(ToString::to_string);
             Ok(plugin_effect(
                 EventType::PLUGIN_HEALTH_CHANGED,
                 primary.as_ref(),
                 affected,
-                subject,
+                primary_id.as_ref(),
             ))
         },
     )?;
@@ -6794,18 +6850,53 @@ fn reconciliation_epoch_already_fenced(
                 && plugin.last_error_code.as_deref() == Some("dependency_failed")))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReconciliationHealthReason {
+    HttpAmbiguous,
+    DependencyFailed,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ReconciliationHealthTransition {
     plugin_id: PluginId,
     package_generation: u64,
     activation_epoch: u64,
-    reason: &'static str,
+    reason: ReconciliationHealthReason,
 }
 
-#[derive(Serialize)]
-struct ReconciliationHealthRequest<'a> {
-    op: &'static str,
-    transitions: &'a [ReconciliationHealthTransition],
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum ReconciliationHealthRequest {
+    ReconcilePluginHealth {
+        transitions: Vec<ReconciliationHealthTransition>,
+    },
+}
+
+const RECONCILIATION_HEALTH_DOMAIN: &[u8] = b"junban.plugin.reconcile-health.v1\0";
+
+pub(crate) fn valid_reconciliation_health_request(
+    operation_id: OperationId,
+    request_json: &str,
+    affected: &[PluginId],
+) -> bool {
+    let Ok(request) = serde_json::from_str::<ReconciliationHealthRequest>(request_json) else {
+        return false;
+    };
+    let ReconciliationHealthRequest::ReconcilePluginHealth { transitions } = &request;
+    !transitions.is_empty()
+        && transitions.len() <= PLUGINS_INSTALLED_MAX
+        && transitions.len() == affected.len()
+        && affected.windows(2).all(|pair| pair[0] < pair[1])
+        && transitions.iter().zip(affected).all(|(transition, id)| {
+            transition.plugin_id == *id
+                && (1..=i64::MAX as u64).contains(&transition.package_generation)
+                && transition.activation_epoch < i64::MAX as u64
+        })
+        && canonical_json(&request).is_ok_and(|canonical| canonical == request_json)
+        && derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request_json.as_bytes())
+            == operation_id
 }
 
 pub(crate) fn reconcile_packages(
@@ -6951,16 +7042,16 @@ pub(crate) fn reconcile_packages(
         .iter()
         .filter_map(|plugin| {
             let reason = if expired_ambiguity.contains(&plugin.plugin_id) {
-                Some("http_ambiguous")
+                Some(ReconciliationHealthReason::HttpAmbiguous)
             } else if dependency_impacted.contains(&plugin.plugin_id) {
-                Some("dependency_failed")
+                Some(ReconciliationHealthReason::DependencyFailed)
             } else {
                 None
             }?;
             if reconciliation_epoch_already_fenced(
                 plugin,
-                reason == "http_ambiguous",
-                reason == "dependency_failed",
+                reason == ReconciliationHealthReason::HttpAmbiguous,
+                reason == ReconciliationHealthReason::DependencyFailed,
             ) {
                 return None;
             }
@@ -7103,16 +7194,14 @@ pub(crate) fn reconcile_packages(
     if material_transitions.is_empty() {
         apply_updates(&transaction)?;
     } else {
-        let request = canonical_json(&ReconciliationHealthRequest {
-            op: "reconcile_plugin_health",
-            transitions: &material_transitions,
-        })?;
+        let typed = ReconciliationHealthRequest::ReconcilePluginHealth {
+            transitions: material_transitions,
+        };
+        let request = canonical_json(&typed)?;
         let operation_id =
-            derived_operation_id(b"junban.plugin.reconcile-health.v1\0", request.as_bytes());
-        let affected: Vec<_> = material_transitions
-            .iter()
-            .map(|transition| transition.plugin_id.clone())
-            .collect();
+            derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
+        let ReconciliationHealthRequest::ReconcilePluginHealth { transitions } = typed;
+        let affected: Vec<_> = transitions.into_iter().map(|transition| transition.plugin_id).collect();
         let primary_id = affected.first().cloned();
         material_commit = Some(mutate_in_transaction(
             &transaction,
@@ -7129,7 +7218,7 @@ pub(crate) fn reconcile_packages(
                     EventType::PLUGIN_HEALTH_CHANGED,
                     primary.as_ref(),
                     affected,
-                    Some("plugin reconciliation changed material health".to_owned()),
+                    primary_id.as_ref(),
                 ))
             },
         )?);

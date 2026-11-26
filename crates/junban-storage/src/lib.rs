@@ -46,17 +46,16 @@ use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction, CatalogSnapshot,
-    CommentPatch,
-    CommittedMutation, EventCatchUp, ExportFormat, MoveTarget, PluginCatalogQuery,
-    PluginQueryError, PluginQueryFuture, PluginQueryRepository, PluginRepository, PluginTaskQuery,
-    PreparedAiResponse, ProjectDraft, ProjectListPage, ProjectPatch, ReorderScope,
-    ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository, RepositoryError, RepositoryFuture,
-    ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, SettingsPatch, StagedFile, SyncState, TagDraft, TagListPage,
-    TagPatch, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction,
+    CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat, MoveTarget,
+    PluginCatalogQuery, PluginQueryError, PluginQueryFuture, PluginQueryRepository,
+    PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft, ProjectListPage,
+    ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository,
+    RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
+    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile,
+    SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
 };
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
@@ -286,7 +285,12 @@ pub fn ensure_private_file_parent(path: &Path) -> io::Result<()> {
 fn create_missing_private_dirs(path: &Path) -> io::Result<()> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => return Ok(()),
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a directory")),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "not a directory",
+            ));
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -316,14 +320,19 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
     use windows_sys::Win32::{
         Foundation::LocalFree,
         Security::{
-            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
             SECURITY_ATTRIBUTES,
         },
         Storage::FileSystem::CreateDirectoryW,
     };
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains NUL",
+        ));
     }
     name.push(0);
     // OWNER RIGHTS applies to the object's owner even for a custom profile
@@ -334,9 +343,13 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
     #[allow(unsafe_code)]
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl, SDDL_REVISION_1, &mut descriptor, ptr::null_mut(),
+            sddl,
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
         )
-    } == 0 {
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let attributes = SECURITY_ATTRIBUTES {
@@ -348,7 +361,11 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
     // copies the security descriptor when creating the new directory.
     #[allow(unsafe_code)]
     let created = unsafe { CreateDirectoryW(name.as_ptr(), &attributes) };
-    let result = if created == 0 { Err(io::Error::last_os_error()) } else { Ok(()) };
+    let result = if created == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    };
     // SAFETY: successful SDDL conversion allocated this descriptor with LocalAlloc.
     #[allow(unsafe_code)]
     let _ = unsafe { LocalFree(descriptor) };
@@ -388,9 +405,12 @@ fn create_owner_private_file_with(
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::{
-            Foundation::{GENERIC_READ, GENERIC_WRITE}, Storage::FileSystem::WRITE_DAC,
+            Foundation::{GENERIC_READ, GENERIC_WRITE},
+            Storage::FileSystem::WRITE_DAC,
         };
-        options.access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC).share_mode(0);
+        options
+            .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC)
+            .share_mode(0);
     }
     let file = options.open(path)?;
     if let Err(error) = protect(&file) {
@@ -465,7 +485,10 @@ fn atomic_publish_private_bytes_with(
         before_publish(&temp)?;
         publish_private_artifact(&temp, destination, overwrite)
     })();
-    if result.as_ref().is_err_and(|error| !durability_uncertain(error)) {
+    if result
+        .as_ref()
+        .is_err_and(|error| !durability_uncertain(error))
+    {
         let _ = fs::remove_file(&temp);
     }
     result
@@ -488,7 +511,9 @@ fn uncertain_durability(error: io::Error) -> io::Error {
 /// Whether the directory entry was already changed before the reported error.
 #[must_use]
 pub fn durability_uncertain(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|cause| cause.is::<DurabilityUncertain>())
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<DurabilityUncertain>())
 }
 
 /// Flush the parent of an already-created or removed file. On failure its
@@ -722,7 +747,8 @@ fn open_private_file(path: &Path) -> io::Result<File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::{
-            Foundation::{GENERIC_READ, GENERIC_WRITE}, Storage::FileSystem::WRITE_DAC,
+            Foundation::{GENERIC_READ, GENERIC_WRITE},
+            Storage::FileSystem::WRITE_DAC,
         };
         // Managed profile directory inheritance is already owner-only. Share
         // the lock handle so concurrent opens can observe normal lock contention.
@@ -773,8 +799,8 @@ fn protect_owner_only_windows(file: &File, directory: bool) -> io::Result<()> {
         Security::{
             ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAceEx,
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo},
-            DACL_SECURITY_INFORMATION, GetLengthSid, InitializeAcl, OWNER_SECURITY_INFORMATION,
-            CONTAINER_INHERIT_ACE, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
+            CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetLengthSid, InitializeAcl,
+            OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
             PSECURITY_DESCRIPTOR, PSID,
         },
         Storage::FileSystem::FILE_ALL_ACCESS,
@@ -834,7 +860,11 @@ fn protect_owner_only_windows(file: &File, directory: bool) -> io::Result<()> {
         if initialized == 0 {
             return Err(io::Error::last_os_error());
         }
-        let inheritance = if directory { CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE } else { 0 };
+        let inheritance = if directory {
+            CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
+        } else {
+            0
+        };
         // SAFETY: the initialized ACL has enough room for exactly this owner ACE.
         #[allow(unsafe_code)]
         let added = unsafe {
@@ -3952,7 +3982,11 @@ fn run_worker(
             } => {
                 let _ = reply.send(query_ops::list_tasks(connection, query, as_of));
             }
-            Command::ListAnalysisTasks { as_of, scope, reply } => {
+            Command::ListAnalysisTasks {
+                as_of,
+                scope,
+                reply,
+            } => {
                 let _ = reply.send(query_ops::list_analysis_tasks(connection, as_of, scope));
             }
             Command::ListCatalog(reply) => {
@@ -5356,12 +5390,14 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     })?;
     migration::migrate(&mut connection, profile_dir)?;
     detail_ops::preserve_cyclic_relation_profile(&connection, profile_dir)?;
-    backup_ops::repair_legacy_reconciliation_subjects(&connection, profile_dir).map_err(|error| {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-            Some(format!("historical plugin activity repair failed: {error}")),
-        )
-    })?;
+    backup_ops::repair_legacy_reconciliation_subjects(&connection, profile_dir).map_err(
+        |error| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some(format!("historical plugin activity repair failed: {error}")),
+            )
+        },
+    )?;
     // Enter WAL mode only after migration can no longer modify an unsnapshotted original.
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;

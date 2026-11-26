@@ -540,7 +540,11 @@ pub fn parse_csv_transfer(input: &str) -> Result<TransferPreview, TransferError>
             ));
         }
         let title = std::mem::take(&mut row[0]);
-        let title = if native { title } else { title.trim().to_owned() };
+        let title = if native {
+            title
+        } else {
+            title.trim().to_owned()
+        };
         if title.trim().is_empty() {
             warnings.push(TransferWarning {
                 line,
@@ -633,7 +637,14 @@ pub fn parse_markdown_transfer(input: &str) -> Result<TransferPreview, TransferE
                 }
                 lines.next();
             }
-            push_markdown_task(&mut drafts, &mut warnings, completed, title, description, line);
+            push_markdown_task(
+                &mut drafts,
+                &mut warnings,
+                completed,
+                title,
+                description,
+                line,
+            );
         }
     } else {
         if input.chars().count() > MAX_TEXT_IMPORT_CHARS {
@@ -651,7 +662,12 @@ pub fn parse_markdown_transfer(input: &str) -> Result<TransferPreview, TransferE
             check_task_count(drafts.len())?;
             validate_title_len(title, line)?;
             push_markdown_task(
-                &mut drafts, &mut warnings, completed, title.to_owned(), None, line,
+                &mut drafts,
+                &mut warnings,
+                completed,
+                title.to_owned(),
+                None,
+                line,
             );
         }
     }
@@ -714,7 +730,12 @@ fn decode_markdown_title(raw: &str, line: usize) -> Result<String, TransferError
                 Some('n') => '\n',
                 Some('r') => '\r',
                 Some('\\') => '\\',
-                _ => return Err(TransferError::parse_at(line, "invalid Markdown title escape")),
+                _ => {
+                    return Err(TransferError::parse_at(
+                        line,
+                        "invalid Markdown title escape",
+                    ));
+                }
             }
         } else {
             ch
@@ -1220,7 +1241,10 @@ struct JsonNode<'a> {
 impl<'de> DeserializeSeed<'de> for JsonNode<'_> {
     type Value = serde_json::Value;
 
-    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    fn deserialize<D: de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
         // Seeds are invoked only if another value exists: refuse before decoding it.
         if self.index >= self.list_max {
             self.budget.limit_error = Some(ValidationError::TooMany {
@@ -1234,7 +1258,9 @@ impl<'de> DeserializeSeed<'de> for JsonNode<'_> {
             return Err(de::Error::custom("JSON nesting exceeds the transfer limit"));
         }
         if self.budget.nodes >= MAX_JSON_NODES {
-            return Err(de::Error::custom("JSON value count exceeds the transfer limit"));
+            return Err(de::Error::custom(
+                "JSON value count exceeds the transfer limit",
+            ));
         }
         self.budget.nodes += 1;
         deserializer.deserialize_any(self)
@@ -1327,7 +1353,9 @@ impl<'de> DeserializeSeed<'de> for JsonKey {
 
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
         if self.0 >= MAX_JSON_OBJECT_FIELDS {
-            return Err(de::Error::custom("JSON object exceeds the transfer field count"));
+            return Err(de::Error::custom(
+                "JSON object exceeds the transfer field count",
+            ));
         }
         deserializer.deserialize_str(self)
     }
@@ -1425,12 +1453,15 @@ fn read_string_list(
     }
 }
 
-fn read_tag_entries(items: &[serde_json::Value], line: usize) -> Result<Vec<String>, TransferError> {
+fn read_tag_entries(
+    items: &[serde_json::Value],
+    line: usize,
+) -> Result<Vec<String>, TransferError> {
     let mut names = Vec::with_capacity(items.len());
     for item in items {
-        let name = item.as_str().ok_or_else(|| {
-            TransferError::parse_at(line, "tags entries must be strings")
-        })?;
+        let name = item
+            .as_str()
+            .ok_or_else(|| TransferError::parse_at(line, "tags entries must be strings"))?;
         if !name.trim().is_empty() {
             names.push(name.trim().to_owned());
         }
@@ -1601,7 +1632,10 @@ fn split_tag_list(raw: &str, line: usize) -> Result<Vec<String>, TransferError> 
         .filter(|name| !name.is_empty())
     {
         if names.len() >= MAX_TAG_ENTRIES {
-            return Err(TransferError::parse_at(line, "too many CSV/JSON tag list entries"));
+            return Err(TransferError::parse_at(
+                line,
+                "too many CSV/JSON tag list entries",
+            ));
         }
         names.push(name.to_owned());
     }
@@ -1717,12 +1751,18 @@ impl<'a> CsvRows<'a> {
                 MAX_FIELD_BYTES
             };
             if field.len() + value.len_utf8() > max {
-                return Err(TransferError::parse_at(start_line, "CSV field exceeds the transfer limit"));
+                return Err(TransferError::parse_at(
+                    start_line,
+                    "CSV field exceeds the transfer limit",
+                ));
             }
             field.push(value);
         }
         if quoted {
-            return Err(TransferError::parse_at(start_line, "unterminated quoted CSV field"));
+            return Err(TransferError::parse_at(
+                start_line,
+                "unterminated quoted CSV field",
+            ));
         }
         row.push(field);
         Ok(Some((start_line, row)))
@@ -1804,7 +1844,10 @@ mod tests {
             "{MARKDOWN_TRANSFER_HEADER}- [ ] first\n  body\n  \n  - [x] literal\n- [x] second\n"
         );
         let preview = parse_markdown_transfer(&native).unwrap();
-        assert_eq!(preview.drafts[0].description.as_deref(), Some("body\n\n- [x] literal"));
+        assert_eq!(
+            preview.drafts[0].description.as_deref(),
+            Some("body\n\n- [x] literal")
+        );
         assert_eq!(preview.drafts[1].line, 6);
         assert_eq!(preview.warnings[0].line, 6);
 
@@ -1818,7 +1861,10 @@ mod tests {
                       Second,,bad,,,";
         let preview = parse_csv_transfer(legacy).unwrap();
         assert_eq!(preview.drafts[0].tag_names, ["a", "b", "c"]);
-        assert_eq!(preview.drafts[0].description.as_deref(), Some("line 1\r\nline 2"));
+        assert_eq!(
+            preview.drafts[0].description.as_deref(),
+            Some("line 1\r\nline 2")
+        );
         assert_eq!(preview.drafts[1].line, 5);
         assert_eq!(preview.warnings[0].line, 5);
     }
@@ -1827,7 +1873,10 @@ mod tests {
     fn transfer_decoders_stop_at_the_first_over_limit_record() {
         let rows = r#"{"title":"task"},"#.repeat(MAX_BULK_IDS);
         let exact = format!("[{}]", rows.trim_end_matches(','));
-        assert_eq!(parse_json_transfer(&exact).unwrap().drafts.len(), MAX_BULK_IDS);
+        assert_eq!(
+            parse_json_transfer(&exact).unwrap().drafts.len(),
+            MAX_BULK_IDS
+        );
         let overflow = format!(r#"[{rows}"unterminated"#);
         assert!(matches!(
             parse_json_transfer(&overflow),
@@ -1838,7 +1887,10 @@ mod tests {
 
         let rows = "Task,,,,,\n".repeat(MAX_BULK_IDS);
         let exact = format!("title,description,priority,due_date,project,tags\n{rows}");
-        assert_eq!(parse_csv_transfer(&exact).unwrap().drafts.len(), MAX_BULK_IDS);
+        assert_eq!(
+            parse_csv_transfer(&exact).unwrap().drafts.len(),
+            MAX_BULK_IDS
+        );
         let overflow = format!("{exact}\"unterminated");
         assert!(matches!(
             parse_csv_transfer(&overflow),
@@ -1859,18 +1911,34 @@ mod tests {
 
         let todoist = format!(
             r#"{{"items":[{{"content":"task","unknown":{}0{}}}]}}"#,
-            "[".repeat(MAX_JSON_DEPTH), "]".repeat(MAX_JSON_DEPTH)
+            "[".repeat(MAX_JSON_DEPTH),
+            "]".repeat(MAX_JSON_DEPTH)
         );
         let err = parse_todoist_json(&todoist).unwrap_err();
         assert!(err.to_string().contains("nesting"));
 
         let text = "あ".repeat(MAX_FIELD_BYTES / 3 + 1);
         let json = format!(r#"[{{"title":"task","ignored":"{text}"}}]"#);
-        assert!(parse_json_transfer(&json).unwrap_err().to_string().contains("JSON string"));
+        assert!(
+            parse_json_transfer(&json)
+                .unwrap_err()
+                .to_string()
+                .contains("JSON string")
+        );
         let csv = format!("{CSV_TRANSFER_HEADER}task,{text},,,,[]");
-        assert!(parse_csv_transfer(&csv).unwrap_err().to_string().contains("CSV field"));
+        assert!(
+            parse_csv_transfer(&csv)
+                .unwrap_err()
+                .to_string()
+                .contains("CSV field")
+        );
         let csv = format!("{CSV_TRANSFER_HEADER}task,,,,,[],\"unterminated");
-        assert!(parse_csv_transfer(&csv).unwrap_err().to_string().contains("columns"));
+        assert!(
+            parse_csv_transfer(&csv)
+                .unwrap_err()
+                .to_string()
+                .contains("columns")
+        );
     }
 
     #[test]

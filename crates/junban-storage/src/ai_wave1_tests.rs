@@ -1144,7 +1144,12 @@ async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
     drop(owner);
     let reopened = ProfileOwner::open(&profile).unwrap();
     let repo = reopened.repository();
-    assert!(repo.list_dispatching_ai_approvals().await.unwrap().is_empty());
+    assert!(
+        repo.list_dispatching_ai_approvals()
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(repo.get_sync_state().await.unwrap().revision, before as u64);
     let backup = repo.create_backup().await.unwrap();
     drop(backup);
@@ -1226,20 +1231,43 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
         (AiApprovalStatus::Consumed, Some(dispatch.to_string())),
     ] {
         ai_ops::set_ai_approval_status(
-            &mut connection, op(), completed_approval, status, root, now(),
-        ).unwrap();
+            &mut connection,
+            op(),
+            completed_approval,
+            status,
+            root,
+            now(),
+        )
+        .unwrap();
     }
     let task_id = junban_domain::TaskId::new();
     crate::task_ops::create_task(
-        &mut connection, op(), task_id,
-        junban_domain::TaskDraft::new(junban_domain::TaskTitle::new("x").unwrap()), now(),
-    ).unwrap();
-    let assistant = ai_ops::get_ai_run_state(&connection, completed_run).unwrap().assistant_message_id;
+        &mut connection,
+        op(),
+        task_id,
+        junban_domain::TaskDraft::new(junban_domain::TaskTitle::new("x").unwrap()),
+        now(),
+    )
+    .unwrap();
+    let assistant = ai_ops::get_ai_run_state(&connection, completed_run)
+        .unwrap()
+        .assistant_message_id;
     let result = dispatch_result_content(&connection, assistant, "create_task", "success");
     ai_ops::finish_ai_response(
-        &mut connection, op(), assistant, session_id, completed_turn, completed_run, 1,
-        AiMessageStatus::Completed, result.clone(), AiRunPhase::Completed, Some(dispatch.to_string()), now(),
-    ).unwrap();
+        &mut connection,
+        op(),
+        assistant,
+        session_id,
+        completed_turn,
+        completed_run,
+        1,
+        AiMessageStatus::Completed,
+        result.clone(),
+        AiRunPhase::Completed,
+        Some(dispatch.to_string()),
+        now(),
+    )
+    .unwrap();
     // Preserve all valid pre-restart pairs in the staged backup; opening the live
     // owner below independently sanitizes its own runtime authority.
     let backup = crate::backup_ops::create_backup(&connection, &profile).unwrap();
@@ -1279,8 +1307,18 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
     assert_eq!(consumed.state, AiRunPhase::Cancelled);
     assert_eq!(consumed.approval_id, Some(consumed_approval));
     assert_eq!(pending_quota(&candidate), (0, 0));
-    assert_eq!(ai_ops::get_ai_run_state(&candidate, completed_run).unwrap().state, AiRunPhase::Completed);
-    assert_eq!(ai_ops::get_ai_message(&candidate, assistant).unwrap().content, result);
+    assert_eq!(
+        ai_ops::get_ai_run_state(&candidate, completed_run)
+            .unwrap()
+            .state,
+        AiRunPhase::Completed
+    );
+    assert_eq!(
+        ai_ops::get_ai_message(&candidate, assistant)
+            .unwrap()
+            .content,
+        result
+    );
 
     drop(candidate);
     repo.restore_backup(prepared).await.unwrap();

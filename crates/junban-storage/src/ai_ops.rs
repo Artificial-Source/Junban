@@ -3522,8 +3522,10 @@ fn validate_ai_tool_transcripts(
     approval_ids: &[String],
 ) -> Result<(), RepositoryError> {
     let mut statement = connection
-        .prepare("SELECT id, session_id, turn_id, content_json, status
-                  FROM ai_messages ORDER BY session_id, sequence")
+        .prepare(
+            "SELECT id, session_id, turn_id, content_json, status
+                  FROM ai_messages ORDER BY session_id, sequence",
+        )
         .map_err(storage_error)?;
     let mut rows = statement.query([]).map_err(storage_error)?;
     let mut seen_approvals = HashSet::new();
@@ -3531,7 +3533,10 @@ fn validate_ai_tool_transcripts(
     let mut approved_checkpoints = HashSet::new();
     while let Some(row) = rows.next().map_err(storage_error)? {
         let text = |index: usize| {
-            row.get_ref(index).map_err(storage_error)?.as_str().map_err(storage_error)
+            row.get_ref(index)
+                .map_err(storage_error)?
+                .as_str()
+                .map_err(storage_error)
         };
         let message_id = AiMessageId::parse(text(0)?).map_err(storage_error)?;
         let session_id = AiSessionId::parse(text(1)?).map_err(storage_error)?;

@@ -8,8 +8,8 @@ use junban_app::{
     ResyncScope,
 };
 use junban_domain::{
-    CommentId, OperationId, Project, ProjectId, SortOrder, Tag, TagId, Task, TaskActivityAction, TaskId,
-    TimeBlockId, TimeSlotId,
+    CommentId, OperationId, Project, ProjectId, SortOrder, Tag, TagId, Task, TaskActivityAction,
+    TaskId, TimeBlockId, TimeSlotId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -163,13 +163,19 @@ fn task_version_origin(
                 let tasks = match inverse_json {
                     Some(json) => match serde_json::from_str(&json).map_err(storage_error)? {
                         Inverse::RestoreClosure { closure } => closure.tasks,
-                        Inverse::RestoreTasks { tasks, .. } | Inverse::RestoreImport { tasks, .. } => tasks,
+                        Inverse::RestoreTasks { tasks, .. }
+                        | Inverse::RestoreImport { tasks, .. } => tasks,
                         Inverse::ReverseCompletion { sources, .. } => sources,
                         _ => Vec::new(),
                     },
                     None => Vec::new(),
                 };
-                entry.insert(tasks.into_iter().map(|task| (task.id, task.revision)).collect())
+                entry.insert(
+                    tasks
+                        .into_iter()
+                        .map(|task| (task.id, task.revision))
+                        .collect(),
+                )
             }
         };
         match restored.get(&task_id).copied() {
@@ -195,11 +201,16 @@ fn task_matches_post(
     if &actual != expected {
         return Ok(false);
     }
-    Ok(task_version_origin(tx, versions, actual.id, actual_revision)?
-        == task_version_origin(tx, versions, expected.id, expected.revision)?)
+    Ok(
+        task_version_origin(tx, versions, actual.id, actual_revision)?
+            == task_version_origin(tx, versions, expected.id, expected.revision)?,
+    )
 }
 
-fn restore_relation(tx: &Connection, relation: &junban_domain::TaskRelation) -> Result<(), RepositoryError> {
+fn restore_relation(
+    tx: &Connection,
+    relation: &junban_domain::TaskRelation,
+) -> Result<(), RepositoryError> {
     insert_blocks_relation(tx, relation.from_task_id, relation.to_task_id)
         .map(|_| ())
         .map_err(|error| match error {
@@ -328,11 +339,7 @@ fn restore_closure(
     now: Timestamp,
     revision: u64,
 ) -> Result<(Vec<TimeSlotId>, Vec<TimeBlockId>), RepositoryError> {
-    let mut remaining: HashMap<_, _> = closure
-        .tasks
-        .iter()
-        .map(|task| (task.id, task))
-        .collect();
+    let mut remaining: HashMap<_, _> = closure.tasks.iter().map(|task| (task.id, task)).collect();
     while !remaining.is_empty() {
         let ready: Vec<TaskId> = remaining
             .values()
@@ -1067,7 +1074,10 @@ fn capture_redo_post(
         Inverse::RestoreClosure { closure } => {
             // These are the exact rows just inserted, not arbitrary dependents found later.
             redo_post.comments.extend(
-                closure.comments.iter().map(|comment| (comment.id.to_string(), comment.clone())),
+                closure
+                    .comments
+                    .iter()
+                    .map(|comment| (comment.id.to_string(), comment.clone())),
             );
             redo_post.relations_present.clone_from(&closure.relations);
         }
@@ -1091,7 +1101,9 @@ fn redo_inverse_for(
 ) -> Inverse {
     match inverse {
         Inverse::DeleteTasks { .. }
-            if post.tasks.len() > 1 || !post.comments.is_empty() || !post.relations_present.is_empty() =>
+            if post.tasks.len() > 1
+                || !post.comments.is_empty()
+                || !post.relations_present.is_empty() =>
         {
             Inverse::RestoreClosure {
                 closure: TaskClosure {
@@ -1223,9 +1235,13 @@ pub(crate) fn undo(
             let undo = undo_pair(&redo_inverse, &redo_post)?;
 
             let mut affected = applied.affected;
-            if matches!(inverse, Inverse::DeleteImport { .. } | Inverse::RestoreImport { .. }) {
+            if matches!(
+                inverse,
+                Inverse::DeleteImport { .. } | Inverse::RestoreImport { .. }
+            ) {
                 // Redo retains every owned catalog ID; only the bounded event can omit tags.
-                affected.tag_ids = crate::transfer_ops::import_event_tag_ids(affected.tag_ids.into_iter());
+                affected.tag_ids =
+                    crate::transfer_ops::import_event_tag_ids(affected.tag_ids.into_iter());
             }
 
             Ok(MutationEffect {
@@ -1267,7 +1283,9 @@ mod tests {
                 ..TaskPatch::default()
             },
             now,
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         op
     }
 
@@ -1305,7 +1323,10 @@ mod tests {
         let edit = rename(&repo, task, "First edit", now).await;
         rename(&repo, task, "Other writer", now).await;
         let newer = repo.get_task(task).await.unwrap();
-        assert_eq!(repo.undo(edit, operation(), now).await.unwrap_err(), RepositoryError::Conflict);
+        assert_eq!(
+            repo.undo(edit, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
         assert_eq!(repo.get_task(task).await.unwrap(), newer);
 
         rename(&repo, task, "First edit", now).await;
@@ -1315,9 +1336,15 @@ mod tests {
         repo.undo(later, operation(), now).await.unwrap();
         let newer = repo.get_task(task).await.unwrap();
         assert_eq!(newer.title, independently_restored.title);
-        assert_eq!(repo.undo(edit, operation(), now).await.unwrap_err(), RepositoryError::Conflict);
+        assert_eq!(
+            repo.undo(edit, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
         assert_eq!(repo.get_task(task).await.unwrap(), newer);
-        assert_eq!(repo.diagnostics().await.unwrap().revision, i64::try_from(newer.revision).unwrap());
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(newer.revision).unwrap()
+        );
     }
 
     #[tokio::test]
@@ -1335,20 +1362,36 @@ mod tests {
         let related = create(&repo, relation_create, "Related", None, now).await;
         let other = create(&writer, operation(), "Other", None, now).await;
         let comment = CommentId::new();
-        writer.create_comment(
-            operation(), comment, commented, CommentBody::new("Keep my comment").unwrap(), now,
-        ).await.unwrap();
+        writer
+            .create_comment(
+                operation(),
+                comment,
+                commented,
+                CommentBody::new("Keep my comment").unwrap(),
+                now,
+            )
+            .await
+            .unwrap();
         let child = create(&writer, operation(), "Keep my child", Some(parent), now).await;
-        writer.add_relation(operation(), other, related, RelationKind::Blocks, now).await.unwrap();
+        writer
+            .add_relation(operation(), other, related, RelationKind::Blocks, now)
+            .await
+            .unwrap();
         let revision = repo.diagnostics().await.unwrap().revision;
 
         for source in [comment_create, child_create, relation_create] {
-            assert_eq!(repo.undo(source, operation(), now).await.unwrap_err(), RepositoryError::Conflict);
+            assert_eq!(
+                repo.undo(source, operation(), now).await.unwrap_err(),
+                RepositoryError::Conflict
+            );
         }
         assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
         assert_eq!(repo.list_comments(commented).await.unwrap()[0].id, comment);
         assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
-        assert_eq!(repo.list_relations(related).await.unwrap(), [TaskRelation::blocks(other, related).unwrap()]);
+        assert_eq!(
+            repo.list_relations(related).await.unwrap(),
+            [TaskRelation::blocks(other, related).unwrap()]
+        );
     }
 
     #[tokio::test]
@@ -1362,9 +1405,17 @@ mod tests {
         let other = create(&repo, operation(), "Other", None, now).await;
         let comment = CommentId::new();
         repo.create_comment(
-            operation(), comment, child, CommentBody::new("Captured").unwrap(), now,
-        ).await.unwrap();
-        repo.add_relation(operation(), other, child, RelationKind::Blocks, now).await.unwrap();
+            operation(),
+            comment,
+            child,
+            CommentBody::new("Captured").unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.add_relation(operation(), other, child, RelationKind::Blocks, now)
+            .await
+            .unwrap();
 
         let delete = operation();
         let undo = operation();
@@ -1373,19 +1424,44 @@ mod tests {
         repo.delete_task(delete, parent, now).await.unwrap();
         repo.undo(delete, undo, now).await.unwrap();
         repo.undo(undo, redo, now).await.unwrap();
-        assert_eq!(repo.get_task(child).await.unwrap_err(), RepositoryError::NotFound);
+        assert_eq!(
+            repo.get_task(child).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
         repo.undo(redo, restored, now).await.unwrap();
         assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
         assert_eq!(repo.list_comments(child).await.unwrap()[0].id, comment);
-        assert_eq!(repo.list_relations(child).await.unwrap(), [TaskRelation::blocks(other, child).unwrap()]);
+        assert_eq!(
+            repo.list_relations(child).await.unwrap(),
+            [TaskRelation::blocks(other, child).unwrap()]
+        );
 
         let new_comment = CommentId::new();
-        let independent = repo.create_comment(
-            operation(), new_comment, child, CommentBody::new("Keep this too").unwrap(), now,
-        ).await.unwrap();
-        assert_eq!(repo.undo(restored, operation(), now).await.unwrap_err(), RepositoryError::Conflict);
-        assert_eq!(repo.diagnostics().await.unwrap().revision, i64::try_from(independent.event.revision).unwrap());
+        let independent = repo
+            .create_comment(
+                operation(),
+                new_comment,
+                child,
+                CommentBody::new("Keep this too").unwrap(),
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.undo(restored, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(independent.event.revision).unwrap()
+        );
         assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
-        assert!(repo.list_comments(child).await.unwrap().iter().any(|item| item.id == new_comment));
+        assert!(
+            repo.list_comments(child)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.id == new_comment)
+        );
     }
 }

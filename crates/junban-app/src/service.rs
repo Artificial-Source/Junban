@@ -24,12 +24,12 @@ use junban_domain::{
 
 use crate::requests::project_tasks;
 use crate::{
-    AiCredentialBindResult, AiMemoryListPage, AiSessionListPage, AppError, BindAiCredentialRequest,
-    AnalysisTaskScope, BulkAction, CalendarTasksPage, CancelAiResponseRequest, CatalogSnapshot,
-    ClearAiCredentialRequest, ClearAiSessionRequest, CollectedTasks, CommentPatch, CommittedEvent,
-    CommittedMutation, CreateAiMemoryRequest, CreateAiSessionRequest, DailyPlanPage,
-    DeleteAiMemoryRequest, DeleteAiSessionRequest, DopamineMenuPage, EatTheFrogPage, EndOfDayPage,
-    EventCatchUp, ExportFormat, FinishAiResponseRequest, LinkAiSessionMemoryRequest,
+    AiCredentialBindResult, AiMemoryListPage, AiSessionListPage, AnalysisTaskScope, AppError,
+    BindAiCredentialRequest, BulkAction, CalendarTasksPage, CancelAiResponseRequest,
+    CatalogSnapshot, ClearAiCredentialRequest, ClearAiSessionRequest, CollectedTasks, CommentPatch,
+    CommittedEvent, CommittedMutation, CreateAiMemoryRequest, CreateAiSessionRequest,
+    DailyPlanPage, DeleteAiMemoryRequest, DeleteAiSessionRequest, DopamineMenuPage, EatTheFrogPage,
+    EndOfDayPage, EventCatchUp, ExportFormat, FinishAiResponseRequest, LinkAiSessionMemoryRequest,
     ListAiMemoriesRequest, ListAiMessagesRequest, ListAiSessionsRequest, MoveTarget, NudgesPage,
     PluginCatalogQuery, PluginProjectQueryPage, PluginQueryError, PluginTagQueryPage,
     PluginTaskQuery, PluginTaskQueryPage, PreparedAiResponse, ProjectDraft, ProjectPatch,
@@ -1239,14 +1239,14 @@ where
         as_of: TaskListAsOf,
         scope: AnalysisTaskScope,
     ) -> Result<CollectedTasks, AppError> {
-        let page =
-            self.repository
-                .list_analysis_tasks(as_of, scope)
-                .await
-                .map_err(|error| match error {
-                    RepositoryError::OperationTooLarge => AppError::ResultLimitExceeded,
-                    error => AppError::from(error),
-                })?;
+        let page = self
+            .repository
+            .list_analysis_tasks(as_of, scope)
+            .await
+            .map_err(|error| match error {
+                RepositoryError::OperationTooLarge => AppError::ResultLimitExceeded,
+                error => AppError::from(error),
+            })?;
         Ok(CollectedTasks {
             tasks: page.tasks,
             revision: page.revision,
@@ -1671,8 +1671,7 @@ where
         operation_id: OperationId,
         request: ReserveDailyAiResponseRequest,
     ) -> Result<PreparedAiResponse, AppError> {
-        self
-            .repository
+        self.repository
             .reserve_daily_ai_response(operation_id, request, Timestamp::now())
             .await
             .map_err(AppError::from)
@@ -1683,8 +1682,7 @@ where
         operation_id: OperationId,
         request: RewriteAiResponseRequest,
     ) -> Result<PreparedAiResponse, AppError> {
-        self
-            .repository
+        self.repository
             .rewrite_ai_response(operation_id, request, Timestamp::now())
             .await
             .map_err(AppError::from)
@@ -1757,8 +1755,7 @@ where
         operation_id: OperationId,
         request: BindAiCredentialRequest,
     ) -> Result<AiCredentialBindResult, AppError> {
-        self
-            .repository
+        self.repository
             .bind_ai_credential(
                 operation_id,
                 request.target,
@@ -2007,7 +2004,10 @@ where
             stale_after_days,
         );
         let mut seen = HashSet::new();
-        let ids: Vec<_> = facts.rules.iter().flat_map(|rule| rule.task_ids.iter().copied())
+        let ids: Vec<_> = facts
+            .rules
+            .iter()
+            .flat_map(|rule| rule.task_ids.iter().copied())
             .filter(|id| seen.insert(*id))
             .collect();
         let [tasks] = project_tasks(collected.tasks, [&ids]);
@@ -2158,8 +2158,7 @@ where
             replace_existing,
             allow_downgrade,
         };
-        self
-            .repository
+        self.repository
             .install_plugin_admission(operation_id, admission, request, now)
             .await
             .map_err(AppError::from)
@@ -2173,8 +2172,7 @@ where
         allow_downgrade: bool,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        self
-            .repository
+        self.repository
             .install_bundled_plugin_admission(
                 operation_id,
                 admission,
@@ -2192,8 +2190,7 @@ where
         request: crate::InstallPluginRequest,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        self
-            .repository
+        self.repository
             .install_plugin(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2205,8 +2202,7 @@ where
         plugin_id: junban_plugin_sdk::PluginId,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        self
-            .repository
+        self.repository
             .uninstall_plugin(operation_id, plugin_id, now)
             .await
             .map_err(AppError::from)
@@ -2219,8 +2215,7 @@ where
         enabled: bool,
         now: Timestamp,
     ) -> Result<crate::PluginMutationOutcome, AppError> {
-        self
-            .repository
+        self.repository
             .set_plugin_desired_enabled(operation_id, plugin_id, enabled, now)
             .await
             .map_err(AppError::from)
@@ -2232,8 +2227,7 @@ where
         plugin_id: junban_plugin_sdk::PluginId,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .retry_plugin(operation_id, plugin_id, now)
             .await
             .map_err(AppError::from)
@@ -2252,8 +2246,7 @@ where
         request: crate::TrustPublisherRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .trust_publisher(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2265,8 +2258,7 @@ where
         key_id: junban_plugin_sdk::Sha256Digest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .revoke_publisher(operation_id, key_id, now)
             .await
             .map_err(AppError::from)
@@ -2287,8 +2279,7 @@ where
         enabled: bool,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .set_community_plugin_policy(operation_id, enabled, now)
             .await
             .map_err(AppError::from)
@@ -2310,8 +2301,7 @@ where
         request: crate::ReplacePluginGrantsRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .replace_plugin_grants(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2323,8 +2313,7 @@ where
         request: crate::RevokePluginGrantsRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .revoke_plugin_grants(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2359,8 +2348,7 @@ where
         request: crate::SetPluginSettingRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .set_plugin_setting(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2372,8 +2360,7 @@ where
         request: crate::DeletePluginSettingRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .delete_plugin_setting(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2541,8 +2528,7 @@ where
     ) -> Result<crate::CommittedPluginInvocation, AppError> {
         let planned =
             crate::plan_authorized_plugin_invocation_commit(request).map_err(AppError::from)?;
-        self
-            .repository
+        self.repository
             .commit_authorized_plugin_invocation(planned, now)
             .await
             .map_err(AppError::from)
@@ -2554,8 +2540,7 @@ where
         request: crate::DuePluginRetryRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .retry_due_plugin(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2567,8 +2552,7 @@ where
         request: crate::CompletePluginActivationRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .complete_plugin_activation(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2580,8 +2564,7 @@ where
         request: crate::RecordPluginAttemptFailureRequest,
         now: Timestamp,
     ) -> Result<CommittedMutation, AppError> {
-        self
-            .repository
+        self.repository
             .record_plugin_attempt_failure(operation_id, request, now)
             .await
             .map_err(AppError::from)
@@ -2592,8 +2575,7 @@ where
         request: crate::PluginGraphFenceRequest,
         now: Timestamp,
     ) -> Result<crate::PluginGraphFenceOutcome, AppError> {
-        self
-            .repository
+        self.repository
             .fence_plugin_graph(request, now)
             .await
             .map_err(AppError::from)
@@ -3840,7 +3822,8 @@ mod tests {
     #[test]
     fn service_keeps_repository_commit_subscription_alive_across_clones() {
         let repository = Arc::new(FakeRepository::new(Ok(mutation())));
-        let service = JunbanService::new(Arc::clone(&repository), Arc::new(RecordingSink::default()));
+        let service =
+            JunbanService::new(Arc::clone(&repository), Arc::new(RecordingSink::default()));
         let clone = service.clone();
         let sink = repository.commit_sink.lock().unwrap().clone().unwrap();
         drop(service);

@@ -267,7 +267,8 @@ pub(super) fn preserve_cyclic_relation_profile(
     connection: &Connection,
     profile_dir: &Path,
 ) -> rusqlite::Result<()> {
-    let mut statement = connection.prepare("SELECT from_task_id, to_task_id FROM task_relations")?;
+    let mut statement =
+        connection.prepare("SELECT from_task_id, to_task_id FROM task_relations")?;
     let mut rows = statement.query([])?;
     // Kahn's algorithm examines each persisted edge once, unlike testing reachability
     // separately from each root on every open.
@@ -354,7 +355,10 @@ pub(super) fn blocks_relation_exists(
     )
     .map_err(storage_error)?
     .query_row(
-        params![relation.from_task_id.to_string(), relation.to_task_id.to_string()],
+        params![
+            relation.from_task_id.to_string(),
+            relation.to_task_id.to_string()
+        ],
         |row| row.get(0),
     )
     .map_err(storage_error)
@@ -678,19 +682,40 @@ pub(super) mod tests {
         let a = create(&repo, operation(), "A", None, now).await;
         let b = create(&repo, operation(), "B", None, now).await;
         let kind = RelationKind::Blocks;
-        repo.add_relation(operation(), a, b, kind, now).await.unwrap();
+        repo.add_relation(operation(), a, b, kind, now)
+            .await
+            .unwrap();
         let removed = operation();
-        repo.remove_relation(removed, a, b, kind, now).await.unwrap();
-        let opposite = repo.add_relation(operation(), b, a, kind, now).await.unwrap();
+        repo.remove_relation(removed, a, b, kind, now)
+            .await
+            .unwrap();
+        let opposite = repo
+            .add_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
 
         let undo = operation();
-        assert_eq!(repo.undo(removed, undo, now).await.unwrap_err(), RepositoryError::Conflict);
-        assert_eq!(repo.diagnostics().await.unwrap().revision, i64::try_from(opposite.event.revision).unwrap());
-        assert_eq!(repo.list_relations(a).await.unwrap(), [TaskRelation::blocks(b, a).unwrap()]);
+        assert_eq!(
+            repo.undo(removed, undo, now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(opposite.event.revision).unwrap()
+        );
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(b, a).unwrap()]
+        );
 
-        repo.remove_relation(operation(), b, a, kind, now).await.unwrap();
+        repo.remove_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
         repo.undo(removed, undo, now).await.unwrap();
-        assert_eq!(repo.list_relations(a).await.unwrap(), [TaskRelation::blocks(a, b).unwrap()]);
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(a, b).unwrap()]
+        );
         repo.undo(undo, operation(), now).await.unwrap();
         assert!(repo.list_relations(a).await.unwrap().is_empty());
     }
@@ -706,17 +731,38 @@ pub(super) mod tests {
         let c = create(&repo, operation(), "C", None, now).await;
         let deleted = create(&repo, operation(), "Deleted", None, now).await;
         let kind = RelationKind::Blocks;
-        repo.add_relation(operation(), a, deleted, kind, now).await.unwrap();
-        repo.add_relation(operation(), deleted, b, kind, now).await.unwrap();
-        repo.add_relation(operation(), deleted, c, kind, now).await.unwrap();
+        repo.add_relation(operation(), a, deleted, kind, now)
+            .await
+            .unwrap();
+        repo.add_relation(operation(), deleted, b, kind, now)
+            .await
+            .unwrap();
+        repo.add_relation(operation(), deleted, c, kind, now)
+            .await
+            .unwrap();
         let delete = operation();
         repo.delete_task(delete, deleted, now).await.unwrap();
-        let opposite = repo.add_relation(operation(), b, a, kind, now).await.unwrap();
+        let opposite = repo
+            .add_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
 
-        assert_eq!(repo.undo(delete, operation(), now).await.unwrap_err(), RepositoryError::Conflict);
-        assert_eq!(repo.get_task(deleted).await.unwrap_err(), RepositoryError::NotFound);
-        assert_eq!(repo.diagnostics().await.unwrap().revision, i64::try_from(opposite.event.revision).unwrap());
-        assert_eq!(repo.list_relations(a).await.unwrap(), [TaskRelation::blocks(b, a).unwrap()]);
+        assert_eq!(
+            repo.undo(delete, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.get_task(deleted).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(opposite.event.revision).unwrap()
+        );
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(b, a).unwrap()]
+        );
         assert!(repo.list_relations(c).await.unwrap().is_empty());
     }
 
@@ -731,8 +777,12 @@ pub(super) mod tests {
             let a = create(&repo, operation(), "A", None, now).await;
             let b = create(&repo, operation(), "B", None, now).await;
             let c = create(&repo, operation(), "C", None, now).await;
-            repo.add_relation(operation(), a, b, kind, now).await.unwrap();
-            repo.add_relation(operation(), a, c, kind, now).await.unwrap();
+            repo.add_relation(operation(), a, b, kind, now)
+                .await
+                .unwrap();
+            repo.add_relation(operation(), a, c, kind, now)
+                .await
+                .unwrap();
             (a, b, c)
         };
         {
@@ -756,11 +806,20 @@ pub(super) mod tests {
         let snapshots: Vec<_> = fs::read_dir(snapshot_dir)
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("pre-relation-repair-"))
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("pre-relation-repair-")
+            })
             .collect();
         assert_eq!(snapshots.len(), 1);
         let read_original = || {
-            let original = Connection::open_with_flags(&snapshots[0], rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let original = Connection::open_with_flags(
+                &snapshots[0],
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
             list_relations(&original, a).unwrap()
         };
         let original_edges = read_original();
@@ -768,7 +827,9 @@ pub(super) mod tests {
         assert_eq!(repo.list_relations(a).await.unwrap(), original_edges);
         assert!(repo.create_backup().await.is_err());
 
-        repo.remove_relation(operation(), b, a, kind, now).await.unwrap();
+        repo.remove_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
         let backup = repo.create_backup().await.unwrap();
         repo.prepare_restore(backup).await.unwrap();
         assert_eq!(read_original(), original_edges);

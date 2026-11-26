@@ -1110,8 +1110,8 @@ pub(super) fn create_retention_gap(
     cursor: &PluginEventCursor,
     now: Timestamp,
 ) -> u64 {
-    set_community_plugin_policy(connection, OperationId::new(), false, now).unwrap();
-    set_community_plugin_policy(connection, OperationId::new(), true, now).unwrap();
+    append_irrelevant_settings_event(connection, now, "#112233");
+    append_irrelevant_settings_event(connection, now, "#223344");
     let head = global_revision(connection).unwrap();
     assert!(head > cursor.revision + 1);
     connection
@@ -3579,7 +3579,7 @@ fn resync_invocation_binds_identity_and_atomically_finalizes_kv_and_cursor() {
     );
     // A fixed-head resync may finalize after newer retained events arrive; catch-up
     // consumes that retained tail before live admission reopens.
-    set_community_plugin_policy(&mut connection, OperationId::new(), false, now).unwrap();
+    append_irrelevant_settings_event(&mut connection, now, "#112233");
     transition_invocation_for_test(
         &mut connection,
         TransitionPluginInvocationRequest {

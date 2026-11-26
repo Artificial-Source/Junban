@@ -777,6 +777,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
   - [x] Wave 5 protocol/recheck: [`evidence/phase-7-wave-5-protocol.md`](evidence/phase-7-wave-5-protocol.md) records SDK-owned typed source-manifest and permanent pack-sign-verify/public-checker tooling before ceremony, disposable-key preflight and public checks before one-time-key destruction, exact separate five-sample default/Rust/TypeScript corpora and byte budgets, and clean-candidate invalidation/single-commit/final-CI rules. `P7-W5-PLAN-001`–`003` are fixed and closed after the focused recheck approved the corrected protocol.
   - [x] Wave 5 implementation and Phase 7 closure: finalized signed references/registry, public-only checks, Linux/macOS/Windows reference and composition matrices, authoritative product dogfood, separate clean-candidate default/Rust/TypeScript reports, final security approval, docs/outcome, one squashed Phase commit, and exact-head final CI.
 - [x] 2026-11-25: refreshed host build toolchains and removed all 34 baseline Rust vulnerabilities; [Wave 1 evidence](evidence/wave-1-refresh.md) tracks validation and the sole upstream maintenance exception.
+- [ ] Wave 2 quality integration: [evidence and carry-forward decisions](evidence/wave-2-quality.md). Desktop work depends on the composed correctness, release/QA isolation, cross-platform and memory gates.
 - [ ] Phase 8 implementation.
 - [ ] Phase 9 implementation.
 - [x] User requested sequential execution through a new Phase 10 without pausing at phase boundaries.
@@ -844,6 +845,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - 2026-11-25 (owner): do not publish, tag, or release. OS builds are unsigned and must be documented as such. Use only a throwaway updater test key; create the real key with the owner later.
 - 2026-11-25 (owner): retain the hosted 24 MiB maximum warm / 32 MiB peak ceilings and target about 150 MB or less for the entire Linux desktop process tree.
 - 2026-11-25 (orchestrator): retain released rmcp rather than vendoring an MCP SDK solely for transitive chrono's unmaintained notice. The only permitted advisory exception is RUSTSEC-2026-0543; remove it once rmcp drops chrono. No vulnerability exceptions.
+- 2026-11-25 (orchestrator): retain historical signed TypeScript reference inputs; their independent npm audits fail on the authoring host, outside the shipped runtime. Wave 4 must provide a clean-audit starter and point new authors to it, not ask them to adopt the retained reference lock.
 - 2026-07-28: chose a fresh repository because there are no active users or compatibility obligations and the existing architecture would make a clean Rust runtime harder to achieve.
 - 2026-07-28: preserved the React design as a non-negotiable product contract.
 - 2026-07-28: chose SQLite as the only live store and Markdown as import/export.

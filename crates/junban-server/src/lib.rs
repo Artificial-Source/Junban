@@ -15,6 +15,8 @@ mod cursor;
 mod diagnostics;
 mod dto;
 mod error;
+mod http_listener;
+mod local_transport;
 mod maintenance;
 mod owner_runtime;
 #[cfg(feature = "plugin-sdk")]
@@ -61,7 +63,7 @@ use junban_app::{CommittedEvent, EventSink, TaskService};
 use junban_domain::{OperationId, sha256_hex};
 use junban_storage::{
     RecoveryOwner, SqliteRepository, atomic_replace_private_file, load_allowed_hosts,
-    save_allowed_hosts, write_private_file,
+    save_allowed_hosts,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -71,7 +73,6 @@ use thiserror::Error;
 use tokio::sync::Notify;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio_util::sync::CancellationToken;
-use tower_http::services::{ServeDir, ServeFile};
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{Http, HttpAuthScheme, SecurityScheme},
@@ -143,6 +144,8 @@ pub use crate::credentials::{
 };
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::dto::{PrincipalKindDto, PrincipalResponse};
+pub use crate::http_listener::serve_http;
+pub use crate::local_transport::{OwnerKeyPin, OwnerTransport};
 pub use crate::maintenance::MaintenanceGate;
 pub use crate::owner_runtime::{
     DataDirPlatform, LocalApiOwner, LocalApiOwnerError, default_profile_dir,
@@ -182,7 +185,7 @@ pub const TOKEN_FILE: &str = "access-token";
 pub const TOKEN_ROTATION_RECEIPT_FILE: &str = "access-token-rotation-receipt.json";
 pub const RUNTIME_FILE: &str = "runtime.json";
 /// Strict version for private `runtime.json` discovery records.
-pub const RUNTIME_METADATA_VERSION: u32 = 1;
+pub const RUNTIME_METADATA_VERSION: u32 = 2;
 const TOKEN_ROTATION_RECEIPT_VERSION: u8 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -278,8 +281,9 @@ pub struct RecoveryState {
     access_token: Arc<RwLock<String>>,
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
     auth_limiter: Arc<AuthLimiter>,
-    restore_active: Arc<AtomicBool>,
-    restore_complete: Arc<AtomicBool>,
+    maintenance: Arc<MaintenanceGate>,
+    #[cfg(test)]
+    restore_checkpoint: Arc<Mutex<Option<RecoveryRestoreCheckpoint>>>,
     instance_id: Arc<str>,
 }
 
@@ -291,13 +295,16 @@ impl RecoveryState {
     ) -> io::Result<Self> {
         let cli_hosts: Vec<String> = allowed_hosts.into_iter().collect();
         let hosts = load_allowed_hosts(owner.profile_dir(), cli_hosts)?;
+        let maintenance = MaintenanceGate::new();
+        maintenance.enter_recovery();
         Ok(Self {
             owner: Arc::new(owner),
             access_token: Arc::new(RwLock::new(access_token)),
             allowed_hosts: Arc::new(RwLock::new(hosts)),
             auth_limiter: Arc::new(AuthLimiter::new()),
-            restore_active: Arc::new(AtomicBool::new(false)),
-            restore_complete: Arc::new(AtomicBool::new(false)),
+            maintenance,
+            #[cfg(test)]
+            restore_checkpoint: Arc::new(Mutex::new(None)),
             instance_id: Arc::from(generate_instance_id()),
         })
     }
@@ -332,33 +339,46 @@ impl RecoveryState {
         Arc::clone(&self.owner)
     }
 
-    pub(crate) fn try_begin_restore(&self) -> Option<RecoveryRestorePermit> {
-        if self.restore_complete.load(Ordering::Acquire)
-            || self
-                .restore_active
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-        {
-            return None;
+    pub(crate) fn maintenance(&self) -> &MaintenanceGate {
+        &self.maintenance
+    }
+
+    pub(crate) fn try_begin_restore(&self) -> Option<maintenance::RestorePermit> {
+        self.maintenance.try_begin_restore()
+    }
+
+    /// Wait for any accepted restore after closing the listener.
+    pub async fn wait_for_restore(&self) {
+        self.maintenance.wait_for_restore().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_restore(&self, stage: RecoveryRestoreStage) {
+        let mut slot = self.restore_checkpoint.lock().unwrap();
+        let checkpoint = slot
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.stage == stage)
+            .then(|| slot.take().unwrap());
+        drop(slot);
+        if let Some(checkpoint) = checkpoint {
+            let _ = checkpoint.reached.send(());
+            let _ = checkpoint.release.blocking_recv();
         }
-        Some(RecoveryRestorePermit {
-            active: Arc::clone(&self.restore_active),
-        })
-    }
-
-    pub(crate) fn mark_restore_complete(&self) {
-        self.restore_complete.store(true, Ordering::Release);
     }
 }
 
-pub(crate) struct RecoveryRestorePermit {
-    active: Arc<AtomicBool>,
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryRestoreStage {
+    BeforeCutover,
+    AfterCutover,
 }
 
-impl Drop for RecoveryRestorePermit {
-    fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
-    }
+#[cfg(test)]
+struct RecoveryRestoreCheckpoint {
+    stage: RecoveryRestoreStage,
+    reached: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
 }
 
 #[cfg(test)]
@@ -435,11 +455,12 @@ impl AiResponseSetupTestGate {
 
 #[derive(Clone)]
 pub struct ServerState {
+    operator: Arc<RwLock<OperatorAuthority>>,
+    admin_writer: Arc<AsyncMutex<()>>,
     pub(crate) service: AppService,
     pub(crate) events: Arc<BroadcastEventSink>,
     pub(crate) reminder_wakes: Arc<ReminderWakeHub>,
     maintenance: Arc<MaintenanceGate>,
-    bearer_token: Arc<RwLock<Arc<str>>>,
     /// Hosts supplied at process start (CLI / bind address); never removed via API.
     cli_hosts: Arc<RwLock<Vec<String>>>,
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
@@ -448,10 +469,8 @@ pub struct ServerState {
     /// Hashed automation credentials loaded fail-closed at startup.
     pub(crate) automation_credentials: Arc<AutomationCredentialStore>,
     shutdown: CancellationToken,
-    /// Replaced on token rotation so active SSE forwarders observe cancellation.
+    /// Global stream generation for maintenance; its parent is process shutdown.
     session_cancel: Arc<Mutex<CancellationToken>>,
-    /// The sole durable token-rotation receipt, mirrored for request authentication.
-    rotation_receipt: Arc<Mutex<Option<TokenRotationReceipt>>>,
     /// Only one normal backup, restore, or export may own staged files at a time.
     staged_artifact_active: Arc<AtomicBool>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
@@ -507,6 +526,7 @@ struct RunningReminderCoordinator {
 #[cfg(feature = "plugin-sdk")]
 struct RunningPluginEventWorker {
     cancel: CancellationToken,
+    retry: tokio::sync::watch::Sender<Option<jiff::Timestamp>>,
     handle: tokio::task::JoinHandle<()>,
 }
 
@@ -565,20 +585,26 @@ impl ServerState {
             None,
             "server state initialized",
         );
+        let shutdown = CancellationToken::new();
         Ok(Self {
             service,
             events,
             reminder_wakes,
             maintenance: MaintenanceGate::new(),
-            bearer_token: Arc::new(RwLock::new(Arc::from(bearer_token))),
+            operator: Arc::new(RwLock::new(OperatorAuthority {
+                bearer: Arc::from(bearer_token),
+                generation: CancellationToken::new(),
+                receipt: rotation_receipt.map(Arc::new),
+                token_sync_pending: false,
+            })),
+            admin_writer: Arc::new(AsyncMutex::new(())),
             cli_hosts: Arc::new(RwLock::new(cli_hosts)),
             allowed_hosts: Arc::new(RwLock::new(allowed_hosts)),
             profile_dir,
             auth_limiter: Arc::new(AuthLimiter::new()),
             automation_credentials: Arc::new(automation_credentials),
-            shutdown: CancellationToken::new(),
-            session_cancel: Arc::new(Mutex::new(CancellationToken::new())),
-            rotation_receipt: Arc::new(Mutex::new(rotation_receipt)),
+            session_cancel: Arc::new(Mutex::new(shutdown.child_token())),
+            shutdown,
             staged_artifact_active: Arc::new(AtomicBool::new(false)),
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
@@ -623,6 +649,15 @@ impl ServerState {
     #[must_use]
     pub fn maintenance(&self) -> &MaintenanceGate {
         self.maintenance.as_ref()
+    }
+
+    pub(crate) fn try_begin_restore(&self) -> Option<maintenance::RestorePermit> {
+        self.maintenance.try_begin_restore()
+    }
+
+    /// Wait for any accepted restore after closing the listener.
+    pub async fn wait_for_restore(&self) {
+        self.maintenance.wait_for_restore().await;
     }
 
     /// Lazy AI runtime supervisor owned by the normal profile owner only.
@@ -766,48 +801,40 @@ impl ServerState {
         self.shutdown.clone()
     }
 
-    /// Token cancelled on process shutdown or session invalidation (token rotation).
-    #[must_use]
-    pub(crate) fn stream_cancel_token(&self) -> CancellationToken {
-        let linked = CancellationToken::new();
-        let shutdown = self.shutdown.clone();
-        let session = self
-            .session_cancel
-            .lock()
-            .expect("session cancel poisoned")
-            .clone();
-        let stop = linked.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = shutdown.cancelled() => {}
-                () = session.cancelled() => {}
-            }
-            stop.cancel();
-        });
-        linked
-    }
-
     /// Snapshot of the current bearer token (never log or put in diagnostics).
     #[must_use]
     pub(crate) fn current_token(&self) -> Arc<str> {
-        self.bearer_token
+        self.operator
             .read()
-            .expect("bearer token poisoned")
+            .expect("operator authority poisoned")
+            .bearer
             .clone()
     }
 
-    /// Snapshot of the effective Host allowlist.
-    #[must_use]
-    pub(crate) fn current_allowed_hosts(&self) -> HashSet<String> {
-        self.allowed_hosts
-            .read()
-            .expect("allowed hosts poisoned")
-            .clone()
+    /// Return the effective authorities and distinguish immutable listener hosts.
+    pub(crate) fn host_list_response(&self) -> dto::HostListResponse {
+        let cli = self.cli_hosts.read().expect("CLI hosts poisoned");
+        let allowed = self.allowed_hosts.read().expect("allowed hosts poisoned");
+        let mut cli_hosts = cli.clone();
+        cli_hosts.sort_unstable();
+        cli_hosts.dedup();
+        let mut hosts: Vec<_> = allowed.iter().cloned().collect();
+        hosts.sort_unstable();
+        let custom_hosts = hosts
+            .iter()
+            .filter(|host| cli_hosts.binary_search(host).is_err())
+            .cloned()
+            .collect();
+        dto::HostListResponse {
+            hosts,
+            cli_hosts,
+            custom_hosts,
+        }
     }
 
-    /// Replace persisted hosts and refresh the effective allowlist.
     /// Add listener-derived hosts after startup recovery and listener binding.
-    pub fn add_cli_hosts(&self, hosts: impl IntoIterator<Item = String>) {
+    pub async fn add_cli_hosts(&self, hosts: impl IntoIterator<Item = String>) {
+        let _writer = self.admin_writer.lock().await;
         let mut cli_hosts = self.cli_hosts.write().expect("CLI hosts poisoned");
         let mut allowed_hosts = self.allowed_hosts.write().expect("allowed hosts poisoned");
         for host in hosts {
@@ -818,110 +845,144 @@ impl ServerState {
         }
     }
 
-    pub(crate) fn set_persisted_hosts(
+    async fn admin_write<T, E>(
+        &self,
+        write: impl FnOnce(Self) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<io::Error> + Send + 'static,
+    {
+        // Never queue multiple disk operations onto the blocking pool. Once
+        // started, the worker owns the gate through publication, even on disconnect.
+        let writer = self.admin_writer.clone().lock_owned().await;
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _writer = writer;
+            write(state)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    pub(crate) async fn set_persisted_hosts(
         &self,
         persisted: Vec<String>,
-    ) -> io::Result<HashSet<String>> {
-        let cli_hosts = self.cli_hosts.read().expect("CLI hosts poisoned");
-        let mut effective: HashSet<String> = cli_hosts.iter().cloned().collect();
-        effective.extend(persisted);
-        save_allowed_hosts(&self.profile_dir, &effective, cli_hosts.as_slice())?;
-        *self.allowed_hosts.write().expect("allowed hosts poisoned") = effective.clone();
-        self.diagnostics.log(
-            DiagnosticSeverity::Info,
-            "hosts_updated",
-            None,
-            &format!("allowed host count is now {}", effective.len()),
-        );
-        Ok(effective)
+    ) -> io::Result<dto::HostListResponse> {
+        self.set_persisted_hosts_with(persisted, save_allowed_hosts)
+            .await
     }
 
-    /// Rotate the access token using a receipt-first crash-recovery protocol.
-    pub(crate) fn rotate_token(&self, operation_id: OperationId) -> io::Result<String> {
-        let mut receipt_guard = self
-            .rotation_receipt
-            .lock()
-            .expect("rotation receipt poisoned");
-        if let Some(receipt) = receipt_guard
-            .as_ref()
-            .filter(|receipt| receipt.matches_operation(&operation_id))
-        {
-            let issued_token = receipt.issued_token.clone();
-            self.finish_token_rotation(receipt)?;
-            return Ok(issued_token);
-        }
-
-        let previous_token = self.current_token();
-        let receipt = TokenRotationReceipt::new(
-            operation_id,
-            previous_token.as_ref(),
-            generate_access_token(),
-        );
-        if let Err(error) = persist_token_rotation_receipt(&self.profile_dir, &receipt) {
-            // A rename may have completed even when the following directory sync failed.
-            // Mirror the exact on-disk receipt so the same old-token retry remains recoverable.
-            if let Ok(Some(persisted)) = load_token_rotation_receipt(&self.profile_dir)
-                && persisted.operation_id == receipt.operation_id
-                && persisted.previous_token_sha256 == receipt.previous_token_sha256
-                && persisted.new_token_sha256 == receipt.new_token_sha256
-            {
-                *receipt_guard = Some(persisted);
+    async fn set_persisted_hosts_with(
+        &self,
+        persisted: Vec<String>,
+        persist: impl FnOnce(&Path, &HashSet<String>, &[String]) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<dto::HostListResponse> {
+        self.admin_write(move |state| {
+            let cli_hosts = state.cli_hosts.read().expect("CLI hosts poisoned").clone();
+            let mut effective: HashSet<_> = cli_hosts.iter().cloned().collect();
+            effective.extend(persisted);
+            let result = persist(&state.profile_dir, &effective, &cli_hosts);
+            if was_published(&result) {
+                let count = effective.len();
+                *state.allowed_hosts.write().expect("allowed hosts poisoned") = effective;
+                state.diagnostics.log(
+                    DiagnosticSeverity::Info,
+                    "hosts_updated",
+                    None,
+                    &format!("allowed host count is now {count}"),
+                );
             }
-            return Err(error);
-        }
-        *receipt_guard = Some(receipt.clone());
-        self.finish_token_rotation(&receipt)?;
-        Ok(receipt.issued_token)
+            result?;
+            Ok(state.host_list_response())
+        })
+        .await
     }
 
-    fn finish_token_rotation(&self, receipt: &TokenRotationReceipt) -> io::Result<()> {
-        let current = self.current_token();
-        if receipt.token_is_previous(current.as_ref()) {
-            write_token_atomic(&self.profile_dir, &receipt.issued_token)?;
-            {
-                let mut guard = self.bearer_token.write().expect("bearer token poisoned");
-                *guard = Arc::from(receipt.issued_token.as_str());
-            }
-            self.invalidate_sessions();
-            self.diagnostics.log(
-                DiagnosticSeverity::Info,
-                "token_rotated",
-                None,
-                "access token rotated; active streams closed",
-            );
-            return Ok(());
-        }
-        if receipt.token_is_issued(current.as_ref()) {
-            return Ok(());
-        }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "token rotation receipt does not match current token",
-        ))
+    async fn rotate_token(
+        &self,
+        authority: RotationAuthority,
+        operation_id: OperationId,
+    ) -> Result<String, RotationError> {
+        self.admin_write(move |state| state.rotate_under_writer(authority, operation_id))
+            .await
     }
 
-    fn previous_token_retry_allowed(&self, request: &Request, presented_token: &str) -> bool {
-        if request.method() != Method::POST || request.uri().path() != "/api/v1/auth/rotate" {
-            return false;
-        }
-        let Some(raw_operation_id) = request
-            .headers()
-            .get("idempotency-key")
-            .and_then(|value| value.to_str().ok())
-        else {
-            return false;
+    fn rotate_under_writer(
+        &self,
+        authority: RotationAuthority,
+        operation_id: OperationId,
+    ) -> Result<String, RotationError> {
+        let (current, last, token_sync_pending) = {
+            let snapshot = self.operator.read().expect("operator authority poisoned");
+            (
+                snapshot.bearer.clone(),
+                snapshot.receipt.clone(),
+                snapshot.token_sync_pending,
+            )
         };
-        let Ok(operation_id) = OperationId::parse(raw_operation_id) else {
-            return false;
-        };
-        self.rotation_receipt
-            .lock()
-            .expect("rotation receipt poisoned")
+        let exact = last
             .as_ref()
-            .is_some_and(|receipt| {
-                receipt.matches_operation(&operation_id)
-                    && receipt.token_is_previous(presented_token)
-            })
+            .filter(|receipt| receipt.matches_operation(&operation_id));
+        let receipt = match authority {
+            RotationAuthority::ReplayOnly(admitted) => exact
+                .filter(|receipt| Arc::ptr_eq(receipt, &admitted))
+                .ok_or(RotationError::Superseded)?
+                .clone(),
+            RotationAuthority::Fresh(admitted) => {
+                if let Some(receipt) = exact
+                    && (receipt.token_is_previous(&admitted) || receipt.token_is_issued(&admitted))
+                {
+                    receipt.clone()
+                } else if Arc::ptr_eq(&admitted, &current) {
+                    Arc::new(TokenRotationReceipt::new(
+                        operation_id,
+                        &current,
+                        generate_access_token(),
+                    ))
+                } else {
+                    return Err(RotationError::Superseded);
+                }
+            }
+        };
+        if receipt.token_is_previous(&current) {
+            // Receipt first, including a retry after a failed directory sync.
+            let result = persist_token_rotation_receipt(&self.profile_dir, &receipt);
+            if was_published(&result) {
+                self.operator
+                    .write()
+                    .expect("operator authority poisoned")
+                    .receipt = Some(receipt.clone());
+            }
+            result?;
+            let result = write_token_atomic(&self.profile_dir, &receipt.issued_token);
+            if was_published(&result) {
+                let mut snapshot = self.operator.write().expect("operator authority poisoned");
+                snapshot.generation.cancel();
+                snapshot.generation = CancellationToken::new();
+                snapshot.bearer = Arc::from(receipt.issued_token.as_str());
+                snapshot.token_sync_pending = result.is_err();
+                drop(snapshot);
+                self.diagnostics.log(
+                    DiagnosticSeverity::Info,
+                    "token_rotated",
+                    None,
+                    "access token rotated; active operator streams closed",
+                );
+            }
+            result?;
+        } else if receipt.token_is_issued(&current) {
+            if token_sync_pending {
+                write_token_atomic(&self.profile_dir, &receipt.issued_token)?;
+                self.operator
+                    .write()
+                    .expect("operator authority poisoned")
+                    .token_sync_pending = false;
+            }
+        } else {
+            return Err(RotationError::Superseded);
+        }
+        Ok(receipt.issued_token.clone())
     }
 
     pub(crate) fn try_acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
@@ -940,7 +1001,7 @@ impl ServerState {
     pub(crate) fn invalidate_sessions(&self) {
         let mut guard = self.session_cancel.lock().expect("session cancel poisoned");
         guard.cancel();
-        *guard = CancellationToken::new();
+        *guard = self.shutdown.child_token();
     }
 
     /// Start the single process-global reminder wake coordinator.
@@ -988,27 +1049,55 @@ impl ServerState {
         }
     }
 
+    /// Core request admission does not depend on optional guest availability.
+    /// The owner joins this task before draining the runtime and releasing the profile.
+    #[cfg(feature = "plugin-sdk")]
+    #[must_use]
+    pub fn spawn_plugin_startup(&self) -> tokio::task::JoinHandle<()> {
+        let state = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                () = state.shutdown.cancelled() => {}
+                result = async {
+                    let _transition = state.plugin_reconfigure.lock().await;
+                    state.start_plugin_runtime().await
+                } => {
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "optional plugin startup unavailable");
+                    }
+                }
+            }
+        })
+    }
+
     /// Reconcile persisted plugin authority and lazily start its event wake driver.
     ///
-    /// Production calls this either before request admission or while holding
-    /// `plugin_reconfigure` across an operator transition. Reconciliation-only
+    /// Production calls this while holding `plugin_reconfigure` at startup or
+    /// across an operator transition. Reconciliation-only
     /// repeated/concurrent calls are supported, and worker ownership is still singular.
     #[cfg(feature = "plugin-sdk")]
     pub async fn start_plugin_runtime(&self) -> Result<(), plugin_runtime::PluginRuntimeError> {
-        let snapshot = self.plugin_runtime.reconcile().await?;
-        if snapshot.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant {
-            self.ensure_plugin_event_worker();
+        let snapshot = self.plugin_runtime.reconcile().await;
+        let retry = self.plugin_runtime.next_reconcile_retry_at().await?;
+        if retry.is_some()
+            || snapshot
+                .as_ref()
+                .is_ok_and(|s| s.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant)
+        {
+            self.ensure_plugin_event_worker(retry);
         }
-        Ok(())
+        snapshot.map(|_| ())
     }
 
     #[cfg(feature = "plugin-sdk")]
-    fn ensure_plugin_event_worker(&self) {
+    fn ensure_plugin_event_worker(&self, next_retry: Option<jiff::Timestamp>) {
         let mut worker = self
             .plugin_event_worker
             .lock()
             .expect("plugin event worker poisoned");
-        if worker.is_some() {
+        if let Some(worker) = worker.as_ref() {
+            worker.retry.send_replace(next_retry);
             return;
         }
         let runtime = Arc::clone(&self.plugin_runtime);
@@ -1016,35 +1105,68 @@ impl ServerState {
         let mut events = self.events.subscribe();
         let cancel = self.shutdown.child_token();
         let worker_cancel = cancel.clone();
+        let (retry, mut deadlines) = tokio::sync::watch::channel(next_retry);
         #[cfg(test)]
         let reconciliations = Arc::clone(&self.plugin_event_reconciliations);
         #[cfg(test)]
         let reconciled = Arc::clone(&self.plugin_event_reconciled);
         let handle = tokio::spawn(async move {
+            let mut next_retry = next_retry;
             loop {
-                tokio::select! {
-                    () = worker_cancel.cancelled() => break,
-                    event = events.recv() => match event {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            let transition_guard = tokio::select! {
-                                biased;
-                                () = worker_cancel.cancelled() => break,
-                                guard = transition.lock() => guard,
-                            };
-                            let _ = runtime.reconcile().await;
-                            drop(transition_guard);
-                            #[cfg(test)]
-                            {
-                                reconciliations.fetch_add(1, Ordering::SeqCst);
-                                reconciled.notify_waiters();
-                            }
-                        }
-                        Err(broadcast::error::RecvError::Closed) => break,
+                let timer = async {
+                    if let Some(at) = next_retry {
+                        let delay = Duration::try_from(jiff::Timestamp::now().duration_until(at))
+                            .unwrap_or_default();
+                        tokio::time::sleep(delay).await;
+                    } else {
+                        std::future::pending::<()>().await;
                     }
+                };
+                tokio::select! {
+                    biased;
+                    () = worker_cancel.cancelled() => break,
+                    changed = deadlines.changed() => {
+                        if changed.is_err() { break; }
+                        next_retry = *deadlines.borrow_and_update();
+                        continue;
+                    }
+                    event = events.recv() => {
+                        if matches!(event, Err(broadcast::error::RecvError::Closed)) { break; }
+                    }
+                    () = timer => {}
+                }
+                let _guard = tokio::select! {
+                    biased;
+                    () = worker_cancel.cancelled() => break,
+                    guard = transition.lock() => guard,
+                };
+                let result = runtime.reconcile().await;
+                next_retry = runtime
+                    .next_reconcile_retry_at()
+                    .await
+                    .unwrap_or(next_retry);
+                if result.is_err()
+                    && let Some(at) = next_retry
+                {
+                    // A busy invocation can defer a due retry. Do not spin on
+                    // an overdue deadline when durable state hasn't changed.
+                    let backoff = jiff::Timestamp::now().checked_add(Duration::from_secs(1));
+                    if let Ok(backoff) = backoff {
+                        next_retry = Some(at.max(backoff));
+                    }
+                }
+                #[cfg(test)]
+                {
+                    reconciliations.fetch_add(1, Ordering::SeqCst);
+                    reconciled.notify_waiters();
                 }
             }
         });
-        *worker = Some(RunningPluginEventWorker { cancel, handle });
+        *worker = Some(RunningPluginEventWorker {
+            cancel,
+            retry,
+            handle,
+        });
         #[cfg(test)]
         self.plugin_event_worker_starts
             .fetch_add(1, Ordering::SeqCst);
@@ -1245,6 +1367,10 @@ fn plugin_route_table() -> Router<ServerState> {
         .route(
             "/api/v1/plugins/contributions",
             get(list_plugin_contributions),
+        )
+        .route(
+            "/api/v1/plugins/contributions/events",
+            get(routes::plugin_contribution_events),
         )
         .route("/api/v1/plugins/registry", get(list_plugin_registry))
         .route(
@@ -1609,11 +1735,12 @@ fn api_route_table() -> Router<ServerState> {
 }
 
 fn finish_api_router(router: Router<ServerState>, state: ServerState) -> Router {
-    // Layer order (outermost last): security → maintenance → body limit → handler.
+    // Layer order (outermost last): security → maintenance → body bounds → handler.
     // Authorization must reject before oversized/malformed body processing and before
     // maintenance/staging admission so missing scope cannot probe those surfaces.
     router
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(http_listener::finite_body_deadlines))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             maintenance_guard,
@@ -1627,10 +1754,10 @@ fn finish_api_router(router: Router<ServerState>, state: ServerState) -> Router 
 
 /// Builds the reusable API + static UI router.
 pub fn router(state: ServerState, web_dir: impl Into<PathBuf>) -> Router {
-    let web_dir = web_dir.into();
-    let index = web_dir.join("index.html");
-    let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
-    finish_api_router(api_route_table().fallback_service(static_files), state)
+    finish_api_router(
+        api_route_table().fallback_service(routes::static_assets(&web_dir.into())),
+        state,
+    )
 }
 
 /// API-only router for in-process temporary owners (no frontend assets).
@@ -1640,18 +1767,18 @@ pub fn api_only_router(state: ServerState) -> Router {
 
 /// Minimal lock-retaining router used when storage cannot open a normal service.
 ///
-/// Serves health, recovery status, static recovery UI, and authenticated complete-
-/// backup restore. Every other API path fails closed with 503.
+/// Serves public health/recovery status and UI, and operator maintenance status
+/// and complete-backup restore. Every other API path fails closed with 503.
 pub fn recovery_router(state: RecoveryState, web_dir: impl Into<PathBuf>) -> Router {
-    let web_dir = web_dir.into();
-    let index = web_dir.join("index.html");
-    let static_files = ServeDir::new(web_dir).fallback(ServeFile::new(index));
-
     Router::new()
         .route("/", get(routes::recovery_ui))
         .route("/recovery.js", get(routes::recovery_script))
         .route("/api/v1/health", get(routes::recovery_health))
         .route("/api/v1/recovery/status", get(routes::recovery_status))
+        .route(
+            "/api/v1/maintenance/status",
+            get(routes::recovery_maintenance_status),
+        )
         .route(
             "/api/v1/backup/restore",
             post(routes::recovery_restore_backup),
@@ -1664,8 +1791,9 @@ pub fn recovery_router(state: RecoveryState, web_dir: impl Into<PathBuf>) -> Rou
             "/api/{*path}",
             get(recovery_api_unavailable).fallback(recovery_api_unavailable),
         )
-        .fallback_service(static_files)
+        .fallback_service(routes::static_assets(&web_dir.into()))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(http_listener::finite_body_deadlines))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             recovery_security_guard,
@@ -1673,96 +1801,63 @@ pub fn recovery_router(state: RecoveryState, web_dir: impl Into<PathBuf>) -> Rou
         .with_state(state)
 }
 
-/// Outer middleware: process-wide maintenance / recovery admission.
+/// Process-wide admission, after Host, origin, and authorization checks.
 async fn maintenance_guard(
     State(state): State<ServerState>,
     request: Request,
     next: Next,
 ) -> Response {
-    let request_id = RequestId(Uuid::now_v7().to_string());
     let path = request.uri().path();
-    let gate = state.maintenance();
-
-    if gate.recovery_mode() {
-        if is_recovery_open_path(path) {
-            return next.run(request).await;
-        }
-        return secure_response(
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "recovery_mode",
-                "server is in recovery mode; only health and recovery endpoints are available",
-                false,
-                &request_id,
-            )
-            .into_response(),
-            &request_id,
-        );
-    }
-
-    if gate.restart_required() {
-        if path == "/api/v1/health" {
-            return next.run(request).await;
-        }
-        return secure_response(
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "restart_required",
-                "server restart is required after restore",
-                false,
-                &request_id,
-            )
-            .into_response(),
-            &request_id,
-        );
-    }
-
-    if gate.maintenance_active() {
-        if path == "/api/v1/health" {
-            return next.run(request).await;
-        }
-        return secure_response(
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "maintenance_mode",
-                "server is temporarily unavailable for maintenance",
-                true,
-                &request_id,
-            )
-            .into_response(),
-            &request_id,
-        );
-    }
-
-    // The restore handler owns the single-winner maintenance transition and must
-    // not count itself among the normal requests it drains.
-    if path == "/api/v1/backup/restore" {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(
+            path,
+            "/api/v1/health" | "/api/v1/recovery/status" | "/api/v1/maintenance/status"
+        )
+    {
         return next.run(request).await;
     }
 
-    if !gate.try_admit() {
-        return secure_response(
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "maintenance_mode",
-                "server is temporarily unavailable for maintenance",
-                true,
-                &request_id,
-            )
-            .into_response(),
-            &request_id,
-        );
+    let gate = state.maintenance();
+    let restore = *request.method() == Method::POST && path == "/api/v1/backup/restore";
+    if restore && (gate.is_normal() || gate.recovery_mode()) {
+        // The restore worker owns the exclusive barrier; it must not count itself.
+        return next.run(request).await;
+    }
+    if !restore && let Some(_admission) = gate.try_admit() {
+        return next.run(request).await;
     }
 
-    let response = next.run(request).await;
-    gate.release();
-    response
-}
-
-fn is_recovery_open_path(path: &str) -> bool {
-    path == "/api/v1/health"
-        || path == "/api/v1/backup/restore"
-        || path.starts_with("/api/v1/recovery/")
+    let (code, message, retryable) = if gate.recovery_mode() {
+        (
+            "recovery_mode",
+            "server is in recovery mode; only health and recovery endpoints are available",
+            false,
+        )
+    } else if gate.restart_required() {
+        (
+            "restart_required",
+            "server restart is required after restore",
+            false,
+        )
+    } else {
+        (
+            "maintenance_mode",
+            "server is temporarily unavailable for maintenance",
+            true,
+        )
+    };
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .expect("security guard");
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        code,
+        message,
+        retryable,
+        request_id,
+    )
+    .into_response()
 }
 
 async fn security_guard(
@@ -1852,8 +1947,8 @@ async fn security_guard(
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        let principal = match resolve_principal(&state, &request, presented) {
-            Some(principal) => principal,
+        let authenticated = match resolve_principal(&state, &request, presented) {
+            Some(authenticated) => authenticated,
             None => {
                 let status = state.auth_limiter.rejected_status();
                 let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
@@ -1882,10 +1977,26 @@ async fn security_guard(
             }
         };
 
-        match authorize(&principal, access) {
-            AuthorizationDecision::Allow => {
-                request.extensions_mut().insert(principal);
+        let decision = match authenticated {
+            AuthenticatedRequest::Rotation(authority) => {
+                // Only resolved for this exact POST. In particular, a replay
+                // never receives an operator Principal extension.
+                request.extensions_mut().insert(authority);
+                AuthorizationDecision::Allow
             }
+            AuthenticatedRequest::Ordinary(principal, stream) => {
+                let decision = authorize(&principal, access);
+                if decision == AuthorizationDecision::Allow {
+                    request.extensions_mut().insert(principal);
+                    if let Some(stream) = stream {
+                        request.extensions_mut().insert(stream);
+                    }
+                }
+                decision
+            }
+        };
+        match decision {
+            AuthorizationDecision::Allow => {}
             AuthorizationDecision::DenyOperatorOnly => {
                 state.log_diagnostic(
                     DiagnosticSeverity::Warning,
@@ -1946,29 +2057,101 @@ async fn security_guard(
     secure_response(response, &request_id)
 }
 
+struct OperatorAuthority {
+    bearer: Arc<str>,
+    generation: CancellationToken,
+    receipt: Option<Arc<TokenRotationReceipt>>,
+    token_sync_pending: bool,
+}
+
+#[derive(Clone)]
+enum RotationAuthority {
+    Fresh(Arc<str>),
+    ReplayOnly(Arc<TokenRotationReceipt>),
+}
+
+#[derive(Debug, thiserror::Error)]
+enum RotationError {
+    #[error("rotation authority was superseded")]
+    Superseded,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// A failed directory sync doesn't roll back a published private artifact.
+fn was_published(result: &io::Result<()>) -> bool {
+    result.is_ok()
+        || result
+            .as_ref()
+            .is_err_and(|e| junban_storage::durability_uncertain(e))
+}
+
+enum AuthenticatedRequest {
+    Ordinary(Principal, Option<sse::StreamAuthority>),
+    Rotation(RotationAuthority),
+}
+
 fn resolve_principal(
     state: &ServerState,
     request: &Request,
     presented: Option<&str>,
-) -> Option<Principal> {
+) -> Option<AuthenticatedRequest> {
     let presented = presented?;
-    if state.previous_token_retry_allowed(request, presented) {
-        return Some(Principal::Operator);
+    let path = request.uri().path();
+    let rotation = request.method() == Method::POST && path == "/api/v1/auth/rotate";
+    let session = matches!(
+        path,
+        "/api/v1/events" | "/api/v1/reminders/events" | "/api/v1/plugins/contributions/events"
+    )
+    .then(|| {
+        state
+            .session_cancel
+            .lock()
+            .expect("session cancel poisoned")
+            .clone()
+    });
+    {
+        let operator = state.operator.read().expect("operator authority poisoned");
+        let current = presented.as_bytes() == operator.bearer.as_bytes();
+        if current && rotation {
+            return Some(AuthenticatedRequest::Rotation(RotationAuthority::Fresh(
+                operator.bearer.clone(),
+            )));
+        }
+        if current {
+            let stream = session.map(|session| {
+                sse::StreamAuthority::new(session, operator.generation.clone(), None)
+            });
+            return Some(AuthenticatedRequest::Ordinary(Principal::Operator, stream));
+        }
+        if rotation
+            && let Some(receipt) = &operator.receipt
+            && request
+                .headers()
+                .get("idempotency-key")
+                .and_then(|key| key.to_str().ok())
+                .and_then(|key| OperationId::parse(key).ok())
+                .is_some_and(|id| receipt.matches_operation(&id))
+            && receipt.token_is_previous(presented)
+        {
+            return Some(AuthenticatedRequest::Rotation(
+                RotationAuthority::ReplayOnly(receipt.clone()),
+            ));
+        }
     }
-    let current = state.current_token();
-    // A receipt-first rotation whose token-file write failed has not completed;
-    // the still-current credential remains valid while an exact retry can finish it.
-    if presented.as_bytes() == current.as_bytes() {
-        return Some(Principal::Operator);
-    }
-    let now = jiff::Timestamp::now();
-    state
+    let automation = state
         .automation_credentials
-        .authenticate(presented, now)
-        .map(|automation| Principal::Automation {
+        .authenticate(presented, jiff::Timestamp::now())?;
+    let stream = session.map(|session| {
+        sse::StreamAuthority::new(session, automation.generation, automation.expires_at)
+    });
+    Some(AuthenticatedRequest::Ordinary(
+        Principal::Automation {
             id: automation.id,
             scopes: automation.scopes,
-        })
+        },
+        stream,
+    ))
 }
 
 /// Host/origin validation and bearer auth for recovery restore.
@@ -2026,7 +2209,11 @@ async fn recovery_security_guard(
     }
 
     let path = request.uri().path();
-    if path == "/api/v1/backup/restore" && !state.authenticate(request.headers()) {
+    if matches!(
+        path,
+        "/api/v1/backup/restore" | "/api/v1/maintenance/status"
+    ) && !state.authenticate(request.headers())
+    {
         let status = state.auth_limiter.rejected_status();
         let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
             (
@@ -2079,6 +2266,11 @@ fn normalize_api_error(response: Response, request_id: &RequestId) -> Response {
             "HTTP method is not allowed for this API route",
             false,
         ),
+        StatusCode::REQUEST_TIMEOUT => (
+            "request_body_timeout",
+            "request body made no progress",
+            true,
+        ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "body_too_large",
             "request body exceeds the configured limit",
@@ -2096,7 +2288,15 @@ fn normalize_api_error(response: Response, request_id: &RequestId) -> Response {
         ),
         _ => ("request_failed", "request was rejected", false),
     };
-    ApiError::new(status, code, message, retryable, request_id).into_response()
+    let mut error = ApiError::new(status, code, message, retryable, request_id).into_response();
+    if status == StatusCode::REQUEST_TIMEOUT
+        && let Some(connection) = response.headers().get(header::CONNECTION)
+    {
+        error
+            .headers_mut()
+            .insert(header::CONNECTION, connection.clone());
+    }
+    error
 }
 
 fn is_unsafe(method: &Method) -> bool {
@@ -2526,6 +2726,7 @@ struct ApiDoc;
     routes_plugins::set_plugin_setting,
     routes_plugins::delete_plugin_setting,
     routes_plugins::list_plugin_contributions,
+    routes::plugin_contribution_events,
     routes_plugins::render_plugin_surface,
     routes_plugins::invoke_plugin_command,
     routes_plugins::invoke_plugin_surface_action
@@ -2639,7 +2840,8 @@ pub fn load_or_create_token(profile_dir: &Path) -> io::Result<String> {
     Ok(token)
 }
 
-/// Private discovery record published by an active owner. Not authoritative and never secret-bearing.
+/// Owner-private discovery record. The address is a hint; the key pin is the
+/// trust anchor for TLS connections, not a bearer or other private key material.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeMetadata {
@@ -2647,6 +2849,7 @@ pub struct RuntimeMetadata {
     pub address: SocketAddr,
     pub pid: u32,
     pub instance_id: String,
+    pub owner_key_pin: OwnerKeyPin,
 }
 
 /// Strict decode failure for private runtime metadata.
@@ -2698,7 +2901,12 @@ pub struct RuntimeMetadataFile {
 }
 
 impl RuntimeMetadataFile {
-    pub fn create(profile_dir: &Path, address: SocketAddr, instance_id: &str) -> io::Result<Self> {
+    pub fn create(
+        profile_dir: &Path,
+        address: SocketAddr,
+        instance_id: &str,
+        owner_key_pin: OwnerKeyPin,
+    ) -> io::Result<Self> {
         if instance_id.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -2711,10 +2919,11 @@ impl RuntimeMetadataFile {
             address,
             pid: std::process::id(),
             instance_id: instance_id.to_owned(),
+            owner_key_pin,
         };
         let mut json = serde_json::to_vec_pretty(&metadata).map_err(io::Error::other)?;
         json.push(b'\n');
-        write_private_file(&path, &json)?;
+        atomic_replace_private_file(&path, &json)?;
         Ok(Self { path })
     }
 }

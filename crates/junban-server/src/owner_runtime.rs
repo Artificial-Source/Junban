@@ -123,13 +123,10 @@ impl From<OpenError> for LocalApiOwnerError {
         match error {
             OpenError::AlreadyOwned => Self::AlreadyOwned,
             OpenError::Io(error) => Self::Io(error),
-            OpenError::Database(message) => {
-                if message.contains("recovery") {
-                    Self::RecoveryRequired(message)
-                } else {
-                    Self::Database(message)
-                }
+            OpenError::RecoveryRequired => {
+                Self::RecoveryRequired("profile requires recovery before normal admission".into())
             }
+            OpenError::Database(message) => Self::Database(message),
         }
     }
 }
@@ -139,6 +136,7 @@ pub struct LocalApiOwner {
     profile_dir: PathBuf,
     address: SocketAddr,
     instance_id: String,
+    owner_key_pin: crate::OwnerKeyPin,
     state: Option<ServerState>,
     shutdown: CancellationToken,
     serve_handle: Option<JoinHandle<io::Result<()>>>,
@@ -177,6 +175,7 @@ impl LocalOwnerCleanup {
             let _ = handle.await;
         }
         if let Some(state) = self.state.as_ref() {
+            state.wait_for_restore().await;
             loop {
                 if state
                     .drain_ai_runtime(crate::AI_SHUTDOWN_DRAIN_DEADLINE)
@@ -214,18 +213,29 @@ impl Drop for LocalOwnerCleanup {
 }
 
 impl LocalApiOwner {
+    #[must_use]
+    pub fn owner_key_pin(&self) -> crate::OwnerKeyPin {
+        self.owner_key_pin
+    }
+
     /// Acquire the profile lock, recover dispatches, bind loopback, then publish metadata.
     pub async fn start(profile_dir: impl Into<PathBuf>) -> Result<Self, LocalApiOwnerError> {
         let profile_dir = profile_dir.into();
         // Lock before any database open — ProfileOwner enforces this ordering.
-        let owner = ProfileOwner::open(&profile_dir)?;
-        let token = load_or_create_token(&profile_dir)?;
-        let state = ServerState::new(
-            owner.repository(),
-            token,
-            Vec::<String>::new(),
-            &profile_dir,
-        )?;
+        let (profile_dir, owner, state, transport) = tokio::task::spawn_blocking(move || {
+            let owner = ProfileOwner::open(&profile_dir)?;
+            let token = load_or_create_token(&profile_dir)?;
+            let state = ServerState::new(
+                owner.repository(),
+                token,
+                Vec::<String>::new(),
+                &profile_dir,
+            )?;
+            let transport = crate::OwnerTransport::generate()?;
+            Ok::<_, LocalApiOwnerError>((profile_dir, owner, state, transport))
+        })
+        .await
+        .map_err(io::Error::other)??;
         state.recover_ai_dispatches().await?;
 
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
@@ -234,7 +244,7 @@ impl LocalApiOwner {
         if address.ip().is_loopback() {
             listener_hosts.push(format!("localhost:{}", address.port()));
         }
-        state.add_cli_hosts(listener_hosts);
+        state.add_cli_hosts(listener_hosts).await;
         let instance_id = state.instance_id().to_owned();
         let shutdown = state.shutdown_token();
         assert!(
@@ -249,42 +259,42 @@ impl LocalApiOwner {
         );
 
         let app = api_only_router(state.clone());
-        let serve_shutdown = shutdown.clone();
-        let serve_handle = tokio::spawn(async move {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async move {
-                    serve_shutdown.cancelled().await;
-                })
-                .await
-        });
+        let owner_key_pin = transport.pin();
+        let serve_handle = tokio::spawn(transport.serve(listener, app, shutdown.clone()));
 
-        // Publish discovery metadata only after the listener/task is live. Roll back the
-        // complete runtime if publication fails; dropping a JoinHandle would detach it.
-        let runtime_metadata =
-            match RuntimeMetadataFile::create(&profile_dir, address, &instance_id) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    // Revoke AI and speech before general shutdown and before awaiting Axum.
-                    state.begin_ai_shutdown();
-                    shutdown.cancel();
-                    serve_handle.abort();
-                    LocalOwnerCleanup::new(Some(state), Some(serve_handle), None, Some(owner))
-                        .finish()
-                        .await;
-                    return Err(error.into());
-                }
-            };
-
-        Ok(Self {
+        // Transfer the running owner, not just its path, into the blocking
+        // publication. Cancelling start cannot drop the lock mid-publication,
+        // orphan the listener, or remove the next owner's discovery record.
+        let mut runtime = Self {
             profile_dir,
             address,
             instance_id,
+            owner_key_pin,
             state: Some(state),
             shutdown,
             serve_handle: Some(serve_handle),
-            runtime_metadata: Some(runtime_metadata),
+            runtime_metadata: None,
             owner: Some(owner),
+        };
+        let (runtime, published) = tokio::task::spawn_blocking(move || {
+            let published = RuntimeMetadataFile::create(
+                &runtime.profile_dir,
+                runtime.address,
+                &runtime.instance_id,
+                runtime.owner_key_pin,
+            )
+            .map(|metadata| runtime.runtime_metadata = Some(metadata));
+            (runtime, published)
         })
+        .await
+        .map_err(io::Error::other)?;
+        match published {
+            Ok(()) => Ok(runtime),
+            Err(error) => {
+                runtime.shutdown().await;
+                Err(error.into())
+            }
+        }
     }
 
     #[must_use]
@@ -382,6 +392,18 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    #[test]
+    fn database_error_with_recovery_text_is_not_a_marker() {
+        let error = super::LocalApiOwnerError::from(OpenError::Database(
+            "unrelated recovery diagnostics".to_owned(),
+        ));
+        assert!(matches!(
+            error,
+            super::LocalApiOwnerError::Database(message)
+                if message == "unrelated recovery diagnostics"
+        ));
+    }
 
     #[test]
     fn unix_prefers_xdg_data_home() {

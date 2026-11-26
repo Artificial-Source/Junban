@@ -346,6 +346,7 @@ fn installed_plugin(
         runtime_state: state,
         granted_capabilities: vec![Capability::Commands],
         dependencies_satisfied: true,
+        policy_eligible: true,
         failure_count: 0,
         last_error_code: None,
         next_retry_at: None,
@@ -2499,6 +2500,7 @@ async fn parent_admission_enforces_four_per_plugin_cycles_and_depth_eight() {
         PluginHostLaunchPolicy::default(),
         callback_adapter,
         Arc::new(AtomicBool::new(false)),
+        broadcast::Sender::new(1),
         receiver,
     );
     actor.lifecycle = PluginRuntimeLifecycle::Running;
@@ -4651,6 +4653,7 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         Arc::new(DenyCallbacks),
     );
     supervisor.reconcile().await.unwrap();
+    let mut changes = supervisor.subscribe_contribution_changes();
 
     assert!(matches!(
         supervisor
@@ -4663,6 +4666,8 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         InvocationOutcome::Completed(_)
     ));
     service.wait_completion().await;
+    assert_eq!(changes.try_recv().unwrap(), plugin.plugin_id);
+    assert!(matches!(changes.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
     {
         let state = service.lock();
         assert_eq!(state.counts.reservations, 1);

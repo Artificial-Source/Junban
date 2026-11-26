@@ -2,11 +2,8 @@
 
 use axum::{
     Json,
-    body::Bytes,
-    extract::{
-        Extension, State,
-        rejection::{BytesRejection, JsonRejection},
-    },
+    body::{Body, Bytes, to_bytes},
+    extract::{Extension, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
 };
@@ -98,13 +95,13 @@ pub async fn create_voice_transcription(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    body: Body,
 ) -> Result<Json<TranscriptionResponse>, ApiError> {
-    let body = body.map_err(|_| body_too_large(&request_id))?;
-    if body.len() > MAX_SPEECH_MULTIPART_BODY_BYTES {
-        return Err(body_too_large(&request_id));
-    }
-    let (format, audio) = parse_audio_multipart(&headers, &body, &request_id)?;
+    let initial = state.service.get_settings().await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let (upload, format, audio) = ingest_transcription(
+        state.speech_runtime(), &initial.voice, &headers, body, &request_id,
+    ).await?;
     let serial = state.ai_reconfigure.lock().await;
     let settings = state
         .service
@@ -112,22 +109,12 @@ pub async fn create_voice_transcription(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let voice = &settings.voice;
-    if !voice.cloud_speech_enabled {
-        return Err(config_error(
-            "confirmed cloud speech is disabled",
-            &request_id,
-        ));
+    if !voice.cloud_speech_enabled || voice.stt_provider != initial.voice.stt_provider
+        || voice.stt_model != initial.voice.stt_model || voice.stt_credential_id != initial.voice.stt_credential_id
+    {
+        return Err(config_error("confirmed transcription destination changed during upload", &request_id));
     }
     let provider = voice.stt_provider;
-    if !matches!(
-        provider,
-        SpeechProviderPreset::OpenAi | SpeechProviderPreset::Groq
-    ) {
-        return Err(config_error(
-            "confirmed provider does not support server transcription",
-            &request_id,
-        ));
-    }
     let model = voice.stt_model.as_ref().ok_or_else(|| {
         config_error(
             "confirmed speech transcription model is unavailable",
@@ -157,6 +144,7 @@ pub async fn create_voice_transcription(
         .speech_runtime()
         .admit(SpeechActivityKind::Transcription)
         .map_err(|error| speech_runtime_error(error, &request_id))?;
+    drop(upload);
     // Admission remains serialized with confirmed config resolution; provider I/O does not.
     drop(serial);
     let result = guard
@@ -169,6 +157,26 @@ pub async fn create_voice_transcription(
     Ok(Json(TranscriptionResponse {
         text: result.text.into_string(),
     }))
+}
+
+// Hold the upload slot across parsing and until provider/lifecycle admission takes over.
+// Never hold the reconfiguration lock while reading an upload.
+pub(super) async fn ingest_transcription<'a>(
+    runtime: &'a crate::SpeechActivitySupervisor,
+    voice: &junban_domain::VoiceSettings,
+    headers: &HeaderMap,
+    body: Body,
+    request_id: &RequestId,
+) -> Result<(tokio::sync::SemaphorePermit<'a>, SpeechAudioFormat, Bytes), ApiError> {
+    let permit = runtime.try_admit_upload().map_err(|error| speech_runtime_error(error, request_id))?;
+    if !voice.cloud_speech_enabled || !matches!(voice.stt_provider, SpeechProviderPreset::OpenAi | SpeechProviderPreset::Groq)
+        || voice.stt_model.is_none() || voice.stt_credential_id.is_none()
+    {
+        return Err(config_error("cloud transcription requires a confirmed provider, model and credential", request_id));
+    }
+    let bytes = to_bytes(body, MAX_SPEECH_MULTIPART_BODY_BYTES).await.map_err(|_| body_too_large(request_id))?;
+    let (format, audio) = parse_audio_multipart(headers, &bytes, request_id)?;
+    Ok((permit, format, audio))
 }
 
 #[utoipa::path(

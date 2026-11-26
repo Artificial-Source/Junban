@@ -25,10 +25,7 @@ use junban_domain::{
     WeeklyDayStats, WeeklyReviewSummary, WeeklySuggestion, WorkHours,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::{
-    IntoParams, PartialSchema, ToSchema,
-    openapi::{RefOr, Schema},
-};
+use utoipa::{IntoParams, ToSchema};
 
 use crate::RequestId;
 use crate::cursor::encode_task_cursor;
@@ -371,6 +368,9 @@ impl CreateTaskRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchTaskRequest {
+    /// If present, reject a new edit unless the stored task still has this revision.
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -420,6 +420,7 @@ pub struct PatchTaskRequest {
 impl PatchTaskRequest {
     pub fn into_patch(self, request_id: &RequestId) -> Result<TaskPatch, ApiError> {
         Ok(TaskPatch {
+            expected_revision: self.expected_revision,
             title: map_opt(self.title, TaskTitle::new, request_id)?,
             description: map_opt(self.description, MarkdownText::new, request_id)?,
             priority: map_opt_null(self.priority, Priority::new, request_id)?,
@@ -1336,7 +1337,7 @@ pub struct TaskActivityResponse {
 
 // ── events / mutations ─────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceTypeDto {
     Task,
@@ -1356,37 +1357,6 @@ pub enum ResourceTypeDto {
     AiApproval,
     Plugin,
 }
-
-// Wave 1 persists plugin events but deliberately does not add them to the HTTP/OpenAPI
-// contract. Keep the existing public schema until the transport wave owns that change.
-#[allow(dead_code)]
-#[derive(ToSchema)]
-#[serde(rename_all = "snake_case")]
-enum PublicResourceTypeSchema {
-    Task,
-    Project,
-    Section,
-    Tag,
-    Template,
-    SavedFilter,
-    Comment,
-    Relation,
-    Operation,
-    TimeBlock,
-    TimeSlot,
-    Settings,
-    AiSession,
-    AiMemory,
-    AiApproval,
-}
-
-impl PartialSchema for ResourceTypeDto {
-    fn schema() -> RefOr<Schema> {
-        PublicResourceTypeSchema::schema()
-    }
-}
-
-impl ToSchema for ResourceTypeDto {}
 
 impl From<ResourceType> for ResourceTypeDto {
     fn from(value: ResourceType) -> Self {
@@ -1426,7 +1396,7 @@ impl From<ResourceRef> for ResourceRefDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(tag = "resource_type", rename_all = "snake_case")]
 pub enum ResourceSnapshotDto {
     Task { task: TaskDto },
@@ -1440,29 +1410,6 @@ pub enum ResourceSnapshotDto {
     TimeSlot { time_slot: TimeSlotDto },
     Plugin { plugin: PluginSummaryDto },
 }
-
-#[allow(dead_code)]
-#[derive(ToSchema)]
-#[serde(tag = "resource_type", rename_all = "snake_case")]
-enum PublicResourceSnapshotSchema {
-    Task { task: TaskDto },
-    Project { project: ProjectDto },
-    Section { section: SectionDto },
-    Tag { tag: TagDto },
-    Template { template: TemplateDto },
-    SavedFilter { saved_filter: SavedFilterDto },
-    Comment { comment: CommentDto },
-    TimeBlock { time_block: TimeBlockDto },
-    TimeSlot { time_slot: TimeSlotDto },
-}
-
-impl PartialSchema for ResourceSnapshotDto {
-    fn schema() -> RefOr<Schema> {
-        PublicResourceSnapshotSchema::schema()
-    }
-}
-
-impl ToSchema for ResourceSnapshotDto {}
 
 impl From<ResourceSnapshot> for ResourceSnapshotDto {
     fn from(value: ResourceSnapshot) -> Self {
@@ -1497,7 +1444,7 @@ impl From<ResourceSnapshot> for ResourceSnapshotDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PluginSummaryDto {
     pub plugin_id: String,
     pub name: String,
@@ -2077,7 +2024,7 @@ impl From<CommittedEvent> for CommittedEventDto {
         Self {
             revision: event.revision,
             operation_id: event.operation_id.to_string(),
-            event_type: event.event_type.as_str().to_owned(),
+            event_type: event.event_type.into_string(),
             occurred_at: event.occurred_at,
             primary: event.primary.map(Into::into),
             snapshot: event.snapshot.map(Into::into),
@@ -2112,6 +2059,8 @@ pub struct HealthResponse {
     pub status: &'static str,
     /// Random per-process id mirrored from private runtime metadata.
     pub instance_id: String,
+    pub maintenance_active: bool,
+    pub restart_required: bool,
 }
 
 /// Process-wide maintenance barrier snapshot.
@@ -2226,6 +2175,10 @@ pub struct CreateAutomationCredentialRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostListResponse {
     pub hosts: Vec<String>,
+    /// Listener/configuration authorities that cannot be removed via this endpoint.
+    pub cli_hosts: Vec<String>,
+    /// Persisted hostnames which can be replaced by a PUT.
+    pub custom_hosts: Vec<String>,
 }
 
 /// Replace the persisted Host allowlist (CLI hosts are always retained).

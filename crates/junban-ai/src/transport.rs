@@ -23,7 +23,7 @@ use crate::ids::ProviderKind;
 use crate::normalize::{
     FrameNormalizer, NormalizedProviderFrame, normalize_openai_compatible_data,
 };
-use crate::retry::{RequestBodyPhase, parse_retry_after};
+use crate::retry::parse_retry_after;
 use crate::sse::SseDecoder;
 use crate::stream::NormalizedStreamEvent;
 
@@ -88,7 +88,6 @@ where
 
     let mut decoder = SseDecoder::new();
     let mut normalizer = FrameNormalizer::new(kind);
-    let mut body_phase = RequestBodyPhase::PreBody;
     let mut saw_terminal = false;
     let mut response = response;
     let cancel = run.token();
@@ -100,7 +99,7 @@ where
                 return Err(ProviderError::Cancelled);
             }
             next = response.chunk() => {
-                next.map_err(|error| map_body_error(error, body_phase))?
+                next.map_err(map_body_error)?
             }
         };
 
@@ -110,7 +109,6 @@ where
         if chunk.is_empty() {
             continue;
         }
-        body_phase = RequestBodyPhase::BodyAccepted;
 
         let sse_events = decoder.push(&chunk)?;
         emit_normalized(
@@ -381,7 +379,7 @@ async fn read_bounded_success_body(
                 return Err(ProviderError::Cancelled);
             }
             next = response.chunk() => {
-                next.map_err(|error| map_body_error(error, RequestBodyPhase::BodyAccepted))?
+                next.map_err(map_body_error)?
             }
         };
         let Some(chunk) = chunk else {
@@ -418,20 +416,20 @@ where
         result = future => result.map_err(|error| {
             let err = if error.is_timeout() {
                 ProviderError::Timeout
-            } else {
+            } else if error.is_connect() {
                 ProviderError::connect(error.to_string())
+            } else {
+                // Losing response headers does not prove the provider missed the POST.
+                ProviderError::stream(error.to_string())
             };
             err.scrub_secret_opt(active_secret)
         }),
     }
 }
 
-fn map_body_error(error: reqwest::Error, phase: RequestBodyPhase) -> ProviderError {
+fn map_body_error(error: reqwest::Error) -> ProviderError {
     if error.is_timeout() {
         return ProviderError::Timeout;
-    }
-    if phase == RequestBodyPhase::PreBody && (error.is_connect() || error.is_request()) {
-        return ProviderError::connect(error.to_string());
     }
     ProviderError::stream(error.to_string())
 }

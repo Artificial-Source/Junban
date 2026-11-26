@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use junban_ai::{
-    MAX_PROVIDER_RESPONSE_BYTES, MAX_PROVIDER_STREAM_FRAME_BYTES, MAX_RETRY_AFTER,
-    NormalizedStreamEvent, ProviderError, ProviderHttpFactory, RequestBodyPhase, RetryDecision,
-    RunCancel, bearer_authorization_header, classify_retry, consume_openai_compatible_sse,
-    redact_sensitive,
+    ChatMessage, ChatRole, FrameNormalizer, MAX_PROVIDER_RESPONSE_BYTES,
+    MAX_PROVIDER_STREAM_FRAME_BYTES, MAX_RETRY_AFTER, ModelId, NormalizedProviderFrame,
+    NormalizedStreamEvent, ProviderChatRequest, ProviderEndpoint, ProviderError, ProviderHttpFactory,
+    ProviderKind, ProviderPreset, RequestBodyPhase, RetryDecision, RunCancel, SecretString, ToolCall,
+    bearer_authorization_header, classify_retry, consume_openai_compatible_sse, descriptor,
+    prepare_chat_request, redact_sensitive,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -244,6 +246,67 @@ async fn sensitive_error_redaction_strips_secrets() {
     let (_name, value) = bearer_authorization_header("sk-live-super-secret").unwrap();
     assert!(value.is_sensitive());
     assert!(!format!("{value:?}").contains("sk-live-super-secret"));
+}
+
+#[test]
+fn gemini_continuation_preserves_names_and_optional_ids() {
+    let endpoint = ProviderEndpoint::resolve(
+        descriptor(ProviderPreset::Gemini),
+        None,
+        Some(SecretString::new("fixture-key")),
+    )
+    .unwrap();
+    let mut request = ProviderChatRequest {
+        model: ModelId::new("gemini-fixture").unwrap(),
+        messages: vec![ChatMessage::user("Read two things.")],
+        tools: Vec::new(),
+        max_output_tokens: None,
+    };
+    let first = prepare_chat_request(&endpoint, &request).unwrap();
+    assert_eq!(first.body["contents"], serde_json::json!([
+        {"role": "user", "parts": [{"text": "Read two things."}]}
+    ]));
+
+    let mut normalizer = FrameNormalizer::new(ProviderKind::GeminiGenerateContent);
+    let NormalizedProviderFrame::Events(events) = normalizer
+        .push_data(r#"{"candidates":[{"content":{"parts":[
+            {"functionCall":{"id":"native-41","name":"list_projects","args":{}}},
+            {"functionCall":{"name":"list_tags","args":{}}}
+        ]}}]}"#)
+        .unwrap()
+    else {
+        panic!("expected tool proposals");
+    };
+    let mut calls = Vec::new();
+    let mut responses = Vec::new();
+    for event in events {
+        if let NormalizedStreamEvent::ToolProposed {
+            call_id, provider_call_id, name, arguments,
+        } = event
+        {
+            let response = serde_json::json!({"tool": name}).to_string();
+            responses.push(ChatMessage::tool_result(call_id.clone(), response));
+            calls.push(ToolCall { call_id, provider_call_id, name, arguments });
+        }
+    }
+    request.messages.push(ChatMessage {
+        role: ChatRole::Assistant,
+        content: String::new(),
+        tool_call_id: None,
+        tool_calls: calls,
+    });
+    request.messages.extend(responses);
+    let follow_up = prepare_chat_request(&endpoint, &request).unwrap();
+    assert_eq!(&follow_up.body["contents"].as_array().unwrap()[1..], &[
+        serde_json::json!({"role":"model","parts":[
+            {"functionCall":{"id":"native-41","name":"list_projects","args":{}}},
+            {"functionCall":{"name":"list_tags","args":{}}}
+        ]}),
+        serde_json::json!({"role":"user","parts":[
+            {"functionResponse":{"id":"native-41","name":"list_projects","response":{"tool":"list_projects"}}},
+            {"functionResponse":{"name":"list_tags","response":{"tool":"list_tags"}}}
+        ]}),
+    ]);
 }
 
 async fn stream_url(url: &str) -> Result<Vec<NormalizedStreamEvent>, ProviderError> {

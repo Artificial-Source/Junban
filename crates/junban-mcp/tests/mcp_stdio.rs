@@ -154,15 +154,7 @@ fn write_rpc(stdin: &mut impl Write, value: &Value) {
 }
 
 fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Instant) -> Value {
-    initialize_protocol(stdin, reader, deadline, "2025-11-25")
-}
-
-fn initialize_protocol(
-    stdin: &mut impl Write,
-    reader: &mut impl BufRead,
-    deadline: Instant,
-    version: &str,
-) -> Value {
+    const VERSION: &str = "2025-11-25";
     write_rpc(
         stdin,
         &json!({
@@ -170,7 +162,7 @@ fn initialize_protocol(
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": version,
+                "protocolVersion": VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "junban-wave3-test", "version": "0.0.0"}
             }
@@ -178,7 +170,7 @@ fn initialize_protocol(
     );
     let init = read_rpc_line(reader, deadline);
     assert_eq!(init["id"], 1);
-    assert_eq!(init["result"]["protocolVersion"], version, "{init}");
+    assert_eq!(init["result"]["protocolVersion"], VERSION, "{init}");
     write_rpc(
         stdin,
         &json!({
@@ -1224,8 +1216,18 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     write_operator_token(&profile);
     let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
     let deadline = Instant::now() + Duration::from_secs(45);
-    let init = initialize_protocol(&mut stdin, &mut reader, deadline, "2026-07-28");
-    assert_eq!(init["result"]["serverInfo"]["name"], "junban-mcp");
+    let mut request = |id, method, mut params: Value| {
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "junban-test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        rpc(&mut stdin, &mut reader, deadline, id, method, params)
+    };
+    let discover = request(1, "server/discover", json!({}));
+    let result = &discover["result"];
+    assert!(result["supportedVersions"].as_array().unwrap().contains(&json!("2026-07-28")));
+    assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "junban-mcp");
     for (index, (method, field)) in [
         ("tools/list", "tools"),
         ("resources/list", "resources"),
@@ -1235,14 +1237,7 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     .into_iter()
     .enumerate()
     {
-        let response = rpc(
-            &mut stdin,
-            &mut reader,
-            deadline,
-            index as u64 + 2,
-            method,
-            json!({}),
-        );
+        let response = request(index as u64 + 2, method, json!({}));
         let result = &response["result"];
         assert!(result[field].is_array(), "{response}");
         assert_eq!(result["resultType"], "complete");
@@ -1251,37 +1246,25 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     }
     let due_date = "2031-02-04";
     let remind_at = "2031-02-03T10:00:00Z";
-    let created = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let created = request(
         6,
         "tools/call",
         json!({"name":"create_task","arguments":{"title":"First reminder","due_date":due_date}}),
     );
     let id = extract_task_id(&created);
-    let first = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let first = request(
         7,
         "tools/call",
         json!({"name":"list_task_reminders","arguments":{"task_id":id}}),
     );
     assert_eq!(first["result"]["structuredContent"]["reminders"], json!([]));
-    let set = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let set = request(
         8,
         "tools/call",
         json!({"name":"reschedule_reminder","arguments":{"task_id":id,"remind_at":remind_at}}),
     );
     assert_eq!(set["result"]["isError"], false, "{set}");
-    let scheduled = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let scheduled = request(
         9,
         "tools/call",
         json!({"name":"list_task_reminders","arguments":{"task_id":id}}),
@@ -1290,10 +1273,7 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     assert_eq!(reminders.as_array().unwrap().len(), 1);
     assert_eq!(reminders[0]["remind_at"], remind_at);
     assert_eq!(reminders[0]["state"], "pending");
-    let task = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let task = request(
         10,
         "resources/read",
         json!({"uri":format!("junban://tasks/{id}")}),
@@ -1301,10 +1281,7 @@ fn modern_discovery_and_first_reminder_preserve_due_date() {
     let body: Value =
         serde_json::from_str(task["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(body["due_date"], due_date);
-    let invalid = rpc(
-        &mut stdin,
-        &mut reader,
-        deadline,
+    let invalid = request(
         11,
         "tools/call",
         json!({"name":"create_task","arguments":{"title":"Bad date","due_date":"2030-02-30"}}),

@@ -2022,6 +2022,51 @@ fn reconcile_task_snapshot(
     Ok(true)
 }
 
+/// All opens of the same affected epoch share one immutable original, even
+/// while the operator edits the graph before fully resolving its cycles.
+pub(super) fn preserve_relation_repair_original(
+    connection: &Connection,
+    profile_dir: &Path,
+) -> rusqlite::Result<()> {
+    fn identity(db: &Connection) -> rusqlite::Result<(String, i64)> {
+        db.query_row(
+            "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+    let (epoch, revision) = identity(connection)?;
+    let epoch_id = TaskId::parse(&epoch).map_err(|_| migration_err("invalid profile epoch"))?;
+    let path = ensure_backup_dirs(profile_dir)?.join(format!(
+        "pre-relation-repair-{epoch_id}{PRE_MIGRATION_BACKUP_SUFFIX}"
+    ));
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {
+            let original = open_readonly(&path)?;
+            validate_pre_migration_backup(&original, CURRENT_SCHEMA_VERSION)?;
+            let (original_epoch, original_revision) = identity(&original)?;
+            if original_epoch != epoch
+                || original_revision > revision
+                || !crate::detail_ops::contains_dependency_cycle(&original)?
+            {
+                return Err(migration_err(
+                    "relation repair original does not match the affected profile",
+                ));
+            }
+            // A previous successful rename may have reported a directory-sync
+            // failure. Require that entry to be durable before admitting edits.
+            crate::sync_private_file_parent(&path).map_err(io_to_sqlite)
+        }
+        Ok(_) => Err(migration_err(
+            "relation repair original is not a regular file",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            create_verified_snapshot_at(connection, CURRENT_SCHEMA_VERSION, &path)
+        }
+        Err(error) => Err(io_to_sqlite(error)),
+    }
+}
+
 /// Verify and durably publish a WAL-safe, standalone snapshot without changing the
 /// live connection. The exact original schema may differ from today's authority.
 pub(super) fn create_verified_pre_migration_backup(
@@ -2036,7 +2081,16 @@ pub(super) fn create_verified_pre_migration_backup(
         "{prefix}{stamp}-{}{PRE_MIGRATION_BACKUP_SUFFIX}",
         TaskId::new(),
     ));
-    let (file, temp) = crate::create_private_artifact_temp(&backup_path).map_err(io_to_sqlite)?;
+    create_verified_snapshot_at(connection, expected_version, &backup_path)?;
+    Ok(backup_path)
+}
+
+fn create_verified_snapshot_at(
+    connection: &Connection,
+    expected_version: i64,
+    backup_path: &Path,
+) -> rusqlite::Result<()> {
+    let (file, temp) = crate::create_private_artifact_temp(backup_path).map_err(io_to_sqlite)?;
     drop(file);
     let result = (|| {
         let mut copy = Connection::open(&temp)?;
@@ -2061,10 +2115,10 @@ pub(super) fn create_verified_pre_migration_backup(
             .open(&temp)
             .and_then(|file| file.sync_all())
             .map_err(io_to_sqlite)?;
-        crate::publish_private_artifact(&temp, &backup_path, false).map_err(|error| {
+        crate::publish_private_artifact(&temp, backup_path, false).map_err(|error| {
             migration_err(format!("could not publish pre-migration snapshot: {error}"))
         })?;
-        Ok(backup_path)
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -2084,9 +2138,16 @@ fn ensure_backup_dirs(profile_dir: &Path) -> rusqlite::Result<PathBuf> {
 
 fn verify_pre_migration_backup(path: &Path, expected_version: i64) -> rusqlite::Result<()> {
     let connection = open_readonly(path)?;
-    assert_migration_history(&connection, expected_version)?;
-    assert_integrity_clean(&connection)?;
-    assert_foreign_keys_clean(&connection)
+    validate_pre_migration_backup(&connection, expected_version)
+}
+
+fn validate_pre_migration_backup(
+    connection: &Connection,
+    expected_version: i64,
+) -> rusqlite::Result<()> {
+    assert_migration_history(connection, expected_version)?;
+    assert_integrity_clean(connection)?;
+    assert_foreign_keys_clean(connection)
 }
 
 fn canonical_schema(version: i64) -> rusqlite::Result<Vec<MigrationSchemaObject>> {

@@ -16,7 +16,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::helpers::{constraint_conflict, validation};
-use crate::migration::{CURRENT_SCHEMA_VERSION, create_verified_pre_migration_backup};
+use crate::migration::preserve_relation_repair_original;
 use crate::ops_types::{Inverse, PostImage, undo_pair};
 use crate::rows::{
     field_activity, load_comment, load_comments_for_tasks, load_relations_touching, parse_sql,
@@ -267,6 +267,13 @@ pub(super) fn preserve_cyclic_relation_profile(
     connection: &Connection,
     profile_dir: &Path,
 ) -> rusqlite::Result<()> {
+    if contains_dependency_cycle(connection)? {
+        preserve_relation_repair_original(connection, profile_dir)?;
+    }
+    Ok(())
+}
+
+pub(super) fn contains_dependency_cycle(connection: &Connection) -> rusqlite::Result<bool> {
     let mut statement =
         connection.prepare("SELECT from_task_id, to_task_id FROM task_relations")?;
     let mut rows = statement.query([])?;
@@ -295,15 +302,7 @@ pub(super) fn preserve_cyclic_relation_profile(
             }
         }
     }
-    if !graph.is_empty() {
-        create_verified_pre_migration_backup(
-            connection,
-            profile_dir,
-            CURRENT_SCHEMA_VERSION,
-            "pre-relation-repair-",
-        )?;
-    }
-    Ok(())
+    Ok(!graph.is_empty())
 }
 
 /// The only ordinary or compensating insertion path for dependency edges.
@@ -803,20 +802,23 @@ pub(super) mod tests {
 
         let owner = ProfileOwner::open(&profile.0).unwrap();
         let repo = owner.repository();
-        let snapshots: Vec<_> = fs::read_dir(snapshot_dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("pre-relation-repair-")
-            })
-            .collect();
-        assert_eq!(snapshots.len(), 1);
+        let snapshots = || {
+            fs::read_dir(&snapshot_dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("pre-relation-repair-")
+                })
+                .collect::<Vec<_>>()
+        };
+        let originals = snapshots();
+        assert_eq!(originals.len(), 1);
         let read_original = || {
             let original = Connection::open_with_flags(
-                &snapshots[0],
+                &originals[0],
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .unwrap();
@@ -826,6 +828,25 @@ pub(super) mod tests {
         assert_eq!(original_edges.len(), 3);
         assert_eq!(repo.list_relations(a).await.unwrap(), original_edges);
         assert!(repo.create_backup().await.is_err());
+
+        // Resolving some edges without breaking the cycle must not replace the
+        // pre-repair original or allocate another full database on each open.
+        repo.remove_relation(operation(), a, c, kind, now)
+            .await
+            .unwrap();
+        drop(repo);
+        drop(owner);
+        let retained = profile.0.join("retained-original.sqlite3");
+        fs::rename(&originals[0], &retained).unwrap();
+        fs::write(&originals[0], b"not a verified original").unwrap();
+        assert!(ProfileOwner::open(&profile.0).is_err());
+        fs::remove_file(&originals[0]).unwrap();
+        fs::rename(&retained, &originals[0]).unwrap();
+        drop(ProfileOwner::open(&profile.0).unwrap());
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        assert_eq!(snapshots(), originals);
+        assert_eq!(read_original(), original_edges);
 
         repo.remove_relation(operation(), b, a, kind, now)
             .await
@@ -838,8 +859,6 @@ pub(super) mod tests {
 
         let reopened = ProfileOwner::open(&profile.0).unwrap();
         let remaining = reopened.repository().list_relations(a).await.unwrap();
-        assert_eq!(remaining.len(), 2);
-        assert!(remaining.contains(&TaskRelation::blocks(a, b).unwrap()));
-        assert!(remaining.contains(&TaskRelation::blocks(a, c).unwrap()));
+        assert_eq!(remaining, [TaskRelation::blocks(a, b).unwrap()]);
     }
 }

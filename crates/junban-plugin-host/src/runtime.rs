@@ -622,7 +622,9 @@ impl SharedRuntimeStatus {
         match active.stop {
             None => Ok(()),
             Some(StopReason::Timeout) => Err(HostFailureCode::Timeout),
-            Some(StopReason::Cancelled | StopReason::Aborted) => Err(HostFailureCode::StaleAuthority),
+            Some(StopReason::Cancelled | StopReason::Aborted) => {
+                Err(HostFailureCode::StaleAuthority)
+            }
         }
     }
 
@@ -1305,7 +1307,11 @@ impl RuntimeInstance {
             .set_fuel(limits.fuel)
             .map_err(|_| HostFailureCode::Internal)?;
         self.store.set_epoch_deadline(1);
-        self.store.data().bridge.status.require_running(&request.fence)?;
+        self.store
+            .data()
+            .bridge
+            .status
+            .require_running(&request.fence)?;
         self.store.data_mut().limiter.reset();
         let grants = self.store.data().grants.clone();
         self.store.data_mut().invocation = Some(InvocationState {
@@ -1805,11 +1811,14 @@ mod tests {
         })
         .collect();
         let permission_hash = canonical_permission_hash(&grants).unwrap();
-        let inspection = inspect_component_for_runtime(COMPONENT, RuntimeProfile::Rust, &grants)
-            .unwrap();
+        let inspection =
+            inspect_component_for_runtime(COMPONENT, RuntimeProfile::Rust, &grants).unwrap();
         let engine = crate::build_engine().unwrap();
         let admission = Arc::new(SharedInvocationAdmission::default());
-        let status = Arc::new(SharedRuntimeStatus::new("test-plugin".into(), admission.clone()));
+        let status = Arc::new(SharedRuntimeStatus::new(
+            "test-plugin".into(),
+            admission.clone(),
+        ));
         let (outbound, receiver) = mpsc::sync_channel(4);
         let mut runtime = LoadedRuntime::load(
             &engine,
@@ -1882,7 +1891,10 @@ mod tests {
                     receiver.try_recv().unwrap().frame,
                     ChildFrame::Cancelled { fence },
                 );
-                assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                assert!(matches!(
+                    receiver.try_recv(),
+                    Err(mpsc::TryRecvError::Empty)
+                ));
                 assert_eq!(admission.active_count(), 0);
             }
         });

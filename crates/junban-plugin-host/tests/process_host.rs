@@ -10,8 +10,8 @@ use junban_plugin_sdk::{
     HOST_PROTOCOL_VERSION, HOST_RUNTIME_ENTRIES_MAX, HostCallKind, HostCallReply, HostCallRequest,
     HostFailureCode, InvocationOutcome, InvocationRequest, ParentFrame, Permission,
     PermissionScope, RuntimeLimits, RuntimeProfile, ServiceConsumeScope, ServiceReference,
-    SourceManifest, UnscopedPermission, canonical_permission_hash, child_body_len, decode_child_frame,
-    decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
+    SourceManifest, UnscopedPermission, canonical_permission_hash, child_body_len,
+    decode_child_frame, decode_host_call_request, decode_invocation_outcome, encode_parent_frame,
     inspect_component_for_runtime, private_body_types as body, validate_child_body,
 };
 
@@ -1512,7 +1512,8 @@ fn timeout_epoch_and_trap_replacement_are_isolated_per_plugin() {
 #[test]
 fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_sibling() {
     let inspection =
-        inspect_component_for_runtime(RUST_COMPONENT, RuntimeProfile::Rust, &permissions()).unwrap();
+        inspect_component_for_runtime(RUST_COMPONENT, RuntimeProfile::Rust, &permissions())
+            .unwrap();
     let fingerprint = inspection.import_export_fingerprint;
     let mut host = HostProcess::spawn();
     host.hello();
@@ -1529,7 +1530,11 @@ fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_si
     };
     for offset in [0, 2] {
         let sibling = send_plugin_request(
-            &mut host, "plugin-b", &invocation_id(412 + offset), &sibling_hash, command(),
+            &mut host,
+            "plugin-b",
+            &invocation_id(412 + offset),
+            &sibling_hash,
+            command(),
         );
         let (frame, bytes) = host.receive();
         let (sibling_callback, request) = expect_capability(frame, &bytes);
@@ -1539,16 +1544,25 @@ fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_si
         // The first cancellation discards the Store. The next hook reaches
         // this same callback on a fresh replacement, without another Load.
         let cancelled = send_plugin_request(
-            &mut host, "plugin-a", &invocation_id(413 + offset), &cancelled_hash, command(),
+            &mut host,
+            "plugin-a",
+            &invocation_id(413 + offset),
+            &cancelled_hash,
+            command(),
         );
         let (frame, bytes) = host.receive();
         let (callback, request) = expect_capability(frame, &bytes);
         assert_eq!(callback.authority(), cancelled);
         assert!(matches!(request, HostCallRequest::QueryTasks(_)));
         let sent_at = Instant::now();
-        let cancel = ParentFrame::Cancel { fence: cancelled.clone() };
+        let cancel = ParentFrame::Cancel {
+            fence: cancelled.clone(),
+        };
         host.send(&cancel, &[]);
-        assert_eq!(host.receive(), (ChildFrame::Cancelled { fence: cancelled }, Vec::new()));
+        assert_eq!(
+            host.receive(),
+            (ChildFrame::Cancelled { fence: cancelled }, Vec::new())
+        );
         assert!(sent_at.elapsed() < Duration::from_secs(2));
         host.send(&cancel, &[]);
 
@@ -1564,7 +1578,9 @@ fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_si
         assert!(matches!(&frame, ChildFrame::Outcome { fence, .. } if *fence == sibling));
         assert_eq!(
             expect_outcome(frame, &bytes),
-            InvocationOutcome::InvokeCommand(body::WitResult::Ok(body::PluginOutcome { effect: None })),
+            InvocationOutcome::InvokeCommand(body::WitResult::Ok(body::PluginOutcome {
+                effect: None
+            })),
         );
     }
     host.shutdown();
@@ -1573,7 +1589,8 @@ fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_si
 #[test]
 #[ignore = "requires an optimized wasm32-wasip2 Pomodoro build without list-kv and monotonic-ms"]
 fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
-    let component = std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
+    let component =
+        std::fs::read(std::env::var_os("JUNBAN_TRIMMED_REFERENCE_WASM").unwrap()).unwrap();
     let source = SourceManifest::parse(include_bytes!(
         "../../../plugins/reference/pomodoro-rust/plugin-source.json"
     ))
@@ -1584,15 +1601,26 @@ fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
     let mut host = HostProcess::spawn();
     host.hello();
     let hash = load_rust_component(
-        &mut host, "pomodoro", &invocation_id(420), &inspection.import_export_fingerprint,
-        &component, source.permissions,
+        &mut host,
+        "pomodoro",
+        &invocation_id(420),
+        &inspection.import_export_fingerprint,
+        &component,
+        source.permissions,
     );
     let activated = send_plugin_request(
-        &mut host, "pomodoro", &invocation_id(421), &hash, InvocationRequest::activate(None),
+        &mut host,
+        "pomodoro",
+        &invocation_id(421),
+        &hash,
+        InvocationRequest::activate(None),
     );
     let (frame, bytes) = host.receive();
     assert!(matches!(&frame, ChildFrame::Outcome { fence, .. } if *fence == activated));
-    assert_eq!(expect_outcome(frame, &bytes), InvocationOutcome::Activate(body::WitResult::Ok(())));
+    assert_eq!(
+        expect_outcome(frame, &bytes),
+        InvocationOutcome::Activate(body::WitResult::Ok(()))
+    );
 
     let render = send_plugin_request(
         &mut host,
@@ -1601,7 +1629,9 @@ fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
         &hash,
         InvocationRequest::render_surface(
             Some("timer".into()),
-            body::SurfaceRequest { surface_id: "timer".into() },
+            body::SurfaceRequest {
+                surface_id: "timer".into(),
+            },
         ),
     );
     let (frame, bytes) = host.receive();
@@ -1618,7 +1648,8 @@ fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
     assert!(matches!(request, HostCallRequest::GetKv(_)));
     host.reply(kv, HostCallReply::GetKv(body::WitResult::Ok(Vec::new())));
     let (frame, bytes) = host.receive();
-    let InvocationOutcome::RenderSurface(body::WitResult::Ok(surface)) = expect_outcome(frame, &bytes)
+    let InvocationOutcome::RenderSurface(body::WitResult::Ok(surface)) =
+        expect_outcome(frame, &bytes)
     else {
         panic!("trimmed Pomodoro must render");
     };

@@ -115,7 +115,9 @@ impl SseDecoder {
             if std::mem::take(&mut self.skip_lf) {
                 rest = rest.strip_prefix('\n').unwrap_or(rest);
             }
-            let Some(end) = rest.find(['\r', '\n']) else { break };
+            let Some(end) = rest.find(['\r', '\n']) else {
+                break;
+            };
             let line = &rest[..end];
             self.skip_lf = rest.as_bytes()[end] == b'\r';
             rest = &rest[end + 1..];

@@ -47,6 +47,8 @@ Each tool has a stable OpenAPI operation-id name, description, self-contained in
 
 Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 
+Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or semicolon in a name round-trips. Older `tags` columns retain their delimiter rules. Native Markdown exports start with `<!-- junban_tasks: markdown v2 -->` to distinguish indented multiline descriptions from ordinary unmarked Markdown. Keep the header when reimporting an export. Neither format is a complete profile backup.
+
 ## Ergonomic commands
 
 All of these reduce to the shared catalog/session:

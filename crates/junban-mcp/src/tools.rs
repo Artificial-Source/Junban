@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_MCP_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 /// MCP success-result ceiling for the complete serialized `CallToolResult` wire body.
 pub const MAX_MCP_RESULT_BYTES: usize = 2 * 1024 * 1024;
+/// JSON text bytes available for a tool error, including its sanitized field details.
+const MAX_ERROR_TEXT_BYTES: usize = 16 * 1024;
 
 /// One static MCP tool body derived from the shared catalog.
 ///
@@ -190,12 +192,16 @@ pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
     // The advertised outputSchema describes success, not this error envelope.
     // Legacy Inspectors validate structuredContent even on isError=true.
     let mut payload = error.to_json();
-    payload.error.details = None;
     payload
         .error
         .message
         .truncate(payload.error.message.floor_char_boundary(2048));
-    let text = serde_json::to_string(&payload).expect("bounded CLI error JSON serializes");
+    let mut text = serde_json::to_string(&payload).expect("CLI error JSON serializes");
+    // The shared HTTP executor already bounds the upstream body and redacts its
+    // validation fields. Omit the optional map only if the encoded error won't fit.
+    if text.len() > MAX_ERROR_TEXT_BYTES && payload.error.details.take().is_some() {
+        text = serde_json::to_string(&payload).expect("CLI error JSON serializes");
+    }
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
@@ -483,6 +489,34 @@ mod tests {
         map.insert("title".into(), json!(oversized));
         let error = decode_arguments(Some(map)).unwrap_err();
         assert_eq!(error.code(), "arguments_too_large");
+    }
+
+    #[test]
+    fn tool_error_details_fit_exact_text_limit_or_are_omitted_intact() {
+        let error = |value: String| {
+            CliError::usage("validation_error", "request validation failed").with_server_fields(
+                Some("request-1".to_owned()),
+                Some(false),
+                Some(json!({"title": value})),
+            )
+        };
+        let overhead = serde_json::to_vec(&error(String::new()).to_json()).unwrap().len();
+        let padding = MAX_ERROR_TEXT_BYTES - overhead;
+        for size in [padding, padding + 1] {
+            let result = cli_error_to_tool_result(&error("x".repeat(size)));
+            let text = &result.content[0].as_text().unwrap().text;
+            assert!(text.len() <= MAX_ERROR_TEXT_BYTES);
+            let body = serde_json::from_str::<Value>(text).unwrap();
+            assert_eq!(body["error"]["request_id"], "request-1");
+            assert_eq!(body["error"]["code"], "validation_error");
+            assert_eq!(body["error"]["retryable"], false);
+            if size == padding {
+                assert_eq!(text.len(), MAX_ERROR_TEXT_BYTES);
+                assert_eq!(body["error"]["details"]["title"].as_str().unwrap().len(), size);
+            } else {
+                assert!(body["error"].get("details").is_none());
+            }
+        }
     }
 
     #[test]

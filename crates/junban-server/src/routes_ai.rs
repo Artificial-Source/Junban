@@ -2296,6 +2296,7 @@ mod tests {
     fn credential_request_debug_is_redacted() {
         let request = PutAiCredentialRequest {
             kind: AiSecretKindDto::ApiKey,
+            expected_destination: AiCredentialDestinationDto::VoiceStt { provider: SpeechProviderPresetDto::Groq },
             secret: "route-secret-marker".to_owned(),
         };
         assert!(!format!("{request:?}").contains("route-secret-marker"));

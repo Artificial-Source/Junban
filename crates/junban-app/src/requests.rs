@@ -25,6 +25,10 @@ pub const ACTIVITY_PAGE_MAX: u32 = 100;
 /// Partial task update. `None` leaves a field unchanged; `Some(None)` clears nullable fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskPatch {
+    /// Compare the task's own revision, not the workspace revision. Omitting
+    /// this field preserves unconditional patch and historical replay semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<TaskTitle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

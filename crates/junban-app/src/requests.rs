@@ -244,7 +244,9 @@ pub enum AnalysisTaskScope {
     /// Plan My Day and Task Jar: dated pending work due no later than the sampled day.
     DueThroughToday,
     /// Wins on the sampled local day, plus pending work due today or tomorrow.
-    EndOfDay { zone: TimeZone },
+    EndOfDay {
+        zone: TimeZone,
+    },
     /// Nudge rules also consider unscheduled tasks and independent deadlines.
     Pending,
     Dreaded,

@@ -355,7 +355,10 @@ async fn daily_planning_limits_candidates_not_workspace_history() {
         std::sync::Arc::new(PlanningReadSink),
     );
 
-    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    let page = service
+        .daily_plan(today, None, &TimeZone::UTC)
+        .await
+        .unwrap();
     assert_eq!(page.focus_task_ids, [focus_id]);
     assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
     assert!(page.overdue_tasks.is_empty());
@@ -368,14 +371,15 @@ async fn daily_planning_limits_candidates_not_workspace_history() {
         )
         .await
         .unwrap();
-    let page = service.daily_plan(today, None, &TimeZone::UTC).await.unwrap();
+    let page = service
+        .daily_plan(today, None, &TimeZone::UTC)
+        .await
+        .unwrap();
     assert_eq!(page.focus_task_ids, [focus_id]);
     assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
 
     repository
-        .execute_batch(
-            "UPDATE tasks SET due_date = '2026-07-27' WHERE title = 'history';".into(),
-        )
+        .execute_batch("UPDATE tasks SET due_date = '2026-07-27' WHERE title = 'history';".into())
         .await
         .unwrap();
     assert_eq!(
@@ -419,7 +423,11 @@ async fn end_of_day_snapshot_keeps_exact_local_completion_boundaries() {
     );
     let zone = TimeZone::get("America/New_York").unwrap();
     let page = service.end_of_day(today, None, &zone).await.unwrap();
-    let wins: Vec<_> = page.win_tasks.iter().map(|task| task.title.as_str()).collect();
+    let wins: Vec<_> = page
+        .win_tasks
+        .iter()
+        .map(|task| task.title.as_str())
+        .collect();
     assert_eq!(wins, ["Last win", "First win"]);
     assert_eq!(page.carry_over_task_ids, [carry_id]);
     assert_eq!(page.tomorrow_task_ids, [next_id]);
@@ -1643,7 +1651,10 @@ fn private_file_parent_creates_only_missing_directories() {
         (directory.0.join("new"), 0o700),
         (directory.0.join("new/nested"), 0o700),
     ] {
-        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, mode);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            mode
+        );
     }
 }
 
@@ -1681,7 +1692,8 @@ fn custom_profile_protects_existing_directory_and_child_files() {
     fs::write(profile.join("inherited"), b"inert").unwrap();
     let status = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command"])
-        .arg(r#"
+        .arg(
+            r#"
             $ErrorActionPreference = 'Stop'
             $sid = [System.Security.Principal.SecurityIdentifier]
             $root = Get-Acl -LiteralPath $env:JUNBAN_ACL_TEST_DIR
@@ -1693,7 +1705,8 @@ fn custom_profile_protects_existing_directory_and_child_files() {
                     $rules[0].IdentityReference.Value -ne $root.GetOwner($sid).Value -or
                     $rules[0].AccessControlType -ne 'Allow') { exit 2 }
             }
-        "#)
+        "#,
+        )
         .env("JUNBAN_ACL_TEST_DIR", &profile)
         .status()
         .unwrap();
@@ -5420,7 +5433,10 @@ async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repo = owner.repository();
     let temporal = TemporalContext::new("2026-03-15".parse().unwrap(), TimeZone::UTC);
-    let original = repo.preview_replan_past_blocks(temporal.clone()).await.unwrap();
+    let original = repo
+        .preview_replan_past_blocks(temporal.clone())
+        .await
+        .unwrap();
     assert!(original.candidate_ids.is_empty());
     repo.execute_batch(format!(
         "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i <= {MAX_BULK_IDS})
@@ -5429,13 +5445,21 @@ async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
          SELECT printf('00000000-0000-4000-8000-%012x',i), 'block', '2026-03-14',
                 '08:00:00','09:00:00','UTC','2026-03-13T00:00:00Z','2026-03-13T00:00:00Z',1
          FROM n"
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
     let revision = repo.diagnostics().await.unwrap().revision;
     assert_eq!(
         repo.replan_past_blocks(
-            operation(), junban_app::ReplanPastBlocksAction::Delete, original.as_of_date,
-            original.candidate_ids, now(), temporal.clone(),
-        ).await.unwrap_err(),
+            operation(),
+            junban_app::ReplanPastBlocksAction::Delete,
+            original.as_of_date,
+            original.candidate_ids,
+            now(),
+            temporal.clone(),
+        )
+        .await
+        .unwrap_err(),
         RepositoryError::Conflict
     );
     assert_eq!(repo.diagnostics().await.unwrap().revision, revision);

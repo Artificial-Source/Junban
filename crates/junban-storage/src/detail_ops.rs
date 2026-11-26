@@ -1,5 +1,7 @@
 //! Comments, relations, activity, and event catch-up.
 
+use std::{collections::HashMap, path::Path};
+
 use jiff::Timestamp;
 use junban_app::{
     AffectedIds, CommentPatch, CommittedEvent, CommittedMutation, EVENT_CATCHUP_MAX_BYTES,
@@ -8,16 +10,17 @@ use junban_app::{
 };
 use junban_domain::{
     Comment, CommentBody, CommentId, OperationId, RelationKind, TaskActivity, TaskActivityAction,
-    TaskId, TaskRelation, blocks_edge_creates_cycle,
+    TaskId, TaskRelation,
 };
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::helpers::{constraint_conflict, validation};
+use crate::migration::{CURRENT_SCHEMA_VERSION, create_verified_pre_migration_backup};
 use crate::ops_types::{Inverse, PostImage, undo_pair};
 use crate::rows::{
-    field_activity, load_blocks_edges, load_comment, load_comments_for_tasks,
-    load_relations_touching, parse_sql, revision_to_i64, storage_error, task_exists,
+    field_activity, load_comment, load_comments_for_tasks, load_relations_touching, parse_sql,
+    revision_to_i64, storage_error, task_exists,
 };
 use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
@@ -258,6 +261,109 @@ pub(crate) fn list_comments(
     load_comments_for_tasks(&tx, &[task_id])
 }
 
+/// Preserve affected profiles before admitting writes, without choosing which user edge
+/// to remove. The owner can inspect task relations and remove a specific edge normally.
+pub(super) fn preserve_cyclic_relation_profile(
+    connection: &Connection,
+    profile_dir: &Path,
+) -> rusqlite::Result<()> {
+    let mut statement =
+        connection.prepare("SELECT from_task_id, to_task_id FROM task_relations")?;
+    let mut rows = statement.query([])?;
+    // Kahn's algorithm examines each persisted edge once, unlike testing reachability
+    // separately from each root on every open.
+    let mut graph = HashMap::<TaskId, (usize, Vec<TaskId>)>::new();
+    while let Some(row) = rows.next()? {
+        let from = parse_sql(row.get(0)?, TaskId::parse)?;
+        let to = parse_sql(row.get(1)?, TaskId::parse)?;
+        graph.entry(from).or_default().1.push(to);
+        graph.entry(to).or_default().0 += 1;
+    }
+    drop(rows);
+    drop(statement);
+    let mut ready: Vec<_> = graph
+        .iter()
+        .filter_map(|(&id, (indegree, _))| (*indegree == 0).then_some(id))
+        .collect();
+    while let Some(node) = ready.pop() {
+        let (_, outgoing) = graph.remove(&node).expect("ready node is in the graph");
+        for target in outgoing {
+            let (indegree, _) = graph.get_mut(&target).expect("edge target is in the graph");
+            *indegree -= 1;
+            if *indegree == 0 {
+                ready.push(target);
+            }
+        }
+    }
+    if !graph.is_empty() {
+        create_verified_pre_migration_backup(
+            connection,
+            profile_dir,
+            CURRENT_SCHEMA_VERSION,
+            "pre-relation-repair-",
+        )?;
+    }
+    Ok(())
+}
+
+/// The only ordinary or compensating insertion path for dependency edges.
+pub(super) fn insert_blocks_relation(
+    tx: &Connection,
+    from_task_id: TaskId,
+    to_task_id: TaskId,
+) -> Result<TaskRelation, RepositoryError> {
+    let relation = TaskRelation::blocks(from_task_id, to_task_id).map_err(validation)?;
+    if !task_exists(tx, from_task_id)? || !task_exists(tx, to_task_id)? {
+        return Err(RepositoryError::NotFound);
+    }
+    let from = from_task_id.to_string();
+    let to = to_task_id.to_string();
+    // UNION deduplicates visited nodes, even while an old affected graph is being repaired.
+    let cycle: bool = tx
+        .prepare_cached(
+            "WITH RECURSIVE reachable(id) AS (
+                 VALUES (?2)
+                 UNION
+                 SELECT edge.to_task_id FROM task_relations AS edge
+                 JOIN reachable ON edge.from_task_id = reachable.id
+                 WHERE edge.kind = 'blocks'
+             )
+             SELECT EXISTS(SELECT 1 FROM reachable WHERE id = ?1)",
+        )
+        .map_err(storage_error)?
+        .query_row(params![from, to], |row| row.get(0))
+        .map_err(storage_error)?;
+    if cycle {
+        return Err(RepositoryError::Conflict);
+    }
+    tx.prepare_cached(
+        "INSERT INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,'blocks')",
+    )
+    .map_err(storage_error)?
+    .execute(params![from, to])
+    .map_err(constraint_conflict)?;
+    Ok(relation)
+}
+
+pub(super) fn blocks_relation_exists(
+    tx: &Connection,
+    relation: &TaskRelation,
+) -> Result<bool, RepositoryError> {
+    tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM task_relations
+         WHERE from_task_id = ?1 AND to_task_id = ?2 AND kind = 'blocks')",
+    )
+    .map_err(storage_error)?
+    .query_row(
+        params![
+            relation.from_task_id.to_string(),
+            relation.to_task_id.to_string()
+        ],
+        |row| row.get(0),
+    )
+    .map_err(storage_error)
+}
+
 pub(crate) fn add_relation(
     c: &mut Connection,
     op: OperationId,
@@ -275,25 +381,7 @@ pub(crate) fn add_relation(
         kind: kind_str,
     })?;
     mutate(c, op, request, now, move |tx, revision| {
-        let relation = TaskRelation::blocks(from_task_id, to_task_id).map_err(validation)?;
-        if !task_exists(tx, from_task_id)? || !task_exists(tx, to_task_id)? {
-            return Err(RepositoryError::NotFound);
-        }
-        let edges = load_blocks_edges(tx)?;
-        if edges
-            .iter()
-            .any(|(from, to)| *from == from_task_id && *to == to_task_id)
-        {
-            return Err(RepositoryError::Conflict);
-        }
-        if blocks_edge_creates_cycle(&edges, from_task_id, to_task_id) {
-            return Err(RepositoryError::Conflict);
-        }
-        tx.execute(
-            "INSERT INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,?3)",
-            params![from_task_id.to_string(), to_task_id.to_string(), kind_str],
-        )
-        .map_err(constraint_conflict)?;
+        let relation = insert_blocks_relation(tx, from_task_id, to_task_id)?;
         let activity = vec![field_activity(
             revision,
             0,
@@ -540,4 +628,218 @@ pub(crate) fn list_events(
         has_more: saw_extra,
         latest_revision,
     })
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::{DATABASE_FILE, ProfileOwner, SqliteRepository};
+    use junban_app::Repository;
+    use junban_domain::{TaskDraft, TaskTitle};
+    use std::{fs, path::PathBuf};
+    use uuid::Uuid;
+
+    pub(crate) struct TestProfile(pub(crate) PathBuf);
+
+    impl TestProfile {
+        pub(crate) fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("junban-relations-{}", Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestProfile {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub(crate) fn operation() -> OperationId {
+        OperationId::parse(&Uuid::new_v4().to_string()).unwrap()
+    }
+
+    pub(crate) async fn create(
+        repo: &SqliteRepository,
+        op: OperationId,
+        title: &str,
+        parent_id: Option<TaskId>,
+        now: Timestamp,
+    ) -> TaskId {
+        let id = TaskId::new();
+        let mut draft = TaskDraft::new(TaskTitle::new(title).unwrap());
+        draft.parent_id = parent_id;
+        repo.create_task(op, id, draft, now).await.unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn undo_relation_conflicts_without_changing_graph_and_can_retry() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let a = create(&repo, operation(), "A", None, now).await;
+        let b = create(&repo, operation(), "B", None, now).await;
+        let kind = RelationKind::Blocks;
+        repo.add_relation(operation(), a, b, kind, now)
+            .await
+            .unwrap();
+        let removed = operation();
+        repo.remove_relation(removed, a, b, kind, now)
+            .await
+            .unwrap();
+        let opposite = repo
+            .add_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
+
+        let undo = operation();
+        assert_eq!(
+            repo.undo(removed, undo, now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(opposite.event.revision).unwrap()
+        );
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(b, a).unwrap()]
+        );
+
+        repo.remove_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
+        repo.undo(removed, undo, now).await.unwrap();
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(a, b).unwrap()]
+        );
+        repo.undo(undo, operation(), now).await.unwrap();
+        assert!(repo.list_relations(a).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn undo_deleted_closure_rolls_back_all_restored_edges_on_cycle() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let a = create(&repo, operation(), "A", None, now).await;
+        let b = create(&repo, operation(), "B", None, now).await;
+        let c = create(&repo, operation(), "C", None, now).await;
+        let deleted = create(&repo, operation(), "Deleted", None, now).await;
+        let kind = RelationKind::Blocks;
+        repo.add_relation(operation(), a, deleted, kind, now)
+            .await
+            .unwrap();
+        repo.add_relation(operation(), deleted, b, kind, now)
+            .await
+            .unwrap();
+        repo.add_relation(operation(), deleted, c, kind, now)
+            .await
+            .unwrap();
+        let delete = operation();
+        repo.delete_task(delete, deleted, now).await.unwrap();
+        let opposite = repo
+            .add_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            repo.undo(delete, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.get_task(deleted).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(opposite.event.revision).unwrap()
+        );
+        assert_eq!(
+            repo.list_relations(a).await.unwrap(),
+            [TaskRelation::blocks(b, a).unwrap()]
+        );
+        assert!(repo.list_relations(c).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prior_cyclic_profile_preserves_original_until_operator_resolves_edges() {
+        let profile = TestProfile::new();
+        let now = Timestamp::now();
+        let kind = RelationKind::Blocks;
+        let (a, b, c) = {
+            let owner = ProfileOwner::open(&profile.0).unwrap();
+            let repo = owner.repository();
+            let a = create(&repo, operation(), "A", None, now).await;
+            let b = create(&repo, operation(), "B", None, now).await;
+            let c = create(&repo, operation(), "C", None, now).await;
+            repo.add_relation(operation(), a, b, kind, now)
+                .await
+                .unwrap();
+            repo.add_relation(operation(), a, c, kind, now)
+                .await
+                .unwrap();
+            (a, b, c)
+        };
+        {
+            // The affected-profile fixture represents a database already written by
+            // the previous version, not a supported path to add invalid edges.
+            let fixture = Connection::open(profile.0.join(DATABASE_FILE)).unwrap();
+            fixture.execute(
+                "INSERT INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,'blocks')",
+                params![b.to_string(), a.to_string()],
+            ).unwrap();
+        }
+
+        let snapshot_dir = profile.0.join("backups/pre-migration");
+        fs::create_dir_all(snapshot_dir.parent().unwrap()).unwrap();
+        fs::write(&snapshot_dir, "snapshot directory temporarily unavailable").unwrap();
+        assert!(ProfileOwner::open(&profile.0).is_err());
+        fs::remove_file(&snapshot_dir).unwrap();
+
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let snapshots: Vec<_> = fs::read_dir(snapshot_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("pre-relation-repair-")
+            })
+            .collect();
+        assert_eq!(snapshots.len(), 1);
+        let read_original = || {
+            let original = Connection::open_with_flags(
+                &snapshots[0],
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            list_relations(&original, a).unwrap()
+        };
+        let original_edges = read_original();
+        assert_eq!(original_edges.len(), 3);
+        assert_eq!(repo.list_relations(a).await.unwrap(), original_edges);
+        assert!(repo.create_backup().await.is_err());
+
+        repo.remove_relation(operation(), b, a, kind, now)
+            .await
+            .unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        repo.prepare_restore(backup).await.unwrap();
+        assert_eq!(read_original(), original_edges);
+        drop(repo);
+        drop(owner);
+
+        let reopened = ProfileOwner::open(&profile.0).unwrap();
+        let remaining = reopened.repository().list_relations(a).await.unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.contains(&TaskRelation::blocks(a, b).unwrap()));
+        assert!(remaining.contains(&TaskRelation::blocks(a, c).unwrap()));
+    }
 }

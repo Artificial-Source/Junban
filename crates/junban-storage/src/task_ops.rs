@@ -174,7 +174,10 @@ pub(crate) fn patch_task(
         now,
         move |tx, revision| {
             let before = load_task(tx, task_id)?;
-            if patch.expected_revision.is_some_and(|expected| expected != before.revision) {
+            if patch
+                .expected_revision
+                .is_some_and(|expected| expected != before.revision)
+            {
                 return Err(RepositoryError::Conflict);
             }
             let before_reminders = load_reminder_snapshot(tx, &[task_id], now)?;
@@ -1466,7 +1469,9 @@ mod tests {
 
     fn database() -> Connection {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection.pragma_update(None, "foreign_keys", true).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
         crate::migration::migrate(&mut connection, Path::new("")).unwrap();
         connection
     }
@@ -1538,7 +1543,12 @@ mod tests {
                 }
             };
             assert_eq!(
-                complete(&mut db, now).unwrap().event.affected.task_ids.len(),
+                complete(&mut db, now)
+                    .unwrap()
+                    .event
+                    .affected
+                    .task_ids
+                    .len(),
                 count * 2
             );
             let mut edited = Vec::new();
@@ -1549,7 +1559,10 @@ mod tests {
                 .filter(|task| task.recurrence_source_id.is_some())
             {
                 assert_eq!(child.due_date, Some(date(2026, 2, 28)));
-                assert_eq!(child.recurrence_anchor_day, Some(MonthlyAnchorDay::new(31).unwrap()));
+                assert_eq!(
+                    child.recurrence_anchor_day,
+                    Some(MonthlyAnchorDay::new(31).unwrap())
+                );
                 patch_task(
                     &mut db,
                     OperationId::new(),
@@ -1569,7 +1582,10 @@ mod tests {
                 let reopened =
                     uncomplete_task(&mut db, OperationId::new(), sources[0], later, temporal())
                         .unwrap();
-                assert_eq!(reopened.uncomplete_outcome, Some(UncompleteOutcome::SourceOnly));
+                assert_eq!(
+                    reopened.uncomplete_outcome,
+                    Some(UncompleteOutcome::SourceOnly)
+                );
             } else {
                 let reopened = bulk_tasks(
                     &mut db,
@@ -1593,7 +1609,10 @@ mod tests {
             for &source in &sources {
                 assert_eq!(get_task(&db, source).unwrap().status, TaskStatus::Completed);
                 assert_eq!(
-                    tasks.iter().filter(|task| task.recurrence_source_id == Some(source)).count(),
+                    tasks
+                        .iter()
+                        .filter(|task| task.recurrence_source_id == Some(source))
+                        .count(),
                     1
                 );
             }

@@ -1,8 +1,7 @@
 //! Pure text/Markdown line import boundary.
 //!
-//! Every non-empty plain line, bullet, or checkbox line is one task draft. The
-//! boundary intentionally does not infer hierarchy or descriptions from
-//! indentation; the full import preview and mapping workflow belongs to Phase 4.
+//! Every non-empty plain line, bullet, or checkbox line is one task draft.
+//! Indentation is significant only in Junban's versioned Markdown transfer.
 
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +42,7 @@ pub fn parse_text_import(input: &str) -> Result<Vec<TextImportDraft>, Validation
 }
 
 /// Returns `(completed, title)` for one non-empty structural task line.
-fn parse_task_line(line: &str) -> Option<(bool, &str)> {
+pub(crate) fn parse_task_line(line: &str) -> Option<(bool, &str)> {
     let line = line.trim();
     if line.is_empty() {
         return None;

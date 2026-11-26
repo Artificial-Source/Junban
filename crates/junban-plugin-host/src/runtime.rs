@@ -45,6 +45,10 @@ struct PendingCallback {
     reply: mpsc::SyncSender<HostCallReply>,
 }
 
+// Wasmtime can rearm a relative deadline after its callback returns. Reassert
+// a stop only while the invocation is draining, never on an idle Engine.
+const STOP_EPOCH_INTERVAL: Duration = Duration::from_millis(5);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StopReason {
     Timeout,
@@ -530,6 +534,10 @@ impl SharedRuntimeStatus {
     /// Engine-wide, but every Store's deadline callback consults only its own
     /// status and immediately extends an unrelated entry's deadline.
     pub fn run_watchdog(&self, engine: &Engine) {
+        self.run_watchdog_with(|| engine.increment_epoch());
+    }
+
+    fn run_watchdog_with(&self, mut interrupt: impl FnMut()) {
         loop {
             let pending = {
                 let mut status = self.lock();
@@ -566,17 +574,26 @@ impl SharedRuntimeStatus {
                         continue;
                     }
                     if active.epoch_advanced {
-                        status = self
+                        let (next, wait) = self
                             .changed
-                            .wait(status)
+                            .wait_timeout(status, STOP_EPOCH_INTERVAL)
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        status = next;
+                        if wait.timed_out()
+                            && !status.watchdog_shutdown
+                            && status.active.as_ref().is_some_and(|active| {
+                                active.epoch_advanced && active.stop.is_some() && !active.completing
+                            })
+                        {
+                            interrupt();
+                        }
                         continue;
                     }
                     active.epoch_advanced = true;
                     let pending = status.pending.take();
                     // Advance before releasing the authority lock so an old
                     // stop can never interrupt a newly admitted invocation.
-                    engine.increment_epoch();
+                    interrupt();
                     break pending;
                 }
             };
@@ -589,6 +606,26 @@ impl SharedRuntimeStatus {
             .active
             .as_ref()
             .is_some_and(|active| active.stop.is_some())
+    }
+
+    fn require_running(&self, fence: &AuthorityFence) -> Result<(), HostFailureCode> {
+        let mut status = self.lock();
+        let active = status
+            .active
+            .as_mut()
+            .filter(|active| active.fence.exact_matches(fence) && !active.completing)
+            .ok_or(HostFailureCode::StaleAuthority)?;
+        if active.stop.is_none() && Instant::now() >= active.deadline {
+            active.stop = Some(StopReason::Timeout);
+            self.changed.notify_all();
+        }
+        match active.stop {
+            None => Ok(()),
+            Some(StopReason::Timeout) => Err(HostFailureCode::Timeout),
+            Some(StopReason::Cancelled | StopReason::Aborted) => {
+                Err(HostFailureCode::StaleAuthority)
+            }
+        }
     }
 
     pub fn shutdown_watchdog(&self) {
@@ -1173,11 +1210,14 @@ impl LoadedRuntime {
             bridge: CallbackBridge { outbound, status },
             instance: None,
         };
-        runtime.instance = Some(runtime.instantiate()?);
+        runtime.instance = Some(runtime.instantiate(None)?);
         Ok(runtime)
     }
 
-    fn instantiate(&self) -> Result<RuntimeInstance, HostFailureCode> {
+    fn instantiate(
+        &self,
+        fence: Option<&AuthorityFence>,
+    ) -> Result<RuntimeInstance, HostFailureCode> {
         let stderr_capacity = usize::try_from(self.limits.wasi_stderr_bytes)
             .map_err(|_| HostFailureCode::ResourceLimit)?;
         let stderr = wasmtime_wasi::p2::pipe::MemoryOutputPipe::new(stderr_capacity);
@@ -1229,6 +1269,9 @@ impl LoadedRuntime {
             .set_fuel(self.limits.fuel)
             .map_err(|_| HostFailureCode::Internal)?;
         store.set_epoch_deadline(1);
+        if let Some(fence) = fence {
+            self.bridge.status.require_running(fence)?;
+        }
         let bindings = bindings::Runtime::instantiate(&mut store, &self.component, &self.linker)
             .map_err(|_| HostFailureCode::ResourceLimit)?;
         Ok(RuntimeInstance { store, bindings })
@@ -1236,7 +1279,7 @@ impl LoadedRuntime {
 
     fn invoke(&mut self, request: InvokeRequest) -> Result<TypedChildMessage, HostFailureCode> {
         if self.instance.is_none() {
-            self.instance = Some(self.instantiate()?);
+            self.instance = Some(self.instantiate(Some(&request.fence))?);
         }
         self.instance
             .as_mut()
@@ -1264,6 +1307,11 @@ impl RuntimeInstance {
             .set_fuel(limits.fuel)
             .map_err(|_| HostFailureCode::Internal)?;
         self.store.set_epoch_deadline(1);
+        self.store
+            .data()
+            .bridge
+            .status
+            .require_running(&request.fence)?;
         self.store.data_mut().limiter.reset();
         let grants = self.store.data().grants.clone();
         self.store.data_mut().invocation = Some(InvocationState {
@@ -1571,14 +1619,16 @@ mod tests {
     };
 
     use junban_plugin_sdk::{
-        AuthorityFence, CallbackFence, ChildFrame, HOST_CALL_KINDS, HostCallKind, HostFailureCode,
-        InvocationOutcome, private_body_types as neutral,
+        AuthorityFence, CallbackFence, Capability, ChildFrame, HOST_CALL_KINDS, HostCallKind,
+        HostFailureCode, InvocationOutcome, InvocationRequest, ParentFrame, Permission,
+        PermissionScope, RuntimeLimits, RuntimeProfile, UnscopedPermission,
+        canonical_permission_hash, inspect_component_for_runtime, private_body_types as neutral,
     };
     use wasmtime::{Config, Engine, component::Linker};
 
     use super::{
-        CancelResult, OutboundMessage, PendingCallback, SharedInvocationAdmission,
-        SharedRuntimeStatus, StoreState, add_actual_imports,
+        CancelResult, InvokeRequest, LoadRequest, LoadedRuntime, OutboundMessage, PendingCallback,
+        SharedInvocationAdmission, SharedRuntimeStatus, StopReason, StoreState, add_actual_imports,
     };
 
     fn fence() -> AuthorityFence {
@@ -1742,6 +1792,112 @@ mod tests {
             Err(mpsc::TryRecvError::Empty)
         ));
         assert_eq!(admission.active_count(), 0);
+    }
+
+    #[test]
+    fn cancellation_before_arming_stops_loaded_and_replacement_stores() {
+        const COMPONENT: &[u8] =
+            include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+        let grants: Vec<_> = [
+            Capability::Logging,
+            Capability::Settings,
+            Capability::Storage,
+            Capability::TasksRead,
+        ]
+        .into_iter()
+        .map(|capability| Permission {
+            capability,
+            scope: PermissionScope::Unscoped(UnscopedPermission {}),
+        })
+        .collect();
+        let permission_hash = canonical_permission_hash(&grants).unwrap();
+        let inspection =
+            inspect_component_for_runtime(COMPONENT, RuntimeProfile::Rust, &grants).unwrap();
+        let engine = crate::build_engine().unwrap();
+        let admission = Arc::new(SharedInvocationAdmission::default());
+        let status = Arc::new(SharedRuntimeStatus::new(
+            "test-plugin".into(),
+            admission.clone(),
+        ));
+        let (outbound, receiver) = mpsc::sync_channel(4);
+        let mut runtime = LoadedRuntime::load(
+            &engine,
+            LoadRequest {
+                component: COMPONENT.to_vec(),
+                import_export_fingerprint: inspection.import_export_fingerprint,
+                runtime_profile: RuntimeProfile::Rust,
+                grants,
+                limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
+            },
+            outbound.clone(),
+            status.clone(),
+        )
+        .unwrap();
+        status.mark_loaded();
+
+        std::thread::scope(|scope| {
+            let (epoch_advanced, epochs) = mpsc::channel();
+            let status_ref = &status;
+            let engine_ref = &engine;
+            scope.spawn(move || {
+                status_ref.run_watchdog_with(|| {
+                    engine_ref.increment_epoch();
+                    let _ = epoch_advanced.send(());
+                });
+            });
+            struct Shutdown<'a>(&'a SharedRuntimeStatus);
+            impl Drop for Shutdown<'_> {
+                fn drop(&mut self) {
+                    self.0.shutdown_watchdog();
+                }
+            }
+            let _shutdown = Shutdown(&status);
+
+            for replacement in [false, true] {
+                let mut fence = fence();
+                if replacement {
+                    fence.invocation_id = "00000000-0000-4000-8000-000000000003".into();
+                }
+                assert_eq!(runtime.instance.is_none(), replacement);
+                // The previous stop cannot publish ticks after completion.
+                while epochs.try_recv().is_ok() {}
+                status.start(fence.clone(), Duration::from_secs(5)).unwrap();
+                let mut locked = status.lock();
+                // Hold dispatch before either path arms its Store, and prove
+                // the first interrupt isn't a one-shot notification.
+                locked.active.as_mut().unwrap().stop = Some(StopReason::Cancelled);
+                status.changed.notify_all();
+                drop(locked);
+                for _ in 0..2 {
+                    epochs.recv_timeout(Duration::from_secs(2)).unwrap();
+                }
+
+                let (frame, body) = InvocationRequest::activate(None)
+                    .into_parent_message(fence.clone(), permission_hash.clone())
+                    .unwrap()
+                    .into_parts();
+                let ParentFrame::Invoke { kind, mode, .. } = frame else {
+                    panic!("activation was not an invocation");
+                };
+                let result = runtime.invoke(InvokeRequest {
+                    fence: fence.clone(),
+                    kind,
+                    mode,
+                    body,
+                });
+                assert!(matches!(result, Err(HostFailureCode::StaleAuthority)));
+                status.complete(&fence, result, &outbound, || runtime.discard_instance());
+                assert_eq!(
+                    receiver.try_recv().unwrap().frame,
+                    ChildFrame::Cancelled { fence },
+                );
+                assert!(matches!(
+                    receiver.try_recv(),
+                    Err(mpsc::TryRecvError::Empty)
+                ));
+                assert_eq!(admission.active_count(), 0);
+            }
+        });
     }
 
     #[test]

@@ -772,7 +772,9 @@ impl FrameNormalizer {
                     let provider_call_id = match function_call.get("id") {
                         None | Some(Value::Null) => None,
                         Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
-                        Some(_) => return Err(ProviderError::stream("invalid Gemini tool call ID")),
+                        Some(_) => {
+                            return Err(ProviderError::stream("invalid Gemini tool call ID"));
+                        }
                     };
                     let call_id = provider_call_id.as_deref().unwrap_or_default().to_owned();
                     events.push(tool_proposed(call_id, provider_call_id, name, arguments)?);

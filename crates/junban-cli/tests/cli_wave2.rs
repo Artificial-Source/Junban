@@ -318,7 +318,7 @@ fn chunked_catalog_success_and_error_bodies_enforce_exact_limits() {
     .enumerate()
     {
         let output = explicit_command(&server, &credential)
-            .args(["tool", "call", "get_profile"])
+            .args(["tool", "call", "get_profile", "--input", "{}"])
             .output()
             .unwrap();
         let body: Value = serde_json::from_slice(&output.stdout).unwrap();

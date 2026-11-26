@@ -102,6 +102,7 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "set_plugin_setting",
     "delete_plugin_setting",
     "list_plugin_contributions",
+    "plugin_contribution_events",
     "render_plugin_surface",
     "invoke_plugin_command",
     "invoke_plugin_surface_action",

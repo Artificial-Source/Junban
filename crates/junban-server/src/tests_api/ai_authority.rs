@@ -102,9 +102,18 @@ async fn stale_credential_destination_preserves_binding() {
     let base_url = &configured["ai"]["base_url"];
     assert_eq!(base_url, "http://127.0.0.1:9111/v1");
     for (target, destination) in [
-        ("ai_provider", json!({"target":"ai_provider", "provider":"custom", "base_url":base_url})),
-        ("voice_stt", json!({"target":"voice_stt", "provider":"openai"})),
-        ("voice_tts", json!({"target":"voice_tts", "provider":"groq"})),
+        (
+            "ai_provider",
+            json!({"target":"ai_provider", "provider":"custom", "base_url":base_url}),
+        ),
+        (
+            "voice_stt",
+            json!({"target":"voice_stt", "provider":"openai"}),
+        ),
+        (
+            "voice_tts",
+            json!({"target":"voice_tts", "provider":"groq"}),
+        ),
     ] {
         let response = bind(&context, target, destination, "existing-fixture-key").await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -113,7 +122,13 @@ async fn stale_credential_destination_preserves_binding() {
     assert!(before.ai.credential_id.is_some());
     assert!(before.voice.stt_credential_id.is_some());
     assert!(before.voice.tts_credential_id.is_some());
-    let revision = context.state.service.get_sync_state().await.unwrap().revision;
+    let revision = context
+        .state
+        .service
+        .get_sync_state()
+        .await
+        .unwrap()
+        .revision;
     let sidecar = context.directory.join("profile/ai-secrets.json");
     let secret_bytes = fs::read(&sidecar).unwrap();
     let live = context
@@ -123,15 +138,33 @@ async fn stale_credential_destination_preserves_binding() {
         .unwrap();
 
     for (target, destination) in [
-        ("ai_provider", json!({"target":"ai_provider", "provider":"openai", "base_url":base_url})),
-        ("ai_provider", json!({"target":"ai_provider", "provider":"custom", "base_url":"http://127.0.0.1:9222/v1"})),
-        ("voice_stt", json!({"target":"voice_stt", "provider":"groq"})),
-        ("voice_tts", json!({"target":"voice_tts", "provider":"openai"})),
-        ("voice_tts", json!({"target":"voice_stt", "provider":"groq"})),
+        (
+            "ai_provider",
+            json!({"target":"ai_provider", "provider":"openai", "base_url":base_url}),
+        ),
+        (
+            "ai_provider",
+            json!({"target":"ai_provider", "provider":"custom", "base_url":"http://127.0.0.1:9222/v1"}),
+        ),
+        (
+            "voice_stt",
+            json!({"target":"voice_stt", "provider":"groq"}),
+        ),
+        (
+            "voice_tts",
+            json!({"target":"voice_tts", "provider":"openai"}),
+        ),
+        (
+            "voice_tts",
+            json!({"target":"voice_stt", "provider":"groq"}),
+        ),
     ] {
         let response = bind(&context, target, destination, "replacement-fixture-key").await;
         assert_eq!(response.status(), StatusCode::CONFLICT);
-        assert_eq!(json(response).await["error"]["code"], "credential_destination_changed");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "credential_destination_changed"
+        );
     }
     let missing = write_json(
         &context,
@@ -143,11 +176,29 @@ async fn stale_credential_destination_preserves_binding() {
     assert!(missing.status().is_client_error());
     let after = context.state.service.get_settings().await.unwrap();
     assert_eq!(before.ai.credential_id, after.ai.credential_id);
-    assert_eq!(before.voice.stt_credential_id, after.voice.stt_credential_id);
-    assert_eq!(before.voice.tts_credential_id, after.voice.tts_credential_id);
-    assert_eq!(context.state.service.get_sync_state().await.unwrap().revision, revision);
+    assert_eq!(
+        before.voice.stt_credential_id,
+        after.voice.stt_credential_id
+    );
+    assert_eq!(
+        before.voice.tts_credential_id,
+        after.voice.tts_credential_id
+    );
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_sync_state()
+            .await
+            .unwrap()
+            .revision,
+        revision
+    );
     assert!(fs::read(&sidecar).unwrap() == secret_bytes);
-    assert!(live.is_live(), "rejected destinations must not drain AI runs");
+    assert!(
+        live.is_live(),
+        "rejected destinations must not drain AI runs"
+    );
 }
 
 #[tokio::test]
@@ -165,18 +216,25 @@ async fn provider_reflection_never_reaches_transcript_or_backup() {
             "data: [DONE]\n\n",
         ]).await;
         let (socket, _) = listener.accept().await.unwrap();
-        let second = fragmented_chat_socket(socket, &[
-            "data: {\"choices\":[{\"delta\":{\"content\":\"reflection-guard-key\"}}]}\n\n",
-            "data: [DONE]\n\n",
-        ]).await;
+        let second = fragmented_chat_socket(
+            socket,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"reflection-guard-key\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
         let arguments = r#"{"title":"\u0073ynthetic-reflection-guard-key"}"#;
-        let proposal = format!("data: {}\n\n", json!({
-            "choices": [{"delta": {"tool_calls": [{
-                "index": 0,
-                "id": "write-1",
-                "function": {"name": "create_task", "arguments": arguments}
-            }]}}]
-        }));
+        let proposal = format!(
+            "data: {}\n\n",
+            json!({
+                "choices": [{"delta": {"tool_calls": [{
+                    "index": 0,
+                    "id": "write-1",
+                    "function": {"name": "create_task", "arguments": arguments}
+                }]}}]
+            })
+        );
         fragmented_chat_fixture(listener, &[&proposal, "data: [DONE]\n\n"]).await;
         (first, second)
     });
@@ -214,25 +272,45 @@ async fn provider_reflection_never_reaches_transcript_or_backup() {
             assert!(!events.iter().any(|event| event["type"] == "tool_proposed"));
             assert!(!json!(events).to_string().contains(CANARY));
         }
-        let identity = crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
-        let persisted = context.state.service.get_ai_message(identity.assistant_message_id).await.unwrap();
+        let identity =
+            crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+        let persisted = context
+            .state
+            .service
+            .get_ai_message(identity.assistant_message_id)
+            .await
+            .unwrap();
         assert_eq!(persisted.status, AiMessageStatus::Failed);
         assert_eq!(persisted.content.text, visible_text);
-        assert!(!serde_json::to_string(&persisted.content).unwrap().contains(CANARY));
+        assert!(
+            !serde_json::to_string(&persisted.content)
+                .unwrap()
+                .contains(CANARY)
+        );
     }
     let (_, continuation) = fixture.await.unwrap();
     assert!(!continuation.contains("synthetic-"));
 
     let backup_response = context
-        .request(authenticated(Method::GET, "/api/v1/backup").body(Body::empty()).unwrap())
+        .request(
+            authenticated(Method::GET, "/api/v1/backup")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(backup_response.status(), StatusCode::OK);
     let backup = response_bytes(backup_response).await;
     let (_, payload) = parse_backup_envelope(&backup).unwrap();
-    assert!(!payload.windows(CANARY.len()).any(|window| window == CANARY.as_bytes()));
+    assert!(
+        !payload
+            .windows(CANARY.len())
+            .any(|window| window == CANARY.as_bytes())
+    );
     let sqlite = context.directory.join("reflection-backup.sqlite3");
     fs::write(&sqlite, payload).unwrap();
-    let database = rusqlite::Connection::open_with_flags(sqlite, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let database =
+        rusqlite::Connection::open_with_flags(sqlite, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
     let failed_texts: Vec<String> = database
         .prepare("SELECT json_extract(content_json, '$.text') FROM ai_messages WHERE role='assistant' AND status='failed' ORDER BY sequence")
         .unwrap()
@@ -241,7 +319,11 @@ async fn provider_reflection_never_reaches_transcript_or_backup() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(failed_texts, ["Public ", ""]);
-    let proposals: u64 = database.query_row("SELECT COUNT(*) FROM ai_tool_approvals", [], |row| row.get(0)).unwrap();
+    let proposals: i64 = database
+        .query_row("SELECT COUNT(*) FROM ai_tool_approvals", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
     assert_eq!(proposals, 0);
 }
 
@@ -288,19 +370,25 @@ async fn gemini_read_batch_continues_and_replays_in_order() {
     let [calls, responses] = &followed[original.len()..] else {
         panic!("expected one grouped call and one grouped response");
     };
-    assert_eq!(*calls, json!({"role":"model", "parts":[
-        {"text":"Checking."},
-        {"functionCall":{"name":"list_projects", "id":"native-17", "args":{}}},
-        {"functionCall":{"name":"list_tags", "args":{}}}
-    ]}));
+    assert_eq!(
+        *calls,
+        json!({"role":"model", "parts":[
+            {"text":"Checking."},
+            {"functionCall":{"name":"list_projects", "id":"native-17", "args":{}}},
+            {"functionCall":{"name":"list_tags", "args":{}}}
+        ]})
+    );
     let results = tool_results(&live);
     assert_eq!(results.len(), 2);
     assert_eq!(results[0]["tool"], "list_projects");
     assert_eq!(results[1]["tool"], "list_tags");
-    assert_eq!(*responses, json!({"role":"user", "parts":[
-        {"functionResponse":{"name":"list_projects", "id":"native-17", "response":results[0]}},
-        {"functionResponse":{"name":"list_tags", "response":results[1]}}
-    ]}));
+    assert_eq!(
+        *responses,
+        json!({"role":"user", "parts":[
+            {"functionResponse":{"name":"list_projects", "id":"native-17", "response":results[0]}},
+            {"functionResponse":{"name":"list_tags", "response":results[1]}}
+        ]})
+    );
     let replay = open_response(&context, &session_id, &operation, message).await;
     assert_eq!(replay.last().unwrap()["type"], "run_completed");
     assert_eq!(tool_results(&replay), results);

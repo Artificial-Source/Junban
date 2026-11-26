@@ -835,9 +835,8 @@ pub(crate) fn validate_approval_tool_call(
     name: &str,
     arguments_json: &str,
 ) -> Result<ValidatedToolAction, ToolValidationError> {
-    let invalid = || {
-        ToolValidationError::new("invalid_arguments", "invalid durable approval arguments")
-    };
+    let invalid =
+        || ToolValidationError::new("invalid_arguments", "invalid durable approval arguments");
     if name == REPLAN_DAY_TOOL {
         // One canonical hyphenated UUID, two quotes and a comma per candidate;
         // the three fixed keys, action, and date fit in the remaining 100 bytes.
@@ -2853,7 +2852,10 @@ mod tests {
             reviewed.replace("000000000001", "00000000000A"),
             reviewed.replace("2026-08-02", "20260802"),
             reviewed.replace("candidate_ids", "unreviewed_ids"),
-            reviewed.replace(r#""action":"delete""#, r#""action":"delete","action":"delete""#),
+            reviewed.replace(
+                r#""action":"delete""#,
+                r#""action":"delete","action":"delete""#,
+            ),
             format!(" {reviewed}"),
         ] {
             assert!(validate_approval_tool_call(REPLAN_DAY_TOOL, &bad).is_err());

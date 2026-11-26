@@ -289,7 +289,9 @@ function NodeView({
             value={selected}
             disabled={disabled}
             onChange={(e) => {
-              const selectedOption = content.val.options.find((opt) => scalarDisplay(opt.value) === e.target.value);
+              const selectedOption = content.val.options.find(
+                (opt) => scalarDisplay(opt.value) === e.target.value,
+              );
               if (selectedOption) setValue(content.val.actionId, selectedOption.value);
             }}
             className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-50"
@@ -372,10 +374,16 @@ function surfaceFields({ nodes, rootIndex }: PluginSurface): Map<string, Field> 
   for (let index = rootIndex; index < nodes.length; index += 1) {
     const node = nodes[index];
     if (!node) continue;
-    if (index !== rootIndex && (node.parentIndex === null || !reached.has(node.parentIndex))) continue;
+    if (index !== rootIndex && (node.parentIndex === null || !reached.has(node.parentIndex)))
+      continue;
     const { content } = node;
     if (content.tag === "stack" || content.tag === "row") reached.add(index);
-    if (content.tag === "text-input" || content.tag === "number-input" || content.tag === "toggle" || content.tag === "select") {
+    if (
+      content.tag === "text-input" ||
+      content.tag === "number-input" ||
+      content.tag === "toggle" ||
+      content.tag === "select"
+    ) {
       fields.set(content.val.actionId, {
         initial: content.val.value,
         options: content.tag === "select" ? content.val.options : undefined,
@@ -386,23 +394,39 @@ function surfaceFields({ nodes, rootIndex }: PluginSurface): Map<string, Field> 
 }
 
 function SurfaceForm({
-  surface, fields, onAction, disabled = false, className = "",
+  surface,
+  fields,
+  onAction,
+  disabled = false,
+  className = "",
 }: DeclarativeRendererProps & { fields: ReadonlyMap<string, Field> }) {
   const [edits, setEdits] = useState<ReadonlyMap<string, ScalarValue>>(new Map());
   const values = new Map<string, ScalarValue>();
   for (const [id, field] of fields) {
     const edit = edits.get(id);
-    const validEdit = edit && (!field.options || field.options.some(({ value }) =>
-      value.tag === edit.tag && value.val === edit.val));
+    const validEdit =
+      edit &&
+      (!field.options ||
+        field.options.some(({ value }) => value.tag === edit.tag && value.val === edit.val));
     values.set(id, validEdit ? edit : field.initial);
   }
   const setValue = (actionId: string, value: ScalarValue) => {
     setEdits((previous) => new Map(previous).set(actionId, value));
   };
   return (
-    <div className={className} data-testid="declarative-surface" data-surface-id={surface.surfaceId}>
-      <NodeView nodes={surface.nodes} index={surface.rootIndex} onAction={onAction}
-        disabled={disabled} values={values} setValue={setValue} />
+    <div
+      className={className}
+      data-testid="declarative-surface"
+      data-surface-id={surface.surfaceId}
+    >
+      <NodeView
+        nodes={surface.nodes}
+        index={surface.rootIndex}
+        onAction={onAction}
+        disabled={disabled}
+        values={values}
+        setValue={setValue}
+      />
     </div>
   );
 }
@@ -419,7 +443,10 @@ export function DeclarativeRenderer(props: DeclarativeRendererProps) {
     );
   }
 
-  const formKey = JSON.stringify([surface.surfaceId, [...fields].map(([id, field]) => [id, field.initial.tag])]);
+  const formKey = JSON.stringify([
+    surface.surfaceId,
+    [...fields].map(([id, field]) => [id, field.initial.tag]),
+  ]);
   return <SurfaceForm key={formKey} {...props} fields={fields} />;
 }
 

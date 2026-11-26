@@ -412,7 +412,9 @@ export function useAiConfigController(): UseAiConfigControllerResult {
               "The credential destination changed. Review the current settings and re-enter the key.",
             );
           } catch {
-            setError("The credential destination changed. Reload settings before entering a new key.");
+            setError(
+              "The credential destination changed. Reload settings before entering a new key.",
+            );
           }
         } else {
           setError(errorMessage(err));

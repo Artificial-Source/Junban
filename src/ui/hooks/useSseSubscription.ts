@@ -28,7 +28,11 @@ export function useSseSubscription(fanOut: SseFanOut, attempt: number, enabled: 
     return subscribeToEvents(
       async ({ data }) => {
         const fan = fanOutRef.current;
-        await Promise.all([fan.onTaskEvent(data), fan.onCatalogEvent(data), fan.onSettingsEvent?.(data)]);
+        await Promise.all([
+          fan.onTaskEvent(data),
+          fan.onCatalogEvent(data),
+          fan.onSettingsEvent?.(data),
+        ]);
       },
       () => fanOutRef.current.onReconnect(),
       (error) => fanOutRef.current.onTerminalError(error.message),

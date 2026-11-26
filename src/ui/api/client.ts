@@ -279,12 +279,17 @@ async function rawFetch<T = Response>(
   options?: RawFetchOptions,
   consume?: (response: Response) => T | Promise<T>,
 ): Promise<T> {
-  const timeoutMs = options?.timeoutMs === null ? null : options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const timeoutMs =
+    options?.timeoutMs === null ? null : (options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
   const external = init?.signal ?? undefined;
   if (external?.aborted) throw new NetworkError("Request aborted", false, true);
   const deadline = timeoutMs === null ? undefined : new AbortController();
-  const signal = deadline && external ? AbortSignal.any([external, deadline.signal]) : deadline?.signal ?? external;
-  const timer = timeoutMs === null ? undefined : setTimeout(() => deadline?.abort(), Math.max(1, timeoutMs));
+  const signal =
+    deadline && external
+      ? AbortSignal.any([external, deadline.signal])
+      : (deadline?.signal ?? external);
+  const timer =
+    timeoutMs === null ? undefined : setTimeout(() => deadline?.abort(), Math.max(1, timeoutMs));
   const generation = tokenGeneration;
 
   try {
@@ -492,20 +497,30 @@ async function sendJsonNoIdempotency<T>(
       options.body === undefined
         ? authHeaders()
         : { ...authHeaders(), "Content-Type": "application/json" };
-    return rawFetch(path, {
-      method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    }, undefined, parseResponse<T>);
+    return rawFetch(
+      path,
+      {
+        method: options.method,
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      },
+      undefined,
+      parseResponse<T>,
+    );
   });
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  return rawFetch(path, {
-    ...init,
-    method: "GET",
-    headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-  }, undefined, parseResponse<T>);
+  return rawFetch(
+    path,
+    {
+      ...init,
+      method: "GET",
+      headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function sendMutation<T>(
@@ -522,11 +537,16 @@ async function sendMutation<T>(
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
   return withNetworkRetry(async () => {
-    return rawFetch(path, {
-      method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    }, undefined, parseResponse<T>);
+    return rawFetch(
+      path,
+      {
+        method: options.method,
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      },
+      undefined,
+      parseResponse<T>,
+    );
   });
 }
 
@@ -612,12 +632,18 @@ export async function authenticatedJson<T>(
   options: AuthenticatedRequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
-  const run = () => rawFetch(path, {
-    method,
-    headers: buildAuthenticatedHeaders(options),
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: options.signal,
-  }, { timeoutMs: options.timeoutMs }, parseResponse<T>);
+  const run = () =>
+    rawFetch(
+      path,
+      {
+        method,
+        headers: buildAuthenticatedHeaders(options),
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: options.signal,
+      },
+      { timeoutMs: options.timeoutMs },
+      parseResponse<T>,
+    );
   return (options.retryNetwork ?? method !== "GET") ? withNetworkRetry(run) : run();
 }
 
@@ -664,11 +690,17 @@ export async function getSyncState(signal?: AbortSignal): Promise<SyncStateRespo
 // ---------------------------------------------------------------------------
 
 /** Keyset task list/view/filter page. Limit is clamped to 1–100. */
-export async function listTasks(params?: TaskListParams, signal?: AbortSignal): Promise<TaskListResponse> {
+export async function listTasks(
+  params?: TaskListParams,
+  signal?: AbortSignal,
+): Promise<TaskListResponse> {
   return getJson<TaskListResponse>(`/api/v1/tasks${toQuery(params)}`, { signal });
 }
 
-export async function getTask(taskId: string, signal?: AbortSignal): Promise<TaskListResponse["tasks"][number]> {
+export async function getTask(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<TaskListResponse["tasks"][number]> {
   return getJson(`/api/v1/tasks/${taskId}`, { signal });
 }
 
@@ -921,7 +953,11 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // ---------------------------------------------------------------------------
 
 export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
-  return authenticatedJson("/api/v1/parse/quick-entry", { method: "POST", body, retryNetwork: false });
+  return authenticatedJson("/api/v1/parse/quick-entry", {
+    method: "POST",
+    body,
+    retryNetwork: false,
+  });
 }
 
 export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilterResponse> {
@@ -929,7 +965,11 @@ export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilte
 }
 
 export async function parseTextImport(body: ParseTextImportRequest): Promise<TextImportResponse> {
-  return authenticatedJson("/api/v1/parse/text-import", { method: "POST", body, retryNetwork: false });
+  return authenticatedJson("/api/v1/parse/text-import", {
+    method: "POST",
+    body,
+    retryNetwork: false,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,11 +1263,8 @@ async function downloadAuthenticated(
   fallbackFilename: string,
   options?: RawFetchOptions,
 ): Promise<DownloadArtifact> {
-  return withNetworkRetry(() => rawFetch(
-    path,
-    { method: "GET", headers: authHeaders() },
-    options,
-    async (response) => {
+  return withNetworkRetry(() =>
+    rawFetch(path, { method: "GET", headers: authHeaders() }, options, async (response) => {
       await throwIfNotOk(response);
       const blob = await response.blob();
       const contentType = response.headers.get("content-type") ?? "application/octet-stream";
@@ -1236,8 +1273,8 @@ async function downloadAuthenticated(
         fallbackFilename,
       );
       return { blob, filename, contentType };
-    },
-  ));
+    }),
+  );
 }
 
 /** Full typed settings aggregate. */
@@ -1456,10 +1493,14 @@ export function subscribeToEvents(
         if (!checkpoint || signal.aborted) return;
         const { epoch, revision } = checkpoint;
         const query = new URLSearchParams({ event_epoch: epoch, since: String(revision) });
-        const response = await rawFetch(`/api/v1/events?${query}`, {
-          headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
-          signal,
-        }, { timeoutMs: null });
+        const response = await rawFetch(
+          `/api/v1/events?${query}`,
+          {
+            headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
+            signal,
+          },
+          { timeoutMs: null },
+        );
         if (signal.aborted) {
           void response.body?.cancel().catch(() => undefined);
           return;
@@ -1512,7 +1553,9 @@ export function subscribeToEvents(
               } else {
                 const { tasks, catalog, settings } = data.resync;
                 await resync(
-                  tasks || catalog || settings ? { tasks, catalog, settings: Boolean(settings) } : all,
+                  tasks || catalog || settings
+                    ? { tasks, catalog, settings: Boolean(settings) }
+                    : all,
                   "unknown_event_type",
                 );
               }
@@ -1552,8 +1595,12 @@ export function subscribeToEvents(
 
 export type ReminderWakeHandler = (payload: { sequence: number; server_now: string }) => void;
 
-function isEventStream(response: Response): response is Response & { body: ReadableStream<Uint8Array> } {
-  return Boolean(response.body && response.headers.get("content-type")?.includes("text/event-stream"));
+function isEventStream(
+  response: Response,
+): response is Response & { body: ReadableStream<Uint8Array> } {
+  return Boolean(
+    response.body && response.headers.get("content-type")?.includes("text/event-stream"),
+  );
 }
 
 type EventFrame = { id: string; event: string; data: string };
@@ -1564,7 +1611,9 @@ async function readEventFrames(
   onFrame: (frame: EventFrame) => void | Promise<void>,
 ) {
   const reader = body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
   signal.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   let pending = "";
@@ -1606,7 +1655,11 @@ export function subscribeControlEvents(path: string, onData: (value: unknown) =>
   void (async () => {
     while (!signal.aborted) {
       try {
-        const response = await rawFetch(path, { headers: authHeaders(), signal }, { timeoutMs: null });
+        const response = await rawFetch(
+          path,
+          { headers: authHeaders(), signal },
+          { timeoutMs: null },
+        );
         if (signal.aborted) {
           void response.body?.cancel().catch(() => undefined);
           return;
@@ -1638,9 +1691,14 @@ export function subscribeControlEvents(path: string, onData: (value: unknown) =>
 
 export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
   return subscribeControlEvents("/api/v1/reminders/events", (payload) => {
-    if (payload && typeof payload === "object" &&
-      "sequence" in payload && typeof payload.sequence === "number" &&
-      "server_now" in payload && typeof payload.server_now === "string") {
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "sequence" in payload &&
+      typeof payload.sequence === "number" &&
+      "server_now" in payload &&
+      typeof payload.server_now === "string"
+    ) {
       onWake({ sequence: payload.sequence, server_now: payload.server_now });
     }
   });

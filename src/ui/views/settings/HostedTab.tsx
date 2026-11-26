@@ -162,7 +162,10 @@ export function HostedTab() {
                   </li>
                 ) : (
                   hostLists.cli_hosts.map((host) => (
-                    <li key={host} className="px-3 py-2 font-mono text-sm break-all text-on-surface">
+                    <li
+                      key={host}
+                      className="px-3 py-2 font-mono text-sm break-all text-on-surface"
+                    >
                       {host}
                     </li>
                   ))

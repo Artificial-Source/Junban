@@ -29,12 +29,24 @@ export function TaskPage({ taskId, onClose }: { taskId: string; onClose: () => v
           description="Check the task link or try loading it again."
         />
         <div className="flex justify-center gap-4">
-          <button type="button" onClick={onClose} className="underline">Back</button>
-          <button type="button" onClick={retry} className="underline">Retry</button>
+          <button type="button" onClick={onClose} className="underline">
+            Back
+          </button>
+          <button type="button" onClick={retry} className="underline">
+            Retry
+          </button>
         </div>
       </>
     );
   }
 
-  return <TaskDetailPanel key={task.id} task={task} authorityEpoch={authorityEpoch} page onClose={onClose} />;
+  return (
+    <TaskDetailPanel
+      key={task.id}
+      task={task}
+      authorityEpoch={authorityEpoch}
+      page
+      onClose={onClose}
+    />
+  );
 }

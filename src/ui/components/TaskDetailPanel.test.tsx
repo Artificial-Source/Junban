@@ -23,7 +23,8 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-const patchTask = vi.fn<(taskId: string, body: unknown, operationId: string) => Promise<MutationResponse>>();
+const patchTask =
+  vi.fn<(taskId: string, body: unknown, operationId: string) => Promise<MutationResponse>>();
 const deleteTask = vi.fn<(taskId: string) => Promise<MutationResponse | null>>();
 const completeTask = vi.fn();
 const uncompleteTask = vi.fn();
@@ -78,7 +79,11 @@ vi.mock("../context/WorkspaceContext", () => ({
     undoStack: [],
     revision: 1,
     runMutation: async (mutate: (operationId: string) => Promise<MutationResponse>) => {
-      try { return await mutate("op-test"); } catch { return null; }
+      try {
+        return await mutate("op-test");
+      } catch {
+        return null;
+      }
     },
   }),
 }));
@@ -160,13 +165,20 @@ function render(ui: ReactElement) {
 }
 
 function button(label: string): HTMLButtonElement {
-  const match = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.trim() === label);
+  const match = Array.from(container.querySelectorAll("button")).find(
+    (entry) => entry.textContent?.trim() === label,
+  );
   if (!match) throw new Error(`Missing button: ${label}`);
   return match;
 }
 
 function writeConflict() {
-  return new ApiError("The task changed", { status: 409, code: "conflict", retryable: false, requestId: "test" });
+  return new ApiError("The task changed", {
+    status: 409,
+    code: "conflict",
+    retryable: false,
+    requestId: "test",
+  });
 }
 
 function Host({ task }: { task: TaskDto }) {
@@ -261,7 +273,9 @@ describe("buildTaskPatch", () => {
       const task = makeTask({ deadline: "2026-07-23T14:23:12.345Z" });
       const draft = draftFromTask(task);
       expect(draft.deadline).toBe("2026-07-23T10:23");
-      expect(buildTaskPatch(task, { ...draft, title: "Changed title" })).toEqual({ title: "Changed title" });
+      expect(buildTaskPatch(task, { ...draft, title: "Changed title" })).toEqual({
+        title: "Changed title",
+      });
       expect(buildTaskPatch(task, { ...draft, deadline: "2026-07-23T11:00" })).toEqual({
         deadline: "2026-07-23T15:00:00.000Z",
       });
@@ -430,16 +444,27 @@ describe("TaskDetailPanel", () => {
     });
 
     expect(patchTask).toHaveBeenCalledTimes(1);
-    expect(patchTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
-      title: "Renamed task",
-      due_date: "2026-08-01",
-      priority: 1,
-      expected_revision: 1,
-    }, "op-test");
+    expect(patchTask).toHaveBeenCalledWith(
+      "11111111-1111-4111-8111-111111111111",
+      {
+        title: "Renamed task",
+        due_date: "2026-08-01",
+        priority: 1,
+        expected_revision: 1,
+      },
+      "op-test",
+    );
   });
 
   it("clears a timed due date and its dependent time in the sparse patch", async () => {
-    render(createElement(Host, { task: makeTask({ due_date: "2026-07-23", due_time: { time: "10:00:00", time_zone: "UTC" } }) }));
+    render(
+      createElement(Host, {
+        task: makeTask({
+          due_date: "2026-07-23",
+          due_time: { time: "10:00:00", time_zone: "UTC" },
+        }),
+      }),
+    );
 
     const clear = container.querySelector(
       'button[aria-label="Clear due date"]',
@@ -458,11 +483,15 @@ describe("TaskDetailPanel", () => {
       save.click();
     });
 
-    expect(patchTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
-      due_date: null,
-      due_time: null,
-      expected_revision: 1,
-    }, "op-test");
+    expect(patchTask).toHaveBeenCalledWith(
+      "11111111-1111-4111-8111-111111111111",
+      {
+        due_date: null,
+        due_time: null,
+        expected_revision: 1,
+      },
+      "op-test",
+    );
   });
 
   it("pulled after a write conflict, preserves an unrelated priority and retries the title alone", async () => {
@@ -470,7 +499,9 @@ describe("TaskDetailPanel", () => {
     patchTask.mockRejectedValueOnce(writeConflict());
     getTask.mockResolvedValue({ ...task, revision: 2, priority: 1 });
     render(createElement(Host, { task }));
-    await act(async () => setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"));
+    await act(async () =>
+      setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"),
+    );
     await act(async () => button("Save changes").click());
     expect(patchTask.mock.calls).toEqual([
       [task.id, { title: "Local title", expected_revision: 1 }, "op-test"],
@@ -483,7 +514,9 @@ describe("TaskDetailPanel", () => {
     patchTask.mockRejectedValueOnce(writeConflict());
     getTask.mockResolvedValue({ ...task, revision: 2, title: "Remote title" });
     render(createElement(Host, { task }));
-    await act(async () => setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"));
+    await act(async () =>
+      setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"),
+    );
     await act(async () => button("Save changes").click());
     expect(patchTask).toHaveBeenCalledTimes(1);
     expect(button("Save changes").disabled).toBe(true);
@@ -495,7 +528,9 @@ describe("TaskDetailPanel", () => {
     const task = makeTask({ remind_at: due });
     getTask.mockResolvedValue(task);
     render(createElement(Host, { task }));
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit reminder"]')!.click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit reminder"]')!.click(),
+    );
     const start = Date.now();
     await act(async () => button("Snooze 1h").click());
     const snoozed = Date.parse(rescheduleReminder.mock.calls[0]?.[1] as string);

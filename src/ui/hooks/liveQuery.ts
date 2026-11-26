@@ -36,7 +36,10 @@ export class RefreshCoalescer {
     if (this.completion) return this.completion;
     let settled!: () => void;
     let failed!: (error: unknown) => void;
-    const completion = new Promise<void>((resolve, reject) => { settled = resolve; failed = reject; });
+    const completion = new Promise<void>((resolve, reject) => {
+      settled = resolve;
+      failed = reject;
+    });
     this.completion = completion;
     this.inFlight = true;
     void this.drain().then(settled, failed);

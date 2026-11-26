@@ -62,10 +62,16 @@ export type RegistryEntry = {
 export type PluginContributionKind = "command" | "view" | "panel" | "status" | string;
 
 const SCALAR_TAGS = {
-  string: "string-value", integer: "integer-value", boolean: "boolean-value",
-  date: "date-value", timestamp: "timestamp-value",
-  "task-id": "task-id", "project-id": "project-id", "tag-id": "tag-id",
-  "plugin-id": "plugin-id", "option-id": "option-id",
+  string: "string-value",
+  integer: "integer-value",
+  boolean: "boolean-value",
+  date: "date-value",
+  timestamp: "timestamp-value",
+  "task-id": "task-id",
+  "project-id": "project-id",
+  "tag-id": "tag-id",
+  "plugin-id": "plugin-id",
+  "option-id": "option-id",
 } as const;
 export const commandScalarTags = Object.freeze(SCALAR_TAGS);
 export type CommandScalarKind = keyof typeof SCALAR_TAGS;

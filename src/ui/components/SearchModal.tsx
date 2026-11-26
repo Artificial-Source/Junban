@@ -20,7 +20,9 @@ interface SearchModalProps {
 export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: SearchModalProps) {
   const id = useId();
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ query: string; tasks: TaskDto[]; error: boolean } | null>(null);
+  const [result, setResult] = useState<{ query: string; tasks: TaskDto[]; error: boolean } | null>(
+    null,
+  );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const term = query.trim();
   const current = result?.query === term ? result : null;
@@ -59,7 +61,8 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
     const debounce = window.setTimeout(async () => {
       try {
         const response = await listTasks({ search: term, limit: 20 }, controller.signal);
-        if (!controller.signal.aborted) setResult({ query: term, tasks: response.tasks, error: false });
+        if (!controller.signal.aborted)
+          setResult({ query: term, tasks: response.tasks, error: false });
       } catch {
         if (!controller.signal.aborted) setResult({ query: term, tasks: [], error: true });
       }
@@ -116,7 +119,11 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
 
   return (
     <div
-      className={page ? "w-full px-6 py-8" : "fixed inset-0 z-50 flex items-start justify-center pt-8 md:pt-[15vh] bg-black/50 animate-fade-in"}
+      className={
+        page
+          ? "w-full px-6 py-8"
+          : "fixed inset-0 z-50 flex items-start justify-center pt-8 md:pt-[15vh] bg-black/50 animate-fade-in"
+      }
       role={page ? undefined : "dialog"}
       aria-modal={page ? undefined : true}
       aria-label={page ? undefined : "Search tasks"}
@@ -125,9 +132,11 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
       {page && <h1 className="mb-4 text-lg font-semibold">Search tasks</h1>}
       <div
         ref={dialogRef}
-        className={page
-          ? "w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface"
-          : "w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"}
+        className={
+          page
+            ? "w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface"
+            : "w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"
+        }
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
@@ -177,10 +186,16 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
           {current?.error && (
             <div className="flex items-center gap-2 px-4 py-3 text-sm text-error">
               <p role="alert">Could not search tasks.</p>
-              <button type="button" className="underline" onClick={() => {
-                setResult(null);
-                setAttempt((previous) => previous + 1);
-              }}>Retry</button>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  setResult(null);
+                  setAttempt((previous) => previous + 1);
+                }}
+              >
+                Retry
+              </button>
             </div>
           )}
           {!loading && !current?.error && term && results.length === 0 && (

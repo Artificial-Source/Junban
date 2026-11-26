@@ -319,7 +319,11 @@ function ProjectView({
           Reordering tasks…
         </p>
       )}
-      {reorderError && <p role="alert" className="text-sm text-error">{reorderError}</p>}
+      {reorderError && (
+        <p role="alert" className="text-sm text-error">
+          {reorderError}
+        </p>
+      )}
 
       {/* Unsectioned tasks */}
       {sections.length === 0 ? (

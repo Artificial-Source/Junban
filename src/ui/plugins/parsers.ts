@@ -269,10 +269,12 @@ function parseCommandInputs(raw: unknown): CommandInput[] {
     if (!isObject(item)) throw new Error("invalid command input");
     const id = requireString(item.id, "input id");
     const kind = requireString(item.kind, "input kind");
-    if (seen.has(id) || !isCommandInputKind(kind)) throw new Error("invalid command input declaration");
+    if (seen.has(id) || !isCommandInputKind(kind))
+      throw new Error("invalid command input declaration");
     seen.add(id);
     return {
-      id, kind,
+      id,
+      kind,
       label: requireString(item.label, "input label"),
       description: typeof item.description === "string" ? item.description : "",
       required: requireBool(item.required, "required input"),

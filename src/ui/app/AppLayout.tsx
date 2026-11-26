@@ -178,8 +178,13 @@ export function AppLayout() {
   const [planMyDayOpen, setPlanMyDayOpen] = useState(false);
   const [endOfDayOpen, setEndOfDayOpen] = useState(false);
   const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
-  const { task: detailTask, authorityEpoch: detailEpoch, loading: detailLoading, error: detailError, retry: retryDetail } =
-    useTaskRecord(selectedTaskId);
+  const {
+    task: detailTask,
+    authorityEpoch: detailEpoch,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useTaskRecord(selectedTaskId);
   const [focusStartTaskId, setFocusStartTaskId] = useState<string | null>(null);
   const [, setFocusMutationPending] = useState(false);
   const focusMutationPendingRef = useRef(false);
@@ -205,7 +210,8 @@ export function AppLayout() {
 
   // Isolate only while a real detail overlay/loading cover is up — a bare
   // selectedTaskId after a rejected getTask must not leave the shell locked.
-  const taskDetailActive = isTaskDetailLayerActive(selectedTaskId, detailTask, detailLoading) ||
+  const taskDetailActive =
+    isTaskDetailLayerActive(selectedTaskId, detailTask, detailLoading) ||
     Boolean(selectedTaskId && detailError);
   const blockingLayerOpen = isShellBlocking({
     drawerOpen,
@@ -336,13 +342,15 @@ export function AppLayout() {
 
   const handleSelectTask = useCallback((id: string) => {
     const focused = document.activeElement;
-    taskDetailOpenerRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    taskDetailOpenerRef.current =
+      focused instanceof HTMLElement && focused !== document.body ? focused : null;
     setSelectedTaskId(id);
   }, []);
 
   const openSearch = useCallback(() => {
     const focused = document.activeElement;
-    searchOpenerRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    searchOpenerRef.current =
+      focused instanceof HTMLElement && focused !== document.body ? focused : null;
     setSearchOpen(true);
   }, []);
 
@@ -892,7 +900,12 @@ export function AppLayout() {
                 {route.name === "project" && catalogLoading && <ViewSkeleton />}
                 {route.name === "task" && <TaskPage taskId={route.taskId} onClose={closeTask} />}
                 {route.name === "search" && (
-                  <SearchModal page isOpen onClose={() => navigate("today")} onSelectTask={handleSelectTask} />
+                  <SearchModal
+                    page
+                    isOpen
+                    onClose={() => navigate("today")}
+                    onSelectTask={handleSelectTask}
+                  />
                 )}
                 {route.name === "calendar" && (
                   <Calendar onSelectTask={handleSelectTask} onToggleTask={handleToggleTask} />
@@ -1065,14 +1078,22 @@ export function AppLayout() {
             <div role="alert" className="space-y-3 rounded-lg bg-surface p-4">
               <p>{detailError}</p>
               <div className="flex gap-4">
-                <button type="button" onClick={retryDetail} className="underline">Retry</button>
-                <button type="button" onClick={() => {
-                  setSelectedTaskId(null);
-                  queueMicrotask(() => {
-                    const opener = taskDetailOpenerRef.current;
-                    (opener?.isConnected ? opener : mainRef.current)?.focus();
-                  });
-                }} className="underline">Close</button>
+                <button type="button" onClick={retryDetail} className="underline">
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTaskId(null);
+                    queueMicrotask(() => {
+                      const opener = taskDetailOpenerRef.current;
+                      (opener?.isConnected ? opener : mainRef.current)?.focus();
+                    });
+                  }}
+                  className="underline"
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>

@@ -49,7 +49,9 @@ export function FilterView({
   const current = parsed?.filterId === filterId && parsed.query === filterQuery ? parsed : null;
   const resolved = useMemo(
     () =>
-      current?.result && catalog ? taskListParamsFromParsedFilter(current.result.filter, catalog) : null,
+      current?.result && catalog
+        ? taskListParamsFromParsedFilter(current.result.filter, catalog)
+        : null,
     [current, catalog],
   );
   const parseError = current?.error ?? (resolved?.ok === false ? resolved.error : null);

@@ -2,7 +2,13 @@
  * Day/Week civil-time grid with current-time line, block/slot cards,
  * pointer create/move/resize, and drop targets for sidebar tasks.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { ProjectDto, TaskDto, TimeBlockDto, TimeSlotDto } from "../../api/client";
 import { todayKey } from "../../lib/dates";
 import { TimeBlockCard } from "./TimeBlockCard";
@@ -247,7 +253,10 @@ export function TimelineGrid({
           minutesToCivilTime(current.currentStart + current.duration),
         );
       } else {
-        if (current.currentStart === current.originStart && current.currentEnd === current.originEnd) {
+        if (
+          current.currentStart === current.originStart &&
+          current.currentEnd === current.originEnd
+        ) {
           return;
         }
         const resize = current.type === "resize-block" ? onResizeBlock : onResizeSlot;

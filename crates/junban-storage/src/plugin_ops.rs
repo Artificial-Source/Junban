@@ -7194,15 +7194,14 @@ pub(crate) fn reconcile_packages(
     if material_transitions.is_empty() {
         apply_updates(&transaction)?;
     } else {
-        let request = canonical_json(&ReconciliationHealthRequest::ReconcilePluginHealth {
+        let typed = ReconciliationHealthRequest::ReconcilePluginHealth {
             transitions: material_transitions,
-        })?;
+        };
+        let request = canonical_json(&typed)?;
         let operation_id =
             derived_operation_id(RECONCILIATION_HEALTH_DOMAIN, request.as_bytes());
-        let affected: Vec<_> = material_transitions
-            .iter()
-            .map(|transition| transition.plugin_id.clone())
-            .collect();
+        let ReconciliationHealthRequest::ReconcilePluginHealth { transitions } = typed;
+        let affected: Vec<_> = transitions.into_iter().map(|transition| transition.plugin_id).collect();
         let primary_id = affected.first().cloned();
         material_commit = Some(mutate_in_transaction(
             &transaction,

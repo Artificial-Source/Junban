@@ -2,6 +2,10 @@
 
 Wave 2 is open. The four correctness packages started from `1843605ec2a68caae1fa218210d27c31687a35a6` on `wave-1-refresh`. This document distinguishes work verified on the composed branch from carry-forward decisions. A green dependency check at the workspace root is not an audit of a separate authoring toolchain.
 
+## Contract decisions
+
+- **W2-030 — optimized guest imports.** Permit absent unused members of a recognized Junban host import. Check each present member against canonical WIT, including nominal types. Do not relax guest exports, WASI fingerprints, versioned interface IDs, profiles or permissions. This is an amendment to the import validator, not a new WIT version or permission grant. Retained signed examples and historical Phase 7 evidence remain unchanged. Acceptance requires an actual optimized, trimmed guest alongside negative interface and traversal-budget tests.
+
 ## Carry-forward decisions
 
 - **W2-056 — Wave 4, plugin authoring.** History and local-day semantics are new capabilities, not a repair to the current WIT contract. Specify their semantics and validate two independently authored plugins before advertising support.

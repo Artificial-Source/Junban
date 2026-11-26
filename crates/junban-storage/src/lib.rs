@@ -5342,13 +5342,6 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "foreign_keys", true)?;
-    connection.pragma_update(None, "journal_mode", "WAL")?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
-    connection.pragma_update(None, "wal_autocheckpoint", WAL_AUTOCHECKPOINT_PAGES)?;
-    connection.pragma_update(None, "journal_size_limit", WAL_JOURNAL_SIZE_LIMIT_BYTES)?;
-    // Profile ownership is held by ProfileOwner before this runs. migrate needs the
-    // profile directory so an existing v2 database can write a verified pre-v3 backup
-    // beside the live DB under backups/pre-migration/.
     let profile_dir = path.parent().ok_or_else(|| {
         rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error {
@@ -5362,6 +5355,18 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
         )
     })?;
     migration::migrate(&mut connection, profile_dir)?;
+    detail_ops::preserve_cyclic_relation_profile(&connection, profile_dir)?;
+    backup_ops::repair_legacy_reconciliation_subjects(&connection, profile_dir).map_err(|error| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some(format!("historical plugin activity repair failed: {error}")),
+        )
+    })?;
+    // Enter WAL mode only after migration can no longer modify an unsnapshotted original.
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.pragma_update(None, "wal_autocheckpoint", WAL_AUTOCHECKPOINT_PAGES)?;
+    connection.pragma_update(None, "journal_size_limit", WAL_JOURNAL_SIZE_LIMIT_BYTES)?;
     // Recover ephemeral AI authority before final quota reconciliation on every normal
     // successful open. One timestamp makes the whole recovery transaction canonical;
     // neither recovery step emits a global event or operation receipt.

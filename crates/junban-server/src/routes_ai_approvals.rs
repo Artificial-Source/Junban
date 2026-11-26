@@ -40,6 +40,8 @@ pub struct AiApprovalDto {
     pub run_id: String,
     pub generation: u64,
     pub tool_name: String,
+    /// Canonical arguments covered by `action_hash`. New calendar replan proposals
+    /// include `action`, `as_of_date` (YYYY-MM-DD), and ordered `candidate_ids` (UUIDs).
     pub arguments: Value,
     pub action_hash: String,
     pub status: String,

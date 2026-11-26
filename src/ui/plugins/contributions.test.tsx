@@ -15,6 +15,8 @@ const refreshContributions = vi.fn(async () => undefined);
 const invalidateContributions = vi.fn(async () => undefined);
 const invokeCommand = vi.fn(async () => undefined);
 const handlePluginEvent = vi.fn(() => undefined);
+const surfaceVersions = new Map<string | null, number>();
+const watchSurface = () => () => undefined;
 let mockContributions: PluginContribution[] = [];
 
 vi.mock("./PluginProvider", async () => {
@@ -31,6 +33,8 @@ vi.mock("./PluginProvider", async () => {
       invokeCommand,
       renderSurface,
       invokeAction,
+      surfaceVersions,
+      watchSurface,
       handlePluginEvent,
     }),
   };
@@ -155,7 +159,7 @@ describe("PluginSidebarPanels", () => {
     expect(container.textContent).toContain("Automation Panel");
     expect(container.textContent).toContain("Queued actions");
     expect(container.textContent).toContain("Run plan");
-    expect(renderSurface).toHaveBeenCalledWith(panel);
+    expect(renderSurface).toHaveBeenCalledWith(panel, expect.any(AbortSignal));
 
     const button = Array.from(container.querySelectorAll("button")).find(
       (el) => el.textContent === "Run plan",

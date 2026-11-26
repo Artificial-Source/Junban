@@ -45,7 +45,7 @@ export const POMODORO_SETTINGS: SettingDeclaration[] = [
 
 function basePlugin(
   partial: Partial<InstalledPlugin> &
-    Pick<InstalledPlugin, "pluginId" | "name" | "description" | "builtin">,
+    Pick<InstalledPlugin, "pluginId" | "name" | "description" | "provenance">,
 ): InstalledPlugin {
   return {
     version: "1.0.0",
@@ -67,6 +67,7 @@ function basePlugin(
     updatedAt: "2026-08-04T15:00:00.000Z",
     author: "ASF",
     ...partial,
+    builtin: partial.provenance === "bundled",
   };
 }
 
@@ -76,7 +77,7 @@ export function fixtureInstalledPlugins(): InstalledPlugin[] {
       pluginId: "pomodoro",
       name: "Pomodoro Timer",
       description: "Focus timer with configurable work/break intervals.",
-      builtin: true,
+      provenance: "bundled",
       desiredEnabled: true,
       runtimeState: "active",
       icon: "timer",
@@ -101,7 +102,7 @@ export function fixtureInstalledPlugins(): InstalledPlugin[] {
       pluginId: "calendar",
       name: "Calendar",
       description: "Calendar view for scheduled tasks.",
-      builtin: true,
+      provenance: "bundled",
       desiredEnabled: true,
       runtimeState: "active",
       icon: "calendar",
@@ -122,7 +123,7 @@ export function fixtureInstalledPlugins(): InstalledPlugin[] {
       pluginId: "stats",
       name: "Stats",
       description: "Productivity statistics and charts.",
-      builtin: true,
+      provenance: "bundled",
       icon: "bar-chart-3",
       requestedPermissions: [
         { capability: "tasks:read", scope: {} },
@@ -133,7 +134,7 @@ export function fixtureInstalledPlugins(): InstalledPlugin[] {
       pluginId: "focus-helper",
       name: "Focus Helper",
       description: "Built-in helper used to exercise permission approval chrome.",
-      builtin: true,
+      provenance: "bundled",
       icon: "target",
       requestedPermissions: [
         { capability: "tasks:read", scope: {} },
@@ -145,7 +146,7 @@ export function fixtureInstalledPlugins(): InstalledPlugin[] {
       pluginId: "sample-timer",
       name: FIXTURE_COPY.communityPluginName,
       description: FIXTURE_COPY.communityPluginDescription,
-      builtin: false,
+      provenance: "community",
       version: "0.3.1",
       author: FIXTURE_COPY.communityPluginAuthor,
       publisherKeyId: "demo-publisher-key",

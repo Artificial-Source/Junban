@@ -34,7 +34,7 @@ Bundled browsing and installed-plugin management are in **Settings → Extension
 
 ### Bundled registry
 
-Open the offline browser, search or filter the shipped entries, review an entry, and install its exact index-bound package. Junban verifies the signed index, content-addressed package name and digest, publisher identity, and generated include authority before admission. A registry label alone cannot grant bundled trust.
+Open the offline browser, review an entry, and install its exact index-bound package. Bundled status requires the signed index entry and matching package ID, version, digest and signer. It applies to that artifact, not to other packages from the same publisher or plugins with the same display name. On a new profile you can install bundled Pomodoro, review its five grants and enable it without adding a trusted publisher or turning off Restricted Mode.
 
 ### Restricted Mode
 
@@ -46,6 +46,7 @@ Restricted Mode is on by default and allows only bundled extensions to be enable
 - Replacing or revoking grants drains current work and advances the activation fence. Re-enable only after reviewing the newly confirmed authority.
 - Settings are declared and typed by the package. The server validates setting keys, values, package generation, and plugin validation output before committing them.
 - Commands, sidebar/view/status contributions, and actions are declarative and rendered by Junban. Plugins do not load React or arbitrary HTML/JavaScript into the page. Every render, command, and action carries the server-confirmed package generation, activation epoch, runtime session, and contribution identity; stale work is rejected.
+- A command form uses the installed manifest's input names, types and required fields. Missing, mistyped or undeclared arguments are rejected before dispatch. A successful submission is not proof its effect succeeded: read the terminal outcome. Committed plugin-local KV changes notify the browser to refresh the affected contribution; this ephemeral notification is not a durable task event.
 - Plugin callbacks receive only capabilities linked and granted by the server. Task queries/effects, KV, settings, logs, HTTPS, clock, and other host calls remain bounded typed authorities; guests do not receive SQLite, profile paths, operator credentials, or ambient filesystem/network access.
 
 ### Disable, retry, and uninstall
@@ -60,7 +61,7 @@ Complete backups include schema-v7 plugin metadata, inactive grants, settings, K
 
 Restore drains and reaps the host, disables every restored plugin, advances activation epochs, marks packages `reverify_required`, and requires resync. It never replays pre-restore hooks and never starts a plugin host during cutover. Before an operator can explicitly enable a restored plugin, Junban re-reads and verifies the entire local JBP1 envelope. Missing or corrupt package objects remain quarantined. An unchanged, exactly reverified package may reuse its generation-bound inactive grant only after permissions are shown again; changed bytes, signer, or manifest require a new package generation and grant.
 
-At ordinary startup, Junban revalidates plugin rows and package objects, fences stale in-flight work, removes bounded old unreferenced objects, and reconstructs only verified desired state. Malformed durable authority fails closed rather than being silently truncated.
+The core workspace and management API are available independently of optional guest startup. Plugin admission stays closed until Junban checks persisted metadata and package objects, fences stale work, and reconstructs verified desired state. Each new runtime instance activates independently of a prior instance's durable status. An outstanding retry wakes the supervisor at its scheduled time; it does not need an unrelated task mutation. Malformed durable authority still fails closed.
 
 ## HTTP operator boundary
 

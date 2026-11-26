@@ -500,7 +500,9 @@ mod tests {
                 Some(json!({"title": value})),
             )
         };
-        let overhead = serde_json::to_vec(&error(String::new()).to_json()).unwrap().len();
+        let overhead = serde_json::to_vec(&error(String::new()).to_json())
+            .unwrap()
+            .len();
         let padding = MAX_ERROR_TEXT_BYTES - overhead;
         for size in [padding, padding + 1] {
             let result = cli_error_to_tool_result(&error("x".repeat(size)));
@@ -512,7 +514,10 @@ mod tests {
             assert_eq!(body["error"]["retryable"], false);
             if size == padding {
                 assert_eq!(text.len(), MAX_ERROR_TEXT_BYTES);
-                assert_eq!(body["error"]["details"]["title"].as_str().unwrap().len(), size);
+                assert_eq!(
+                    body["error"]["details"]["title"].as_str().unwrap().len(),
+                    size
+                );
             } else {
                 assert!(body["error"].get("details").is_none());
             }

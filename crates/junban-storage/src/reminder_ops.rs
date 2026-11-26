@@ -21,9 +21,9 @@ use junban_domain::{
     ClaimedReminder, MAX_OWNER_LOST_MARK_LIMIT, OperationId, REMINDER_TERMINAL_MAX_BYTES,
     REMINDER_TERMINAL_MAX_ROWS, REMINDER_TERMINAL_RETENTION_DAYS, ReminderChannel,
     ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence,
-    ReminderOccurrenceState, Task, TaskActivityAction, TaskId, TaskStatus, format_reminder_timestamp,
-    reminder_failure_backoff,
-    validate_owner_lost_mark_limit, validate_reminder_claim_limit, validate_reminder_lease_secs,
+    ReminderOccurrenceState, Task, TaskActivityAction, TaskId, TaskStatus,
+    format_reminder_timestamp, reminder_failure_backoff, validate_owner_lost_mark_limit,
+    validate_reminder_claim_limit, validate_reminder_lease_secs,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
@@ -1243,7 +1243,12 @@ fn recover_expired_claims(
         };
         let updated = update
             .execute(params![
-                state, next_attempt_at, error, now_s, task_id, remind_at
+                state,
+                next_attempt_at,
+                error,
+                now_s,
+                task_id,
+                remind_at
             ])
             .map_err(storage_error)?;
         if updated == 1 {
@@ -1270,7 +1275,9 @@ mod tests {
 
     fn fixture() -> Connection {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection.pragma_update(None, "foreign_keys", true).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
         migration::migrate(&mut connection, Path::new(":memory:")).unwrap();
         connection
     }
@@ -1309,7 +1316,8 @@ mod tests {
         let term = acquire_reminder_lease(&mut connection, before_due, 90)
             .unwrap()
             .fence_term;
-        let mut claim = |now| claim_due_reminders(&mut connection, term.clone(), now, 1, 1).unwrap();
+        let mut claim =
+            |now| claim_due_reminders(&mut connection, term.clone(), now, 1, 1).unwrap();
         assert!(claim(before_due).is_empty());
         let first = claim(due).pop().unwrap();
         assert_eq!(first.claim_attempt, 1);
@@ -1336,7 +1344,10 @@ mod tests {
             .unwrap();
         assert_eq!(row.state, ReminderOccurrenceState::Pending);
         assert_eq!(row.next_attempt_at, Some(retry));
-        assert_eq!(row.terminal_error_code, Some(ReminderFailureCode::OwnerLost));
+        assert_eq!(
+            row.terminal_error_code,
+            Some(ReminderFailureCode::OwnerLost)
+        );
         assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(retry));
         let before_retry = retry.checked_sub(1.nanoseconds()).unwrap();
         assert!(
@@ -1466,7 +1477,10 @@ mod tests {
                 assert_eq!(row.state, ReminderOccurrenceState::Cancelled);
                 RepositoryError::Conflict
             };
-            assert_eq!(ack(&mut connection, claim, changed_at), Err(expected.clone()));
+            assert_eq!(
+                ack(&mut connection, claim, changed_at),
+                Err(expected.clone())
+            );
             assert_eq!(
                 settle_reminder_failed(
                     &mut connection,
@@ -1480,7 +1494,8 @@ mod tests {
                 Err(expected)
             );
         }
-        let new_claims = claim_due_reminders(&mut connection, term.clone(), new_due, 5, 60).unwrap();
+        let new_claims =
+            claim_due_reminders(&mut connection, term.clone(), new_due, 5, 60).unwrap();
         assert_eq!(new_claims.len(), 1);
         assert_eq!(
             (new_claims[0].task_id, new_claims[0].remind_at),

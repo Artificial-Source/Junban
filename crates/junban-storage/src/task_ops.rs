@@ -174,6 +174,9 @@ pub(crate) fn patch_task(
         now,
         move |tx, revision| {
             let before = load_task(tx, task_id)?;
+            if patch.expected_revision.is_some_and(|expected| expected != before.revision) {
+                return Err(RepositoryError::Conflict);
+            }
             let before_reminders = load_reminder_snapshot(tx, &[task_id], now)?;
             let mut after = before.clone();
             apply_patch(&mut after, &patch)?;
@@ -1466,6 +1469,38 @@ mod tests {
         connection.pragma_update(None, "foreign_keys", true).unwrap();
         crate::migration::migrate(&mut connection, Path::new("")).unwrap();
         connection
+    }
+
+    #[test]
+    fn task_patch_revision_rejects_stale_writer_but_replays_the_committed_write() {
+        let now = "2026-01-31T12:00:00Z".parse().unwrap();
+        let mut db = database();
+        let id = TaskId::new();
+        let created = create_task(
+            &mut db,
+            OperationId::new(),
+            id,
+            TaskDraft::new(TaskTitle::new("original").unwrap()),
+            now,
+        )
+        .unwrap();
+        let patch = |title: &str| TaskPatch {
+            expected_revision: Some(created.event.revision),
+            title: Some(TaskTitle::new(title).unwrap()),
+            ..TaskPatch::default()
+        };
+        let operation = OperationId::new();
+        let winner = patch_task(&mut db, operation, id, patch("first"), now).unwrap();
+        assert_eq!(
+            patch_task(&mut db, OperationId::new(), id, patch("second"), now).unwrap_err(),
+            RepositoryError::Conflict
+        );
+        let replay = patch_task(&mut db, operation, id, patch("first"), now).unwrap();
+        assert!(!replay.newly_committed);
+        assert_eq!(replay.event, winner.event);
+        let task = get_task(&db, id).unwrap();
+        assert_eq!(task.title.as_str(), "first");
+        assert_eq!(task.revision, winner.event.revision);
     }
 
     #[test]

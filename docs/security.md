@@ -34,6 +34,8 @@ Static assets remain public because URL fragments are not sent to the server. Th
 
 Junban never invokes, installs, or configures Tailscale. Restore retains exclusive admission through cutover even if the initiating client disconnects; health, recovery status and authenticated maintenance status remain readable.
 
+Hosted Settings lists startup CLI hosts separately from persisted custom hostnames. The former are read-only, including port-bearing loopback addresses. Add or remove only plain custom hostnames in the editable list; removing one does not revoke a host supplied at startup.
+
 ## Profile files and secrets
 
 The managed profile is owner-only (`0700` on Unix); its database, security files and runtime metadata are private (`0600` on Unix). Windows protects the managed profile directory and its children. An operator-selected output filename does not change the ACL or mode of an existing parent directory. See [setup](setup.md#run-the-hosted-server) for the per-user default locations.

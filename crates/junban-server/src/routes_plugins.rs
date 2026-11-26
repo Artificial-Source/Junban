@@ -1902,11 +1902,14 @@ async fn desired_enabled(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
+    if !enabled {
+        return remove_plugin(state, request_id, operation, plugin_id, PluginRemoval::Disable).await;
+    }
     let _transition = state.plugin_reconfigure.lock().await;
     stop_runtime(&state, &request_id).await?;
     let outcome = state
         .service
-        .set_plugin_desired_enabled(operation, plugin_id.clone(), enabled, Timestamp::now())
+        .set_plugin_desired_enabled(operation, plugin_id, true, Timestamp::now())
         .await;
     let result = match outcome {
         Ok(value) => mutation_error(value, &request_id),
@@ -1969,20 +1972,70 @@ pub async fn uninstall_plugin(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
-    let _transition = state.plugin_reconfigure.lock().await;
-    stop_runtime(&state, &request_id).await?;
-    let outcome = state
-        .service
-        .uninstall_plugin(operation, plugin_id, Timestamp::now())
+    remove_plugin(state, request_id, operation, plugin_id, PluginRemoval::Uninstall).await
+}
+
+#[derive(Debug)]
+enum PluginRemoval {
+    Disable,
+    Uninstall,
+}
+
+async fn remove_plugin(
+    state: ServerState,
+    request_id: RequestId,
+    operation: OperationId,
+    plugin_id: PluginId,
+    removal: PluginRemoval,
+) -> Result<Json<PluginMutationResponse>, ApiError> {
+    let transition = std::sync::Arc::clone(&state.plugin_reconfigure)
+        .lock_owned()
         .await;
-    let result = match outcome {
-        Ok(value) => mutation_error(value, &request_id),
-        Err(error) => Err(ApiError::from_app(error, &request_id)),
-    };
-    let resume = resume_runtime(&state, &request_id).await;
-    let mutation = result?;
-    resume?;
-    Ok(Json(mutation.into()))
+    let join_request_id = request_id.clone();
+    // Once accepted, request cancellation must not release the lock between
+    // isolating the child and committing the operator's choice.
+    tokio::spawn(async move {
+        let _transition = transition;
+        let _admission = state.maintenance().try_admit().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+        })?;
+        state
+            .plugin_runtime
+            .stop_for_reconfigure()
+            .await
+            .map_err(|error| plugin_error(error, &request_id))?;
+        let outcome = match removal {
+            PluginRemoval::Disable => {
+                state
+                    .service
+                    .set_plugin_desired_enabled(operation, plugin_id, false, Timestamp::now())
+                    .await
+            }
+            PluginRemoval::Uninstall => {
+                state
+                    .service
+                    .uninstall_plugin(operation, plugin_id, Timestamp::now())
+                    .await
+            }
+        };
+        let resume = resume_runtime(&state, &request_id).await;
+        let mutation = mutation_error(
+            outcome.map_err(|error| ApiError::from_app(error, &request_id))?,
+            &request_id,
+        )?;
+        if resume.is_err() {
+            tracing::warn!(?removal, "plugin runtime did not resume after a committed removal");
+        }
+        Ok(Json(mutation.into()))
+    })
+    .await
+    .map_err(|_| plugin_error(PluginRuntimeError::Closed, &join_request_id))?
 }
 
 #[utoipa::path(get, path = "/api/v1/plugins/publishers", operation_id = "list_plugin_publishers", responses((status = 200, body = PublisherTrustListResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -2109,12 +2162,47 @@ pub async fn set_plugin_community_policy(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let body = extract_json_with_limit(payload, &request_id, 32 * 1024)?;
-    let mutation = state
-        .service
-        .set_community_plugin_policy(operation, body.enabled, Timestamp::now())
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    Ok(Json(mutation.into()))
+    let transition = std::sync::Arc::clone(&state.plugin_reconfigure)
+        .lock_owned()
+        .await;
+    // Once admitted, dropping the HTTP reply cannot release the reconfiguration
+    // lock between isolating the old guest and publishing the durable policy.
+    let enabled = body.enabled;
+    let join_request_id = request_id.clone();
+    tokio::spawn(async move {
+        let _transition = transition;
+        let _admission = state.maintenance().try_admit().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+        })?;
+        if !enabled {
+            state
+                .plugin_runtime
+                .stop_for_reconfigure()
+                .await
+                .map_err(|error| plugin_error(error, &request_id))?;
+        }
+        let result = state
+            .service
+            .set_community_plugin_policy(operation, enabled, Timestamp::now())
+            .await
+            .map_err(|error| ApiError::from_app(error, &request_id));
+        let resume = if enabled {
+            Ok(())
+        } else {
+            resume_runtime(&state, &request_id).await
+        };
+        let mutation = result?;
+        resume?;
+        Ok(Json(mutation.into()))
+    })
+    .await
+    .map_err(|_| plugin_error(PluginRuntimeError::Closed, &join_request_id))?
 }
 
 #[utoipa::path(get, path = "/api/v1/plugins/{plugin_id}/grants", operation_id = "list_plugin_grants", params(("plugin_id" = String, Path)), responses((status = 200, body = PluginGrantListResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -2694,7 +2782,7 @@ pub async fn render_plugin_surface(
     let surface_id = parse_plugin_id(&surface_id, &request_id)?;
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2719,6 +2807,7 @@ pub async fn render_plugin_surface(
         .invoke_transient_fenced(plugin_id.clone(), Some(session), request)
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -2817,7 +2906,7 @@ pub async fn invoke_plugin_command(
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     let payload_sha256 = Sha256Digest::of(&private_body);
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2855,6 +2944,7 @@ pub async fn invoke_plugin_command(
         })
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -2923,7 +3013,7 @@ pub async fn invoke_plugin_surface_action(
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     let payload_sha256 = Sha256Digest::of(&private_body);
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2955,6 +3045,7 @@ pub async fn invoke_plugin_surface_action(
         })
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -3430,7 +3521,7 @@ mod tests {
             .unwrap();
         let (_, bytes) = BUNDLED_REGISTRY_PACKAGES
             .iter()
-            .find(|(path, _)| *path == entry.filename)
+            .find(|(path, _)| *path == entry.filename.as_str())
             .unwrap();
         let package = PluginPackageAuthority::inspect(bytes).unwrap();
         let now = Timestamp::constant(1_800_000_000, 0);

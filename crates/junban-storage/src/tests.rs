@@ -5313,6 +5313,37 @@ async fn replan_rejects_stale_date_and_candidate_expectations_atomically() {
 }
 
 #[tokio::test]
+async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let temporal = TemporalContext::new("2026-03-15".parse().unwrap(), TimeZone::UTC);
+    let original = repo.preview_replan_past_blocks(temporal.clone()).await.unwrap();
+    assert!(original.candidate_ids.is_empty());
+    repo.execute_batch(format!(
+        "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i <= {MAX_BULK_IDS})
+         INSERT INTO time_blocks(id, title, civil_date, start_time, end_time, timezone,
+                                 created_at, updated_at, revision)
+         SELECT printf('00000000-0000-4000-8000-%012x',i), 'block', '2026-03-14',
+                '08:00:00','09:00:00','UTC','2026-03-13T00:00:00Z','2026-03-13T00:00:00Z',1
+         FROM n"
+    )).await.unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repo.replan_past_blocks(
+            operation(), junban_app::ReplanPastBlocksAction::Delete, original.as_of_date,
+            original.candidate_ids, now(), temporal.clone(),
+        ).await.unwrap_err(),
+        RepositoryError::Conflict
+    );
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(
+        repo.preview_replan_past_blocks(temporal).await.unwrap_err(),
+        RepositoryError::OperationTooLarge
+    );
+}
+
+#[tokio::test]
 async fn timeblock_missing_task_and_project_refs_are_not_found() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

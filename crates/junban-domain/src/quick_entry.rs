@@ -102,7 +102,10 @@ pub fn parse_quick_entry(input: &str, today: Date) -> Result<QuickEntry, Validat
 
     let (due_date, someday) = parse_calendar_suffix(&mut title_parts, today)?;
     for token in &mut title_parts {
-        if let Some(literal) = token.strip_prefix('\\').filter(|literal| !literal.is_empty()) {
+        if let Some(literal) = token
+            .strip_prefix('\\')
+            .filter(|literal| !literal.is_empty())
+        {
             *token = literal;
         }
     }
@@ -362,9 +365,11 @@ fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
     };
     let recurrence_prefix =
         |word: &str| word.eq_ignore_ascii_case("every") || word.eq_ignore_ascii_case("each");
-    let modifier = ["last", "first", "second", "third", "fourth", "fifth", "other"]
-        .iter()
-        .any(|word| previous.eq_ignore_ascii_case(word));
+    let modifier = [
+        "last", "first", "second", "third", "fourth", "fifth", "other",
+    ]
+    .iter()
+    .any(|word| previous.eq_ignore_ascii_case(word));
 
     if recurrence_prefix(previous)
         || (modifier && earlier.last().is_some_and(|word| recurrence_prefix(word)))

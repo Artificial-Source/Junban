@@ -21,7 +21,7 @@ jiff.workspace = true
 junban-app = { path = "../junban-app", version = "0.1.0" }
 junban-domain = { path = "../junban-domain", version = "0.1.0" }
 junban-plugin-sdk = { path = "../junban-plugin-sdk", version = "0.1.0" }
-rusqlite = { workspace = true, features = ["backup"] }
+rusqlite = { workspace = true, features = ["backup", "hooks", "limits"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

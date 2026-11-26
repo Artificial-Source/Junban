@@ -15435,7 +15435,7 @@ mod tests {
                     &plugin.manifest.subscriptions,
                 )
                 .unwrap(),
-                PluginActiveEvent::Irrelevant
+                PluginActiveEvent::ResyncRequired
             );
             assert_eq!(
                 classify_plugin_resync_event(
@@ -15453,20 +15453,15 @@ mod tests {
                 mode,
                 PluginRetainedEventClassification::Irrelevant,
             );
-            if mode == PluginDeliveryMode::Active {
-                let skipped = verified_skip_plugin_cursor(&mut connection, request, now).unwrap();
-                assert_eq!(skipped.revision, cursor_before.revision + 1);
-                assert!(!skipped.resync_required);
-            } else {
-                assert_eq!(
-                    verified_skip_plugin_cursor(&mut connection, request, now).unwrap_err(),
-                    RepositoryError::Conflict
-                );
-                assert_eq!(
-                    get_plugin_cursor(&connection, plugin.plugin_id).unwrap(),
-                    cursor_before
-                );
-            }
+            // Neither mode can skip a subscribed completion whose subjects need a fresh snapshot.
+            assert_eq!(
+                verified_skip_plugin_cursor(&mut connection, request, now).unwrap_err(),
+                RepositoryError::Conflict
+            );
+            assert_eq!(
+                get_plugin_cursor(&connection, plugin.plugin_id).unwrap(),
+                cursor_before
+            );
         }
     }
 

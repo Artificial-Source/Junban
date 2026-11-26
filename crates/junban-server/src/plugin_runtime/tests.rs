@@ -346,6 +346,7 @@ fn installed_plugin(
         runtime_state: state,
         granted_capabilities: vec![Capability::Commands],
         dependencies_satisfied: true,
+        policy_eligible: true,
         failure_count: 0,
         last_error_code: None,
         next_retry_at: None,

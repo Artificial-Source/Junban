@@ -378,7 +378,7 @@ pub struct PluginPackagePreviewResponse {
     pub description: String,
     pub version: String,
     pub junban_compatibility: String,
-    pub runtime_profile: String,
+    pub runtime_profile: &'static str,
     pub package_sha256: String,
     pub package_size: u64,
     pub component_sha256: String,
@@ -741,10 +741,10 @@ pub struct PluginContributionDto {
     pub contribution_id: String,
     pub plugin_id: String,
     pub local_id: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub title: String,
     pub description: Option<String>,
-    pub location: Option<String>,
+    pub location: Option<&'static str>,
     pub actions: Vec<String>,
     pub inputs: Vec<PluginCommandInputDto>,
     pub package_generation: u64,
@@ -916,10 +916,10 @@ pub struct InvokePluginActionBody {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PluginInvocationResponse {
-    pub status: String,
-    pub terminal_kind: Option<String>,
+    pub status: &'static str,
+    pub terminal_kind: Option<&'static str>,
     pub revision: Option<u64>,
-    pub rejection: Option<String>,
+    pub rejection: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -940,7 +940,7 @@ pub struct RegistryEntryDto {
     pub author: String,
     pub license: String,
     pub search_tags: Vec<String>,
-    pub runtime_profile: String,
+    pub runtime_profile: &'static str,
     pub requested_capabilities: Vec<String>,
 }
 
@@ -1038,6 +1038,13 @@ fn verified_registry(
     })
 }
 
+fn runtime_profile_tag(profile: junban_plugin_sdk::RuntimeProfile) -> &'static str {
+    match profile {
+        junban_plugin_sdk::RuntimeProfile::Rust => "rust",
+        junban_plugin_sdk::RuntimeProfile::Typescript => "typescript",
+    }
+}
+
 fn registry_dto(entry: &junban_plugin_sdk::RegistryEntry) -> RegistryEntryDto {
     RegistryEntryDto {
         plugin_id: entry.plugin_id.clone(),
@@ -1050,11 +1057,7 @@ fn registry_dto(entry: &junban_plugin_sdk::RegistryEntry) -> RegistryEntryDto {
         author: entry.author.clone(),
         license: entry.license.clone(),
         search_tags: entry.search_tags.clone(),
-        runtime_profile: match entry.runtime_profile {
-            junban_plugin_sdk::RuntimeProfile::Rust => "rust",
-            junban_plugin_sdk::RuntimeProfile::Typescript => "typescript",
-        }
-        .to_owned(),
+        runtime_profile: runtime_profile_tag(entry.runtime_profile),
         requested_capabilities: entry
             .requested_capabilities
             .iter()
@@ -1187,7 +1190,7 @@ async fn preview_from_admission(
         description: manifest.description.clone(),
         version: manifest.version.clone(),
         junban_compatibility: manifest.junban_compatibility.clone(),
-        runtime_profile: format!("{:?}", manifest.runtime_profile).to_ascii_lowercase(),
+        runtime_profile: runtime_profile_tag(manifest.runtime_profile),
         package_sha256: package.package_sha256().to_string(),
         package_size: package.package_size(),
         component_sha256: package.component_sha256().to_string(),
@@ -1524,11 +1527,19 @@ fn committed_invocation_response(committed: CommittedPluginInvocation) -> Plugin
     let (status, rejection) = match committed.outcome {
         PluginInvocationPublicOutcome::Completed => ("completed", None),
         PluginInvocationPublicOutcome::Cancelled => ("cancelled", None),
-        outcome => ("failed", Some(format!("{outcome:?}").to_ascii_lowercase())),
+        PluginInvocationPublicOutcome::GuestTrap => ("failed", Some("guesttrap")),
+        PluginInvocationPublicOutcome::Timeout => ("failed", Some("timeout")),
+        PluginInvocationPublicOutcome::ResourceLimit => ("failed", Some("resourcelimit")),
+        PluginInvocationPublicOutcome::InvalidOutput => ("failed", Some("invalidoutput")),
     };
     PluginInvocationResponse {
-        status: status.to_owned(),
-        terminal_kind: Some(format!("{:?}", committed.terminal_kind).to_ascii_lowercase()),
+        status,
+        terminal_kind: Some(match committed.terminal_kind {
+            junban_app::PluginInvocationTerminalKind::ReadOnly => "readonly",
+            junban_app::PluginInvocationTerminalKind::Http => "http",
+            junban_app::PluginInvocationTerminalKind::Kv => "kv",
+            junban_app::PluginInvocationTerminalKind::DomainEffect => "domaineffect",
+        }),
         revision: committed
             .mutation
             .as_ref()
@@ -2724,7 +2735,7 @@ fn contributions(
             contribution_id: format!("{}:{}", plugin.plugin_id, command.id),
             plugin_id: plugin.plugin_id.to_string(),
             local_id: command.id,
-            kind: "command".to_owned(),
+            kind: "command",
             title: command.title,
             description: Some(command.description),
             location: None,
@@ -2736,10 +2747,10 @@ fn contributions(
         });
     }
     for surface in plugin.manifest.surfaces {
-        let required = match surface.kind {
-            SurfaceKind::View => Capability::UiView,
-            SurfaceKind::Panel => Capability::UiPanel,
-            SurfaceKind::Status => Capability::UiStatus,
+        let (required, kind) = match surface.kind {
+            SurfaceKind::View => (Capability::UiView, "view"),
+            SurfaceKind::Panel => (Capability::UiPanel, "panel"),
+            SurfaceKind::Status => (Capability::UiStatus, "status"),
         };
         if !plugin.granted_capabilities.contains(&required) {
             continue;
@@ -2748,10 +2759,16 @@ fn contributions(
             contribution_id: format!("{}:{}", plugin.plugin_id, surface.id),
             plugin_id: plugin.plugin_id.to_string(),
             local_id: surface.id,
-            kind: format!("{:?}", surface.kind).to_ascii_lowercase(),
+            kind,
             title: surface.title,
             description: None,
-            location: Some(format!("{:?}", surface.location).to_ascii_lowercase()),
+            location: Some(match surface.location {
+                junban_plugin_sdk::SurfaceLocation::Navigation => "navigation",
+                junban_plugin_sdk::SurfaceLocation::Tools => "tools",
+                junban_plugin_sdk::SurfaceLocation::Workspace => "workspace",
+                junban_plugin_sdk::SurfaceLocation::Sidebar => "sidebar",
+                junban_plugin_sdk::SurfaceLocation::Status => "status",
+            }),
             actions: surface.actions,
             inputs: Vec::new(),
             package_generation: plugin.package_generation,
@@ -3662,6 +3679,16 @@ mod tests {
                 "rejection": null
             }),
         );
+
+        for (kind, expected) in [
+            (PluginInvocationTerminalKind::Http, "http"),
+            (PluginInvocationTerminalKind::Kv, "kv"),
+        ] {
+            assert_initial_and_replay_bytes(
+                committed(PluginInvocationPublicOutcome::Completed, kind),
+                serde_json::json!({"status":"completed","terminal_kind":expected,"revision":null,"rejection":null}),
+            );
+        }
 
         // Effect-free success durably terminalizes as a read-only receipt.
         assert_initial_and_replay_bytes(

@@ -2499,6 +2499,7 @@ async fn parent_admission_enforces_four_per_plugin_cycles_and_depth_eight() {
         PluginHostLaunchPolicy::default(),
         callback_adapter,
         Arc::new(AtomicBool::new(false)),
+        broadcast::Sender::new(1),
         receiver,
     );
     actor.lifecycle = PluginRuntimeLifecycle::Running;

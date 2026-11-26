@@ -46,7 +46,7 @@ use junban_plugin_sdk::{
     validate_capability_reply, validate_capability_request_authority, validate_child_body,
 };
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use self::resync::{
@@ -548,6 +548,7 @@ pub struct PluginRuntimeSupervisor {
     callback_adapter: Arc<PluginCallbackAdapter>,
     actor: Arc<Mutex<Option<ActorLifecycle>>>,
     fenced: Arc<AtomicBool>,
+    contribution_changes: broadcast::Sender<PluginId>,
 }
 
 impl PluginRuntimeSupervisor {
@@ -581,7 +582,12 @@ impl PluginRuntimeSupervisor {
             callback_adapter,
             actor: Arc::new(Mutex::new(None)),
             fenced: Arc::new(AtomicBool::new(false)),
+            contribution_changes: broadcast::Sender::new(16),
         }
+    }
+
+    pub(crate) fn subscribe_contribution_changes(&self) -> broadcast::Receiver<PluginId> {
+        self.contribution_changes.subscribe()
     }
 
     pub async fn reconcile(&self) -> Result<PluginRuntimeSnapshot, PluginRuntimeError> {
@@ -792,6 +798,7 @@ impl PluginRuntimeSupervisor {
             self.launch_policy.clone(),
             Arc::clone(&self.callback_adapter),
             Arc::clone(&self.fenced),
+            self.contribution_changes.clone(),
             receiver,
         );
         let join = tokio::spawn(state.run());
@@ -1326,6 +1333,7 @@ struct RuntimeActor {
     launch_policy: PluginHostLaunchPolicy,
     callback_adapter: Arc<PluginCallbackAdapter>,
     fenced: Arc<AtomicBool>,
+    contribution_changes: broadcast::Sender<PluginId>,
     commands: mpsc::Receiver<ActorCommand>,
     internal_sender: mpsc::Sender<InternalEvent>,
     internal: mpsc::Receiver<InternalEvent>,
@@ -1349,6 +1357,7 @@ impl RuntimeActor {
         launch_policy: PluginHostLaunchPolicy,
         callback_adapter: Arc<PluginCallbackAdapter>,
         fenced: Arc<AtomicBool>,
+        contribution_changes: broadcast::Sender<PluginId>,
         commands: mpsc::Receiver<ActorCommand>,
     ) -> Self {
         let (internal_sender, internal) = mpsc::channel(INTERNAL_EVENT_CAPACITY);
@@ -1358,6 +1367,7 @@ impl RuntimeActor {
             launch_policy,
             callback_adapter,
             fenced,
+            contribution_changes,
             commands,
             internal_sender,
             internal,
@@ -4534,6 +4544,11 @@ impl RuntimeActor {
     ) {
         let service = Arc::clone(&self.service);
         let sender = self.internal_sender.clone();
+        // KV-only effects deliberately do not advance the workspace revision.
+        let material = &request.request;
+        let changes = (material.kv_patch.as_ref().is_some_and(|p| !p.set.is_empty() || !p.delete.is_empty())
+            || matches!(material.resync_kv, Some(junban_app::PluginResyncKvCommit::Replace(_))))
+            .then(|| (self.contribution_changes.clone(), material.plugin_id.clone()));
         self.background.spawn(async move {
             let material = &request.request;
             let readonly = material.child_operation_id.is_none()
@@ -4579,6 +4594,11 @@ impl RuntimeActor {
             } else {
                 service.commit_invocation(request, Timestamp::now()).await
             };
+            if let Some((updates, plugin_id)) = changes
+                && result.as_ref().is_ok_and(|receipt| !receipt.replayed && receipt.rejection.is_none() && receipt.outcome == PluginInvocationPublicOutcome::Completed)
+            {
+                let _ = updates.send(plugin_id);
+            }
             let event = if cancellation {
                 InternalEvent::CancellationCompletion {
                     invocation_id,

@@ -139,6 +139,12 @@ junban auth revoke <credential-id> --confirm revoke
 
 Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
 
+### Upgrading or repairing a profile
+
+Before changing an existing schema, Junban saves and verifies a private, standalone SQLite copy in `<profile>/backups/pre-migration/`. If the upgrade fails, keep the original and the path reported by the error. Do not point an older binary at the upgraded profile. For diagnosis, stop the owner and work on a separate copy; a pre-migration `.sqlite3` is not a `.junban-backup` import.
+
+Older profiles can contain a cycle in the task dependency graph. Junban preserves the graph rather than guessing which dependency to delete. If backup reports a blocking cycle, keep the `pre-relation-repair-*.sqlite3` original, inspect the directed edges with `list_relations`, then use `remove_relation` on the edge you choose. Retry backup after resolving the cycle. No task or unrelated dependency needs to be deleted.
+
 ## Use over Tailnet
 
 Keep the Rust listener on loopback and let [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) provide the private HTTPS endpoint. Add the exact MagicDNS hostname to Junban's Host allowlist:

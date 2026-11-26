@@ -628,6 +628,18 @@ impl PluginRuntimeSupervisor {
         Err(PluginRuntimeError::Closed)
     }
 
+    pub(crate) async fn next_reconcile_retry_at(&self) -> Result<Option<Timestamp>, PluginRuntimeError> {
+        if self.fenced.load(Ordering::Acquire) {
+            return Err(PluginRuntimeError::Fenced);
+        }
+        let profile = self
+            .service
+            .profile()
+            .await
+            .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
+        Ok(profile.plugins.iter().filter_map(scheduled_retry_at).min())
+    }
+
     pub async fn invoke(
         &self,
         dispatch: PluginInvocationDispatch,
@@ -992,6 +1004,20 @@ enum CatchUpWork {
     Invalidating,
 }
 
+fn scheduled_retry_at(plugin: &InstalledPlugin) -> Option<Timestamp> {
+    if plugin.policy_eligible
+        && plugin.desired_enabled
+        && matches!(
+            plugin.runtime_state,
+            PluginRuntimeState::Degraded | PluginRuntimeState::Failed
+        )
+    {
+        plugin.next_retry_at
+    } else {
+        None
+    }
+}
+
 async fn sanitize_profile(
     service: Arc<dyn RuntimeServicePort>,
     now: Timestamp,
@@ -1014,6 +1040,7 @@ async fn sanitize_profile(
         .cloned()
         .collect();
     due.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
+    let had_due = !due.is_empty();
     for plugin in due {
         service
             .retry_due(
@@ -1030,14 +1057,7 @@ async fn sanitize_profile(
             .await
             .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
     }
-    if profile.plugins.iter().any(|plugin| {
-        plugin.desired_enabled
-            && matches!(
-                plugin.runtime_state,
-                PluginRuntimeState::Degraded | PluginRuntimeState::Failed
-            )
-            && plugin.next_retry_at.is_some_and(|retry_at| retry_at <= now)
-    }) {
+    if had_due {
         profile = service
             .profile()
             .await

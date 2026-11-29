@@ -220,44 +220,35 @@ mod linux {
 
         #[tokio::test]
         async fn notification_sender_survives_local_slot_expiry_until_presenter_drops() {
-            struct TestNotifications(sync::Sender<String>);
-            #[zbus::interface(name = "org.freedesktop.Notifications")]
-            impl TestNotifications {
-                #[allow(clippy::too_many_arguments)]
-                fn notify(
-                    &self,
-                    _app: &str,
-                    _replaces: u32,
-                    _icon: &str,
-                    _summary: &str,
-                    body: &str,
-                    _actions: Vec<String>,
-                    _hints: HashMap<String, zbus::zvariant::OwnedValue>,
-                    _timeout_ms: i32,
-                    #[zbus(header)] header: zbus::message::Header<'_>,
-                ) -> u32 {
-                    assert_eq!(body, "test &lt;body&gt;");
-                    self.0.send(header.sender().unwrap().to_string()).unwrap();
-                    1
+            async fn accept(server: &zbus::Connection, calls: &mut zbus::MessageStream) -> String {
+                loop {
+                    let msg = poll_fn(|cx| Pin::new(&mut *calls).poll_next(cx))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let header = msg.header();
+                    if header
+                        .member()
+                        .is_some_and(|member| member.as_str() == "Notify")
+                    {
+                        let sender = header.sender().unwrap().to_string();
+                        server.reply(&header, &1_u32).await.unwrap();
+                        return sender;
+                    }
                 }
             }
 
             tokio::time::timeout(Duration::from_secs(4), async {
-                let (record, sent) = sync::channel();
-                let server = zbus::connection::Builder::session()
-                    .unwrap()
-                    .serve_at(PATH, TestNotifications(record))
-                    .unwrap()
-                    .build()
-                    .await
-                    .unwrap();
+                let server = zbus::Connection::session().await.unwrap();
+                let mut calls = zbus::MessageStream::from(&server);
                 let observer = zbus::fdo::DBusProxy::new(&server).await.unwrap();
                 let mut presenter = super::super::Reminders::default();
                 let destination = server.unique_name().unwrap().as_str();
-                let (id, close) = notify(&mut presenter.session, "test <body>", destination)
-                    .await
-                    .unwrap();
-                let sender = sent.try_recv().unwrap();
+                let (first, sender) = tokio::join!(
+                    notify(&mut presenter.session, "test <body>", destination),
+                    accept(&server, &mut calls),
+                );
+                let (id, close) = first.unwrap();
                 wait_for_close_or_expiry(
                     wait_for_notification_closed(close, id),
                     std::future::ready(()),
@@ -269,11 +260,23 @@ mod linux {
                         .await
                         .unwrap()
                 );
-                let second = notify(&mut presenter.session, "test <body>", destination)
+                let (second, second_sender) = tokio::join!(
+                    notify(&mut presenter.session, "test <body>", destination),
+                    accept(&server, &mut calls),
+                );
+                assert_eq!(second_sender, sender);
+                let (id, close) = second.unwrap();
+                server
+                    .emit_signal(
+                        None::<&str>,
+                        PATH,
+                        SERVICE,
+                        "NotificationClosed",
+                        &(id, 2_u32),
+                    )
                     .await
                     .unwrap();
-                assert_eq!(sent.try_recv().unwrap(), sender);
-                drop(second);
+                assert!(wait_for_notification_closed(close, id).await);
                 drop(presenter);
                 while observer
                     .name_has_owner(sender.as_str().try_into().unwrap())

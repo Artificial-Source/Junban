@@ -50,6 +50,17 @@ impl DesktopPolicy {
         });
     }
 
+    fn spawn_error(&self, error: std::io::Error) -> PluginHostProcessError {
+        // Only before an OS child exists. A failed handshake, pipe setup or
+        // guest load must still go through the existing teardown/fencing path.
+        if self.binary.get().is_some() && installation_error(&error) {
+            self.reject();
+            PluginHostProcessError::InstallationUntrusted
+        } else {
+            PluginHostProcessError::SpawnFailed
+        }
+    }
+
     fn sibling(&self, binary: &Path) -> Result<PathBuf, PluginHostProcessError> {
         if !*self.blocked.borrow() {
             if let Some(path) = checked_sibling(binary) {
@@ -78,6 +89,41 @@ pub fn desktop_installation_blocked() -> watch::Receiver<bool> {
 
 pub(super) fn desktop_sibling() -> Option<Result<PathBuf, PluginHostProcessError>> {
     DESKTOP.binary.get().map(|binary| DESKTOP.sibling(binary))
+}
+
+pub(super) fn spawn_error(error: std::io::Error) -> PluginHostProcessError {
+    DESKTOP.spawn_error(error)
+}
+
+fn installation_error(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{IsADirectory, NotADirectory, NotFound, PermissionDenied};
+
+    if matches!(
+        error.kind(),
+        PermissionDenied | NotFound | NotADirectory | IsADirectory
+    ) {
+        return true;
+    }
+    let Some(code) = error.raw_os_error() else {
+        return false;
+    };
+    #[cfg(windows)]
+    return windows::loader_error(code);
+    #[cfg(unix)]
+    {
+        #[cfg(target_os = "macos")]
+        if matches!(
+            code,
+            libc::EBADEXEC | libc::EBADARCH | libc::ESHLIBVERS | libc::EBADMACHO
+        ) {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if matches!(code, libc::ELIBACC | libc::ELIBBAD | libc::ELIBEXEC) {
+            return true;
+        }
+        matches!(code, libc::ENOEXEC | libc::ELOOP | libc::ENAMETOOLONG)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,10 +190,12 @@ impl Principal {
         Some(Self(unsafe { libc::geteuid() }))
     }
 
-    fn trusted(&self, path: &Path, metadata: &fs::Metadata, _entry: Entry) -> bool {
+    fn trusted(&self, path: &Path, metadata: &fs::Metadata, entry: Entry) -> bool {
         use std::os::unix::fs::MetadataExt;
 
-        self.trusted_mode(metadata.uid(), metadata.gid(), metadata.mode()) && self.acl_trusted(path)
+        self.trusted_mode(metadata.uid(), metadata.gid(), metadata.mode())
+            && self.acl_trusted(path)
+            && (entry != Entry::Binary || effective_execute(path))
     }
 
     fn trusted_mode(&self, owner: libc::uid_t, group: libc::gid_t, mode: u32) -> bool {
@@ -164,5 +212,20 @@ impl Principal {
         return macos::acl_trusted(_path, self.0);
         #[cfg(not(target_os = "macos"))]
         cfg!(target_os = "linux")
+    }
+}
+
+#[cfg(unix)]
+fn effective_execute(path: &Path) -> bool {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: NUL-terminated name lives through this read-only kernel access
+    // check. AT_EACCESS uses the same effective identity as the eventual exec.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::faccessat(libc::AT_FDCWD, name.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
     }
 }

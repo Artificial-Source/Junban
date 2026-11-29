@@ -74,6 +74,10 @@ fn both_executables_and_replaceable_ancestors_must_be_protected() {
     for file in [&install.app, &install.host] {
         mode(file, 0o600);
         assert_eq!(checked_sibling(&install.app), None);
+        if Principal::current().unwrap().0 != 0 {
+            mode(file, 0o601); // another principal has x, but the owner does not
+            assert_eq!(checked_sibling(&install.app), None);
+        }
         mode(file, 0o700);
     }
     assert!(checked_sibling(&install.app).is_some());
@@ -160,4 +164,27 @@ fn only_root_current_uid_and_macos_admin_group_may_write() {
     assert!(!user.trusted_mode(0, 42, 0o775));
     assert!(!user.trusted_mode(0, 80, 0o777));
     assert_eq!(user.trusted_mode(0, 80, 0o775), cfg!(target_os = "macos"));
+}
+
+#[test]
+fn os_loader_or_access_rejection_is_sticky_only_for_desktop_before_spawn() {
+    let install = Installation::new();
+    for errno in [libc::EACCES, libc::ENOENT, libc::ENOEXEC] {
+        let policy = DesktopPolicy::new();
+        assert_eq!(
+            policy.spawn_error(std::io::Error::from_raw_os_error(errno)),
+            PluginHostProcessError::SpawnFailed
+        );
+        assert!(policy.register(&install.app));
+        assert_eq!(
+            policy.spawn_error(std::io::Error::from_raw_os_error(libc::EAGAIN)),
+            PluginHostProcessError::SpawnFailed
+        );
+        assert!(!*policy.blocked.borrow());
+        assert_eq!(
+            policy.spawn_error(std::io::Error::from_raw_os_error(errno)),
+            PluginHostProcessError::InstallationUntrusted
+        );
+        assert!(*policy.blocked.borrow());
+    }
 }

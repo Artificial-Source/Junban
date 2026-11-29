@@ -12,7 +12,7 @@ use wit_parser::{Function, InterfaceId, Resolve, Type, TypeDefKind};
 const EXPECTED_WIT_SHA256: &str =
     "5705801973219a0e6981693653f2caefdf1090345b65494750c8d8a9bf4b15f4";
 const EXPECTED_HISTORY_SHA256: &str =
-    "a76bf13cdb9b1c109bc64b40bdf6b09fa33bc4fc32c2c8542025ccb453f20383";
+    "3764ffa5d9789548ac95b47f5fe488b8ce40eb271980a21fc83cfa3ee2ebe2fc";
 const GENERATED_PATH: &str = "src/private_body_types.rs";
 const HOST_ADAPTERS_PATH: &str = "../junban-plugin-host/src/generated_body_adapters.rs";
 const WIT_PATH: &str = "wit/plugin.wit";
@@ -115,7 +115,7 @@ fn generate_private_types(wit: &str, wit_sha256: &str) -> Result<String> {
     let mut resolve = Resolve::default();
     let package_id = resolve
         .push_str("plugin.wit", wit)
-        .map_err(|_| CodegenError("canonical WIT did not parse".into()))?;
+        .map_err(|error| CodegenError(format!("canonical WIT did not parse: {error:#}")))?;
     let package = &resolve.packages[package_id];
     if package.name.namespace != "junban"
         || package.name.name != "plugin"
@@ -158,7 +158,7 @@ fn generate_host_adapters(wit: &str, wit_sha256: &str) -> Result<String> {
     let mut resolve = Resolve::default();
     let package_id = resolve
         .push_str("plugin.wit", wit)
-        .map_err(|_| CodegenError("canonical WIT did not parse".into()))?;
+        .map_err(|error| CodegenError(format!("canonical WIT did not parse: {error:#}")))?;
     let package = &resolve.packages[package_id];
     let types_id = package
         .interfaces
@@ -172,7 +172,9 @@ fn generate_host_adapters(wit: &str, wit_sha256: &str) -> Result<String> {
     generator.adapter_header(wit_sha256);
     generator.named_type_adapters(types_id)?;
     generator.line(format_args!("mod completions {{"));
-    generator.line(format_args!("use super::{{neutral, AdapterResult, SdkError}};"));
+    generator.line(format_args!(
+        "use super::{{neutral, AdapterResult, SdkError}};"
+    ));
     generator.line(format_args!(
         "use crate::bindings::junban::plugin::completion_types as binding;"
     ));

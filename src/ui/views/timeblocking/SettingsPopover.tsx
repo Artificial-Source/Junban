@@ -1,7 +1,4 @@
-/**
- * Read-only Phase 3 temporal defaults popover (capacity/workday).
- * Mutable settings land in Phase 4.
- */
+/** Read-only overview of planning settings and calendar defaults. */
 import { Settings, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -94,7 +91,7 @@ export function SettingsPopover({
             </button>
           </div>
           <p className="text-[11px] text-on-surface-muted">
-            Phase 3 uses fixed temporal defaults. Editable settings arrive in Phase 4.
+            Change daily capacity and work hours in Settings → Essentials.
           </p>
           <dl className="space-y-2 text-xs">
             <div className="flex items-center justify-between gap-2">

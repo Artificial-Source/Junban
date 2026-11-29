@@ -1,5 +1,5 @@
 /**
- * Frontend plugin operator types for Phase 7 Wave 4.
+ * Frontend types for the plugin operator UI.
  * Narrow structural types over generated DTOs; unknown shapes fail closed in parsers.
  */
 

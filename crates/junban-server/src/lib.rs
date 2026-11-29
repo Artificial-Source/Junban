@@ -59,7 +59,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
 };
-use junban_app::{CommittedEvent, EventSink, TaskService};
+use junban_app::{CommittedEvent, EventSink, JunbanService};
 use junban_domain::{OperationId, sha256_hex};
 use junban_storage::{
     RecoveryOwner, SqliteRepository, atomic_replace_private_file, load_allowed_hosts,
@@ -573,7 +573,7 @@ impl ServerState {
         let automation_credentials = AutomationCredentialStore::load(&profile_dir)?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
-        let service = TaskService::new(Arc::new(repository), Arc::clone(&events));
+        let service = JunbanService::new(Arc::new(repository), Arc::clone(&events));
         #[cfg(feature = "plugin-sdk")]
         let plugin_runtime = Arc::new(plugin_runtime::PluginRuntimeSupervisor::new(
             service.clone(),

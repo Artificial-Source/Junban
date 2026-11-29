@@ -587,7 +587,9 @@ mod tests {
             let service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
             // A second facade sharing this sink must not double-register it.
             let _second_service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
-            let create = |id, title: &str| service.create_task_simple(id, title.to_owned(), None);
+            let create = |id, title: &str| {
+                service.create_task(id, TaskDraft::new(TaskTitle::new(title).unwrap()))
+            };
 
             let (entered_tx, entered_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();

@@ -1952,7 +1952,7 @@ export interface components {
       lease_secs?: number | null;
     };
     AddRelationRequest: {
-      /** @description Only `blocks` is supported in Phase 2. */
+      /** @description The supported relation kind is `blocks`. */
       kind: string;
       /** Format: uuid */
       to_task_id: string;

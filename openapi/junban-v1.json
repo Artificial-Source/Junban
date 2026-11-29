@@ -13359,7 +13359,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "Only `blocks` is supported in Phase 2."
+            "description": "The supported relation kind is `blocks`."
           },
           "to_task_id": {
             "type": "string",

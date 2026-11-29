@@ -1725,6 +1725,82 @@ async fn tied_subset_reorder_relabels_only_the_hidden_anchor_that_blocks_the_ord
 }
 
 #[tokio::test]
+async fn dense_legacy_tie_reorders_atomically_across_one_untied_boundary() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let ids = [1, 2, 3, 4, 5, 6]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    let [left, a, b, c, d, right] = ids;
+    for id in ids {
+        repository
+            .create_task(operation(), id, draft("sibling"), now())
+            .await
+            .unwrap();
+    }
+    // Four descending UUIDs need three rank steps; the hidden bounds span only two.
+    set_legacy_task_ranks(
+        &directory,
+        &[(left, 0), (a, 1), (b, 1), (c, 1), (d, 1), (right, 2)],
+    );
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let list = || repository.list_tasks(query.clone(), list_as_of_str("2026-07-28"));
+    let before = list().await.unwrap().tasks;
+    let revision = repository.diagnostics().await.unwrap().revision;
+    let op = operation();
+    let reorder = || {
+        repository.reorder_tasks(
+            op,
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![d, c, b, a],
+            Some(vec![a, b, c, d]),
+            now(),
+        )
+    };
+    repository
+        .execute_batch(
+            "CREATE TRIGGER fail_activity BEFORE INSERT ON task_activity
+             BEGIN SELECT RAISE(ABORT, 'injected rollback'); END;"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(reorder().await, Err(RepositoryError::Storage(_))));
+    assert_eq!(list().await.unwrap().tasks, before);
+    assert_eq!(repository.diagnostics().await.unwrap().revision, revision);
+    repository
+        .execute_batch("DROP TRIGGER fail_activity".to_owned())
+        .await
+        .unwrap();
+    let result = reorder().await.unwrap();
+    let after = list().await.unwrap().tasks;
+    assert_eq!(
+        after.iter().map(|task| task.id).collect::<Vec<_>>(),
+        [left, d, c, b, a, right],
+    );
+    assert_ne!(before[0] == after[0], before[5] == after[5]);
+    assert_eq!(
+        repository.diagnostics().await.unwrap().revision,
+        revision + 1
+    );
+    for task in after {
+        let original = before.iter().find(|old| old.id == task.id).unwrap();
+        let changed = task.sort_order != original.sort_order;
+        assert_eq!(result.event.affected.task_ids.contains(&task.id), changed);
+        if changed {
+            assert_eq!(task.revision, result.event.revision);
+        } else {
+            assert_eq!(&task, original);
+        }
+    }
+}
+
+#[tokio::test]
 async fn task_creation_move_and_restore_do_not_share_sibling_ranks() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

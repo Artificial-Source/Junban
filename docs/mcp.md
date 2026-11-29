@@ -26,7 +26,7 @@ Node is not required at runtime.
 }
 ```
 
-Without `--server`, Junban reads private runtime metadata and verifies the loopback owner's pinned TLS public key on each connection before using a bearer. A public health response alone cannot authorize attachment. When no owner is available, MCP can acquire the exclusive profile lock and start one in-process API-only owner; it releases that owner on EOF or signal shutdown.
+Without `--server`, Junban verifies the profile directory is owned by the current user and not writable by other users. It reads the pin and operator token from that same directory without following links, and verifies the loopback owner's pinned TLS public key on each connection before sending the token. A public health response alone cannot authorize attachment. When no owner is available, MCP can acquire the exclusive profile lock and start one in-process API-only owner; it releases that owner on EOF or signal shutdown.
 
 ### Explicit server + scoped credential
 

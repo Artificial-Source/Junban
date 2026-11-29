@@ -1530,6 +1530,7 @@ name = "junban-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cap-fs-ext",
  "cap-std",
  "clap",
  "futures-util",
@@ -1568,6 +1569,7 @@ dependencies = [
  "fs4",
  "junban-cli",
  "junban-server",
+ "junban-storage",
  "reqwest",
  "rmcp",
  "serde",

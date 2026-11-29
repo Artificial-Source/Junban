@@ -94,13 +94,20 @@ pub struct ExportDirectory {
 impl ExportDirectory {
     /// Open an existing dedicated directory. Do not follow a terminal link or junction.
     pub fn open(path: &Path) -> Result<Self, CliError> {
-        let path = path.components().collect::<PathBuf>();
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
+        let invalid = |_| {
+            CliError::usage(
+                "export_directory_invalid",
+                "--export-dir must name an existing, owner-private, dedicated directory (not a link)",
+            )
+        };
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+            let file = crate::discovery::open_owned_directory(path, 0o077).map_err(invalid)?;
+            let sync_handle = file.try_clone().map_err(invalid)?;
+            Ok(Self {
+                dir: Dir::from_std_file(file),
+                sync_handle,
+            })
         }
         #[cfg(windows)]
         {
@@ -112,42 +119,16 @@ impl ExportDirectory {
                     FILE_SHARE_WRITE, WRITE_DAC,
                 },
             };
+            let path = path.components().collect::<PathBuf>();
+            let mut options = fs::OpenOptions::new();
             options
                 .access_mode(GENERIC_READ | WRITE_DAC)
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
-        }
-        let invalid = |_| {
-            CliError::usage(
-                "export_directory_invalid",
-                "--export-dir must name an existing, owner-private, dedicated directory (not a link)",
-            )
-        };
-        let file = options.open(path).map_err(invalid)?;
-        let metadata = file.metadata().map_err(invalid)?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(invalid(io::ErrorKind::InvalidInput.into()));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            // SAFETY: geteuid has no arguments and reads process state.
-            #[allow(unsafe_code)]
-            let uid = unsafe { libc::geteuid() };
-            if metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
-                return Err(invalid(io::ErrorKind::PermissionDenied.into()));
-            }
-            let sync_handle = file.try_clone().map_err(invalid)?;
-            Ok(Self {
-                dir: Dir::from_std_file(file),
-                sync_handle,
-            })
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt as _;
-            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            let file = options.open(path).map_err(invalid)?;
+            let metadata = file.metadata().map_err(invalid)?;
+            crate::discovery::reject_windows_reparse_point(&metadata).map_err(invalid)?;
+            if !metadata.is_dir() {
                 return Err(invalid(io::ErrorKind::InvalidInput.into()));
             }
             junban_storage::protect_file_owner_only(&file).map_err(invalid)?;

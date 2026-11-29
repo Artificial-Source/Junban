@@ -23,8 +23,12 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_token(profile: &std::path::Path) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{}\n", "66".repeat(32))).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(
+        &profile.join(TOKEN_FILE),
+        format!("{}\n", "66".repeat(32)).as_bytes(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -135,7 +139,7 @@ async fn status_commands_remain_readable_after_completed_restore() {
 fn valid_recovery_marker_reports_typed_status_without_opening_database() {
     let root = unique_temp("recovery-marker-status");
     let profile = root.join("profile");
-    fs::create_dir_all(&profile).unwrap();
+    junban_storage::ensure_private_dir(&profile).unwrap();
     let marker = profile.join(junban_storage::RECOVERY_REQUIRED_FILE);
     fs::write(
         &marker,

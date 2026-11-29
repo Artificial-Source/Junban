@@ -30,11 +30,17 @@ Node is not required at runtime.
 
 Without `--server`, Junban verifies the profile directory is owned by the current user and not writable by other users. It reads the pin and operator token from that same directory without following links, and verifies the loopback owner's pinned TLS public key on each connection before sending the token. A public health response alone cannot authorize attachment. When no owner is available, MCP can acquire the exclusive profile lock and start one in-process API-only owner; it releases that owner on EOF or signal shutdown.
 
+This uses operator authority on the local profile; it is not the scoped assistant configuration. Give assistants a scoped credential instead.
+
 ### Explicit server + scoped credential
 
+Start with read-only access. On the computer running Junban, use the same profile directory as your server (the quickstart uses `./data`):
+
 ```bash
-junban auth create --name agent --scope read --scope write --write-token ./agent.token
+junban --data-dir ./data auth create --name agent --scope read --write-token ./agent.token
 ```
+
+Point your MCP client at the credential file, not its contents. This example is for a client on the same computer; for a remote server use its actual HTTPS URL instead of the loopback address.
 
 ```json
 {
@@ -43,13 +49,10 @@ junban auth create --name agent --scope read --scope write --write-token ./agent
       "command": "/absolute/path/to/junban-mcp",
       "args": [
         "--server",
-        "https://junban.example",
+        "http://127.0.0.1:4219",
         "--credential-file",
         "/absolute/path/to/agent.token"
-      ],
-      "env": {
-        "JUNBAN_CREDENTIAL_FILE": "/absolute/path/to/agent.token"
-      }
+      ]
     }
   }
 }
@@ -65,7 +68,7 @@ Rules:
 
 ## Scopes and authorization
 
-Automation scopes are exact: `read`, `write`, and `data` do not imply each other. Request both `read` and `write` for routine agents; add `data` only when export/backup is required.
+Automation scopes are exact: `read`, `write`, and `data` do not imply each other. Start with `read`. Add `--scope write` when creating a credential only if you want the assistant to edit tasks or other workspace data. Add `--scope data` only for export or backup.
 
 On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MCP asks the live server `GET /api/v1/auth/principal` for principal kind and scope names only (never ids/tokens). Local credential-file metadata is not trusted after connect.
 
@@ -74,7 +77,7 @@ On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MC
 | Operator (local discovery/temporary owner) | All non-operator catalog tools | Operator-only recovery/security tools never appear in MCP |
 | Automation `read`                          | Read tools only                | Resources and read prompts available                      |
 | Automation `write`                         | Write tools only               | No resources or prompts (prompts need `read`)             |
-| Automation `data`                          | Data tools only                | Export/backup style tools                                 |
+| Automation `data`                          | Data tools only                | Requires a configured host export directory             |
 | Revoked / invalid                          | Fail closed                    | Next list/call fails; no stale authorization              |
 
 Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.

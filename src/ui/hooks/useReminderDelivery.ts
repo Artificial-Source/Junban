@@ -45,7 +45,7 @@ export type UseReminderDeliveryOptions = {
    * Optional sound presentation. Must return whether audio actually played
    * (AudioContext unavailable/locked → false).
    */
-  playSound?: () => boolean | Promise<boolean>;
+  playSound?: (signal?: AbortSignal) => boolean | Promise<boolean>;
   soundEnabled?: boolean;
   /** Confirmed `notifications.channels`. Omitted channels are never presented or acked. */
   allowedChannels?: readonly ReminderChannelDto[];
@@ -162,6 +162,7 @@ export function useReminderDelivery({
     let acquiring = false;
     let releasing = false;
     let presenting = false;
+    let soundPlayback: AbortController | null = null;
     let retiring = false;
 
     const canWork = () =>
@@ -202,8 +203,12 @@ export function useReminderDelivery({
       clearRenew();
       // Only finish acknowledging a presentation already started while focused.
       // A claim or title read alone does not prevent handing the work back.
-      if (presenting) retiring = true;
-      else void release();
+      if (presenting) {
+        retiring = true;
+        soundPlayback?.abort();
+      } else {
+        void release();
+      }
     }
 
     const settleDelivered = async (
@@ -246,6 +251,7 @@ export function useReminderDelivery({
 
       presenting = true;
       try {
+        const play = playSoundRef.current;
         let result: Awaited<ReturnType<typeof presentReminderChannels>> = { failed: true };
         try {
           result = await presentReminderChannels({
@@ -259,7 +265,12 @@ export function useReminderDelivery({
                 title,
                 remindAt: reminder.remind_at,
               }),
-            playSound: playSoundRef.current,
+            playSound: play
+              ? () => {
+                  if (foregroundOnly) soundPlayback = new AbortController();
+                  return play(soundPlayback?.signal);
+                }
+              : undefined,
           });
         } catch {
           // A throwing channel did not present.
@@ -271,6 +282,7 @@ export function useReminderDelivery({
         // A failed acknowledgment must not overwrite an accepted presentation.
       } finally {
         presenting = false;
+        soundPlayback = null;
         if (retiring) {
           retiring = false;
           void release();
@@ -406,6 +418,7 @@ export function useReminderDelivery({
       }
       window.removeEventListener("pagehide", onPageHide);
       stopWakes();
+      soundPlayback?.abort();
       void release();
     };
   }, [enabled, foregroundOnly]);

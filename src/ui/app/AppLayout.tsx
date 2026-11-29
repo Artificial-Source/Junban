@@ -253,7 +253,7 @@ export function AppLayout() {
         hrefLabel: "Open",
       });
     },
-    playSound: () => playSound("reminder", volumePercent),
+    playSound: (signal) => playSound("reminder", volumePercent, signal),
     soundEnabled: reminderSoundEnabled,
     allowedChannels: notificationChannels,
   });

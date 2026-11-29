@@ -92,6 +92,7 @@ fn discovery_examples_use_canonical_fields_for_common_task_requests() {
         json!({"status": "pending", "overdue": true})
     );
     let create = catalog.get("create_task").unwrap();
+    assert!(create.description.contains("as_of_date from list_tasks"));
     assert_eq!(
         create.input_schema["examples"][0]["recurrence_rule"],
         "every 2 weeks"

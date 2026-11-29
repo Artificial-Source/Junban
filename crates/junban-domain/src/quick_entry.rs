@@ -25,7 +25,7 @@
 //!
 //! - Single-value fields keep the **last** successful token.
 //! - Tags accumulate uniquely (exact name match).
-//! - Recognized invalid values and unsupported weekday phrases such as `every last Friday`
+//! - Unsupported date phrases, including `every 2nd Friday` and `every two weeks on Friday`,
 //!   report a field-specific [`ValidationError`] instead of partially scheduling the task.
 //! - Token-like text that is not a recognized form remains in the title.
 //! - After removal, the remaining title must be non-empty and within title limits.
@@ -360,19 +360,33 @@ fn parse_calendar_suffix(
 }
 
 fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
-    let Some((&previous, earlier)) = prefix.split_last() else {
+    let Some(previous) = prefix.last() else {
         return Ok(());
     };
-    let recurrence_prefix =
-        |word: &str| word.eq_ignore_ascii_case("every") || word.eq_ignore_ascii_case("each");
+    // In "every two weeks on Friday", the recurrence marker qualifies the interval
+    // rather than the weekday. Do not scan arbitrary earlier words in the title.
+    let recurrence_context = match prefix {
+        [interval @ .., unit, on]
+            if on.eq_ignore_ascii_case("on")
+                && ["day", "days", "week", "weeks", "month", "months", "year", "years"]
+                    .iter()
+                    .any(|value| unit.eq_ignore_ascii_case(value)) =>
+        {
+            interval
+        }
+        _ => prefix,
+    };
     let modifier = [
         "last", "first", "second", "third", "fourth", "fifth", "other",
     ]
     .iter()
     .any(|word| previous.eq_ignore_ascii_case(word));
 
-    if recurrence_prefix(previous)
-        || (modifier && earlier.last().is_some_and(|word| recurrence_prefix(word)))
+    if recurrence_context
+        .iter()
+        .rev()
+        .take(2)
+        .any(|word| word.eq_ignore_ascii_case("every") || word.eq_ignore_ascii_case("each"))
     {
         return Err(ValidationError::Invalid {
             field: "recurrence_rule",

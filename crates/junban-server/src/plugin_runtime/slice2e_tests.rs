@@ -1750,6 +1750,96 @@ async fn real_child_kill_scenario(paths: &FixturePaths) {
     drop(owner);
 }
 
+/// Run via `bash crates/junban-plugin-host/tests/completions/run.sh`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the signed-report guest build, adjacent host and isolated New York clock"]
+async fn signed_completion_panel_renders_pre_enable_daily_counts_across_midnight() {
+    use junban_app::{Repository as _, TemporalContext};
+    use junban_plugin_sdk::{SurfaceDeclaration, SurfaceKind, SurfaceLocation};
+
+    let host = required_absolute_file(HOST_ENV);
+    let component = fs::read(required_absolute_file("JUNBAN_COMPLETION_PROBE_WASM")).unwrap();
+    let profile = ProfileGuard::new("daily-counts");
+    let owner = ProfileOwner::open(profile.path()).unwrap();
+    let service = Arc::new(app_service(&owner));
+    let repo = owner.repository();
+    let zone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+    for instant in [
+        "2026-03-08T04:59:59.999999999Z",
+        "2026-03-08T05:00:00Z",
+        "2026-03-09T03:59:59.999999999Z",
+        "2026-03-09T04:00:00Z",
+    ] {
+        let id = junban_domain::TaskId::new();
+        let now: Timestamp = instant.parse().unwrap();
+        repo.create_task(
+            OperationId::new(),
+            id,
+            TaskDraft::new(TaskTitle::new("Fixture").unwrap()),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.complete_task(
+            OperationId::new(),
+            id,
+            now,
+            TemporalContext::new(zone.to_datetime(now).date(), zone.clone()),
+        )
+        .await
+        .unwrap();
+    }
+    let key = SigningKey::from_bytes(&SIGNING_KEY_BYTES);
+    initialize_plugin_policy(&service, &key).await;
+    let mut manifest = manifest_base("daily-report", RuntimeProfile::Rust, &component, &key);
+    manifest.permissions = sorted_permissions(vec![
+        unscoped(Capability::TasksRead),
+        unscoped(Capability::UiPanel),
+    ]);
+    manifest.surfaces.push(SurfaceDeclaration {
+        id: "daily".into(),
+        kind: SurfaceKind::Panel,
+        title: "Daily".into(),
+        icon: None,
+        location: SurfaceLocation::Sidebar,
+        actions: vec![],
+    });
+    let plugin = install_plugin(&service, profile.path(), manifest, &component, &key).await;
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service.clone(),
+        launch_policy(&host, Arc::new(Mutex::new(vec![]))),
+        service,
+    );
+    supervisor.reconcile().await.unwrap();
+    let request = InvocationRequest::render_surface(
+        Some("daily".into()),
+        wit::SurfaceRequest {
+            surface_id: "daily".into(),
+        },
+    );
+    let outcome = terminal(
+        supervisor
+            .invoke_transient(plugin.plugin_id, request)
+            .await
+            .unwrap(),
+    )
+    .await;
+    supervisor.shutdown().await.unwrap();
+    let InvocationOutcome::Completed(outcome) = outcome else {
+        panic!("report guest failed: {outcome:?}")
+    };
+    let GuestInvocationOutcome::RenderSurface(WitResult::Ok(surface)) = *outcome else {
+        panic!("expected rendered report")
+    };
+    assert!(
+        surface
+            .nodes
+            .iter()
+            .any(|node| matches!(&node.content, wit::UiContent::Text(text)
+        if text.text == "2026-03-06..2026-03-11: 4 [0, 1, 2, 1, 0]"))
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn phase7_slice2e_real_production_composition() {
     let Some(paths) = FixturePaths::from_environment() else {

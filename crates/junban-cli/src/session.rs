@@ -596,6 +596,16 @@ async fn try_discover_local(
     let profile = match LocalProfile::open(profile_dir) {
         Ok(profile) => profile,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(CliError::auth(
+                "profile_authority_unverified",
+                format!(
+                    "cannot verify local profile directory {profile_dir:?}: {error}. \
+                     Verify that you own this directory, then set its permissions to 700 (chmod 700 <path>)."
+                ),
+            ));
+        }
         Err(error) => return Err(invalid_authority(error)),
     };
     let metadata = profile.runtime_metadata().map_err(invalid_authority)?;

@@ -107,6 +107,13 @@ async fn untrusted_profile_or_linked_metadata_never_falls_back_to_local_owner() 
         .err()
         .expect("discovery must fail closed");
         assert_eq!(error.code(), "profile_authority_unverified");
+        if !linked {
+            let message = error.to_string();
+            assert!(
+                message.contains(profile.to_str().unwrap()) && message.contains("chmod 700"),
+                "{message}"
+            );
+        }
         assert!(!profile.join(TOKEN_FILE).exists());
         assert!(!profile.join("junban.sqlite3").exists());
     }

@@ -100,7 +100,10 @@ impl Session {
         Client::builder()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(30))
-            .connect_timeout(HEALTH_PROBE_TIMEOUT)
+            // A closed Windows loopback port can take over a second to report
+            // refusal. Let normal requests observe that definitive failure;
+            // the unauthenticated discovery probe has its own 400 ms deadline.
+            .connect_timeout(Duration::from_secs(5))
             .no_proxy()
     }
 

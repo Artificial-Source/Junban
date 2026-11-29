@@ -23,6 +23,7 @@ Focused Linux tests ran against the storage package ending at `3e9d8a95f1`; plug
 - **W2-011 — reminder claims:** `reminder_claim_recovers_same_term_at_expiry_with_backoff` and `reminder_recovery_ignores_legacy_stale_occurrences` distinguish expired delivery authority from a dismissed or rescheduled reminder.
 - **W2-012 — transfer round trips:** `transfer_paged_native_exports_reimport_lossless_text_and_tags`, `transfer_uses_only_source_names_for_swap_and_chain_mappings` and `transfer_decoder_limit_never_partially_applies` cover real exports, mapping collisions and bounded failure.
 - **W2-013 — planning:** `daily_planning_limits_candidates_not_workspace_history` and `planning_projection_comparisons_scale_linearly` check the eligible-set limit and linear projection, rather than extrapolating timing from a small database.
+- End-of-Day streams the conservative SQLite prefilter without sorting neighboring dates, then caps exact matches and orders the display groups in the domain. Todoist import caps the JSON-encoded project and label names in the preview at 8 MiB, including repeated references across tasks.
 - **W2-014 — quick entry:** `quick_entry_parses_complete_temporal_suffixes_without_losing_title_words` and `quick_entry_does_not_turn_unsupported_recurrence_into_a_one_off` protect title text and complete date expressions.
 
 ## Hosted server, CLI and MCP

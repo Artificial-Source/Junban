@@ -3,6 +3,7 @@
 //! Markdown, JSON, and CSV are transfer formats only — never live backends.
 //! Parsers produce a fingerprint-bound preview; apply requires the same bytes.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::iter::Peekable;
@@ -15,9 +16,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    MAX_BULK_IDS, MAX_MARKDOWN_CHARS, MAX_TAG_NAME_CHARS, MAX_TAGS_PER_TASK, MAX_TASK_TITLE_CHARS,
-    MAX_TEXT_IMPORT_CHARS, MarkdownText, Priority, Project, Tag, Task, TaskStatus, TaskTitle,
-    ValidationError, text_import::parse_task_line,
+    MAX_BULK_IDS, MAX_ENTITY_NAME_CHARS, MAX_MARKDOWN_CHARS, MAX_TAG_NAME_CHARS, MAX_TAGS_PER_TASK,
+    MAX_TASK_TITLE_CHARS, MAX_TEXT_IMPORT_CHARS, MarkdownText, Priority, Project, Tag, Task,
+    TaskStatus, TaskTitle, ValidationError, text_import::parse_task_line,
 };
 
 /// Maximum UTF-8 bytes accepted for one transfer payload (matches the 8 MiB upload ceiling).
@@ -766,8 +767,18 @@ pub fn parse_todoist_json(input: &str) -> Result<TransferPreview, TransferError>
         }
     }
 
-    let project_names_by_id = todoist_name_map(object.get("projects"), "name", &mut warnings);
-    let label_names_by_id = todoist_name_map(object.get("labels"), "name", &mut warnings);
+    let project_names_by_id = todoist_name_map(
+        object.get("projects"),
+        "project_name",
+        MAX_ENTITY_NAME_CHARS,
+        &mut warnings,
+    )?;
+    let label_names_by_id = todoist_name_map(
+        object.get("labels"),
+        "tag_name",
+        MAX_TAG_NAME_CHARS,
+        &mut warnings,
+    )?;
 
     let items = match object.get("items") {
         Some(serde_json::Value::Array(items)) => items.as_slice(),
@@ -780,6 +791,9 @@ pub fn parse_todoist_json(input: &str) -> Result<TransferPreview, TransferError>
     };
 
     let mut drafts = Vec::with_capacity(items.len());
+    let mut project_names = BTreeSet::new();
+    let mut tag_names = BTreeSet::new();
+    let mut remaining_catalog_bytes = MAX_TRANSFER_CONTENT_BYTES;
     for (index, item) in items.iter().enumerate() {
         let line = index + 1;
         let Some(map) = item.as_object() else {
@@ -857,29 +871,34 @@ pub fn parse_todoist_json(input: &str) -> Result<TransferPreview, TransferError>
                 }
             }
         });
-        let project_name = map.get("project_id").and_then(|value| match value {
-            serde_json::Value::String(id) => project_names_by_id.get(id).cloned(),
-            serde_json::Value::Number(num) => project_names_by_id.get(&num.to_string()).cloned(),
-            _ => None,
-        });
-        let mut tag_names = Vec::new();
+        let project_name = map
+            .get("project_id")
+            .and_then(todoist_catalog_id)
+            .and_then(|id| project_names_by_id.get(id.as_ref()).copied())
+            .map(|name| copy_todoist_name(name, &mut project_names, &mut remaining_catalog_bytes))
+            .transpose()?;
+        let mut draft_tags = Vec::new();
         if let Some(labels) = map.get("labels").and_then(serde_json::Value::as_array) {
+            let mut seen_names = BTreeSet::new();
             for label in labels {
-                match label {
-                    serde_json::Value::String(name) if !name.trim().is_empty() => {
-                        // Prefer direct label names; fall back to id lookup.
-                        if let Some(resolved) = label_names_by_id.get(name) {
-                            tag_names.push(resolved.clone());
-                        } else {
-                            tag_names.push(name.trim().to_owned());
-                        }
+                let direct = label.as_str().map(str::trim);
+                if direct == Some("") {
+                    continue;
+                }
+                let resolved = todoist_catalog_id(label)
+                    .and_then(|id| label_names_by_id.get(id.as_ref()).copied());
+                let Some(name) = resolved.or(direct) else {
+                    continue;
+                };
+                if seen_names.insert(name) {
+                    if resolved.is_none() {
+                        validate_todoist_name(name, "tag_name", MAX_TAG_NAME_CHARS)?;
                     }
-                    serde_json::Value::Number(num) => {
-                        if let Some(resolved) = label_names_by_id.get(&num.to_string()) {
-                            tag_names.push(resolved.clone());
-                        }
-                    }
-                    _ => {}
+                    draft_tags.push(copy_todoist_name(
+                        name,
+                        &mut tag_names,
+                        &mut remaining_catalog_bytes,
+                    )?);
                 }
             }
         }
@@ -889,17 +908,19 @@ pub fn parse_todoist_json(input: &str) -> Result<TransferPreview, TransferError>
             priority,
             due_date,
             project_name,
-            tag_names,
+            tag_names: draft_tags,
             line,
         });
     }
 
-    Ok(finish_preview(
-        TransferFormat::TodoistJson,
+    Ok(TransferPreview {
+        format: TransferFormat::TodoistJson,
         drafts,
+        project_names: project_names.into_iter().map(str::to_owned).collect(),
+        tag_names: tag_names.into_iter().map(str::to_owned).collect(),
         warnings,
-        input,
-    ))
+        content_fingerprint: content_fingerprint(input),
+    })
 }
 
 /// True when `apply` carries the same content fingerprint as `preview` and re-parses identically.
@@ -1642,38 +1663,79 @@ fn split_tag_list(raw: &str, line: usize) -> Result<Vec<String>, TransferError> 
     Ok(names)
 }
 
-fn todoist_name_map(
-    value: Option<&serde_json::Value>,
-    name_key: &str,
+fn todoist_catalog_id(value: &serde_json::Value) -> Option<Cow<'_, str>> {
+    match value {
+        serde_json::Value::String(id) => Some(Cow::Borrowed(id)),
+        serde_json::Value::Number(id) => Some(Cow::Owned(id.to_string())),
+        _ => None,
+    }
+}
+
+fn todoist_name_map<'a>(
+    value: Option<&'a serde_json::Value>,
+    field: &'static str,
+    max_chars: usize,
     warnings: &mut Vec<TransferWarning>,
-) -> BTreeMap<String, String> {
+) -> Result<BTreeMap<Cow<'a, str>, &'a str>, TransferError> {
     let mut map = BTreeMap::new();
     let Some(serde_json::Value::Array(items)) = value else {
-        return map;
+        return Ok(map);
     };
     for (index, item) in items.iter().enumerate() {
         let Some(object) = item.as_object() else {
             warnings.push(TransferWarning {
                 line: index + 1,
-                message: format!("ignored non-object entry in {name_key} catalog"),
+                message: format!("ignored non-object entry in {field} catalog"),
             });
             continue;
         };
-        let id = match object.get("id") {
-            Some(serde_json::Value::String(id)) => id.clone(),
-            Some(serde_json::Value::Number(num)) => num.to_string(),
-            _ => continue,
+        let Some(id) = object.get("id").and_then(todoist_catalog_id) else {
+            continue;
         };
         if let Some(name) = object
-            .get(name_key)
+            .get("name")
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            map.insert(id, name.to_owned());
+            validate_todoist_name(name, field, max_chars)?;
+            map.insert(id, name);
         }
     }
-    map
+    Ok(map)
+}
+
+fn validate_todoist_name(name: &str, field: &'static str, max: usize) -> Result<(), TransferError> {
+    if name.chars().take(max + 1).count() > max {
+        return Err(ValidationError::TooLong { field, max }.into());
+    }
+    Ok(())
+}
+
+fn copy_todoist_name<'a>(
+    name: &'a str,
+    catalog: &mut BTreeSet<&'a str>,
+    remaining: &mut usize,
+) -> Result<String, TransferError> {
+    // Charge each resolved occurrence before cloning, including JSON quotes and
+    // a delimiter. A distinct name also appears in the preview's top-level catalog.
+    let escaped_size = name
+        .bytes()
+        .map(|byte| match byte {
+            b'"' | b'\\' | b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+        + 3;
+    let copies = if catalog.insert(name) { 2 } else { 1 };
+    *remaining = remaining.checked_sub(escaped_size * copies).ok_or(
+        ValidationError::Invalid {
+            field: "content",
+            reason: "expanded Todoist project and label names exceed the import limit; split the file",
+        },
+    )?;
+    Ok(name.to_owned())
 }
 
 /// Reads one CSV record at a time and checks limits before building more fields.

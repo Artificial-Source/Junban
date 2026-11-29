@@ -117,6 +117,39 @@ describe("presentReminderChannels", () => {
   });
 });
 
+const due = {
+  task_id: "task-1",
+  remind_at: "2026-07-23T10:29:00Z",
+  claim_term: "claim-1",
+  claim_attempt: 1,
+  claim_expires_at: "2026-07-23T10:31:30Z",
+};
+
+function foreground(focused: boolean, visible = true) {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(focused);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue(visible ? "visible" : "hidden");
+  return {
+    focus(next: boolean) {
+      focus.mockReturnValue(next);
+      window.dispatchEvent(new Event(next ? "focus" : "blur"));
+    },
+    visible(next: boolean) {
+      visibility.mockReturnValue(next ? "visible" : "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 describe("useReminderDelivery", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -135,17 +168,7 @@ describe("useReminderDelivery", () => {
       expires_at: "2026-07-23T10:31:30Z",
       updated_at: "2026-07-23T10:30:00Z",
     });
-    claimDueReminders.mockResolvedValue({
-      reminders: [
-        {
-          task_id: "task-1",
-          remind_at: "2026-07-23T10:29:00Z",
-          claim_term: "claim-1",
-          claim_attempt: 1,
-          claim_expires_at: "2026-07-23T10:31:30Z",
-        },
-      ],
-    });
+    claimDueReminders.mockResolvedValue({ reminders: [due] });
     getTask.mockResolvedValue({
       id: "task-1",
       title: "Ship docs",
@@ -169,8 +192,135 @@ describe("useReminderDelivery", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
+
+  it("acquires and renews only when a desktop view is visible and focused", async () => {
+    const app = foreground(false, false);
+    const onInApp = vi.fn();
+    let wake!: () => void;
+    subscribeReminderWakes.mockImplementation((notify: () => void) => {
+      wake = notify;
+      return () => undefined;
+    });
+    acquireReminderLease.mockResolvedValueOnce({ fence_term: "fence-1" });
+    acquireReminderLease.mockResolvedValue({ fence_term: "fence-2" });
+    renderHook(() =>
+      useReminderDelivery({
+        enabled: true,
+        foregroundOnly: true,
+        onInApp,
+        allowedChannels: ["in_app"],
+      }),
+    );
+    await act(async () => app.focus(true));
+    expect(acquireReminderLease).not.toHaveBeenCalled();
+    await act(async () => app.visible(true));
+    expect(onInApp).toHaveBeenCalledOnce();
+    await act(async () => app.focus(false));
+    expect(releaseReminderLease).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-1" });
+    await act(async () => {
+      wake();
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(claimDueReminders).toHaveBeenCalledTimes(1);
+    expect(acquireReminderLease).toHaveBeenCalledTimes(1);
+    expect(renewReminderLease).not.toHaveBeenCalled();
+    await act(async () => app.focus(true));
+    expect(claimDueReminders).toHaveBeenLastCalledWith({ fence_term: "fence-2", limit: 20 });
+    expect(onInApp).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands back an acquisition completed across a desktop blur/refocus", async () => {
+    const app = foreground(true);
+    const initial = deferred<{ fence_term: string }>();
+    acquireReminderLease.mockReturnValueOnce(initial.promise);
+    acquireReminderLease.mockResolvedValue({ fence_term: "fence-2" });
+    renderHook(() =>
+      useReminderDelivery({
+        enabled: true,
+        foregroundOnly: true,
+        onInApp: vi.fn(),
+        allowedChannels: ["in_app"],
+      }),
+    );
+    await act(async () => app.focus(false));
+    await act(async () => app.focus(true));
+    await act(async () => initial.resolve({ fence_term: "fence-1" }));
+    expect(releaseReminderLease).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-1" });
+    expect(markOwnerLostReminders).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-2" });
+    expect(claimDueReminders).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-2", limit: 20 });
+  });
+
+  it.each(["claim", "title"] as const)(
+    "hands back a desktop claim when hiding during the %s request",
+    async (stage) => {
+      const app = foreground(true);
+      const onInApp = vi.fn();
+      const claim = deferred<{ reminders: (typeof due)[] }>();
+      const title = deferred<{ title: string }>();
+      if (stage === "claim") claimDueReminders.mockReturnValueOnce(claim.promise);
+      else getTask.mockReturnValueOnce(title.promise);
+      renderHook(() =>
+        useReminderDelivery({
+          enabled: true,
+          foregroundOnly: true,
+          onInApp,
+          allowedChannels: ["in_app"],
+        }),
+      );
+      await act(async () => {});
+      expect(stage === "claim" ? claimDueReminders : getTask).toHaveBeenCalledOnce();
+      await act(async () => app.visible(false));
+      expect(releaseReminderLease).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-1" });
+      await act(async () => {
+        claim.resolve({ reminders: [due] });
+        title.resolve({ title: "Ship docs" });
+      });
+      expect(onInApp).not.toHaveBeenCalled();
+      expect(settleReminderDelivered).not.toHaveBeenCalled();
+      expect(settleReminderFailed).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "after blur, only acknowledges an already-started successful toast (%s)",
+    async (accepted) => {
+      const app = foreground(true);
+      const result = deferred<boolean>();
+      const onInApp = vi.fn().mockReturnValue(result.promise);
+      const playSound = vi.fn().mockReturnValue(true);
+      renderHook(() =>
+        useReminderDelivery({
+          enabled: true,
+          foregroundOnly: true,
+          onInApp,
+          playSound,
+          soundEnabled: true,
+          allowedChannels: ["in_app", "sound"],
+        }),
+      );
+      await act(async () => {});
+      expect(onInApp).toHaveBeenCalledOnce();
+      await act(async () => app.focus(false));
+      expect(releaseReminderLease).not.toHaveBeenCalled();
+      await act(async () => result.resolve(accepted));
+      expect(playSound).not.toHaveBeenCalled();
+      expect(settleReminderFailed).not.toHaveBeenCalled();
+      expect(releaseReminderLease).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-1" });
+      if (accepted) {
+        expect(settleReminderDelivered).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ task_id: "task-1", channel: "in_app" }),
+        );
+        expect(settleReminderDelivered.mock.invocationCallOrder[0]).toBeLessThan(
+          releaseReminderLease.mock.invocationCallOrder[0]!,
+        );
+      } else {
+        expect(settleReminderDelivered).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("acquires, claims, presents via toast fallback, and settles delivered", async () => {
     const onInApp = vi.fn().mockResolvedValue(undefined);

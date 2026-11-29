@@ -56,6 +56,7 @@ export function DesktopCaptureShortcut({
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Could not register this shortcut.");
     } finally {
+      await refresh?.();
       setPending(false);
     }
   }
@@ -87,6 +88,7 @@ export function DesktopCaptureShortcut({
   });
 
   const unavailable = status?.shortcut_available === false;
+  const registered = status?.shortcut_registered === true;
   const busy = disabled || pending || !status || unavailable;
   return (
     <div className="mb-5 max-w-lg rounded-lg border border-border bg-surface-secondary p-4">
@@ -100,6 +102,9 @@ export function DesktopCaptureShortcut({
             the tray, or bind <code>junban-desktop --quick-capture</code> in your desktop’s keyboard
             settings.
           </SettingsStatusBanner>
+        )}
+        {!unavailable && status?.shortcut_reason && (
+          <SettingsStatusBanner kind="error">{status.shortcut_reason}</SettingsStatusBanner>
         )}
         {!status &&
           (statusError ? (
@@ -117,9 +122,9 @@ export function DesktopCaptureShortcut({
         <SettingRow label="Enable global shortcut">
           <SettingsToggle
             label="Enable global shortcut"
-            enabled={current.enabled}
+            enabled={registered}
             disabled={busy || recording}
-            onToggle={() => void save({ ...current, enabled: !current.enabled })}
+            onToggle={() => void save({ ...current, enabled: !registered })}
           />
         </SettingRow>
         <div className="flex flex-wrap items-center gap-2">

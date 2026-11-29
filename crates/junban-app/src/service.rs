@@ -300,9 +300,16 @@ where
         operation_id: OperationId,
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
+        expected_order: Option<Vec<TaskId>>,
     ) -> Result<CommittedMutation, AppError> {
         self.repository
-            .reorder_tasks(operation_id, scope, ordered_ids, Timestamp::now())
+            .reorder_tasks(
+                operation_id,
+                scope,
+                ordered_ids,
+                expected_order,
+                Timestamp::now(),
+            )
             .await
             .map_err(AppError::from)
     }
@@ -2806,6 +2813,7 @@ mod tests {
             _: OperationId,
             _: ReorderScope,
             _: Vec<TaskId>,
+            _: Option<Vec<TaskId>>,
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("reorder")

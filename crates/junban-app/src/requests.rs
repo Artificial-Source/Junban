@@ -129,7 +129,7 @@ pub struct MoveTarget {
     pub order: OrderAnchor,
 }
 
-/// One sibling/project/section scope for a complete reorder permutation.
+/// One sibling scope for a complete or pending-subset reorder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderScope {
     /// `None` = any/unspecified project filter is not used; scope is explicit:

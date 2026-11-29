@@ -346,7 +346,7 @@ test("a delayed prior search cannot open the wrong task on Enter", async ({ page
   );
 });
 
-test("project paging preserves exact reorder membership and the phone picker reaches later pages", async ({
+test("project paging preserves concurrently moved hidden siblings and reaches later pages", async ({
   browser,
   page,
 }) => {
@@ -373,6 +373,22 @@ test("project paging preserves exact reorder membership and the phone picker rea
     `${scope}&cursor=${encodeURIComponent(first.next_cursor!)}`,
   );
   const before = [...first.tasks, ...second.tasks].map(({ id }) => id);
+  const [visibleFirst, visibleSecond] = before.filter((id) => id !== terminal.id);
+  const competingOrder = [...before];
+  const terminalSlot = before.indexOf(terminal.id);
+  const unloadedSlot = before.length - 1;
+  [competingOrder[terminalSlot], competingOrder[unloadedSlot]] = [
+    competingOrder[unloadedSlot],
+    competingOrder[terminalSlot],
+  ];
+  await page.route(
+    "**/api/v1/tasks/reorder",
+    async (route) => {
+      await api("/tasks/reorder", "POST", { project_id: projectId, ordered_ids: competingOrder });
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await open(page, `/projects/${projectId}`);
   const load = main(page).getByRole("button", { name: "Load more tasks" });
   await expect(load).toBeVisible();
@@ -385,9 +401,14 @@ test("project paging preserves exact reorder membership and the phone picker rea
   await reorders.first().press("Alt+ArrowDown");
   const response = await submit;
   expect(response.ok()).toBe(true);
-  const submitted = response.request().postDataJSON() as { ordered_ids: string[] };
-  expect(submitted.ordered_ids.toSorted()).toEqual(before.toSorted());
-  expect(submitted.ordered_ids.indexOf(terminal.id)).toBe(before.indexOf(terminal.id));
+  const afterFirst = await api<TaskListResponse>(scope);
+  const afterSecond = await api<TaskListResponse>(
+    `${scope}&cursor=${encodeURIComponent(afterFirst.next_cursor!)}`,
+  );
+  const expected = [...competingOrder];
+  expected[competingOrder.indexOf(visibleFirst)] = visibleSecond;
+  expected[competingOrder.indexOf(visibleSecond)] = visibleFirst;
+  expect([...afterFirst.tasks, ...afterSecond.tasks].map(({ id }) => id)).toEqual(expected);
   await expect(load).toBeEnabled();
   await load.click();
   await expect(main(page).getByText(/^Page member \d{3}$/)).toHaveCount(101);

@@ -1,7 +1,7 @@
 /**
  * Project view: list or board layout with sections.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { TaskInput } from "../components/TaskInput";
 import { TaskList, TaskPagination } from "../components/TaskList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -11,8 +11,8 @@ import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
-import { listTasks, TASK_PAGE_LIMIT } from "../api/client";
-import type { ProjectDto, SectionDto, TagDto, TaskDto, TaskListParams } from "../api/client";
+import { TASK_PAGE_LIMIT } from "../api/client";
+import type { ProjectDto, SectionDto, TagDto, TaskDto } from "../api/client";
 import { Board } from "./Board";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 
@@ -38,39 +38,6 @@ export function Project(props: ProjectProps) {
   return <ProjectView key={`${props.project.id}:${isBoard}`} {...props} isBoard={isBoard} />;
 }
 
-// The exact-scope reorder endpoint accepts at most 500 sibling IDs.
-const MAX_REORDER_SIBLINGS = 500;
-
-async function readReorderSiblings(
-  projectId: string,
-  sectionId: string | null,
-  parentId: string | null,
-  signal: AbortSignal,
-): Promise<TaskDto[]> {
-  const params: TaskListParams = {
-    view: "project",
-    project_id: projectId,
-    section_id: sectionId ?? "-",
-    parent_id: parentId ?? "-",
-    sort: "sort_order_asc",
-    limit: TASK_PAGE_LIMIT,
-  };
-  const siblings: TaskDto[] = [];
-  let cursor: string | undefined;
-  let revision: number | undefined;
-  for (let offset = 0; offset < MAX_REORDER_SIBLINGS; offset += TASK_PAGE_LIMIT) {
-    const page = await listTasks({ ...params, cursor }, signal);
-    if (revision !== undefined && revision !== page.revision) {
-      throw new Error("Tasks changed while loading the order. Try the move again.");
-    }
-    revision = page.revision;
-    for (const task of page.tasks) siblings.push(task);
-    cursor = page.next_cursor ?? undefined;
-    if (!cursor) return siblings;
-  }
-  throw new Error("This group has more than 500 siblings and cannot be reordered.");
-}
-
 function ProjectView({
   project,
   onSelectTask,
@@ -91,8 +58,6 @@ function ProjectView({
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<SectionDto | null>(null);
   const [reorderPending, setReorderPending] = useState(false);
   const [reorderError, setReorderError] = useState<string | null>(null);
-  const reorderRequest = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => reorderRequest.current?.abort(), []);
 
   const sections = useMemo(
     () =>
@@ -140,49 +105,32 @@ function ProjectView({
 
   const handleReorder = async (ids: string[]): Promise<boolean> => {
     const task = tasksById.get(ids[0]);
-    if (!task || reorderRequest.current) return false;
+    if (!task || reorderPending) return false;
 
     const sectionId = task.section_id ?? null;
     const parentId = task.parent_id ?? null;
     const movedIds = new Set(ids);
-    const visibleOrder = (tasksBySection.get(sectionId) ?? [])
+    const expectedOrder = (tasksBySection.get(sectionId) ?? [])
       .filter((row) => movedIds.has(row.id))
       .map((row) => row.id);
-    const request = new AbortController();
-    reorderRequest.current = request;
     setReorderPending(true);
     setReorderError(null);
     try {
-      const siblings = await readReorderSiblings(project.id, sectionId, parentId, request.signal);
-      if (request.signal.aborted) return false;
-      // Apply the visible reorder to its existing slots only; hidden or unloaded
-      // siblings keep their slots in the exact permutation required by the API.
-      let matched = 0;
-      const orderedIds = siblings.map((sibling) => {
-        if (!movedIds.has(sibling.id)) return sibling.id;
-        if (sibling.status !== "pending" || sibling.id !== visibleOrder[matched]) {
-          throw new Error("The visible task order changed. Try the move again.");
-        }
-        return ids[matched++];
-      });
-      if (matched !== ids.length) {
-        throw new Error("The visible task order changed. Try the move again.");
-      }
+      // The writer checks the visible order and applies it to the latest sibling slots.
       const result = await reorderTasks({
-        ordered_ids: orderedIds,
+        ordered_ids: ids,
+        expected_order: expectedOrder,
         project_id: project.id,
         section_id: sectionId,
         parent_id: parentId,
       });
-      if (!result && !request.signal.aborted) reload();
+      if (!result) {
+        setReorderError("Could not reorder tasks. Try the move again.");
+        reload();
+      }
       return result !== null;
-    } catch (error) {
-      if (request.signal.aborted) return false;
-      setReorderError(error instanceof Error ? error.message : "The tasks could not be reordered.");
-      return false;
     } finally {
-      reorderRequest.current = null;
-      if (!request.signal.aborted) setReorderPending(false);
+      setReorderPending(false);
     }
   };
 

@@ -558,25 +558,33 @@ pub struct ReorderTasksRequest {
     pub parent_id: Option<Option<String>>,
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub ordered_ids: Vec<String>,
+    /// Current relative order of the pending siblings to reorder. If present, ordered_ids
+    /// must permute these IDs only; unlisted siblings keep their slots.
+    #[schema(value_type = Option<Vec<String>>, format = Uuid)]
+    pub expected_order: Option<Vec<String>>,
 }
 
 impl ReorderTasksRequest {
     pub fn into_parts(
         self,
         request_id: &RequestId,
-    ) -> Result<(ReorderScope, Vec<TaskId>), ApiError> {
+    ) -> Result<(ReorderScope, Vec<TaskId>, Option<Vec<TaskId>>), ApiError> {
         let scope = ReorderScope {
             project_id: map_opt_null(self.project_id, |s| ProjectId::parse(&s), request_id)?,
             section_id: map_opt_null(self.section_id, |s| SectionId::parse(&s), request_id)?,
             parent_id: map_opt_null(self.parent_id, |s| TaskId::parse(&s), request_id)?,
         };
-        let ordered_ids = self
-            .ordered_ids
-            .into_iter()
-            .map(|id| TaskId::parse(&id))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| validation_error(e, request_id))?;
-        Ok((scope, ordered_ids))
+        let parse_ids = |ids: Vec<String>| {
+            ids.into_iter()
+                .map(|id| TaskId::parse(&id))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| validation_error(e, request_id))
+        };
+        Ok((
+            scope,
+            parse_ids(self.ordered_ids)?,
+            self.expected_order.map(parse_ids).transpose()?,
+        ))
     }
 }
 

@@ -3615,6 +3615,11 @@ export interface components {
       lease_secs?: number | null;
     };
     ReorderTasksRequest: {
+      /**
+       * @description Current relative order of the pending siblings to reorder. If present, ordered_ids
+       *     must permute these IDs only; unlisted siblings keep their slots.
+       */
+      expected_order?: string[] | null;
       ordered_ids: string[];
       /** Format: uuid */
       parent_id?: string | null;

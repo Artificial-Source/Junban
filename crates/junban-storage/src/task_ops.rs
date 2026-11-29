@@ -66,6 +66,8 @@ pub(super) enum Req<'a> {
     ReorderTasks {
         scope: &'a ReorderScope,
         ordered_ids: &'a [TaskId],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_order: Option<&'a [TaskId]>,
     },
     BulkTasks {
         task_ids: &'a [TaskId],
@@ -966,18 +968,21 @@ pub(crate) fn reorder_tasks(
     op: OperationId,
     scope: ReorderScope,
     ordered_ids: Vec<TaskId>,
+    expected_order: Option<Vec<TaskId>>,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::ReorderTasks {
         scope: &scope,
         ordered_ids: &ordered_ids,
+        expected_order: expected_order.as_deref(),
     })?;
     mutate(c, op, request, now, move |tx, revision| {
         let parent_id = scope.parent_id.unwrap_or(None);
         let project_id = scope.project_id.unwrap_or(None);
         let section_id = scope.section_id.unwrap_or(None);
-        let scope_ids = scope_siblings(tx, parent_id, project_id, section_id)?;
-        validate_reorder_permutation(&scope_ids, &ordered_ids).map_err(|error| {
+        let mut scope_ids = scope_siblings(tx, parent_id, project_id, section_id)?;
+        let expected_ids = expected_order.as_deref().unwrap_or(&scope_ids);
+        validate_reorder_permutation(expected_ids, &ordered_ids).map_err(|error| {
             if matches!(
                 error,
                 ValidationError::IncompletePermutation { .. } | ValidationError::Duplicate { .. }
@@ -987,10 +992,46 @@ pub(crate) fn reorder_tasks(
                 validation(error)
             }
         })?;
-        let mut before_tasks = Vec::new();
-        for id in &scope_ids {
-            before_tasks.push(load_task(tx, *id)?);
-        }
+        let visible_ids = if let Some(expected) = expected_order {
+            if expected.is_empty() {
+                return Err(RepositoryError::Conflict);
+            }
+            if scope_ids.len() > MAX_BULK_IDS {
+                return Err(RepositoryError::OperationTooLarge);
+            }
+            let visible: HashSet<_> = expected.iter().copied().collect();
+            if !scope_ids
+                .iter()
+                .filter(|id| visible.contains(*id))
+                .eq(&expected)
+            {
+                return Err(RepositoryError::Conflict);
+            }
+            Some(visible)
+        } else {
+            None
+        };
+        let before_tasks = scope_ids
+            .iter()
+            .map(|id| load_task(tx, *id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ordered_ids = if let Some(visible) = visible_ids {
+            // Substitute into the current slots, not the order the client last saw.
+            for ((slot, task), id) in scope_ids
+                .iter_mut()
+                .zip(&before_tasks)
+                .filter(|(slot, _)| visible.contains(&**slot))
+                .zip(ordered_ids)
+            {
+                if task.status != TaskStatus::Pending {
+                    return Err(RepositoryError::Conflict);
+                }
+                *slot = id;
+            }
+            scope_ids
+        } else {
+            ordered_ids
+        };
         for (index, id) in ordered_ids.iter().enumerate() {
             let mut task = load_task(tx, *id)?;
             task.sort_order = SortOrder::new(index as i64);

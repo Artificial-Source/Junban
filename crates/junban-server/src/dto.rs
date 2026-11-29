@@ -564,11 +564,14 @@ pub struct ReorderTasksRequest {
     pub expected_order: Option<Vec<String>>,
 }
 
+pub(crate) struct TaskReorder {
+    pub scope: ReorderScope,
+    pub ordered_ids: Vec<TaskId>,
+    pub expected_order: Option<Vec<TaskId>>,
+}
+
 impl ReorderTasksRequest {
-    pub fn into_parts(
-        self,
-        request_id: &RequestId,
-    ) -> Result<(ReorderScope, Vec<TaskId>, Option<Vec<TaskId>>), ApiError> {
+    pub(crate) fn into_reorder(self, request_id: &RequestId) -> Result<TaskReorder, ApiError> {
         let scope = ReorderScope {
             project_id: map_opt_null(self.project_id, |s| ProjectId::parse(&s), request_id)?,
             section_id: map_opt_null(self.section_id, |s| SectionId::parse(&s), request_id)?,
@@ -580,11 +583,11 @@ impl ReorderTasksRequest {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| validation_error(e, request_id))
         };
-        Ok((
+        Ok(TaskReorder {
             scope,
-            parse_ids(self.ordered_ids)?,
-            self.expected_order.map(parse_ids).transpose()?,
-        ))
+            ordered_ids: parse_ids(self.ordered_ids)?,
+            expected_order: self.expected_order.map(parse_ids).transpose()?,
+        })
     }
 }
 

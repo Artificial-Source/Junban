@@ -148,6 +148,19 @@ def check(binary):
         )
         return r.stdout.split()
 
+    def centered_capture(w):
+        size = sp.check_output(["xdotool", "getdisplaygeometry"], text=True).split()
+        geom = sp.check_output(
+            ["xdotool", "getwindowgeometry", "--shell", w], text=True
+        )
+        props = dict(line.split("=", 1) for line in geom.splitlines())
+        return [int(props[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")] == [
+            (int(size[0]) - 680) // 2,
+            (int(size[1]) - 140) // 2,
+            680,
+            140,
+        ]
+
     def click(w, x, y):
         sp.run(
             [
@@ -177,6 +190,10 @@ def check(binary):
         )
         assert windows("Junban Quick Capture") and not windows("Junban")
         capture = windows("Junban Quick Capture")[0]
+        eventually(
+            lambda: centered_capture(capture), "680x140 centered capture on first open"
+        )
+        sp.run(["xdotool", "windowmove", capture, "0", "0"], check=True)
         sp.run(["xdotool", "windowfocus", capture, "key", "Escape"], check=True)
         eventually(
             lambda: not windows("Junban Quick Capture"), "capture hides on Escape"
@@ -200,6 +217,9 @@ def check(binary):
         eventually(
             lambda: windows("Junban Quick Capture"),
             "registered global shortcut opens capture",
+        )
+        eventually(
+            lambda: centered_capture(capture), "680x140 centered capture after reopen"
         )
         tray_action(initial["pid"], "Show Junban")
         window = eventually(lambda: windows("Junban"), "visible main")[0]

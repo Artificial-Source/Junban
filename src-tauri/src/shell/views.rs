@@ -132,6 +132,10 @@ pub(super) fn show(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.unminimize()?;
     window.show()?;
+    if window.label() == "capture" {
+        // A window manager can place a previously unmapped window elsewhere.
+        window.center()?;
+    }
     window.set_focus()
 }
 pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri::Result<()> {
@@ -235,7 +239,14 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    if label == "main" {
+    if label == "capture" {
+        window.with_webview(|platform| {
+            use webkit2gtk::glib::prelude::ObjectExt;
+            // A nonresizable GtkWindow substitutes its natural 200px height
+            // if its child has no size request, even with a 140px default.
+            platform.inner().set_property("height-request", 140_i32);
+        })?;
+    } else {
         window.with_webview(|platform| {
             use webkit2gtk::{SettingsExt, WebViewExt};
             if let Some(s) = platform.inner().settings() {

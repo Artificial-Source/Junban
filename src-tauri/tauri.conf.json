@@ -9,16 +9,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "boot",
-        "title": "Junban",
-        "url": "index.html",
-        "width": 480,
-        "height": 300,
-        "resizable": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'"
     }
@@ -35,6 +26,7 @@
     ],
     "externalBin": ["binaries/junban-plugin-host"],
     "resources": { "../dist/": "dist/" },
+    "macOS": { "entitlements": "Entitlements.plist" },
     "windows": { "nsis": { "installMode": "currentUser" } }
   }
 }

@@ -12,4 +12,3 @@ retry.addEventListener("click", start);
 document
   .querySelector("#quit")
   .addEventListener("click", () => window.__TAURI__.core.invoke("quit_startup"));
-void start();

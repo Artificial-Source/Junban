@@ -2949,7 +2949,10 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "junban-server",
+ "junban-storage",
+ "mac-notification-sys",
  "notify-rust",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
@@ -2958,8 +2961,11 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
+ "uuid",
  "webkit2gtk",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

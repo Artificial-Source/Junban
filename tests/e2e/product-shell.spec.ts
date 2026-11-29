@@ -114,18 +114,20 @@ test("a denied write is not a sign-out, and an interruption before commit preser
     });
   });
   await draft.press("Enter");
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("This connection link doesn’t allow that change.");
   await expect(draft).toHaveValue(title);
   await expect(page.getByRole("button", { name: "Retry same change" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
 
   await draft.press("Enter");
   await expect(page.getByText(/Couldn’t confirm the save/)).toBeVisible();
+  await page.getByRole("button", { name: "Check the list", exact: true }).click();
   await expect(draft).toHaveValue(title);
   const list = await owner("/tasks");
   expect(list.ok).toBe(true);
   const { tasks }: TaskListResponse = await list.json();
   expect(tasks).toEqual([]);
+  expect(attempts).toBe(2);
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
 });
 

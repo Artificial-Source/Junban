@@ -14,8 +14,8 @@ use junban_app::{
 };
 use junban_domain::{
     CSV_TRANSFER_HEADER, EntityName, HexColor, MARKDOWN_TRANSFER_HEADER, MAX_BULK_IDS, OperationId,
-    Project, ProjectId, SortOrder, Tag, TagId, TagName, Task, TaskActivityAction, TaskDraft,
-    TaskId, TransferApply, TransferFormat, TransferPreview, draft_to_task_fields, preview_transfer,
+    Project, ProjectId, Tag, TagId, TagName, Task, TaskActivityAction, TaskDraft, TaskId,
+    TransferApply, TransferFormat, TransferPreview, draft_to_task_fields, preview_transfer,
     write_csv_transfer_task, write_markdown_transfer_task,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    field_activity, insert_task, load_project, load_tag, normalize_tag_name, revision_to_i64,
+    field_activity, insert_new_task, load_project, load_tag, normalize_tag_name, revision_to_i64,
     storage_error, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
@@ -131,13 +131,12 @@ pub(crate) fn apply_import(
                 task_draft.due_date = due_date;
                 task_draft.project_id = project_id;
                 task_draft.tag_ids = tag_ids;
-                task_draft.sort_order = SortOrder::new(i64::try_from(index).unwrap_or(i64::MAX));
 
                 let task_id = TaskId::new();
-                let task =
+                let mut task =
                     Task::from_draft(task_id, task_draft, now, revision).map_err(validation)?;
                 validate_task_refs(tx, &task)?;
-                insert_task(tx, &task)?;
+                insert_new_task(tx, &mut task)?;
                 activity.push(field_activity(
                     revision,
                     u32::try_from(index).unwrap_or(0),
@@ -843,7 +842,7 @@ mod tests {
     use super::*;
     use crate::ProfileOwner;
     use junban_app::Repository;
-    use junban_domain::{OperationId, TaskTitle, content_fingerprint};
+    use junban_domain::{OperationId, SortOrder, TaskTitle, content_fingerprint};
     use std::{
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
@@ -882,6 +881,36 @@ mod tests {
             project_name_mapping: Vec::new(),
             tag_name_mapping: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn import_keeps_input_order_without_reusing_existing_sibling_ranks() {
+        let (_dir, _owner, repo) = repository();
+        let now = Timestamp::now();
+        let existing = TaskId::new();
+        for (id, rank) in [(existing, 0), (TaskId::new(), 4)] {
+            let mut draft = TaskDraft::new(TaskTitle::new("Existing").unwrap());
+            draft.sort_order = SortOrder::new(rank);
+            repo.create_task(operation_id(), id, draft, now)
+                .await
+                .unwrap();
+        }
+        let content = r#"{"tasks":[{"title":"First import"},{"title":"Second import"}]}"#;
+        let result = repo
+            .apply_import(operation_id(), apply(content.to_owned()), now)
+            .await
+            .unwrap();
+        let ids = result.event.affected.task_ids;
+        assert_eq!(ids.len(), 2);
+        for (id, (title, rank)) in ids
+            .into_iter()
+            .zip([("First import", 5), ("Second import", 6)])
+        {
+            let task = repo.get_task(id).await.unwrap();
+            assert_eq!(task.title.as_str(), title);
+            assert_eq!(task.sort_order.get(), rank);
+        }
+        assert_eq!(repo.get_task(existing).await.unwrap().sort_order.get(), 0);
     }
 
     #[tokio::test]

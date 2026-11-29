@@ -26,9 +26,10 @@ use crate::reminder_ops::{
     load_reminder_snapshot, post_with_reminders, reminders_into_post, sync_task_reminder_intent,
 };
 use crate::rows::{
-    collect_descendants, delete_task_row, ensure_tags_exist, field_activity, insert_task,
+    collect_descendants, delete_task_row, ensure_tags_exist, field_activity, insert_new_task,
     load_comments_for_tasks, load_relations_touching, load_task, load_task_activity_for_tasks,
-    parse_sql, storage_error, task_exists, update_task_row,
+    parse_sql, reserve_task_sort_order, storage_error, task_exists, task_scope_changed,
+    update_task_row,
 };
 use crate::timeblock_ops::{detach_planning_links_for_tasks, load_planning_links_for_tasks};
 use crate::tx::{MutationEffect, canonical_json, mutate};
@@ -123,12 +124,12 @@ pub(crate) fn create_task(
             if draft.estimated_minutes.is_none() {
                 draft.estimated_minutes = settings.task_defaults.default_estimated_minutes;
             }
-            let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+            let mut task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
             if let Some(due_time) = &task.due_time {
                 due_time.time_zone.resolve().map_err(validation)?;
             }
             validate_task_refs(tx, &task)?;
-            insert_task(tx, &task)?;
+            insert_new_task(tx, &mut task)?;
             sync_task_reminder_intent(tx, &task, now)?;
             let reminders = load_reminder_snapshot(tx, &[task.id], now)?;
             let activity = vec![field_activity(
@@ -195,6 +196,9 @@ pub(crate) fn patch_task(
             after.updated_at = now;
             after.revision = revision;
             validate_task_refs(tx, &after)?;
+            if after.sort_order != before.sort_order || task_scope_changed(&before, &after) {
+                reserve_task_sort_order(tx, &mut after)?;
+            }
             update_task_row(tx, &after)?;
             // Reconcile occurrence rows when schedule or terminal status changes.
             sync_task_reminder_intent(tx, &after, now)?;
@@ -332,8 +336,8 @@ fn complete_pending_set(
         seq = seq.saturating_add(1);
 
         if generate {
-            let child = build_generated_child(&before, now, revision, temporal)?;
-            insert_task(tx, &child)?;
+            let mut child = build_generated_child(&before, now, revision, temporal)?;
+            insert_new_task(tx, &mut child)?;
             // Generated child may carry a shifted remind_at — materialize its pending row.
             sync_task_reminder_intent(tx, &child, now)?;
             generated_ids.push(child.id);
@@ -901,6 +905,9 @@ pub(crate) fn move_task(
         after.updated_at = now;
         after.revision = revision;
         validate_task_refs(tx, &after)?;
+        if matches!(target.order, OrderAnchor::Keep) && task_scope_changed(&before, &after) {
+            reserve_task_sort_order(tx, &mut after)?;
+        }
         update_task_row(tx, &after)?;
         let mut restored = vec![before.clone()];
         let sibling_before = apply_order_anchor(
@@ -961,6 +968,107 @@ pub(crate) fn move_task(
             uncomplete_outcome: None,
         })
     })
+}
+
+struct ReorderSlot {
+    id: TaskId,
+    rank: i128,
+    uuid_descents: i128,
+    fixed: bool,
+    tied: bool,
+}
+
+fn plan_subset_reorder(
+    siblings: &[TaskId],
+    requested: Vec<TaskId>,
+    visible: &HashSet<TaskId>,
+    current: &HashMap<TaskId, (SortOrder, bool)>,
+) -> impl Iterator<Item = (TaskId, SortOrder)> + use<> {
+    let mut requested = requested.into_iter();
+    let mut slots = Vec::with_capacity(siblings.len());
+    let mut uuid_descents = 0;
+    for (index, &sibling) in siblings.iter().enumerate() {
+        let fixed = !visible.contains(&sibling);
+        let id = if fixed {
+            sibling
+        } else {
+            requested.next().expect("validated permutation")
+        };
+        let rank = current[&sibling].0;
+        let tied = index > 0 && current[&siblings[index - 1]].0 == rank
+            || siblings
+                .get(index + 1)
+                .is_some_and(|next| current[next].0 == rank);
+        if slots
+            .last()
+            .is_some_and(|previous: &ReorderSlot| previous.id > id)
+        {
+            uuid_descents += 1;
+        }
+        // Removing the required step at each descending UUID turns rank
+        // assignment into a nondecreasing sequence with fixed anchors.
+        slots.push(ReorderSlot {
+            id,
+            rank: i128::from(rank.get()) - uuid_descents,
+            uuid_descents,
+            fixed,
+            tied,
+        });
+    }
+
+    let mut lower = i128::from(i64::MIN);
+    let mut upper = i128::from(i64::MAX) - uuid_descents;
+    let mut previous = lower;
+    if !slots.iter().filter(|slot| slot.fixed).all(|slot| {
+        let fits = (previous..=upper).contains(&slot.rank);
+        previous = slot.rank;
+        fits
+    }) {
+        retain_compatible_anchors(&mut slots, lower, upper);
+    }
+    for slot in slots.iter_mut().rev() {
+        if slot.fixed {
+            upper = slot.rank;
+        } else {
+            slot.rank = slot.rank.min(upper);
+        }
+    }
+    slots.into_iter().map(move |slot| {
+        lower = lower.max(slot.rank);
+        (slot.id, SortOrder::new((lower + slot.uuid_descents) as i64))
+    })
+}
+
+fn retain_compatible_anchors(slots: &mut [ReorderSlot], lower: i128, upper: i128) {
+    // Legacy ties can leave no room between hidden siblings. Keep as many
+    // anchors as possible, protecting untied rows first; relabeling the
+    // remaining rows is atomic, but may invalidate their earlier Undo.
+    let mut best = None;
+    let mut score = vec![(0, 0); slots.len()];
+    let mut predecessor = vec![None; slots.len()];
+    for index in 0..slots.len() {
+        let slot = &mut slots[index];
+        if !slot.fixed || !(lower..=upper).contains(&slot.rank) {
+            slot.fixed = false;
+            continue;
+        }
+        let rank = slot.rank;
+        let untied = usize::from(!slot.tied);
+        slot.fixed = false;
+        let previous = (0..index)
+            .filter(|&i| score[i].1 != 0 && slots[i].rank <= rank)
+            .max_by_key(|&i| score[i]);
+        let (unique, total) = previous.map_or((0, 0), |i| score[i]);
+        score[index] = (unique + untied, total + 1);
+        predecessor[index] = previous;
+        if best.is_none_or(|i| score[index] > score[i]) {
+            best = Some(index);
+        }
+    }
+    while let Some(index) = best {
+        slots[index].fixed = true;
+        best = predecessor[index];
+    }
 }
 
 pub(crate) fn reorder_tasks(
@@ -1025,7 +1133,7 @@ pub(crate) fn reorder_tasks(
                 validation(error)
             }
         })?;
-        let ordered_ids = if let Some(expected) = expected_order {
+        let (subset_ranks, full_order) = if let Some(expected) = expected_order {
             if expected.is_empty() {
                 return Err(RepositoryError::Conflict);
             }
@@ -1040,27 +1148,33 @@ pub(crate) fn reorder_tasks(
             {
                 return Err(RepositoryError::Conflict);
             }
-            // Substitute into the current slots, not the order the client last saw.
-            for (slot, id) in scope_ids
-                .iter_mut()
-                .filter(|slot| visible.contains(&**slot))
-                .zip(ordered_ids)
-            {
-                if !current[slot].1 {
-                    return Err(RepositoryError::Conflict);
-                }
-                *slot = id;
+            if expected.iter().any(|id| !current[id].1) {
+                return Err(RepositoryError::Conflict);
             }
-            scope_ids
+            // Substitute into the current slots, not the order the client last saw.
+            (
+                Some(plan_subset_reorder(
+                    &scope_ids,
+                    ordered_ids,
+                    &visible,
+                    &current,
+                )),
+                Vec::new(),
+            )
         } else {
-            ordered_ids
+            (None, ordered_ids)
         };
+        let ranks = subset_ranks.into_iter().flatten().chain(
+            full_order
+                .into_iter()
+                .enumerate()
+                .map(|(index, id)| (id, SortOrder::new(index as i64))),
+        );
         let mut before_tasks = Vec::new();
         let mut after_tasks = Vec::new();
         let mut affected_ids = Vec::new();
         let mut activity = Vec::new();
-        for (index, id) in ordered_ids.into_iter().enumerate() {
-            let sort_order = SortOrder::new(index as i64);
+        for (id, sort_order) in ranks {
             if current[&id].0 == sort_order {
                 continue;
             }
@@ -1443,6 +1557,9 @@ pub(crate) fn bulk_tasks(
                         after.section_id = section_id;
                     }
                     validate_task_refs(tx, &after)?;
+                    if task_scope_changed(&before, &after) {
+                        reserve_task_sort_order(tx, &mut after)?;
+                    }
                 }
                 BulkAction::Tag { change } => {
                     let mut tags: HashSet<_> = after.tag_ids.iter().copied().collect();

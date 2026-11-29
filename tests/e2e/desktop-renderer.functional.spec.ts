@@ -617,10 +617,12 @@ test("short desktop windows keep all three planning dialogs below the titlebar",
   await page.goto(`${server.baseUrl}/#/today`);
   const bar = page.getByRole("banner", { name: "Junban window controls" });
   await expect(bar).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   const title = (await bar.boundingBox())!;
   const bottom = title.y + title.height;
-  for (const action of ["Plan My Day", "End of Day", "Weekly Review"]) {
-    await page.getByRole("button", { name: action }).click();
+  for (const shortcut of ["p", "e", "w"]) {
+    await page.keyboard.press("g");
+    await page.keyboard.press(shortcut);
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     const [backdrop, bounds] = await Promise.all([

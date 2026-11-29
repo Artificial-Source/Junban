@@ -52,6 +52,13 @@ impl PluginCallbackPort for DenyCallbacks {
         Box::pin(async { Err(PluginCallbackError::Unavailable) })
     }
 
+    fn count_completed(
+        &self,
+        _window: Option<wit::CompletionWindow>,
+    ) -> crate::plugin_callbacks::PluginCallbackFuture<wit::CompletionSummary> {
+        Box::pin(async { Err(PluginCallbackError::Unavailable) })
+    }
+
     fn query_projects(
         &self,
         _request: wit::CatalogQuery,
@@ -180,6 +187,13 @@ impl PluginCallbackPort for BlockingSettingsCallbacks {
         &self,
         _request: wit::TaskQuery,
     ) -> crate::plugin_callbacks::PluginCallbackFuture<wit::TaskPage> {
+        Box::pin(async { Err(PluginCallbackError::Unavailable) })
+    }
+
+    fn count_completed(
+        &self,
+        _window: Option<wit::CompletionWindow>,
+    ) -> crate::plugin_callbacks::PluginCallbackFuture<wit::CompletionSummary> {
         Box::pin(async { Err(PluginCallbackError::Unavailable) })
     }
 
@@ -1076,6 +1090,13 @@ impl PluginCallbackPort for MockService {
         &self,
         _request: wit::TaskQuery,
     ) -> crate::plugin_callbacks::PluginCallbackFuture<wit::TaskPage> {
+        Box::pin(async { Err(PluginCallbackError::Unavailable) })
+    }
+
+    fn count_completed(
+        &self,
+        _window: Option<wit::CompletionWindow>,
+    ) -> crate::plugin_callbacks::PluginCallbackFuture<wit::CompletionSummary> {
         Box::pin(async { Err(PluginCallbackError::Unavailable) })
     }
 

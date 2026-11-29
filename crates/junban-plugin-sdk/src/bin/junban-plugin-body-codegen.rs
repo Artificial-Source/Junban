@@ -12,7 +12,7 @@ use wit_parser::{Function, InterfaceId, Resolve, Type, TypeDefKind};
 const EXPECTED_WIT_SHA256: &str =
     "5705801973219a0e6981693653f2caefdf1090345b65494750c8d8a9bf4b15f4";
 const EXPECTED_HISTORY_SHA256: &str =
-    "3764ffa5d9789548ac95b47f5fe488b8ce40eb271980a21fc83cfa3ee2ebe2fc";
+    "9bd7bbe8850daf1c168560a0af84bdde9c1d46bdb5dac0844360330a0c3e97d1";
 const GENERATED_PATH: &str = "src/private_body_types.rs";
 const HOST_ADAPTERS_PATH: &str = "../junban-plugin-host/src/generated_body_adapters.rs";
 const WIT_PATH: &str = "wit/plugin.wit";

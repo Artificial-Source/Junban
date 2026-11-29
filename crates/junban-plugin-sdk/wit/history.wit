@@ -4,8 +4,10 @@ interface completion-types {
   /// The interval must contain between 1 and 31 days.
   record completion-window { %from: string, before: string }
 
-  /// A complete count for the returned interval. No truncated totals.
-  record completion-summary { as-of-date: string, %from: string, before: string, count: u32 }
+  /// A complete count for the returned interval. Daily contains one count per
+  /// owner civil day starting at `from`, including zeroes; its sum is `count`.
+  /// Neither task records nor truncated totals are returned.
+  record completion-summary { as-of-date: string, %from: string, before: string, count: u32, daily: list<u32> }
 }
 
 interface host-completions {

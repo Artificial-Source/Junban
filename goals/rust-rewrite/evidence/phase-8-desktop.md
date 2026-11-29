@@ -40,6 +40,8 @@ A separate installed UI run on the **same deb** observed the weak-installation w
 
 The native Linux WebKit driver, on a debug binary and test page rather than an installed production renderer, saved a complete backup to `junban (1).junban-backup` without changing the existing file, restored those bytes, saw old discovery disappear, and used the visible Retry control after an induced restart failure. It observed a fresh visible main window, read back the restored task and quit via the tray. On a separate unlocked GNOME Shell 50.1 Wayland virtual monitor, the real notification daemon accepted foreground and tray reminders; AT-SPI observed each matching visible banner after backend acknowledgement. These were not witnessed OS login, physical microphone input, or installed-package GNOME observations.
 
+The installed `a5d63521` capture window measured 680×200 and did not recenter on reopen. After correction `bbc1500b1ec1`, the native GTK/X11 fixture observed 680×140 centered on first activation and again after moving the window to (0, 0), hiding it, and reopening via shortcut. The older deb does not contain this fix; its installed screenshots are not evidence of corrected geometry.
+
 ## Scope of native claims
 
 The package targets are Linux x64 deb, macOS Intel and ARM64 DMG, and Windows x64 and ARM64 per-user NSIS. Target names alone do not constitute evidence of install, trust, launch, update, restart, or display. No missing native evidence has been waived. Signed-update test keys are not production keys; no Developer ID, notarization or Authenticode signature is claimed.

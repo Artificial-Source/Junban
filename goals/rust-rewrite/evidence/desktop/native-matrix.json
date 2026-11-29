@@ -21,16 +21,16 @@
             "source": "linux-a5d63521-lifecycle.json"
           },
           "os_registration": {
-            "source": "linux-a5d63521-lifecycle.json"
+            "source": "linux-a5d63521-functional-recheck.json"
           },
           "quit": {
-            "source": "linux-a5d63521-weak-placement.json"
+            "source": "linux-a5d63521-functional-recheck.json"
           },
           "capture": {
-            "source": "linux-a5d63521-lifecycle.json"
+            "source": "linux-a5d63521-functional-recheck.json"
           },
           "backup_download": {
-            "source": "linux-a5d63521-lifecycle.json"
+            "source": "linux-a5d63521-functional-recheck.json"
           },
           "warning": {
             "source": "linux-a5d63521-weak-placement.json"
@@ -46,11 +46,17 @@
           },
           "accessibility_probe": {
             "source": "linux-a5d63521-presentation.json"
+          },
+          "capture_geometry": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-a5d63521-functional-recheck.json"
           }
         },
         "stand_in": {
           "hidden_login_launch": {
-            "source": "linux-a5d63521-lifecycle.json"
+            "source": "linux-a5d63521-functional-recheck.json"
           },
           "x11_diagnostic_pss": {
             "source": "linux-a5d63521-measure.json",
@@ -85,6 +91,10 @@
           {
             "file": "linux-a5d63521-presentation.json",
             "verdict": "geometry mismatch"
+          },
+          {
+            "file": "linux-a5d63521-functional-recheck.json",
+            "verdict": "failed"
           }
         ],
         "absent": [
@@ -93,7 +103,6 @@
           "desktop_pss",
           "gnome_banner_lifetime",
           "mic_consent",
-          "picker_restore_restart",
           "reminder_banner",
           "wayland_fallback"
         ]

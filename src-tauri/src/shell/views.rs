@@ -92,6 +92,7 @@ pub(super) const MAIN_PERMISSIONS: &[&str] = &[
     "allow-desktop-set-shortcut",
     "allow-desktop-copy-token",
     "allow-desktop-rotate-token",
+    "allow-desktop-quit",
     "allow-desktop-open-capture",
     "allow-desktop-voice-session",
     "allow-desktop-restart",
@@ -115,6 +116,7 @@ pub(super) fn grant(app: &AppHandle, session: &Session) -> tauri::Result<()> {
             &[
                 "allow-desktop-bootstrap",
                 "allow-desktop-hide-capture",
+                "allow-desktop-quit",
                 "allow-desktop-recovered-capture-draft",
                 "allow-desktop-clear-recovered-capture-draft",
             ][..],
@@ -224,6 +226,10 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             allowed
         })
         .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        builder = builder.initialization_script(include_str!("quit-key.js"));
+    }
     // GTK attaches download policies to a WebContext, not to an individual view.
     #[cfg(target_os = "linux")]
     {

@@ -74,8 +74,24 @@
   for (const name of ["close", "quit", "toggleMaximize", "minimize"]) {
     document.getElementById(name).onclick = () => action(name);
   }
-  document.getElementById("drag").onmousedown = (event) =>
-    action(event.detail === 2 ? "toggleMaximize" : "drag");
+  const titlebar = document.getElementById("drag");
+  let press = null;
+  titlebar.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    titlebar.setPointerCapture(e.pointerId);
+    press = [e.clientX, e.clientY];
+  };
+  titlebar.onlostpointercapture = () => {
+    press = null;
+  };
+  titlebar.onpointermove = (e) => {
+    if (press && e.buttons === 1 && Math.hypot(e.clientX - press[0], e.clientY - press[1]) >= 4) {
+      press = null;
+      titlebar.releasePointerCapture(e.pointerId);
+      void action("drag");
+    }
+  };
+  titlebar.ondblclick = () => action("toggleMaximize");
   document.getElementById("resize").onmousedown = () => action("resizeSouthEast");
   const filename = "junban.junban-backup";
   document.querySelector("#backup").onclick = async () => {

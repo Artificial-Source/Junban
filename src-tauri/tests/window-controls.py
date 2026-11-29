@@ -198,7 +198,12 @@ def main(binary, package, dest):
     try:
         observe("Close window", "button")
         theme("Light")
-        screenshot("light", theme="Light")
+        screenshot("light", theme="Light", maximized=False)
+        activate("Maximize window")
+        observe("Restore window", "button")
+        screenshot("light-maximized", theme="Light", maximized=True)
+        activate("Restore window")
+        observe("Maximize window", "button")
         theme("Dark")
         screenshot("dark", theme="Dark")
         activate("Maximize window")

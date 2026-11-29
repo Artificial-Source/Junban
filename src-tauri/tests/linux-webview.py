@@ -168,6 +168,12 @@ def window_controls(w, click, is_visible, restore):
             0.15,
             "mousemove_relative",
             "--",
+            5,
+            5,
+            "sleep",
+            0.1,
+            "mousemove_relative",
+            "--",
             h,
             v,
             "sleep",
@@ -424,14 +430,31 @@ def check(binary):
         eventually(
             lambda: tasks().count(pending) == 1, "explicit Enter saves preserved draft"
         )
-        sp.run(["xdotool", "windowfocus", new_capture, "key", "Escape"], check=True)
-        click(windows("Junban")[0], 675, 42)
-        eventually(lambda: not runtime.exists(), "Quit removes owner discovery")
+        sp.run(["xdotool", "windowfocus", new_capture, "key", "ctrl+q"], check=True)
+        eventually(
+            lambda: not runtime.exists(), "focused capture Ctrl+Q drains the owner"
+        )
         singleton = "org.artificialsource.junban.SingleInstance"
         eventually(
             lambda: not dbus.SessionBus().name_has_owner(singleton),
             "Quit releases singleton",
         )
+        regular = sp.Popen([binary])
+        try:
+            eventually(
+                lambda: metadata() and tasks().count("main ready") >= 3,
+                "new main ready",
+            )
+            sp.run(
+                ["xdotool", "windowfocus", windows("Junban")[0], "key", "ctrl+q"],
+                check=True,
+            )
+            assert regular.wait(timeout=8) == 0
+            assert not runtime.exists(), "focused main Ctrl+Q drains the owner"
+        finally:
+            if regular.poll() is None:
+                regular.kill()
+                regular.wait()
         watcher.terminate()
         watcher.wait(timeout=3)
         registration.write_text("[Desktop Entry]\nType=Application\nName=Foreign\n")
@@ -563,6 +586,9 @@ if __name__ == "__main__":
             }
             if "JUNBAN_TEST_WM_LIB_DIR" in os.environ:
                 env["LD_LIBRARY_PATH"] = os.environ["JUNBAN_TEST_WM_LIB_DIR"]
+            for name in ("XDG_CONFIG_DIRS", "XDG_DATA_DIRS"):
+                if name in os.environ:
+                    env[name] = os.environ[name]
             sp.run(
                 [
                     "xvfb-run",

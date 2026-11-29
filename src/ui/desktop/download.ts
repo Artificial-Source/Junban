@@ -11,8 +11,9 @@ export async function downloadDesktopArtifact(
   const artifact = await fetchArtifact();
   const url = URL.createObjectURL(artifact.blob);
   try {
-    await desktop.bindDownload(filename, url);
-    clickDownloadAnchor(url, filename);
+    // WebKitGTK starts the bound download directly rather than navigating to the blob.
+    const nativeStarted = await desktop.bindDownload(filename, url);
+    if (!nativeStarted) clickDownloadAnchor(url, filename);
     return await desktop.finishDownload(url);
   } finally {
     URL.revokeObjectURL(url);

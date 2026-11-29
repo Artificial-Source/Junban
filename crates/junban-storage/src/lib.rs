@@ -67,7 +67,9 @@ use junban_domain::{
     TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
     TimeSlotDraft, TimeSlotId, TransferApply, TransferFormat, TransferPreview,
 };
-use junban_plugin_sdk::private_body_types::{ProjectPage, TagPage, TaskPage};
+use junban_plugin_sdk::private_body_types::{
+    CompletionSummary, CompletionWindow, ProjectPage, TagPage, TaskPage,
+};
 use rusqlite::Connection;
 use thiserror::Error;
 use tokio::sync::oneshot;
@@ -1221,6 +1223,15 @@ impl PluginQueryRepository for SqliteRepository {
     fn query_plugin_tags(&self, query: PluginCatalogQuery) -> PluginQueryFuture<'_, TagPage> {
         self.plugin_query_request(move |connection, profile_dir, keys| {
             plugin_query_ops::query_tags(connection, profile_dir, keys, query)
+        })
+    }
+
+    fn count_completed(
+        &self,
+        window: Option<CompletionWindow>,
+    ) -> PluginQueryFuture<'_, CompletionSummary> {
+        self.plugin_query_request(move |connection, _, _| {
+            plugin_query_ops::count_completed(connection, window)
         })
     }
 }

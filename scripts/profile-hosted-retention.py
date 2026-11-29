@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""W2-065: staged Linux release diagnostic, NOT the Phase 1 budget benchmark.
+"""Staged Linux release diagnostic, not the frozen hosted memory benchmark.
 
 Use server + sibling junban-plugin-host built together (`cargo build --locked
 --release -p junban-server -p junban-plugin-host`) and `pnpm build` dist from

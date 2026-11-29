@@ -85,6 +85,10 @@ fn quick_entry_does_not_turn_unsupported_recurrence_into_a_one_off() {
         "Pay every last Friday",
         "Pay every Fri.",
         "Pay each second Friday #bills",
+        "Pay every 2nd Friday",
+        "Pay each third-to-last Friday",
+        "Pay every two weeks on Friday",
+        "Pay every month on Friday",
     ] {
         assert_eq!(
             parse_quick_entry(input, today).unwrap_err().field(),

@@ -120,17 +120,16 @@ mod linux {
             }
         }
     }
-    async fn closed_before_expiry(
+    async fn wait_for_close_or_expiry(
         closed: impl Future<Output = bool>,
         expiry: impl Future<Output = ()>,
-    ) -> bool {
+    ) {
         tokio::pin!(expiry);
         tokio::select! {
             signalled = closed => {
                 if !signalled { expiry.await; }
-                signalled
             }
-            () = &mut expiry => false,
+            () = &mut expiry => {}
         }
     }
     pub fn send(title: &str) -> io::Result<impl Future<Output = ()> + Send + 'static> {
@@ -164,15 +163,15 @@ mod linux {
                     .await;
                 closed
             });
-            let closed = closed_before_expiry(
+            wait_for_close_or_expiry(
                 async { matches!(watcher.join_next().await, Some(Ok(true))) },
                 tokio::time::sleep_until(expires),
             )
             .await;
             watcher.shutdown().await;
-            if !closed {
-                let _ = tokio::time::timeout(Duration::from_secs(1), handle.close_async()).await;
-            }
+            // Dropping Junban's handle must not dismiss the daemon's notification.
+            // GNOME may still list it after the banner disappears.
+            drop(handle);
         })
     }
     #[cfg(test)]
@@ -197,7 +196,7 @@ mod linux {
                         let handle = Handle(dropped);
                         Ok(async move {
                             let _h = handle;
-                            closed_before_expiry(async { closed.await.is_ok() }, async {
+                            wait_for_close_or_expiry(async { closed.await.is_ok() }, async {
                                 let _ = expired.await;
                             })
                             .await;
@@ -236,6 +235,31 @@ mod linux {
                 .unwrap();
             drop(owner);
             observed.try_recv().unwrap();
+        }
+
+        #[test]
+        fn failed_close_subscription_still_retains_slot_until_expiry() {
+            let owner = Retained::new(1).unwrap();
+            let (dropped, observed) = sync::channel();
+            let (started, subscribed) = sync::channel();
+            let (advance_clock, expired) = tokio::sync::oneshot::channel::<()>();
+            owner
+                .submit(|| {
+                    let handle = Handle(dropped);
+                    Ok(async move {
+                        let _handle = handle;
+                        wait_for_close_or_expiry(std::future::ready(false), async {
+                            started.send(()).unwrap();
+                            expired.await.unwrap();
+                        })
+                        .await;
+                    })
+                })
+                .unwrap();
+            subscribed.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(observed.try_recv().is_err());
+            advance_clock.send(()).unwrap();
+            observed.recv_timeout(Duration::from_secs(2)).unwrap();
         }
     }
 }

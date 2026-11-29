@@ -284,6 +284,32 @@ describe("useReminderDelivery", () => {
     },
   );
 
+  it("releases a sound-only reminder without settlement if desktop audio is waiting on blur", async () => {
+    const app = foreground(true);
+    const playSound = vi.fn(
+      (signal?: AbortSignal) =>
+        new Promise<boolean>((resolve) => {
+          signal?.addEventListener("abort", () => resolve(false), { once: true });
+        }),
+    );
+    renderHook(() =>
+      useReminderDelivery({
+        enabled: true,
+        foregroundOnly: true,
+        onInApp: vi.fn(),
+        playSound,
+        soundEnabled: true,
+        allowedChannels: ["sound"],
+      }),
+    );
+    await act(async () => {});
+    expect(playSound).toHaveBeenCalledOnce();
+    await act(async () => app.focus(false));
+    expect(releaseReminderLease).toHaveBeenCalledExactlyOnceWith({ fence_term: "fence-1" });
+    expect(settleReminderDelivered).not.toHaveBeenCalled();
+    expect(settleReminderFailed).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     "after blur, only acknowledges an already-started successful toast (%s)",
     async (accepted) => {

@@ -418,15 +418,14 @@ pub fn run() {
                 }
             }
         }
-        RunEvent::ExitRequested { api, code, .. } => {
+        RunEvent::ExitRequested { api, code, .. }
             if app
                 .try_state::<Desktop>()
-                .is_some_and(|s| s.phase.load(Ordering::Acquire) != EXIT)
-            {
-                api.prevent_exit();
-                if code.is_some() {
-                    quit(app);
-                }
+                .is_some_and(|s| s.phase.load(Ordering::Acquire) != EXIT) =>
+        {
+            api.prevent_exit();
+            if code.is_some() {
+                quit(app);
             }
         }
         #[cfg(target_os = "macos")]

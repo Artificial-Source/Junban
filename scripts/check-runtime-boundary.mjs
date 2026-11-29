@@ -135,7 +135,13 @@ for (const nativeRoot of NATIVE_ROOTS) {
         lower.endsWith(".cjs") ||
         lower.endsWith(".ts")
       ) {
-        errors.push(`${rel}: backend/native JavaScript or TypeScript is not allowed`);
+        if (!WEBVIEW_SCRIPTS.has(rel)) {
+          errors.push(`${rel}: backend/native JavaScript or TypeScript is not allowed`);
+        } else if (
+          /\b(?:import|require|process|Buffer|module|exports)\b/.test(fs.readFileSync(full, "utf8"))
+        ) {
+          errors.push(`${rel}: embedded WebView scripts must be standalone browser code`);
+        }
       }
       if (lower.endsWith(".rs")) {
         const source = fs.readFileSync(full, "utf8");

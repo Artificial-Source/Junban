@@ -1,60 +1,60 @@
 {
-  "revision": "efa079b948f6962e76c1ef1593da73ff82360e76",
-  "artifact_sha256": "cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577",
+  "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc",
+  "artifact_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
   "verdict": "passed",
-  "binary_sha256": "52b47e0ef41561d0dfe423d284eeffe04236ac67f0d851f565147c24324802fe",
+  "binary_sha256": "bac848c3ebd843134ce9bf13bf49ad9483e77570b289cec60cbf05c632352238",
   "sibling_sha256": "e307f54f1247967da2abc4518fca688ed56fae7395756ab8b33ef983090852e2",
   "installation": "dpkg --root, current UID, host system libraries; not system-wide",
   "secure_permissions": {
-    "$FIXTURE/install/usr/bin/junban-desktop": {
+    "desktop": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "$FIXTURE/install/usr/bin/junban-plugin-host": {
+    "sibling": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "$FIXTURE/install/usr/bin": {
+    "sibling_parent_0": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "$FIXTURE/install/usr": {
+    "sibling_parent_1": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "$FIXTURE/install": {
+    "sibling_parent_2": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "$FIXTURE": {
+    "sibling_parent_3": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o700",
       "acl": "user::rwx\ngroup::---\nother::---"
     },
-    "$HOME": {
+    "sibling_parent_4": {
       "uid": 1000,
       "gid": 1000,
       "mode": "0o750",
       "acl": "user::rwx\ngroup::r-x\nother::---"
     },
-    "/home": {
+    "sibling_parent_5": {
       "uid": 0,
       "gid": 0,
       "mode": "0o755",
       "acl": "user::rwx\ngroup::r-x\nother::r-x"
     },
-    "/": {
+    "sibling_parent_6": {
       "uid": 0,
       "gid": 0,
       "mode": "0o755",
@@ -64,7 +64,7 @@
   "native_input": false,
   "stop": "abrupt native parent termination between runs",
   "secure_idle": {
-    "owner_pid": 99209,
+    "owner_pid": 159069,
     "processes": [
       "junban-desktop",
       "WebKitNetworkProcess"
@@ -77,9 +77,9 @@
     "metric": "25:00",
     "package_generation": 1,
     "activation_epoch": 2,
-    "host_session_id": "01a2294a-edbb-708e-82fa-ba4dc5c01056"
+    "host_session_id": "01a22955-35f6-7795-bf7f-7fb28c1d8034"
   },
-  "secure_host_pid": 99361,
+  "secure_host_pid": 159183,
   "live_launch_rejection": {
     "code": "plugin_runtime_unavailable",
     "host_opened": false,
@@ -97,13 +97,24 @@
     "host_opened": false,
     "task_created_and_exported": true
   },
+  "execute_denied_sibling": {
+    "uid": 1000,
+    "gid": 1000,
+    "mode": "0o655",
+    "acl": "user::rw-\ngroup::r-x\nother::r-x"
+  },
+  "execute_denied": {
+    "api_denial": "plugin_installation_untrusted",
+    "host_opened": false,
+    "sibling_pids": []
+  },
   "repaired_activation": {
     "plugin": "pomodoro",
     "package_sha256": "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b",
     "metric": "25:00",
     "package_generation": 1,
-    "activation_epoch": 6,
-    "host_session_id": "01a2294a-f0b1-73e8-915f-ea59df8263c8"
+    "activation_epoch": 7,
+    "host_session_id": "01a22955-39eb-764f-b22d-8bce2ac9aeb0"
   },
   "restored_config_fields": [
     "desired_enabled",

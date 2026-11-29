@@ -254,7 +254,12 @@ pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
         window.eval(&script)?;
         return show(&window);
     }
-    let w = WebviewWindowBuilder::new(app, "boot", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "boot", WebviewUrl::App("index.html".into()));
+    // An inaccessible profile is precisely when this page must still start.
+    // Do not use the platform default (under AppData on GTK and WebView2).
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.data_directory(app.path().app_cache_dir()?.join("webviews/boot"));
+    let w = builder
         .title("Junban")
         .inner_size(480., 300.)
         .resizable(false)

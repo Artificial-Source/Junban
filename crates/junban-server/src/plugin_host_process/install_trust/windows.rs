@@ -27,7 +27,7 @@ use windows_sys::Win32::{
         TOKEN_QUERY, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
     },
     Storage::FileSystem::{
-        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_EXECUTE,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE,
         FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, GetFinalPathNameByHandleW,
         GetVolumeInformationByHandleW, READ_CONTROL, VOLUME_NAME_GUID,
@@ -42,6 +42,32 @@ use windows_sys::Win32::{
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
 };
+
+pub(super) fn loader_error(code: i32) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_BAD_EXE_FORMAT, ERROR_BAD_FORMAT,
+        ERROR_BAD_PATHNAME, ERROR_DLL_NOT_FOUND, ERROR_ELEVATION_REQUIRED,
+        ERROR_EXE_MACHINE_TYPE_MISMATCH, ERROR_EXE_MARKED_INVALID, ERROR_FILE_CORRUPT,
+        ERROR_INVALID_EXE_SIGNATURE, ERROR_INVALID_IMAGE_HASH, ERROR_MOD_NOT_FOUND,
+        ERROR_SXS_CANT_GEN_ACTCTX,
+    };
+    matches!(
+        code as u32,
+        ERROR_ACCESS_DISABLED_BY_POLICY
+            | ERROR_BAD_EXE_FORMAT
+            | ERROR_BAD_FORMAT
+            | ERROR_BAD_PATHNAME
+            | ERROR_DLL_NOT_FOUND
+            | ERROR_ELEVATION_REQUIRED
+            | ERROR_EXE_MACHINE_TYPE_MISMATCH
+            | ERROR_EXE_MARKED_INVALID
+            | ERROR_FILE_CORRUPT
+            | ERROR_INVALID_EXE_SIGNATURE
+            | ERROR_INVALID_IMAGE_HASH
+            | ERROR_MOD_NOT_FOUND
+            | ERROR_SXS_CANT_GEN_ACTCTX
+    )
+}
 
 use super::Entry;
 
@@ -122,8 +148,15 @@ impl Principal {
     }
 
     pub(super) fn trusted(&self, path: &Path, _metadata: &fs::Metadata, kind: Entry) -> bool {
+        let access = READ_CONTROL
+            | FILE_READ_ATTRIBUTES
+            | if kind == Entry::Binary {
+                FILE_EXECUTE
+            } else {
+                0
+            };
         let Ok(file) = fs::OpenOptions::new()
-            .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+            .access_mode(access)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
         else {
@@ -513,5 +546,8 @@ mod tests {
         assert!(!check(&dir, Entry::Ancestor));
         set_dacl(&file, &base);
         assert!(check(&file, Entry::Binary));
+        // The writer set is secure, but this principal cannot launch the host.
+        set_dacl(&file, &format!("D:P(D;;0x20;;;{user})(A;;FA;;;{user})"));
+        assert!(!check(&file, Entry::Binary));
     }
 }

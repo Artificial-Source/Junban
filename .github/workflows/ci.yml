@@ -256,8 +256,11 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend assets
+      - name: Build production frontend assets
         run: pnpm build
+
+      - name: Build isolated QA frontend assets
+        run: pnpm build:qa
 
       - name: Build optimized server and adjacent plugin host
         run: cargo build --locked --release -p junban-server -p junban-plugin-host

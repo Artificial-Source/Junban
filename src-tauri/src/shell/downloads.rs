@@ -251,6 +251,8 @@ mod tests {
         fn acl(path: &Path, script: &str) {
             let result = std::process::Command::new("powershell.exe")
                 .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                // Let Windows PowerShell load its inbox ACL module, not pwsh's modules.
+                .env_remove("PSModulePath")
                 .env("JUNBAN_TEST_PATH", path)
                 .output()
                 .unwrap();

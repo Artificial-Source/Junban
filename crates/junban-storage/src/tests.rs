@@ -2244,6 +2244,7 @@ fn custom_profile_protects_existing_directory_and_child_files() {
     fs::write(profile.join("inherited"), b"inert").unwrap();
     let status = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .env_remove("PSModulePath")
         .arg(
             r#"
             $ErrorActionPreference = 'Stop'

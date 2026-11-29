@@ -37,3 +37,9 @@ The native Linux WebKit driver, on a debug binary and test page rather than an i
 ## Scope of native claims
 
 The package targets are Linux x64 deb, macOS Intel and ARM64 DMG, and Windows x64 and ARM64 per-user NSIS. Target names alone do not constitute evidence of install, trust, launch, update, restart, or display. No missing native evidence has been waived. Signed-update test keys are not production keys; no Developer ID, notarization or Authenticode signature is claimed.
+
+[Baseline package run 46312970024](https://github.com/Artificial-Source/Junban/actions/runs/46312970024) scanned and installed packages on all five architectures and checked both executable machines. Linux, both macOS architectures and Windows x64 observed sibling handshake, parent termination and profile reacquisition. Windows ARM64 reached plugin activation but the smoke client treated a retryable `plugin_busy` response as terminal. That run did not establish Windows ARM64 reacquisition or signed updates.
+
+[The macOS ARM64 signed-update job](https://github.com/Artificial-Source/Junban/actions/runs/46313387704/job/141504660231) rejected a bad signature, honored cancellation without changing the binaries or data, then installed CI version 0.1.91 over 0.1.90. A fresh, visible native process read the original task and obtained the real Pomodoro `25:00` contribution. A/B DMG SHA-256: `be2e39fea13a21fa4dc5a898b75e4fe7ca7d78c4c89f42d429e4f7c4dcea9dfe` / `e1dd8fc849fd590f88e7daf58768341a52e776c053e10e42275495448b45f9cb`. Other architectures must demonstrate their own installation and relaunch behavior.
+
+The local matched `a5d63521` Linux deb also passed production asset inspection and a two-way UI check: a separate Chromium hosted session and installed GTK/WebKit each created a task witnessed in the other. This was a private-prefix installation, distinct from the hosted runner's system dpkg installation.

@@ -16,6 +16,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Native / releasable areas that must stay free of Node runtime artifacts. */
 const NATIVE_ROOTS = ["crates", "src-tauri"];
 
+// Standalone scripts evaluated by the system WebView, never by a native JS runtime.
+// The fixture is supplied only to the separate black-box test's temporary web root.
+const WEBVIEW_SCRIPTS = new Set([
+  path.join("src-tauri", "boot", "boot.js"),
+  path.join("src-tauri", "src", "shell", "gestures.js"),
+  path.join("src-tauri", "tests", "webview-probe.js"),
+]);
+
 /** Explicit SDK authoring fixture: build-only Node, never a shipped backend. */
 const PLUGIN_SDK_TYPESCRIPT_CONSUMER = path.join(
   "crates",

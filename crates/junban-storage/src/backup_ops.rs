@@ -1569,7 +1569,10 @@ fn validate_plugin_invocation_receipt(
     response_json: &str,
     head: u64,
 ) -> Result<(), RepositoryError> {
-    let _request = crate::plugin_ops::invocation::parse_invocation_receipt_request(operation_id, request_json)?;
+    let _request = crate::plugin_ops::invocation::parse_invocation_receipt_request(
+        operation_id,
+        request_json,
+    )?;
     let response: CommittedPluginInvocation =
         serde_json::from_str(response_json).map_err(storage_error)?;
     let in_flight: bool = tx

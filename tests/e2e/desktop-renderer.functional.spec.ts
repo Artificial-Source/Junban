@@ -98,6 +98,8 @@ async function wireNativeBoundary(page: Page) {
                   return state.shortcut;
                 case "desktop_check_update":
                   return { version: "0.2.0", notes: "Improved calendar navigation." };
+                case "desktop_bind_download":
+                  return false;
                 case "desktop_finish_download":
                   await new Promise<void>((resolve) => {
                     publishDownload = resolve;
@@ -108,7 +110,6 @@ async function wireNativeBoundary(page: Page) {
                   return 1;
                 case "plugin:event|unlisten":
                 case "desktop_prepare_download":
-                case "desktop_bind_download":
                 case "desktop_hide_capture":
                 case "desktop_copy_token":
                 case "desktop_rotate_token":

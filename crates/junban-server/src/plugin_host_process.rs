@@ -991,9 +991,7 @@ impl PluginHostProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|_| PluginHostProcessError::SpawnFailed)?;
+        let mut child = command.spawn().map_err(install_trust::spawn_error)?;
         // The handshake control deadline includes all parent worker setup after
         // the operating system reports a successful spawn.
         let spawned_at = Instant::now();

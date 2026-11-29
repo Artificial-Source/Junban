@@ -45,6 +45,9 @@ impl ShortcutStateOs {
     pub fn available(&self) -> bool {
         self.unavailable.is_none()
     }
+    pub fn registered(&self) -> bool {
+        self.active.is_some()
+    }
     pub fn reason(&self) -> Option<&str> {
         self.unavailable.as_deref().or(self.error.as_deref())
     }

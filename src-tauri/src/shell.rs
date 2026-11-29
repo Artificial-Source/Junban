@@ -3,6 +3,8 @@ mod clipboard;
 mod controls;
 mod downloads;
 mod login;
+#[cfg(target_os = "macos")]
+mod mac_instance;
 mod notifications;
 mod shortcut;
 mod tray;
@@ -30,16 +32,17 @@ const EXIT: u8 = 3;
 const PLUGIN_WARNING: &str = "Plugins cannot run from this installation. Reinstall Junban in a trusted location. Your tasks and backups remain available.";
 struct Session {
     owner: HostedOwner,
+    restored: tokio::sync::watch::Receiver<bool>,
     profile: PathBuf,
     origin: String,
     proof: String,
 }
 struct Desktop {
-    session: Mutex<Option<Session>>,
+    session: std::sync::Arc<Mutex<Option<Session>>>,
     phase: AtomicU8,
     binary: std::io::Result<PathBuf>,
     installation_blocked: tokio::sync::watch::Receiver<bool>,
-    has_tray: bool,
+    has_tray: std::sync::atomic::AtomicBool,
     clipboard: clipboard::Clipboard,
     shortcut: Mutex<shortcut::ShortcutStateOs>,
     gestures: views::Gestures,
@@ -52,6 +55,13 @@ struct Desktop {
 impl Desktop {
     fn running(&self) -> bool {
         self.phase.load(Ordering::Acquire) == ACTIVE
+    }
+    fn reachable(&self, launch: Launch) -> Launch {
+        if launch == Launch::Hidden && !self.has_tray.load(Ordering::Acquire) {
+            Launch::Main
+        } else {
+            launch
+        }
     }
     fn clear_interaction(&self) {
         self.gestures.clear();
@@ -67,6 +77,7 @@ impl Desktop {
         MutexGuard::try_map(slot, |s| {
             s.as_mut().filter(|s| {
                 self.running()
+                    && !(label == "capture" && *s.restored.borrow())
                     && window.label() == label
                     && views::document(label, &url, s.owner.address.port())
             })
@@ -96,13 +107,8 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     if !desktop.running() {
         return Err("Junban is stopping".into());
     }
-    let launch = if !desktop.has_tray && launch == Launch::Hidden {
-        Launch::Main
-    } else {
-        launch
-    };
     if let Some(s) = slot.as_ref() {
-        return views::open(app, s, launch).map_err(err);
+        return views::open(app, s, desktop.reachable(launch)).map_err(err);
     }
     let profile = default_profile_dir();
     let config = HostedConfig {
@@ -127,11 +133,14 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     }
     let session = slot.insert(Session {
         origin: format!("http://{}", owner.address),
+        restored: owner.restore_completed(),
         owner,
         profile,
         proof: uuid::Uuid::new_v4().to_string(),
     });
-    if let Err(e) = views::grant(app, session).and_then(|()| views::open(app, session, launch)) {
+    if let Err(e) = views::grant(app, session)
+        .and_then(|()| views::open(app, session, desktop.reachable(launch)))
+    {
         destroy_privileged(app).await?;
         slot.take()
             .expect("started owner")
@@ -141,16 +150,34 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
             .map_err(err)?;
         return Err(err(e));
     }
+    let mut restored = session.restored.clone();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if restored.wait_for(|complete| *complete).await.is_err() {
+            return;
+        }
+        let desktop = handle.state::<Desktop>();
+        let slot = desktop.session.lock().await;
+        if let Some(session) = slot.as_ref()
+            && desktop.running()
+            && restored.same_channel(&session.restored)
+        {
+            desktop.clear_interaction();
+            if let Err(error) = views::show_restored(&handle, session) {
+                report(&handle, &error.to_string());
+            }
+        }
+    });
     Ok(())
 }
 fn activate(app: &AppHandle, launch: Launch) {
-    if app.try_state::<Desktop>().is_none_or(|s| !s.running()) {
-        return;
-    }
     if let Some(w) = app.get_webview_window("boot") {
         if launch != Launch::Hidden {
             let _ = views::show(&w);
         }
+        return;
+    }
+    if app.try_state::<Desktop>().is_none_or(|s| !s.running()) {
         return;
     }
     let app = app.clone();
@@ -201,6 +228,17 @@ fn quit(app: &AppHandle) {
         let _ = transition(&app, Next::Quit).await;
     });
 }
+fn show_main_if_unreachable(app: &AppHandle) {
+    let desktop = app.state::<Desktop>();
+    if !desktop.has_tray.load(Ordering::Acquire)
+        && desktop.running()
+        && app
+            .get_webview_window("main")
+            .is_none_or(|w| !w.is_visible().unwrap_or(false))
+    {
+        activate(app, Launch::Main);
+    }
+}
 async fn destroy_privileged(app: &AppHandle) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
     let views = ["main", "capture"]
@@ -222,6 +260,7 @@ async fn destroy_privileged(app: &AppHandle) -> Result<(), String> {
         .map_err(|_| "Could not close Junban's windows; the owner is still running")?
         .map_err(err)
 }
+#[cfg(not(target_os = "macos"))]
 async fn release_singleton(app: &AppHandle) -> Result<(), String> {
     let (tx, rx) = oneshot::channel();
     let handle = app.clone();
@@ -233,7 +272,21 @@ async fn release_singleton(app: &AppHandle) -> Result<(), String> {
     rx.await.map_err(err)
 }
 fn visible_successor(binary: &Path) -> Command {
-    Command::new(binary)
+    let command = Command::new(binary);
+    #[cfg(target_os = "macos")]
+    let command = {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        let mut command = command;
+        // A successor of a LaunchAgent must outlive launchd's old job group.
+        command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    };
+    command
 }
 async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
@@ -251,19 +304,11 @@ async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
         report(app, &e);
         return Err(e);
     }
-    *desktop.downloads.lock().expect("download lock") = Default::default();
-    let result = async {
-        if let Some(s)=slot.take() { s.owner.shutdown().await.map_err(err)?; }
-        if matches!(next,Next::Quit) { return Ok(()); }
-        let binary = desktop.binary.as_ref().map_err(err)?;
-        #[cfg(windows)] release_singleton(app).await?;
-        if let Next::Install(update,bytes)=next {
-            tokio::task::spawn_blocking(move || update.install(bytes)).await.map_err(err)?.map_err(|e|format!("Installation failed: {e}. You can reopen the installed version or reinstall without deleting your data."))?;
-        }
-        #[cfg(not(windows))] release_singleton(app).await?;
-        visible_successor(binary).spawn().map_err(|e| format!("Could not open installed Junban: {e}. Retry to restart, or open Junban manually."))?;
-        Ok::<_,String>(())
-    }.await;
+    let publication = desktop.downloads.lock().expect("download lock").drain();
+    if let Some(publication) = publication {
+        let _ = publication.await;
+    }
+    let result = finish_transition(app, slot.take(), next).await;
     match result {
         Ok(()) => {
             desktop.phase.store(EXIT, Ordering::Release);
@@ -278,11 +323,57 @@ async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
     }
 }
 
+async fn finish_transition(
+    app: &AppHandle,
+    session: Option<Session>,
+    next: Next,
+) -> Result<(), String> {
+    if let Some(session) = session {
+        session.owner.shutdown().await.map_err(err)?;
+    }
+    if matches!(next, Next::Quit) {
+        return Ok(());
+    }
+    let desktop = app.state::<Desktop>();
+    let binary = desktop.binary.as_ref().map_err(err)?;
+    #[cfg(windows)]
+    release_singleton(app).await?;
+    if let Next::Install(update, bytes) = next {
+        let installed = tokio::task::spawn_blocking(move || update.install(bytes))
+            .await
+            .map_err(err)?;
+        installed.map_err(|error| {
+            format!("Installation failed: {error}. Reopen Junban or reinstall without deleting your data.")
+        })?;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    release_singleton(app).await?;
+    visible_successor(binary).spawn().map_err(|error| {
+        format!(
+            "Could not open installed Junban: {error}. Retry to restart, or open Junban manually."
+        )
+    })?;
+    Ok(())
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     let configured = updates::configuration(context.config().plugins.0.get("updater")).is_some();
     let initial = std::sync::Arc::new(StdMutex::new(intent(std::env::args_os().skip(1))));
+    #[cfg(target_os = "macos")]
+    let primary = match mac_instance::Primary::enter(*initial.lock().expect("initial intent")) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Cannot establish this user's Junban instance: {error}");
+            std::process::exit(1);
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let mut builder = tauri::Builder::default();
+    #[cfg(not(target_os = "macos"))]
     let pending = initial.clone();
+    #[cfg(not(target_os = "macos"))]
     let mut builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
         move |app, args, _| {
             let launch = intent(args.iter().skip(1));
@@ -297,7 +388,7 @@ pub fn run() {
             }
         },
     ));
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         builder = builder.plugin(
             tauri_plugin_autostart::Builder::new()
@@ -341,11 +432,14 @@ pub fn run() {
                 }
             });
             app.manage(Desktop {
-                session: Mutex::new(None),
+                session: Default::default(),
                 phase: AtomicU8::new(ACTIVE),
-                binary: tauri::process::current_binary(&app.env()),
+                // Junban ships a deb on Linux, never an AppImage. The image
+                // the OS started, not a launcher's APPIMAGE environment, owns
+                // our trust check, login registration, and restart target.
+                binary: tauri::utils::platform::current_exe(),
                 installation_blocked,
-                has_tray,
+                has_tray: has_tray.into(),
                 clipboard: Default::default(),
                 shortcut: Mutex::new(shortcut),
                 gestures: Default::default(),
@@ -355,6 +449,10 @@ pub fn run() {
                 offer: Mutex::new(None),
                 destruction: Default::default(),
             });
+            #[cfg(target_os = "linux")]
+            tray::host::watch(app.handle());
+            #[cfg(target_os = "macos")]
+            primary.listen(app.handle());
             activate(app.handle(), *launch);
             Ok(())
         })
@@ -363,6 +461,7 @@ pub fn run() {
             quit_startup,
             controls::desktop_bootstrap,
             controls::desktop_status,
+            controls::desktop_window_action,
             controls::desktop_set_autostart,
             controls::desktop_set_shortcut,
             controls::desktop_copy_token,
@@ -381,16 +480,27 @@ pub fn run() {
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();
+            if matches!(event, tauri::WindowEvent::Resized(_))
+                && window.label() == "main"
+                && let Ok(maximized) = window.is_maximized()
+            {
+                let _ = app.emit_to("main", "desktop:window-state", maximized);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let desktop = app.state::<Desktop>();
-                if window.label() == "boot" || !desktop.has_tray {
+                if window.label() == "boot"
+                    || (window.label() == "main" && !desktop.has_tray.load(Ordering::Acquire))
+                {
                     quit(app);
                 } else {
                     if window.label() == "main" {
                         desktop.clear_interaction();
                     }
                     let _ = window.hide();
+                    if window.label() == "capture" {
+                        show_main_if_unreachable(app);
+                    }
                 }
             }
         })

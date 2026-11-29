@@ -137,13 +137,21 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   await expect(dialog).toBeHidden();
 
   await palette(page, "Bulk complete tasks");
-  await dialog.getByRole("textbox", { name: /Tasks/ }).fill(randomUUID());
+  await dialog.getByRole("textbox", { name: /Tasks/ }).fill("not-a-task-id");
   await dialog.getByRole("button", { name: "Run command" }).click();
-  await expect(dialog.getByRole("alert")).toContainText(/did not complete|try again/i);
+  await expect(dialog.getByRole("alert")).toContainText("Enter a valid ID");
   await expect(dialog.getByRole("button", { name: "Retry command" })).toBeEnabled();
+  expect(commandPosts).toHaveLength(1);
+  await dialog.getByRole("textbox", { name: /Tasks/ }).fill(randomUUID());
+  await dialog.getByRole("button", { name: "Retry command" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "invalidoutput" })).toBeVisible();
+  // The nonexistent task rejects the effect. Once the host fences that session,
+  // the old command must not be dispatchable even when the plugin starts again.
+  await expect(dialog.getByRole("alert").filter({ hasText: "no longer available" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Retry command" })).toHaveCount(0);
   expect(commandPosts).toHaveLength(2);
   expect(pageErrors).toEqual([]);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(main(page).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await api(`/plugins/${pluginId}/disable`, "POST");
 });

@@ -5,8 +5,11 @@ wit_bindgen::generate!({
     generate_unused_types: true,
 });
 
+mod resync;
+mod tasks;
+
 use exports::junban::plugin::guest::Guest;
-use junban::plugin::{host_tasks, types::*};
+use junban::plugin::types::*;
 
 const SURFACE: &str = "pending-preview";
 struct Plugin;
@@ -49,24 +52,9 @@ impl Guest for Plugin {
         if request.surface_id != SURFACE {
             return Err(not_found("surface-id", "Unknown surface."));
         }
-        let page = host_tasks::query_tasks(&TaskQuery {
-            task_id: None,
-            project_id: None,
-            section_id: None,
-            parent_id: None,
-            tag_ids: Vec::new(),
+        let page = tasks::task_page(&TaskQuery {
             statuses: vec![TaskStatus::Pending],
-            priorities: Vec::new(),
-            due_from: None,
-            due_before: None,
-            search: None,
-            cursor: None,
-            limit: 1,
-        })
-        .map_err(|error| PluginError {
-            code: error.code,
-            field: error.field,
-            message: error.message,
+            ..tasks::task_query(1)
         })?;
         let text = page
             .items
@@ -116,25 +104,7 @@ impl Guest for Plugin {
         _context: InvocationContext,
         page: ResyncPage,
     ) -> Result<ResyncPageOutcome, PluginError> {
-        // No snapshot-derived state: acknowledge without replacing isolated KV.
-        Ok(match page {
-            ResyncPage::Snapshot(page) => ResyncPageOutcome::SnapshotAck(SnapshotAck {
-                session_id: page.session_id,
-                page_index: page.page_index,
-                kind: page.kind,
-                segment: None,
-            }),
-            ResyncPage::FlushStagedKv(page) => ResyncPageOutcome::FlushAck(FlushAck {
-                session_id: page.session_id,
-                request_index: page.request_index,
-                segment: None,
-                state: FlushState::Complete,
-            }),
-            ResyncPage::Finalize(page) => ResyncPageOutcome::Finalized(FinalizedResync {
-                session_id: page.session_id,
-                choice: FinalKvChoice::LeaveKv,
-            }),
-        })
+        Ok(resync::leave_kv(page))
     }
 
     fn call_service(

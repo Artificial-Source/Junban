@@ -22,15 +22,15 @@ This checker is public-only and does not need a signing key.
 
 ## Install and operate a plugin
 
-Bundled browsing and installed-plugin management are in **Settings → Extensions**. Local package admission is an operator HTTP workflow for trusted tooling; it is not an automation, CLI, or MCP surface.
+Bundled browsing and installed-plugin management are in **Settings → Extensions**. For an external package, follow the [operator review walkthrough](plugin-authoring-for-ai.md#6-review-and-install-an-external-plugin). Local package admission is an operator HTTP workflow for trusted tooling; it is not an automation, CLI, or MCP surface.
 
 ### Local package
 
 1. Send the exact `.jbp` bytes as `application/octet-stream` to `POST /api/v1/plugins/packages/inspect` with operator authentication. Inspection does not install, trust, grant, or enable anything.
 2. Review the returned plugin identity and version, publisher key fingerprint, package SHA-256, permission hash and scopes, compatibility, dependencies, and contributions.
-3. If the publisher is unknown, compare its public key to an independently obtained publisher key, then explicitly trust that exact `key_id` and `public_key_base64` through `PUT /api/v1/plugins/publishers/{key_id}`. Restricted Mode still controls whether a community plugin may be enabled.
+3. Independently verify the publisher's raw public key. If you choose to trust the publisher, explicitly trust that exact `key_id` and `public_key_base64` through `PUT /api/v1/plugins/publishers/{key_id}`. This does not change Restricted Mode; allowing community packages is a separate operator choice.
 4. Send the same bytes to `POST /api/v1/plugins/packages/install` with a fresh `Idempotency-Key` and all exact preview confirmations: `expected_plugin_id`, `expected_version`, `expected_package_sha256`, `expected_publisher_key_id`, `expected_permission_hash`, and `expected_compatibility`. Changed bytes, signer, manifest, permissions, compatibility, or confirmation are rejected.
-5. Installation is disabled by default. Review and replace the exact grants, then enable the plugin. Grant authority is bound to the exact package generation, signer, digest, and permission hash.
+5. Installation is disabled by default. Review and save the exact grants before choosing to enable the plugin separately. Grant authority is bound to the exact package generation, signer, digest, and permission hash.
 
 ### Bundled registry
 
@@ -48,6 +48,7 @@ Restricted Mode is on by default and allows only bundled extensions to be enable
 - Commands, sidebar/view/status contributions, and actions are declarative and rendered by Junban. Plugins do not load React or arbitrary HTML/JavaScript into the page. Every render, command, and action carries the server-confirmed package generation, activation epoch, runtime session, and contribution identity; stale work is rejected.
 - A command form uses the installed manifest's input names, types and required fields. Missing, mistyped or undeclared arguments are rejected before dispatch. A successful submission is not proof its effect succeeded: read the terminal outcome. Committed plugin-local KV changes notify the browser to refresh the affected contribution; this ephemeral notification is not a durable task event.
 - Plugin callbacks receive only capabilities linked and granted by the server. Task queries/effects, KV, settings, logs, HTTPS, clock, and other host calls remain bounded typed authorities; guests do not receive SQLite, profile paths, operator credentials, or ambient filesystem/network access.
+- The optional `host-completions@0.1.0` read uses `tasks:read` to count retained, currently completed tasks by completion date in the owner's civil calendar. The current week respects the saved week start. See the [weekly report example](plugin-authoring-for-ai.md#1-decide-what-the-plugin-can-do) for date bounds, completion semantics and failure behavior.
 
 ### Disable, retry, and uninstall
 

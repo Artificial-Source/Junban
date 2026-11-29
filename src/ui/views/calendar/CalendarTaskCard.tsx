@@ -97,7 +97,7 @@ export function CalendarTaskCard({
       <div className="flex items-start">
         {isCancelled ? (
           <span
-            className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center text-on-surface-muted ${
+            className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center text-on-surface-muted md:min-h-6 md:min-w-6 ${
               isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
             }`}
             aria-hidden="true"
@@ -112,7 +112,7 @@ export function CalendarTaskCard({
             aria-busy={pending || undefined}
             aria-describedby={error ? errorId : undefined}
             aria-label={completionLabel}
-            className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
+            className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 md:min-h-6 md:min-w-6 ${
               isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
             }`}
           >
@@ -140,11 +140,11 @@ export function CalendarTaskCard({
           } ${
             isDay
               ? "rounded-r-lg px-3 py-2.5 text-sm"
-              : "min-h-[44px] rounded-r-md px-2 py-2.5 text-xs leading-tight md:min-h-0 md:px-1.5 md:py-1.5 md:text-[11px]"
+              : "min-h-[44px] rounded-r-md px-2 py-2.5 text-sm leading-tight md:min-h-0 md:px-1.5 md:py-1.5 md:text-[11px]"
           }`}
         >
           <span
-            className={`block line-clamp-2 break-words [overflow-wrap:anywhere] ${
+            className={`block line-clamp-3 wrap-anywhere md:line-clamp-2 ${
               isPending ? "text-on-surface" : "text-on-surface-muted line-through"
             }`}
           >

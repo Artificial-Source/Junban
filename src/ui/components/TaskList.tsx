@@ -6,7 +6,7 @@ import { ClipboardList } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
 import { depthsFromParentGraph } from "../lib/taskHierarchy";
 import { TaskItem } from "./TaskItem";
-import { EmptyState } from "./Skeleton";
+import { EmptyState } from "./EmptyState";
 
 interface TaskPaginationProps {
   query: {
@@ -70,7 +70,7 @@ interface TaskListProps {
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
     orderedIds: string[],
   ) => void;
-  emptyMessage: string;
+  emptyMessage: string | null;
   emptyDescription?: string;
   todayKey: string;
   projectName?: (taskId: string) => string | null;
@@ -151,6 +151,7 @@ export function TaskList({
   const depthById = useMemo(() => depthsFromParentGraph(tasks), [tasks]);
 
   if (tasks.length === 0) {
+    if (!emptyMessage) return null;
     return (
       <EmptyState
         icon={<ClipboardList size={40} strokeWidth={1.25} />}

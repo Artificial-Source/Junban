@@ -857,6 +857,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Decision log
 
+- 2026-11-29 (owner, after reviewing installed X11 screenshots): leave the custom title bar's drag area empty instead of repeating the sidebar logo and app name. Retain the OS window title, minimize/maximize/close buttons, keyboard focus ring and Quick Capture ×. Replace the normal title bar's Quit text button with a documented app-focused Ctrl+Q (native Cmd+Q on macOS); keep tray Quit, trayless Close-to-quit, and visible Quit in standalone boot/recovery documents.
 - 2026-11-25 (owner): push work branches, test macOS and Windows on GitHub, and open stacked PRs for owner review. Do not merge into `main` or merge the existing Dependabot PRs.
 - 2026-11-25 (owner): refresh Rust to stable 1.100, Rust and frontend dependencies, and Actions; fix every security advisory. Preserve existing visual baselines during dependency upgrades.
 - 2026-11-25 (owner): reviewed visible changes and new features are explicitly approved for the overnight run. When an intentional design change lands, record the approval here and update its matching immutable baseline.

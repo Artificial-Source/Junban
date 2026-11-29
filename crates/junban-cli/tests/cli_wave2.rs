@@ -200,6 +200,88 @@ fn extract_task_id(created: &Value, profile: &Path) -> String {
 }
 
 #[test]
+fn desktop_hosts_and_revision_are_shared_with_the_discovered_cli() {
+    let root = unique_temp("desktop");
+    let profile = root.join("profile");
+    let web = root.join("web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("index.html"), "Junban").unwrap();
+    let rt = runtime();
+    let owner = rt
+        .block_on(junban_server::HostedOwner::start(
+            junban_server::HostedConfig {
+                profile_dir: profile.clone(),
+                bind: ([127, 0, 0, 1], 0).into(),
+                web_dir: Some(web),
+                additional_hosts: vec![],
+                desktop: true,
+                presenter: None,
+            },
+        ))
+        .unwrap();
+    let (code, policy, _) = run_json(
+        &profile,
+        &[
+            "server",
+            "hosts",
+            "set",
+            "--host",
+            "desk.example",
+            "--enabled",
+            "false",
+        ],
+    );
+    assert_eq!(code, 0, "{policy}");
+    assert_eq!(policy["enabled"], false);
+    assert_eq!(policy["custom_hosts"], json!(["desk.example"]));
+    assert_eq!(policy["hosts"], policy["cli_hosts"]);
+    let origin = format!("http://{}", owner.address);
+    let bearer = owner.bootstrap("main", &origin).unwrap();
+    let client = reqwest::Client::new();
+    let (code, created) = run_tool(&profile, "create_task", json!({"title":"from CLI"}));
+    assert_eq!(code, 0, "{created}");
+    rt.block_on(async {
+        let sync: Value = client
+            .get(format!("{origin}/api/v1/sync-state"))
+            .bearer_auth(bearer)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(sync["revision"].is_u64());
+        assert_eq!(sync["revision"], created["event"]["revision"]);
+        let ack: Value = client
+            .post(format!("{origin}/api/v1/tasks"))
+            .bearer_auth(bearer)
+            .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
+            .json(&json!({"title":"from desktop"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let (code, sync) = run_tool(&profile, "get_sync_state", json!({}));
+        assert_eq!(code, 0, "{sync}");
+        assert_eq!(sync["revision"], ack["event"]["revision"]);
+        let (code, read, _) = run_json(&profile, &["task", "list", "--search", "from desktop"]);
+        assert_eq!(code, 0, "{read}");
+        assert_eq!(read["tasks"][0]["title"], "from desktop");
+    });
+    let (code, cleared, _) = run_json(&profile, &["server", "hosts", "set", "--clear"]);
+    assert_eq!(code, 0, "{cleared}");
+    assert_eq!(cleared["custom_hosts"], json!([]));
+    rt.block_on(owner.shutdown()).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn tools_list_json_is_versioned_and_deterministic() {
     let root = unique_temp("tools-list");
     let profile = root.join("profile");

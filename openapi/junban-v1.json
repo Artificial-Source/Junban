@@ -15759,7 +15759,7 @@
         "properties": {
           "enabled": {
             "type": ["boolean", "null"],
-            "description": "When omitted, a non-empty replacement enables hosting."
+            "description": "Omit to replace only the retained hostnames without changing hosting's current state."
           },
           "hosts": {
             "type": "array",
@@ -16547,16 +16547,6 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AppearanceSettingsDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "capture_shortcut": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/CaptureShortcutDto"
               },
               {
                 "type": "null"

@@ -44,6 +44,9 @@ def walk():
 
 
 def find(name=None, role=None, prefix=False, onscreen=True, root=None):
+    # at-spi2 2.60 renamed the English role from "push button" to "button".
+    if role in ('push button', 'button'):
+        role = Atspi.role_get_name(Atspi.Role.PUSH_BUTTON)
     for node in walk():
         try:
             if role and node.get_role_name() != role:

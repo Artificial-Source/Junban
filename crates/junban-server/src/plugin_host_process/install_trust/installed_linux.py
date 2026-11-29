@@ -60,7 +60,8 @@ def install(artifact, root):
     (db / "status").touch()
     # Dependencies are provided by the actual runner; only the package DB and
     # installed files live in the private root. Do not run chrootless scripts.
-    command("dpkg", f"--root={root}", "--force-not-root", "--force-depends", "--no-triggers", "--install", artifact)
+    command("dpkg", f"--root={root}", f"--log={root / 'dpkg.log'}", "--force-not-root", "--force-depends",
+            "--no-triggers", "--install", artifact)
     package = command("dpkg-deb", "--field", artifact, "Package")
     if command("dpkg-query", f"--admindir={db}", "--show", "--showformat=${Status}", package) != "install ok installed":
         raise RuntimeError("private dpkg installation was not configured")
@@ -76,8 +77,10 @@ def exercise(args, smoke, work, record):
     binary, host = install(args.artifact, root)
     record.update({"binary_sha256": sha256(binary), "sibling_sha256": sha256(host),
               "installation": "dpkg --root, current UID, host system libraries; not system-wide",
-              "secure_permissions": {str(p).replace(str(work), "$FIXTURE").replace(str(Path.home()), "$HOME"): permissions(p)
-                                     for p in [binary, host, *host.parents]},
+              "secure_permissions": {label: permissions(p) for label, p in [
+                  ("desktop", binary), ("sibling", host),
+                  *((f"sibling_parent_{depth}", parent) for depth, parent in enumerate(host.parents)),
+              ]},
               "native_input": False, "stop": "abrupt native parent termination between runs"})
     fields = ("desired_enabled", "package_generation", "package_sha256", "granted_permissions", "failure_count", "last_error_code")
     title = "Task from restricted installation"
@@ -136,6 +139,27 @@ def exercise(args, smoke, work, record):
         record["weak"] = {"api_denial": code, "host_opened": False, "task_created_and_exported": True}
     finally:
         directory.chmod(original)
+
+    # Keep execute for other users. Only an effective-identity check detects
+    # that this installer owner cannot actually start the otherwise secure host.
+    original_host_mode = stat.S_IMODE(host.stat().st_mode)
+    host.chmod((original_host_mode & ~stat.S_IXUSR) | stat.S_IXOTH)
+    try:
+        if os.access(host, os.X_OK, effective_ids=True):
+            raise RuntimeError("effective-execute fixture requires a non-elevated install owner")
+        record["execute_denied_sibling"] = permissions(host)
+        with watch_opens(host) as opened:
+            with smoke.Owner(binary, profile, cwd) as owner:
+                denial = owner.request("GET", smoke.PLUGIN_API, status=503)["error"]["code"]
+                if denial != "plugin_installation_untrusted":
+                    raise RuntimeError(f"unexpected execute denial: {denial}")
+                smoke.task_preserved(owner, task, title)
+                pids = smoke.capture_tree(owner.pid, host, 0)["sibling_pids"]
+            if opened():
+                raise RuntimeError("execute-denied run opened or replaced the host")
+            record["execute_denied"] = {"api_denial": denial, "host_opened": False, "sibling_pids": pids}
+    finally:
+        host.chmod(original_host_mode)
 
     with smoke.Owner(binary, profile, cwd) as owner:
         record["repaired_activation"] = smoke.handshake(owner)  # without regranting or enabling

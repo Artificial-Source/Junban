@@ -129,7 +129,7 @@ def measure(args, report):
                                   poll_interval_ms=50, settle_seconds=SETTLE, attribution='exclusive child subreaper; all live descendants including adopted helpers; retries unstable PID/starttime inventory',
                                   units='smaps_rollup Pss kB × 1024; bytes', capture='never requested; no capture window permitted')
         samples = report['runs'] = []
-        for number in range(1, 6):
+        for number in range(1, 2 if args.mode == 'calibrate' else 6):
             profile = root / str(number)
             shutil.copytree(seed / 'data/junban', profile / 'data/junban')
             with launch(args.binary, profile=profile) as (guard, receipt):
@@ -150,12 +150,13 @@ def measure(args, report):
                 sample['settled'] = accounting.snapshot(guard.pid, receipt['pid'])
                 quit_app(guard)
             shutil.rmtree(profile)
-        report['summary'] = accounting.summarize(samples)
+        if args.mode == 'measure':
+            report['summary'] = accounting.summarize(samples)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['measure', 'lifecycle', 'weak-placement', 'wayland'])
+    parser.add_argument('mode', choices=['measure', 'calibrate', 'lifecycle', 'weak-placement', 'wayland'])
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--artifact', type=Path, required=True)
     parser.add_argument('--revision', required=True, help='full source commit used to build the deb')
@@ -180,7 +181,7 @@ def main():
                                    tray='private StatusNotifierWatcher client of actual installed menu'))
     try:
         report['artifact'] = installed(args)
-        if args.mode == 'measure':
+        if args.mode in ('measure', 'calibrate'):
             measure(args, report)
         elif args.mode == 'wayland':
             import wayland

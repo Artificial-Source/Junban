@@ -154,10 +154,8 @@ it("keeps an unconfirmed draft locked and replays without parsing or preparing a
 });
 
 it("keeps the same focused Inbox draft and retry across a failed task-list refresh", async () => {
-  const view = createElement(Inbox, {
-    selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn(),
-  });
-  const renderInbox = () => act(() => root.render(view));
+  const props = { selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn() };
+  const renderInbox = () => act(() => root.render(createElement(Inbox, props)));
   renderInbox();
   input = container.querySelector("input")!;
   parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });

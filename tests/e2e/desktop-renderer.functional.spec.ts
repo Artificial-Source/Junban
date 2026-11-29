@@ -546,12 +546,13 @@ test("the desktop titlebar follows the theme and reads window state from named n
     expect(titlebox).toBeTruthy();
     expect(workbox!.y).toBeGreaterThanOrEqual(titlebox!.y + titlebox!.height);
     colors.push(await bar.evaluate((element) => getComputedStyle(element).backgroundColor));
+    await expect(bar.locator("img")).toHaveCount(0);
+    await expect(bar.getByText("Junban", { exact: true })).toHaveCount(0);
+    await expect(bar.getByRole("button")).toHaveCount(3);
     const skip = page.getByRole("link", { name: "Skip to main content" });
     await expect(skip).toHaveCount(1);
     await page.keyboard.press("Tab");
     await expect(skip).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(bar.getByRole("button", { name: "Quit Junban" })).toBeFocused();
     await page.keyboard.press("Tab");
     const minimize = bar.getByRole("button", { name: "Minimize window" });
     await expect(minimize).toBeFocused();
@@ -585,7 +586,7 @@ test("the desktop titlebar follows the theme and reads window state from named n
   await expect(restore).toBeVisible();
   await page.evaluate(() => window.__desktopTest.setWindowState(false));
   await expect(maximize).toBeVisible();
-  const titleSurface = bar.getByText("Junban", { exact: true }).locator("..");
+  const titleSurface = bar.locator("[data-desktop-drag-handle]");
   const windowActions = async () =>
     (await commands(page, "desktop_window_action")).map((args) => args.action);
   await titleSurface.dblclick();
@@ -603,8 +604,7 @@ test("the desktop titlebar follows the theme and reads window state from named n
   await page.mouse.move(x + 120, y + 16);
   await page.mouse.up();
   await bar.getByRole("button", { name: "Close window" }).press("Enter");
-  await bar.getByRole("button", { name: "Quit Junban" }).press("Enter");
-  await expect.poll(windowActions).toContain("quit");
+  await expect.poll(windowActions).toContain("close");
   const actions = await windowActions();
   expect(actions).toContain("state");
   expect(actions.filter((action) => action !== "state")).toEqual([
@@ -614,7 +614,6 @@ test("the desktop titlebar follows the theme and reads window state from named n
     "toggleMaximize",
     "drag",
     "close",
-    "quit",
   ]);
 });
 
@@ -671,13 +670,9 @@ test("macOS leaves room for native traffic lights and login read failure does no
   });
   await page.goto(`${server.baseUrl}/#/settings/hosted`);
   const bar = page.getByRole("banner", { name: "Junban window controls" });
-  await expect(bar.getByRole("button", { name: "Quit Junban" })).toBeVisible();
-  await expect(bar.getByRole("button", { name: "Maximize window" })).toHaveCount(0);
-  await expect(bar.getByRole("button", { name: "Close window" })).toHaveCount(0);
-  await expect(bar.getByText("Junban", { exact: true }).locator("..")).toHaveCSS(
-    "padding-left",
-    "80px",
-  );
+  await expect(bar).toBeVisible();
+  await expect(bar.getByRole("button")).toHaveCount(0);
+  await expect(bar.locator("[data-desktop-drag-handle]")).toHaveCSS("margin-left", "80px");
   await expect(page.getByRole("region", { name: "Startup" })).toContainText(
     "A conflicting login item already exists.",
   );
@@ -688,6 +683,7 @@ test("macOS leaves room for native traffic lights and login read failure does no
   await page.getByRole("button", { name: "Extensions" }).click();
   await expect(page.getByText(pluginWarning).first()).toBeVisible();
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(page.getByText("Cmd+Q", { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toContainText(
     "Quick Capture shortcut already belongs to another app.",
   );
@@ -720,6 +716,9 @@ test("an unavailable desktop shortcut offers a launcher fallback with no write c
   await expect(page.getByRole("checkbox", { name: "Enable global shortcut" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Record shortcut" })).toBeDisabled();
   expect(await commands(page, "desktop_set_shortcut")).toHaveLength(0);
+  const quitHelp = page.getByText("Quit Junban", { exact: true }).locator("..");
+  await expect(quitHelp.getByText("Ctrl+Q", { exact: true })).toBeVisible();
+  await expect(quitHelp.getByRole("button")).toHaveCount(0);
 });
 
 test("the hosted browser retains host edits until an operator explicitly enables access", async ({
@@ -830,6 +829,10 @@ test("hosted browser keeps fragment authentication and never offers native contr
   await page.getByRole("button", { name: "Features", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
   await expect(page.getByLabel("Desktop notifications")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to settings" }).click();
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "Search shortcuts" })).toBeVisible();
+  await expect(page.getByText("Quit Junban", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token") !== null)).toBe(
     true,
   );

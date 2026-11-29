@@ -82,7 +82,7 @@ function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
             event.preventDefault();
             document.getElementById("main-content")?.focus();
           }}
-          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[90] focus:rounded-lg focus:bg-accent-action focus:px-4 focus:py-2 focus:text-sm focus:text-on-accent-action"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-[calc(var(--desktop-titlebar-height)+0.5rem)] focus:left-2 focus:z-[90] focus:rounded-lg focus:bg-accent-action focus:px-4 focus:py-2 focus:text-sm focus:text-on-accent-action"
         >
           Skip to main content
         </a>
@@ -93,7 +93,9 @@ function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
         className="relative z-[70] flex h-(--desktop-titlebar-height) shrink-0 items-center border-b border-border bg-surface-secondary text-on-surface"
       >
         <div
-          className={`flex h-full min-w-0 flex-1 touch-none items-center gap-1.5 select-none ${customFrame ? "pl-3" : "pl-20"}`}
+          aria-hidden="true"
+          data-desktop-drag-handle
+          className={`h-full min-w-0 flex-1 touch-none select-none ${customFrame ? "" : "ml-20"}`}
           onPointerDown={(event) => {
             if (!platform || !event.isPrimary || event.button !== 0) return;
             const { pointerId, clientX: x, clientY: y } = event;
@@ -117,18 +119,7 @@ function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
           onDoubleClick={(event) => {
             if (platform && event.button === 0) void act("toggleMaximize");
           }}
-        >
-          <img
-            src="/images/logo.svg"
-            alt=""
-            draggable={false}
-            className="pointer-events-none size-4"
-          />
-          <span className="pointer-events-none truncate text-xs font-semibold">Junban</span>
-        </div>
-        <button type="button" className={`${buttonClass} text-xs`} onClick={() => void act("quit")}>
-          Quit Junban
-        </button>
+        />
         {customFrame && (
           <>
             <button

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { isDesktop } from "../../desktop/bridge";
 import { DesktopCaptureShortcut } from "../../desktop/DesktopCaptureShortcut";
+import { useDesktopStatus } from "../../desktop/DesktopStatus";
 import { formatShortcutBinding } from "../../hooks/useKeyboardShortcuts";
 import {
   mergeShortcutRows,
@@ -20,6 +21,8 @@ import { useSettingsSave } from "./useSettingsSave";
 export function KeyboardTab() {
   const { settings, settingsLoading, settingsError, refreshSettings, savePatch, savingKey, error } =
     useSettingsSave();
+  const platform = useDesktopStatus()?.status?.platform;
+  const quitBinding = platform && (platform === "macos" ? "Cmd+Q" : "Ctrl+Q");
   const [searchQuery, setSearchQuery] = useState("");
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const pendingFirstRef = useRef<string | null>(null);
@@ -173,6 +176,15 @@ export function KeyboardTab() {
       {(error || rowError) && (
         <div className="mb-3">
           <SettingsStatusBanner kind="error">{rowError?.message ?? error}</SettingsStatusBanner>
+        </div>
+      )}
+
+      {quitBinding && (
+        <div className="mb-3 flex max-w-lg items-center justify-between py-1.5">
+          <span className="text-sm text-on-surface-secondary">Quit Junban</span>
+          <kbd className="rounded border border-border bg-surface-secondary px-2 py-0.5 text-xs text-on-surface-secondary">
+            {quitBinding}
+          </kbd>
         </div>
       )}
 

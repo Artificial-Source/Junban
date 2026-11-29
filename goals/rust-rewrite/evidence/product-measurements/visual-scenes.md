@@ -70,6 +70,13 @@ UI. The expected regions below are not an approval for any particular pixel delt
 - `visual-phase-7`: Extensions main and mobile detail for the guide link by Browse. Compare
   permission review and registry loading/error; their content should not change.
 
+Visual reference spot check: the historical mobile Today image has a separate floating Add button;
+the historical mobile AI image has AI in the center nav. The historical Data desktop image places
+Backup below Export. The historical reminder/recurrence task detail shows the rule label and the
+reminder time, not projected dates or snooze choices. The historical Extensions image keeps the
+policy card, search and built-in grid visible. These are readings of existing PNGs, not new captures
+or a comparison verdict.
+
 Leave independent historical PNGs and manifests immutable. Approve a new targeted comparator only
 for a named intended change after inspection; retain the previous authority and do not mask or relax
 unexpected pixels. Neither the QA screenshot driver nor the comparison substitutes for production

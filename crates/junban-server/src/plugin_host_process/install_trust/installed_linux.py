@@ -71,19 +71,21 @@ def install(artifact, root):
     return bins[0], host
 
 
-def exercise(args, smoke, work):
+def exercise(args, smoke, work, record):
     root, profile, cwd = work / "install", work / "data/junban", work / "outside-checkout"
     binary, host = install(args.artifact, root)
-    record = {"revision": args.revision, "artifact_sha256": sha256(args.artifact),
-              "binary_sha256": sha256(binary), "sibling_sha256": sha256(host),
+    record.update({"binary_sha256": sha256(binary), "sibling_sha256": sha256(host),
               "installation": "dpkg --root, current UID, host system libraries; not system-wide",
               "secure_permissions": {str(p).replace(str(work), "$FIXTURE").replace(str(Path.home()), "$HOME"): permissions(p)
                                      for p in [binary, host, *host.parents]},
-              "native_input": False, "stop": "abrupt native parent termination between runs"}
-    fields = ("desired_enabled", "package_generation", "package_sha256", "granted_permissions")
+              "native_input": False, "stop": "abrupt native parent termination between runs"})
+    fields = ("desired_enabled", "package_generation", "package_sha256", "granted_permissions", "failure_count", "last_error_code")
     title = "Task from restricted installation"
+    directory = host.parent
+    original = stat.S_IMODE(directory.stat().st_mode)
     with smoke.Owner(binary, profile, cwd) as owner:
-        record["secure_idle"] = smoke.capture_tree(owner.pid, host, 0)
+        idle = smoke.capture_tree(owner.pid, host, 0)
+        record["secure_idle"] = {"owner_pid": owner.pid, "processes": [p["name"] for p in idle["tree"]], "sibling_pids": []}
         with watch_opens(host) as opened:
             record["activation"] = smoke.activate(owner)
             if not opened():
@@ -92,12 +94,26 @@ def exercise(args, smoke, work):
         old_host = active["sibling_pids"][0]
         record["secure_host_pid"] = old_host
         healthy = owner.request("GET", smoke.PLUGIN_API)
+        # After a healthy boot, stop the real guest, change the directory and
+        # request a new activation without restarting the desktop. Inspect the
+        # persisted grant, not just the HTTP status of the failed launch.
+        owner.request("POST", smoke.PLUGIN_API + "/disable")
+        smoke.capture_tree(owner.pid, host, 0)
+        directory.chmod(original | stat.S_IWGRP)
+        try:
+            with watch_opens(host) as opened:
+                denied = owner.request("POST", smoke.PLUGIN_API + "/enable", status=503)
+                still_enabled = owner.request("GET", smoke.PLUGIN_API)
+                if any(still_enabled[k] != healthy[k] for k in fields) or opened():
+                    raise RuntimeError("live trust loss opened a sibling or lost the enabled configuration")
+                record["live_launch_rejection"] = {"code": denied["error"]["code"], "host_opened": False,
+                                                  "sibling_pids": smoke.capture_tree(owner.pid, host, 0)["sibling_pids"]}
+        finally:
+            directory.chmod(original)
     smoke.wait_for("secure sibling exit", lambda: old_host not in smoke.process_table())
 
     # Only this new installation, below a mode-0700 test directory, is ever
     # weakened. No content substitution or alternate executable is involved.
-    directory = host.parent
-    original = stat.S_IMODE(directory.stat().st_mode)
     directory.chmod(original | stat.S_IWGRP)
     try:
         record["weak_sibling_directory"] = permissions(directory)
@@ -128,7 +144,6 @@ def exercise(args, smoke, work):
             raise RuntimeError("plugin configuration changed during disabled placement")
         smoke.task_preserved(owner, task, title)
         record["restored_config_fields"] = list(fields)
-    smoke.evidence(args.output, record)
 
 
 def main():
@@ -146,8 +161,16 @@ def main():
     args.artifact = args.artifact.resolve(strict=True)
     # Mode is part of the test. Don't inherit the developer's permissive umask.
     os.umask(0o022)
-    with tempfile.TemporaryDirectory(prefix=".junban-trust-", dir=args.private_parent.resolve(strict=True)) as work:
-        exercise(args, smoke, Path(work))
+    record = {"revision": args.revision, "artifact_sha256": sha256(args.artifact), "verdict": "failed"}
+    try:
+        with tempfile.TemporaryDirectory(prefix=".junban-trust-", dir=args.private_parent.resolve(strict=True)) as work:
+            exercise(args, smoke, Path(work), record)
+        record["verdict"] = "passed"
+    except Exception as error:
+        record["error"] = f"{type(error).__name__}: {error}"
+        raise
+    finally:
+        smoke.evidence(args.output, record)
 
 
 if __name__ == "__main__":

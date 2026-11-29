@@ -1,6 +1,6 @@
-"""GTK/Wayland copy and delayed paste, with no X server, on a disposable GNOME monitor.
+"""GTK/Wayland copy and delayed paste on private Sway, with XWayland disabled.
 
-Usage: junban-heavy python3 src-tauri/tests/wayland-clipboard.py <debug desktop binary>.
+Usage: python3 src-tauri/tests/wayland-clipboard.py <debug desktop binary> (sway, Xvfb, xdotool).
 Only the generated test profile and its synthetic clipboard are read.
 """
 
@@ -24,7 +24,10 @@ def wait(probe, label, seconds=18):
 
 
 def find_button(name):
-    from gi.repository import Atspi
+    from gi.repository import Atspi, GLib
+
+    while GLib.MainContext.default().pending():
+        GLib.MainContext.default().iteration(False)
 
     todo = [Atspi.get_desktop(0)]
     while todo:
@@ -61,14 +64,17 @@ def paste():
     field.grab_focus()
     clipboard = Gtk.Clipboard.get_for_display(display, Gdk.SELECTION_CLIPBOARD)
     matched = []
+    observed = set()
 
-    def receive(_, text):
+    def receive(_, text, *_data):
+        observed.add("offered text" if text else "empty selection")
         if text == expected:
             matched.append(True)
             Gtk.main_quit()
 
     def request():
         if window.is_active():
+            observed.add("focused")
             clipboard.request_text(receive)
         return True
 
@@ -76,16 +82,27 @@ def paste():
     GLib.timeout_add_seconds(8, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
     if not matched:
-        raise RuntimeError("focused second GTK client did not receive expected bytes")
+        raise RuntimeError(
+            f"Delayed GTK paste did not match synthetic bytes ({sorted(observed)})"
+        )
 
 
 def isolated(binary):
-    import dbus, gi
+    import gi
 
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
-    assert "DISPLAY" not in os.environ and "WAYLAND_SOCKET" not in os.environ
+    # Xvfb backs ONLY the nested compositor's monitor and input devices.
+    # Neither clipboard client can connect to it.
+    x_host = os.environ.pop("DISPLAY")
+    x_env = {**os.environ, "DISPLAY": x_host}
+    assert not any(k in os.environ for k in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK"))
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    config = Path.home() / "sway.conf"
+    config.write_text(
+        "xwayland disable\noutput * mode 1280x800\nseat seat0 fallback true\n"
+    )
     sp.run(
         [
             "gsettings",
@@ -98,56 +115,73 @@ def isolated(binary):
     )
     Atspi.init()
     with sp.Popen(
-        [
-            "gnome-shell",
-            "--headless",
-            "--wayland",
-            "--no-x11",
-            "--virtual-monitor",
-            "1280x800",
-            "--wayland-display",
-            os.environ["WAYLAND_DISPLAY"],
-        ]
+        ["sway", "-c", config],
+        env={
+            **x_env,
+            "WLR_BACKENDS": "x11",
+            "WLR_RENDERER": "pixman",
+        },
     ) as compositor:
         try:
-            wait(
-                lambda: (
-                    Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
-                ).is_socket(),
-                "private compositor not running",
+            display = wait(
+                lambda: next(
+                    (p for p in runtime.glob("wayland-*") if p.is_socket()), None
+                ),
+                "no private Wayland display",
             )
+            ipc = wait(
+                lambda: next(runtime.glob("sway-ipc.*.sock"), None),
+                "no private Sway IPC",
+            )
+            os.environ["WAYLAND_DISPLAY"] = str(display)
             with sp.Popen([binary]) as app:
                 try:
-                    control = wait(
+                    wait(
                         lambda: find_button("Copy synthetic token"),
-                        "copy control not available",
+                        "copy control missing",
                     )
-                    # Supply real core-seat input. An accessibility action without
-                    # a compositor input serial is not a Wayland copy witness.
-                    if not control.grab_focus():
-                        raise RuntimeError("Junban copy control not focused")
-                    bus = dbus.SessionBus()
-                    name = "org.gnome.Mutter.RemoteDesktop"
-                    remote = dbus.Interface(
-                        bus.get_object(name, "/org/gnome/Mutter/RemoteDesktop"), name
-                    )
-                    session = dbus.Interface(
-                        bus.get_object(name, remote.CreateSession()), name + ".Session"
-                    )
-                    session.Start()
-                    try:
-                        session.NotifyKeyboardKeycode(dbus.UInt32(28), True)
-                        session.NotifyKeyboardKeycode(dbus.UInt32(28), False)
-                        wait(
-                            lambda: find_button("Copied"),
-                            "trusted Wayland keyboard click did not acknowledge Copy",
-                        )
-                    finally:
-                        session.Stop()
-                    time.sleep(0.35)
                     sp.run(
-                        [sys.executable, __file__, "--paste"], check=True, timeout=12
+                        ["swaymsg", "-s", str(ipc), f"[pid={app.pid}] focus"],
+                        check=True,
+                        stdout=sp.DEVNULL,
                     )
+
+                    sp.run(
+                        ["xdotool", "mousemove", "400", "250", "click", "1"],
+                        env=x_env,
+                        check=True,
+                    )
+
+                    def acknowledged():
+                        if find_button("Copy denied"):
+                            raise RuntimeError("Native Copy rejected a focused button")
+                        return find_button("Copied")
+
+                    try:
+                        wait(acknowledged, "copy acknowledgement", 8)
+                    except RuntimeError as error:
+                        stage = next(
+                            (
+                                label
+                                for label in (
+                                    "Loading",
+                                    "Copy synthetic token",
+                                    "Copying",
+                                    "Copy denied",
+                                )
+                                if find_button(label)
+                            ),
+                            "button unavailable",
+                        )
+                        raise RuntimeError(f"Wayland native click: {stage}") from error
+                    time.sleep(0.35)
+                    with sp.Popen([sys.executable, __file__, "--paste"]) as reader:
+                        try:
+                            if reader.wait(timeout=10):
+                                raise RuntimeError("Second GTK process did not paste")
+                        finally:
+                            if reader.poll() is None:
+                                reader.kill()
                     print(
                         "PASS pure Wayland native Copy followed by delayed paste in a different GTK process",
                         flush=True,
@@ -174,10 +208,13 @@ if __name__ == "__main__":
             dist = binary.parent / "dist"
             dist.mkdir()
             (dist / "index.html").write_text(
-                '<!doctype html><button autofocus data-desktop-copy-token>Copy synthetic token</button><script defer src="/copy.js"></script>'
+                '<!doctype html><link rel="stylesheet" href="/copy.css"><button data-desktop-copy-token>Loading</button><script defer src="/copy.js"></script>'
+            )
+            (dist / "copy.css").write_text(
+                "body{margin:0}button{width:100vw;height:100vh}"
             )
             (dist / "copy.js").write_text(
-                'const button=document.querySelector("button");button.onclick=async()=>{try{await window.__TAURI_INTERNALS__.invoke("desktop_copy_token");button.textContent="Copied"}catch{button.textContent="Copy denied"}};'
+                'const button=document.querySelector("button");button.onclick=async()=>{button.textContent="Copying";try{await window.__TAURI_INTERNALS__.invoke("desktop_copy_token");button.textContent="Copied"}catch{button.textContent="Copy denied"}};button.textContent="Copy synthetic token";'
             )
             for child in ["run", "home", "config", "cache", "data", "data/junban"]:
                 (root / child).mkdir(mode=0o700)
@@ -194,16 +231,21 @@ if __name__ == "__main__":
                 XDG_CACHE_HOME=str(root / "cache"),
                 XDG_RUNTIME_DIR=str(root / "run"),
                 GDK_BACKEND="wayland",
-                WAYLAND_DISPLAY="junban-copy-test",
                 XDG_SESSION_TYPE="wayland",
-                XDG_CURRENT_DESKTOP="GNOME",
+                XDG_CURRENT_DESKTOP="sway",
                 LIBGL_ALWAYS_SOFTWARE="1",
                 GSETTINGS_BACKEND="keyfile",
                 GTK_MODULES="atk-bridge",
                 LC_ALL="C.UTF-8",
             )
+            if "JUNBAN_TEST_SWAY_LIB_DIR" in os.environ:
+                env["LD_LIBRARY_PATH"] = os.environ["JUNBAN_TEST_SWAY_LIB_DIR"]
             sp.run(
                 [
+                    "xvfb-run",
+                    "-a",
+                    "-s",
+                    "-screen 0 1440x1000x24 -nolisten tcp",
                     "dbus-run-session",
                     "--",
                     sys.executable,

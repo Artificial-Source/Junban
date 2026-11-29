@@ -148,7 +148,8 @@ function SessionEntry({
   // Conversation captures froze session titles toward the trailing action cluster.
   const phase6Conversation =
     __JUNBAN_QA__ &&
-    (scene === "ai-conversation-tools-desktop-light" || scene === "focused-task-launch-desktop-light");
+    (scene === "ai-conversation-tools-desktop-light" ||
+      scene === "focused-task-launch-desktop-light");
 
   return (
     <div

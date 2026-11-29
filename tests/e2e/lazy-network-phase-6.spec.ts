@@ -165,7 +165,9 @@ test.describe("Production artifact", () => {
     ).toBe("");
   });
 
-  test("AI and Voice settings chunks appear only after opening those surfaces", async ({ page }) => {
+  test("AI and Voice settings chunks appear only after opening those surfaces", async ({
+    page,
+  }) => {
     const origin = server.baseUrl;
 
     const boot = collectRequests(page);
@@ -319,7 +321,9 @@ test.describe("Production artifact", () => {
     });
   }
 
-  test("old visual selector does not suppress persisted startup view or theme", async ({ page }) => {
+  test("old visual selector does not suppress persisted startup view or theme", async ({
+    page,
+  }) => {
     const url = server.baseUrl + "/api/v1/settings";
     const headers = { Authorization: `Bearer ${server.token}` };
     const response = await page.request.get(url, { headers });

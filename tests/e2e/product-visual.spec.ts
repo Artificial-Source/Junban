@@ -124,7 +124,7 @@ async function noPageOverflow(page: Page) {
 async function settings(page: Page, label: string) {
   await open(page, "light", "/inbox");
   await expect(main(page).getByText("Bring reusable bags", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.getByRole("button", { name: new RegExp(`^${label}\\b`) }).click();
   await expect(dialog.getByRole("heading", { name: label, exact: true }).first()).toBeVisible();

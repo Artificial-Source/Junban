@@ -33,12 +33,12 @@ struct Session {
     profile: PathBuf,
     origin: String,
     proof: String,
-    plugin_warning: Option<&'static str>,
 }
 struct Desktop {
     session: Mutex<Option<Session>>,
     phase: AtomicU8,
     binary: std::io::Result<PathBuf>,
+    installation_blocked: tokio::sync::watch::Receiver<bool>,
     has_tray: bool,
     clipboard: clipboard::Clipboard,
     shortcut: Mutex<shortcut::ShortcutStateOs>,
@@ -113,10 +113,15 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
         additional_hosts: Vec::new(),
         presenter: Some(Box::<notifications::Reminders>::default()),
     };
-    // No placement attestation means no plugin host, including saved enablements.
-    let owner = HostedOwner::start_without_plugins(config)
-        .await
-        .map_err(err)?;
+    let trusted = junban_server::plugin_host_process::desktop_installation_trusted(
+        desktop.binary.as_deref().unwrap_or_else(|_| Path::new("")),
+    );
+    let owner = if trusted {
+        HostedOwner::start(config).await
+    } else {
+        HostedOwner::start_without_plugins(config).await
+    }
+    .map_err(err)?;
     if owner.mode == junban_server::OwnerMode::Normal {
         desktop.shortcut.lock().await.load(app, &owner).await;
     }
@@ -125,7 +130,6 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
         owner,
         profile,
         proof: uuid::Uuid::new_v4().to_string(),
-        plugin_warning: Some(PLUGIN_WARNING),
     });
     if let Err(e) = views::grant(app, session).and_then(|()| views::open(app, session, launch)) {
         destroy_privileged(app).await?;
@@ -136,9 +140,6 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
             .await
             .map_err(err)?;
         return Err(err(e));
-    }
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.emit("desktop:plugin-warning", ());
     }
     Ok(())
 }
@@ -329,10 +330,21 @@ pub fn run() {
             let shortcut = shortcut::ShortcutStateOs::setup(app.handle(), |app| {
                 activate(app, Launch::Capture)
             });
+            let mut blocked = junban_server::plugin_host_process::desktop_installation_blocked();
+            let installation_blocked = blocked.clone();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                // A failed check is sticky until exit. A main opened after this
+                // notification sees the exact same value in desktop_status.
+                if blocked.wait_for(|blocked| *blocked).await.is_ok() {
+                    let _ = handle.emit_to("main", "desktop:plugin-warning", ());
+                }
+            });
             app.manage(Desktop {
                 session: Mutex::new(None),
                 phase: AtomicU8::new(ACTIVE),
                 binary: tauri::process::current_binary(&app.env()),
+                installation_blocked,
                 has_tray,
                 clipboard: Default::default(),
                 shortcut: Mutex::new(shortcut),

@@ -402,6 +402,13 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, ()>;
 
+    /// A desktop renderer that is no longer visible can return its unsent claims immediately.
+    fn release_desktop_reminder_lease(
+        &self,
+        fence_term: ReminderFenceTerm,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, ()>;
+
     /// Control-plane: claim due pending occurrences under the current lease term.
     fn claim_due_reminders(
         &self,

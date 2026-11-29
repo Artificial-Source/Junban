@@ -1,6 +1,7 @@
 //! Authenticated reminder delivery and wake endpoints.
 use crate::{
     RequestId, ServerState,
+    authz::Principal,
     dto::{
         AcquireReminderLeaseRequest, ClaimRemindersRequest, ClaimRemindersResponse,
         MarkOwnerLostRemindersRequest, MarkOwnerLostRemindersResponse, MutationResponse,
@@ -274,16 +275,21 @@ pub async fn renew_reminder_lease(
 pub async fn release_reminder_lease(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(principal): Extension<Principal>,
     payload: Result<Json<ReleaseReminderLeaseRequest>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
     reject_native_fence(&state, &fence_term, &request_id).await?;
-    state
-        .service
-        .release_reminder_lease(fence_term)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if principal == Principal::Desktop {
+        state
+            .service
+            .release_desktop_reminder_lease(fence_term)
+            .await
+    } else {
+        state.service.release_reminder_lease(fence_term).await
+    }
+    .map_err(|error| ApiError::from_app(error, &request_id))?;
     state.notify_reminder_wake();
     Ok(StatusCode::NO_CONTENT)
 }

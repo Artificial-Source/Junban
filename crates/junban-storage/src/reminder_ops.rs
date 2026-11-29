@@ -890,13 +890,29 @@ pub(crate) fn release_reminder_lease(
     connection: &mut Connection,
     fence_term: ReminderFenceTerm,
     now: Timestamp,
+    return_claims: bool,
 ) -> Result<(), RepositoryError> {
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
-    let _ = require_current_term(&tx, &fence_term)?;
-    // Expire immediately. Still-claimed settlement requires an unexpired lease,
-    // so release fails closed for in-flight delivered/failed callbacks.
+    let current = require_current_term(&tx, &fence_term)?;
+    if return_claims && current.expires_at > now {
+        // The desktop renderer has stopped starting presentations and settled
+        // any accepted one. Unsent claims need no owner-loss timeout/backoff.
+        // Older/expired claims still follow the regular recovery protocol.
+        tx.execute(
+            "UPDATE reminder_occurrences AS r
+             SET state = 'pending', claim_term = NULL, claim_expires_at = NULL, updated_at = ?1
+             WHERE r.state = 'claimed' AND r.claim_term = ?2 AND r.claim_expires_at > ?1
+               AND EXISTS (
+                   SELECT 1 FROM tasks t
+                   WHERE t.id = r.task_id AND t.status = 'pending' AND t.remind_at = r.remind_at
+               )",
+            params![ts_text(now), fence_term.as_str()],
+        )
+        .map_err(storage_error)?;
+    }
+    // Expiring the lease fences out all subsequent claim/settle requests.
     let lease = ReminderDeliveryLease {
         fence_term,
         expires_at: now,

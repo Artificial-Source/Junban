@@ -53,13 +53,14 @@
       if (!response.ok) throw Error("backup: " + response.status);
       const url = URL.createObjectURL(await response.blob());
       try {
-        await invoke("desktop_bind_download", { filename, url });
-        const a = document.createElement("a");
-        a.download = filename;
-        a.href = url;
-        document.body.append(a);
-        a.click();
-        a.remove();
+        if (!(await invoke("desktop_bind_download", { filename, url }))) {
+          const a = document.createElement("a");
+          a.download = filename;
+          a.href = url;
+          document.body.append(a);
+          a.click();
+          a.remove();
+        }
         const name = await invoke("desktop_finish_download", { url });
         await mark("published: " + name);
       } finally {

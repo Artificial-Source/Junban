@@ -32,7 +32,7 @@ pub enum DataDirPlatform {
 /// Prefer OS conventions without depending on process-global env mutation in tests:
 /// - Unix: `$XDG_DATA_HOME/junban`, else `$HOME/.local/share/junban`
 /// - macOS: `$HOME/Library/Application Support/Junban`
-/// - Windows: `%LOCALAPPDATA%/Junban`
+/// - Windows: `%LOCALAPPDATA%/ArtificialSource/Junban`, outside the NSIS install tree.
 /// - Fallback when required environment data is missing: `./data`
 #[must_use]
 pub fn resolve_default_profile_dir(
@@ -59,7 +59,7 @@ pub fn resolve_default_profile_dir(
         }
         DataDirPlatform::Windows => {
             if let Some(local) = local_app_data.filter(|path| !path.is_empty()) {
-                return PathBuf::from(local).join("Junban");
+                return PathBuf::from(local).join("ArtificialSource").join("Junban");
             }
             PathBuf::from("data")
         }
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_uses_local_app_data() {
+    fn windows_profile_is_outside_the_per_user_install_directory() {
         let local = PathBuf::from(r"C:\Users\ada\AppData\Local");
         let path = resolve_default_profile_dir(
             DataDirPlatform::Windows,
@@ -260,7 +260,9 @@ mod tests {
             None,
             Some(local.as_os_str()),
         );
-        assert_eq!(path, local.join("Junban"));
+        assert_eq!(path, local.join("ArtificialSource").join("Junban"));
+        let install = local.join("Junban");
+        assert!(!path.starts_with(&install) && !install.starts_with(&path));
     }
 
     #[test]

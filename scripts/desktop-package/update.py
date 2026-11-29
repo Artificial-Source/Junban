@@ -226,7 +226,7 @@ def run_cases(directory, target, bundles, production, result):
                        "installed_a": old["binary_info"], "expected_b": new["binary_info"]})
         binary = Path(old["installed"]["main"])
         dist = Path(old["installed"]["dist"])
-        profile = default_profile(Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else directory / "profile")
+        profile = default_profile(directory / "profile")
         cwd = directory / "outside-checkout"
         ui = NativeUi(directory)
         faults = [("bad_signature", dataclasses.replace(offer, fault="bad_signature"), DOWNLOAD_FAILURE, True)]

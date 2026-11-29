@@ -39,6 +39,7 @@ const HEADER_DEADLINE: Duration = Duration::from_secs(10);
 const TRANSPORT_UPGRADE_DEADLINE: Duration = Duration::from_secs(5);
 const ACCEPT_ERROR_DELAY: Duration = Duration::from_millis(100);
 pub(crate) const BODY_IDLE_DEADLINE: Duration = Duration::from_secs(10);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 /// Serve a TCP listener with bounded connection admission, optional transport
 /// setup (such as a TLS handshake), and graceful shutdown of admitted requests.
@@ -90,8 +91,17 @@ where
         }
     }
     drop(listener);
-    while let Some(result) = connections.join_next().await {
-        log_task_error(result);
+    // A peer can keep an upload or download alive by making intermittent
+    // progress. Bound the entire drain, not each request or body frame.
+    if timeout(SHUTDOWN_GRACE, async {
+        while let Some(result) = connections.join_next().await {
+            log_task_error(result);
+        }
+    })
+    .await
+    .is_err()
+    {
+        connections.shutdown().await;
     }
     Ok(())
 }

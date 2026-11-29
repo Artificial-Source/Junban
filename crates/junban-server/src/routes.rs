@@ -3461,8 +3461,9 @@ pub async fn put_allowed_hosts(
     payload: Result<Json<HostListRequest>, JsonRejection>,
 ) -> Result<Json<HostListResponse>, ApiError> {
     let body = extract_json(payload, &request_id)?;
-    let enabled = body.enabled.unwrap_or(!body.hosts.is_empty());
-    if enabled && let Some(port) = state.unavailable_hosting_port {
+    if body.enabled == Some(true)
+        && let Some(port) = state.unavailable_hosting_port
+    {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "hosting_port_unavailable",
@@ -3477,7 +3478,7 @@ pub async fn put_allowed_hosts(
         validate_persisted_host(host, index, &request_id)?;
     }
     let effective = state
-        .set_persisted_hosts(body.hosts, enabled)
+        .set_persisted_hosts(body.hosts, body.enabled)
         .await
         .map_err(|error| {
             state.log_diagnostic(

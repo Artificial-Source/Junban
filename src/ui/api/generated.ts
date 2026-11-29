@@ -2746,7 +2746,7 @@ export interface components {
     };
     /** @description Replace the persisted Host allowlist (CLI hosts are always retained). */
     HostListRequest: {
-      /** @description When omitted, a non-empty replacement enables hosting. */
+      /** @description Omit to replace only the retained hostnames without changing hosting's current state. */
       enabled?: boolean | null;
       hosts: string[];
     };
@@ -2986,7 +2986,6 @@ export interface components {
     };
     PatchSettingsRequest: {
       appearance?: components["schemas"]["AppearanceSettingsDto"] | null;
-      capture_shortcut?: components["schemas"]["CaptureShortcutDto"] | null;
       date_time?: components["schemas"]["DateTimeSettingsDto"] | null;
       features?: components["schemas"]["FeatureSettingsDto"] | null;
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;

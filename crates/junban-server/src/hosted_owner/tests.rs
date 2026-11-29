@@ -1,7 +1,5 @@
 use super::*;
-use junban_domain::{
-    OperationId, ReminderChannel, ReminderChannelSet, SettingsPatch, TaskDraft, TaskTitle,
-};
+use junban_domain::{OperationId, TaskDraft, TaskTitle};
 use std::{fs, sync::mpsc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -277,32 +275,48 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
     let bytes = fs::read(backup.path()).unwrap();
     drop(backup);
     let addr = donor.address;
-    let token = donor.bootstrap("main", &format!("http://{addr}")).unwrap();
-    let headers = format!("Host: {addr}\r\nAuthorization: Bearer {token}\r\n");
-    let mut restored_signal = donor.restore_completed();
+    // An external CLI/browser restore must notify the desktop shell too.
+    let operator = fs::read_to_string(root.config().profile_dir.join("access-token")).unwrap();
+    let headers = format!(
+        "Host: {addr}\r\nAuthorization: Bearer {}\r\n",
+        operator.trim()
+    );
+    let mut restored_signal = donor.restart_required_signal();
     assert!(!*restored_signal.borrow_and_update());
+    assert!(
+        exchange(
+            addr,
+            "POST",
+            "/api/v1/backup/restore",
+            &headers,
+            b"not a backup"
+        )
+        .await
+        .0 >= 400
+    );
+    assert!(!restored_signal.has_changed().unwrap());
     assert_eq!(
         exchange(addr, "POST", "/api/v1/backup/restore", &headers, &bytes)
             .await
             .0,
         200
     );
-    restored_signal.changed().await.unwrap();
-    assert!(*restored_signal.borrow_and_update() && *donor.restore_completed().borrow());
+    assert!(restored_signal.has_changed().unwrap());
+    assert!(*restored_signal.borrow_and_update() && *donor.restart_required_signal().borrow());
     let native = format!("{headers}User-Agent: JunbanDesktop\r\n");
     let (code, document) = exchange(addr, "GET", "/", &native, &[]).await;
     assert_eq!(code, 200);
     let document = String::from_utf8(document).unwrap();
     assert!(document.contains("id=\"restart\"") && document.contains("microphone=()"));
+    assert!(document.contains(r#"<button id="quit">Quit Junban</button>"#));
+    assert!(!document.contains(operator.trim()));
     assert!(!document.contains("id=\"restore-form\""));
     assert_eq!(exchange(addr, "HEAD", "/", &native, &[]).await.0, 200);
     let (code, script) = exchange(addr, "GET", "/recovery.js", &native, &[]).await;
     assert_eq!(code, 200);
-    assert!(
-        String::from_utf8(script)
-            .unwrap()
-            .contains("invoke('desktop_restart')")
-    );
+    let script = String::from_utf8(script).unwrap();
+    assert!(script.contains("invoke('desktop_restart')"));
+    assert!(script.contains("invoke('desktop_window_action',{action:'quit'})"));
     for path in ["/capture.html", "/assets/app.js", "/api/v1/profile"] {
         assert_eq!(exchange(addr, "GET", path, &native, &[]).await.0, 503);
     }
@@ -348,10 +362,12 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
     let page = String::from_utf8(page).unwrap();
     assert!(page.contains("Restart Junban") && page.contains(" ipc:"));
     assert!(page.contains("camera=(), display-capture=(), microphone=()"));
+    assert!(page.contains(r#"<button id="quit">Quit Junban</button>"#));
     assert!(!page.contains("type=\"password\""));
     let (_, browser) = exchange(addr, "GET", "/", &format!("Host: {addr}\r\n"), &[]).await;
     let browser = String::from_utf8(browser).unwrap();
     assert!(browser.contains("type=\"password\"") && !browser.contains(" ipc:"));
+    assert!(!browser.contains("Quit Junban"));
     // Admission rejects the headers before requesting or staging any upload.
     assert_eq!(
         exchange(addr, "POST", "/api/v1/backup/restore", &native, &[])
@@ -363,12 +379,12 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
         .bootstrap("main", &format!("http://{addr}"))
         .unwrap();
     let auth = format!("{native}Authorization: Bearer {token}\r\n");
-    let mut signal = recovery.restore_completed();
+    let mut signal = recovery.restart_required_signal();
     assert!(!*signal.borrow_and_update());
     let (code, response) = exchange(addr, "POST", "/api/v1/backup/restore", &auth, &bytes).await;
     assert_eq!(code, 200);
-    signal.changed().await.unwrap();
-    assert!(*signal.borrow_and_update() && *recovery.restore_completed().borrow());
+    assert!(signal.has_changed().unwrap());
+    assert!(*signal.borrow_and_update() && *recovery.restart_required_signal().borrow());
     assert!(
         String::from_utf8(response)
             .unwrap()
@@ -403,8 +419,68 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
 }
 
 #[tokio::test]
+async fn shutdown_cancels_progressing_restore_upload_and_releases_profile() {
+    let root = Profile::new();
+    let config = root.config();
+    let data = config.profile_dir.clone();
+    let owner = HostedOwner::start(config).await.unwrap();
+    let addr = owner.address;
+    let token = fs::read_to_string(data.join("access-token")).unwrap();
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    socket.write_all(format!("POST /api/v1/backup/restore HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}\r\nContent-Length: 1000000\r\n\r\nx", token.trim()).as_bytes()).await.unwrap();
+    let staging = data.join("backups");
+    let staged = || {
+        staging
+            .read_dir()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".restore-upload-")
+            })
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !staged() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("restore body admitted");
+    let mut signal = owner.restart_required_signal();
+    assert!(!*signal.borrow_and_update());
+    let trickle = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if socket.write_all(b"x").await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::pin!(trickle);
+        let closing = owner.shutdown();
+        tokio::pin!(closing);
+        tokio::select! {
+            result = &mut closing => result.unwrap(),
+            () = &mut trickle => closing.await.unwrap(),
+        }
+    })
+    .await
+    .expect("shutdown has an absolute grace independent of progress");
+    assert!(!staged());
+    assert!(!*signal.borrow());
+    ProfileOwner::open(&data).expect("shutdown joined its worker and released the profile");
+}
+
+#[tokio::test]
 async fn untrusted_installation_keeps_core_available_without_plugin_admission() {
     let root = Profile::new();
+    let data = root.config().profile_dir;
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("plugins"), b"not a package directory").unwrap();
     let owner = HostedOwner::start_without_plugins(root.config())
         .await
         .unwrap();
@@ -442,6 +518,10 @@ async fn untrusted_installation_keeps_core_available_without_plugin_admission() 
         200
     );
     owner.shutdown().await.unwrap();
+    assert_eq!(
+        fs::read(data.join("plugins")).unwrap(),
+        b"not a package directory"
+    );
 }
 
 struct Presenter {
@@ -477,18 +557,6 @@ async fn native_presentation_drains_before_profile_release() {
     }));
     let owner = HostedOwner::start(config).await.unwrap();
     let service = &owner.normal.as_ref().unwrap().service;
-    let mut prefs = service.get_settings().await.unwrap().notifications;
-    prefs.channels = ReminderChannelSet::new(vec![ReminderChannel::Native]).unwrap();
-    service
-        .patch_settings(
-            OperationId::new(),
-            SettingsPatch {
-                notifications: Some(prefs),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
     let task = service
         .create_task(
             OperationId::new(),

@@ -3,14 +3,33 @@ import type { CaptureShortcutDto } from "../api/types";
 export type DesktopStatus = {
   database_path: string;
   port: number;
-  autostart: boolean;
+  platform: "linux" | "windows" | "macos";
+  autostart: boolean | null;
+  autostart_error: string | null;
   shortcut_available: boolean;
+  shortcut_registered: boolean;
   shortcut_reason: string | null;
   plugin_warning: string | null;
   update_configured: boolean;
 };
 
 export type DesktopUpdate = { version: string; notes: string | null };
+
+type DesktopWindowAction =
+  | "state"
+  | "minimize"
+  | "toggleMaximize"
+  | "close"
+  | "quit"
+  | "drag"
+  | "resizeNorth"
+  | "resizeNorthEast"
+  | "resizeEast"
+  | "resizeSouthEast"
+  | "resizeSouth"
+  | "resizeSouthWest"
+  | "resizeWest"
+  | "resizeNorthWest";
 
 // The webview injects this marker. It is a renderer switch, not authorization;
 // every command is admitted separately by Rust for the owned top-level document.
@@ -27,6 +46,12 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
   } catch (error) {
     throw typeof error === "string" ? new Error(error) : error;
   }
+}
+
+async function listenOnMain<T>(event: string, callback: (payload: T) => void) {
+  if (!isDesktop()) throw new Error("This action is only available in Junban desktop.");
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(event, ({ payload }) => callback(payload));
 }
 
 export const desktop = {
@@ -47,10 +72,9 @@ export const desktop = {
   bindDownload: (filename: string, url: string) =>
     invoke<boolean>("desktop_bind_download", { filename, url }),
   finishDownload: (url: string) => invoke<string>("desktop_finish_download", { url }),
-  async onPluginWarning(callback: () => void): Promise<() => void> {
-    // Only the main webview subscribes to native events.
-    if (!isDesktop()) throw new Error("This action is only available in Junban desktop.");
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen("desktop:plugin-warning", callback);
-  },
+  windowAction: (action: DesktopWindowAction) =>
+    invoke<boolean>("desktop_window_action", { action }),
+  onWindowState: (callback: (maximized: boolean) => void) =>
+    listenOnMain("desktop:window-state", callback),
+  onPluginWarning: (callback: () => void) => listenOnMain("desktop:plugin-warning", callback),
 };

@@ -869,6 +869,16 @@ where
             .map_err(Into::into)
     }
 
+    pub async fn release_desktop_reminder_lease(
+        &self,
+        fence_term: ReminderFenceTerm,
+    ) -> Result<(), AppError> {
+        self.repository
+            .release_desktop_reminder_lease(fence_term, Timestamp::now())
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn claim_due_reminders(
         &self,
         fence_term: ReminderFenceTerm,
@@ -3225,6 +3235,13 @@ mod tests {
             unimplemented!()
         }
         fn release_reminder_lease(
+            &self,
+            _: ReminderFenceTerm,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, ()> {
+            unimplemented!()
+        }
+        fn release_desktop_reminder_lease(
             &self,
             _: ReminderFenceTerm,
             _: Timestamp,

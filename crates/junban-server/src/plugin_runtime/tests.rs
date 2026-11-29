@@ -6334,6 +6334,54 @@ async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn no_plugin_owner_skips_missing_packages_without_changing_enabled_intent() {
+    let profile_dir = unique_root("unavailable-package-store");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let service = sqlite_app_service(&owner);
+    install_reopenable_plugin(&service, &profile_dir).await;
+    let before = service.get_installed_plugin_profile().await.unwrap();
+    let revision = service.get_sync_state().await.unwrap().revision;
+    drop((service, owner));
+
+    let packages = profile_dir.join("plugins");
+    let saved = profile_dir.join("saved-packages");
+    fs::rename(&packages, &saved).unwrap();
+    let owner = ProfileOwner::open_for_owner(
+        &profile_dir,
+        true,
+        junban_storage::PluginAccess::Unavailable,
+    )
+    .unwrap();
+    let service = sqlite_app_service(&owner);
+    assert!(
+        !packages.exists(),
+        "unavailable packages must not be recreated"
+    );
+    assert_eq!(service.get_sync_state().await.unwrap().revision, revision);
+    drop(service.create_backup().await.unwrap());
+    drop((service, owner));
+
+    fs::rename(&saved, &packages).unwrap();
+    let reopened = ProfileOwner::open(&profile_dir).unwrap();
+    let profile = sqlite_app_service(&reopened)
+        .get_installed_plugin_profile()
+        .await
+        .unwrap();
+    assert!(profile.plugins[0].desired_enabled);
+    assert_eq!(
+        profile.plugins[0].package_sha256,
+        before.plugins[0].package_sha256
+    );
+    assert_eq!(
+        profile.plugins[0].granted_capabilities,
+        before.plugins[0].granted_capabilities
+    );
+    drop(reopened);
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn rejected_installation_fences_only_runtime_and_preserves_plugin_intent() {
     let profile_dir = unique_root("installation-trust-loss");
     let owner = ProfileOwner::open(&profile_dir).unwrap();

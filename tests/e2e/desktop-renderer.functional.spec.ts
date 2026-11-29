@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
 import type {
   AppSettingsResponse,
@@ -15,6 +16,7 @@ type NativeBoundary = {
   shortcut: Shortcut;
   warn: () => void;
   finish: () => void;
+  setWindowState: (maximized: boolean) => void;
 };
 
 declare global {
@@ -36,31 +38,48 @@ test.afterEach(async () => {
 });
 
 // Simulate only the OS bridge. The production renderer, HTTP requests, and SQLite are real.
-async function wireNativeBoundary(page: Page) {
+async function wireNativeBoundary(
+  page: Page,
+  options: {
+    platform?: "linux" | "windows" | "macos";
+    autostartError?: string;
+    shortcutAvailable?: boolean;
+    shortcutReason?: string;
+  } = {},
+) {
   await page.addInitScript(
-    ({ token, port, warning }) => {
-      const callbacks = new Map<number, () => void>();
+    ({ token, port, warning, options }) => {
+      const callbacks = new Map<number, (event: { payload?: unknown }) => void>();
+      const listeners = new Map<string, number>();
+      const emit = (event: string, payload?: unknown) => {
+        callbacks.get(listeners.get(event) ?? 0)?.({ payload });
+      };
       let latestCallback = 0;
-      let warningCallback = 0;
       let pluginWarning: string | null = null;
       let loginWrites = 0;
       let autostart = false;
+      let maximized = false;
+      let shortcutReason = options.shortcutReason ?? null;
       let publishDownload: (() => void) | undefined;
       const state: NativeBoundary = {
         calls: [],
         shortcut: { enabled: true, accelerator: "CmdOrCtrl+Shift+Space" },
         warn() {
           pluginWarning = warning;
-          callbacks.get(warningCallback)?.();
+          emit("desktop:plugin-warning");
         },
         finish: () => publishDownload?.(),
+        setWindowState(next) {
+          maximized = next;
+          emit("desktop:window-state", maximized);
+        },
       };
       Object.defineProperties(window, {
         __desktopTest: { value: state },
         __TAURI_EVENT_PLUGIN_INTERNALS__: { value: { unregisterListener() {} } },
         __TAURI_INTERNALS__: {
           value: {
-            transformCallback(callback: () => void) {
+            transformCallback(callback: (event: { payload?: unknown }) => void) {
               callbacks.set(++latestCallback, callback);
               return latestCallback;
             },
@@ -80,9 +99,12 @@ async function wireNativeBoundary(page: Page) {
                   return {
                     database_path: "/app-data/Junban/junban.db",
                     port,
-                    autostart,
-                    shortcut_available: true,
-                    shortcut_reason: null,
+                    platform: options.platform ?? "linux",
+                    autostart: options.autostartError ? null : autostart,
+                    autostart_error: options.autostartError ?? null,
+                    shortcut_available: options.shortcutAvailable ?? true,
+                    shortcut_registered: state.shortcut.enabled && !shortcutReason,
+                    shortcut_reason: shortcutReason,
                     plugin_warning: pluginWarning,
                     update_configured: true,
                   };
@@ -95,7 +117,11 @@ async function wireNativeBoundary(page: Page) {
                     enabled: Boolean(args.enabled),
                     accelerator: String(args.accelerator),
                   };
+                  shortcutReason = null;
                   return state.shortcut;
+                case "desktop_window_action":
+                  if (args.action === "toggleMaximize") state.setWindowState(!maximized);
+                  return maximized;
                 case "desktop_check_update":
                   return { version: "0.2.0", notes: "Improved calendar navigation." };
                 case "desktop_bind_download":
@@ -106,8 +132,8 @@ async function wireNativeBoundary(page: Page) {
                   });
                   return "junban (1).junban-backup";
                 case "plugin:event|listen":
-                  warningCallback = Number(args.handler);
-                  return 1;
+                  listeners.set(String(args.event), Number(args.handler));
+                  return args.handler;
                 case "plugin:event|unlisten":
                 case "desktop_prepare_download":
                 case "desktop_hide_capture":
@@ -124,7 +150,12 @@ async function wireNativeBoundary(page: Page) {
         },
       });
     },
-    { token: server.token, port: Number(new URL(server.baseUrl).port), warning: pluginWarning },
+    {
+      token: server.token,
+      port: Number(new URL(server.baseUrl).port),
+      warning: pluginWarning,
+      options,
+    },
   );
 }
 
@@ -221,6 +252,11 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(2);
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(3);
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeVisible();
+  await close.focus();
+  await close.press("Enter");
+  await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(4);
 
   expect(parseCount).toBe(1);
   expect(firstDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -261,15 +297,20 @@ test("desktop settings use OS readback, preserve rejected drafts and bindings, a
 }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
   await wireNativeBoundary(page);
+  const edits: { enabled: boolean; hosts: string[] }[] = [];
   await page.route("**/api/v1/hosts", async (route) => {
     if (route.request().method() === "PUT") {
+      const edit = route.request().postDataJSON() as (typeof edits)[number];
+      edits.push(edit);
       await route.fulfill({
         status: 409,
         json: {
           request_id: "test",
           error: {
             code: "conflict",
-            message: "Hosting requires the preferred port, which is busy.",
+            message: edit.enabled
+              ? "Hosting requires the preferred port, which is busy."
+              : "The custom hostname was rejected.",
             retryable: false,
           },
         },
@@ -307,13 +348,21 @@ test("desktop settings use OS readback, preserve rejected drafts and bindings, a
   await expect(launch).not.toBeChecked();
   await launch.press("Space");
   await expect(launch).toBeChecked();
-  await page.getByRole("checkbox", { name: "Hosted web access" }).press("Space");
+  const enableHosting = page.getByRole("checkbox", { name: "Hosted web access" });
   const hostInput = page.getByLabel("Tailnet or MagicDNS hostnames");
   await hostInput.fill("new.example.ts.net");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(content.getByRole("alert")).toContainText("preferred port");
+  await expect(content.getByRole("alert")).toContainText("custom hostname was rejected");
   await expect(hostInput).toHaveValue("new.example.ts.net");
   await expect(page.getByText("Effective hosts · Hosting off")).toBeVisible();
+  await enableHosting.press("Space");
+  await expect(content.getByRole("alert")).toContainText("preferred port");
+  await expect(enableHosting).not.toBeChecked();
+  await expect(hostInput).toHaveValue("new.example.ts.net");
+  expect(edits).toEqual([
+    { enabled: false, hosts: ["new.example.ts.net"] },
+    { enabled: true, hosts: ["kept.example.ts.net"] },
+  ]);
 
   await page.getByRole("button", { name: "Copy token" }).click();
   await expect.poll(() => commands(page, "desktop_copy_token")).toHaveLength(1);
@@ -406,6 +455,206 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   await expect(page.getByText("Task created after backup", { exact: true })).toHaveCount(0);
 });
 
+test("the desktop titlebar follows the theme and reads window state from named native controls", async ({
+  page,
+  request,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1050, height: 700 });
+  await wireNativeBoundary(page);
+  const settingsUrl = `${server.baseUrl}/api/v1/settings`;
+  const before = await request.get(settingsUrl, { headers: auth() });
+  const task = await request.post(`${server.baseUrl}/api/v1/tasks`, {
+    headers: { ...auth(), "Idempotency-Key": crypto.randomUUID() },
+    data: { title: "Focus mode fixture" },
+  });
+  await expect(task).toBeOK();
+  await expect(before).toBeOK();
+  const settings: AppSettingsResponse = await before.json();
+  const bar = page.getByRole("banner", { name: "Junban window controls" });
+  const maximize = bar.getByRole("button", { name: "Maximize window" });
+  const restore = bar.getByRole("button", { name: "Restore window" });
+  const colors: string[] = [];
+  for (const theme of ["light", "dark"] as const) {
+    const response = await request.patch(settingsUrl, {
+      headers: { ...auth(), "Idempotency-Key": crypto.randomUUID() },
+      data: {
+        appearance: { ...settings.appearance, theme },
+        features: { ...settings.features, focus_mode_enabled: true },
+      },
+    });
+    await expect(response).toBeOK();
+    await page.goto(`${server.baseUrl}/#/inbox`);
+    await page.reload();
+    await expect(bar).toHaveCount(1);
+    await expect(maximize).toBeVisible();
+    if (theme === "dark") await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    else await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    const workspace = page.getByRole("main");
+    const titlebox = await bar.boundingBox();
+    const workbox = await workspace.boundingBox();
+    expect(titlebox).toBeTruthy();
+    expect(workbox!.y).toBeGreaterThanOrEqual(titlebox!.y + titlebox!.height);
+    colors.push(await bar.evaluate((element) => getComputedStyle(element).backgroundColor));
+    await page.keyboard.press("Tab");
+    await expect(bar.getByRole("button", { name: "Quit Junban" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const minimize = bar.getByRole("button", { name: "Minimize window" });
+    await expect(minimize).toBeFocused();
+    await expect(minimize).toHaveCSS("outline-width", "2px");
+    const result = await new AxeBuilder({ page })
+      .include('header[aria-label="Junban window controls"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(result.violations).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`${theme}-workspace.png`) });
+  }
+  expect(new Set(colors).size).toBe(2);
+  await page.goto(`${server.baseUrl}/#/inbox?focus=1`);
+  const focusMode = page.getByRole("dialog", { name: "Focus mode" });
+  const exitFocus = focusMode.getByRole("button", { name: "Exit focus mode" });
+  await expect(exitFocus).toBeVisible();
+  await exitFocus.focus();
+  await expect(exitFocus).toBeFocused();
+  const [titlebarBounds, focusBounds] = await Promise.all([
+    bar.boundingBox(),
+    focusMode.boundingBox(),
+  ]);
+  expect(focusBounds!.y).toBeGreaterThanOrEqual(titlebarBounds!.y + titlebarBounds!.height);
+  await exitFocus.click();
+  await expect(focusMode).toBeHidden();
+  await bar.getByRole("button", { name: "Minimize window" }).press("Enter");
+  await maximize.press("Space");
+  await expect(restore).toBeVisible();
+  await page.evaluate(() => window.__desktopTest.setWindowState(false));
+  await expect(maximize).toBeVisible();
+  const titleSurface = bar.getByText("Junban", { exact: true }).locator("..");
+  await titleSurface.dblclick();
+  await expect(restore).toBeVisible();
+  await restore.press("Enter");
+  await expect(maximize).toBeVisible();
+  await bar.getByRole("button", { name: "Close window" }).press("Enter");
+  await bar.getByRole("button", { name: "Quit Junban" }).press("Enter");
+  expect((await commands(page, "desktop_window_action")).map((args) => args.action)).toEqual([
+    "state",
+    "minimize",
+    "toggleMaximize",
+    "drag",
+    "toggleMaximize",
+    "toggleMaximize",
+    "close",
+    "quit",
+  ]);
+});
+
+test("macOS leaves room for native traffic lights and login read failure does not gate other controls", async ({
+  page,
+}) => {
+  await wireNativeBoundary(page, {
+    platform: "macos",
+    autostartError: "A conflicting login item already exists.",
+    shortcutReason: "Quick Capture shortcut already belongs to another app.",
+  });
+  await page.goto(`${server.baseUrl}/#/settings/hosted`);
+  const bar = page.getByRole("banner", { name: "Junban window controls" });
+  await expect(bar.getByRole("button", { name: "Quit Junban" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Maximize window" })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Close window" })).toHaveCount(0);
+  await expect(bar.getByText("Junban", { exact: true }).locator("..")).toHaveCSS(
+    "padding-left",
+    "80px",
+  );
+  await expect(page.getByRole("region", { name: "Startup" })).toContainText(
+    "A conflicting login item already exists.",
+  );
+  await expect(page.getByText("Local server running")).toBeVisible();
+  await page.getByRole("button", { name: "Copy token" }).click();
+  await expect.poll(() => commands(page, "desktop_copy_token")).toHaveLength(1);
+  await page.evaluate(() => window.__desktopTest.warn());
+  await page.getByRole("button", { name: "Extensions" }).click();
+  await expect(page.getByText(pluginWarning).first()).toBeVisible();
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Quick Capture shortcut already belongs to another app.",
+  );
+  const shortcut = page.getByRole("checkbox", { name: "Enable global shortcut" });
+  await expect(shortcut).not.toBeChecked();
+  const record = page.getByRole("button", { name: "Record shortcut" });
+  await expect(record).toBeEnabled();
+  await record.click();
+  await page.keyboard.press("Control+Alt+k");
+  await expect(shortcut).toBeChecked();
+  await expect(
+    page.getByText("Quick Capture shortcut already belongs to another app."),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "About", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+});
+
+test("an unavailable desktop shortcut offers a launcher fallback with no write controls", async ({
+  page,
+}) => {
+  await wireNativeBoundary(page, {
+    shortcutAvailable: false,
+    shortcutReason: "Global shortcuts are not supported on this Wayland session.",
+  });
+  await page.goto(`${server.baseUrl}/#/settings/keyboard`);
+  await expect(
+    page.getByText("Global shortcuts are not supported", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText("junban-desktop --quick-capture")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Enable global shortcut" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Record shortcut" })).toBeDisabled();
+  expect(await commands(page, "desktop_set_shortcut")).toHaveLength(0);
+});
+
+test("the hosted browser retains host edits until an operator explicitly enables access", async ({
+  page,
+}) => {
+  let enabled = false;
+  let hosts = ["kept.example.ts.net", "removed.example.ts.net"];
+  const writes: { enabled: boolean; hosts: string[] }[] = [];
+  await page.route("**/api/v1/hosts", async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as (typeof writes)[number];
+      writes.push(body);
+      if (body.hosts.includes("rejected.example.ts.net")) {
+        await route.fulfill({
+          status: 409,
+          json: { error: { code: "conflict", message: "This hostname is not available." } },
+        });
+        return;
+      }
+      ({ enabled, hosts } = body);
+    }
+    await route.fulfill({
+      json: {
+        enabled,
+        custom_hosts: hosts,
+        cli_hosts: ["127.0.0.1"],
+        hosts: ["127.0.0.1", ...(enabled ? hosts : [])],
+      },
+    });
+  });
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/hosted"));
+  const enable = page.getByRole("button", { name: "Enable hosted access" });
+  await expect(enable).toBeVisible();
+  await page.getByRole("button", { name: "Remove removed.example.ts.net" }).click();
+  await expect(page.getByText("removed.example.ts.net")).toHaveCount(0);
+  const draft = page.getByRole("textbox", { name: "Add hostname" });
+  await draft.fill("rejected.example.ts.net");
+  await page.getByRole("button", { name: "Add host", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("This hostname is not available.");
+  await expect(draft).toHaveValue("rejected.example.ts.net");
+  await enable.click();
+  await expect(enable).toHaveCount(0);
+  await expect(draft).toHaveValue("rejected.example.ts.net");
+  expect(writes).toEqual([
+    { enabled: false, hosts: ["kept.example.ts.net"] },
+    { enabled: false, hosts: ["kept.example.ts.net", "rejected.example.ts.net"] },
+    { enabled: true, hosts: ["kept.example.ts.net"] },
+  ]);
+});
+
 test("hosted browser keeps fragment authentication and never offers native controls", async ({
   page,
 }) => {
@@ -416,6 +665,8 @@ test("hosted browser keeps fragment authentication and never offers native contr
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings"));
   await page.getByRole("button", { name: "Hosted", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Allowed hosts" })).toBeVisible();
+  await expect(page.getByRole("banner", { name: "Junban window controls" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quit Junban" })).toHaveCount(0);
   await expect(page.getByLabel("Launch at login")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy token" })).toHaveCount(0);
   await page.getByRole("button", { name: "Back to settings" }).click();

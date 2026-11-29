@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { primaryButtonClass, secondaryButtonClass } from "../views/settings/settingsHelpers";
+import { X } from "lucide-react";
+import { primaryButtonClass } from "../views/settings/settingsHelpers";
 import { getSettings, hasStoredToken, setDesktopToken } from "../api/client";
 import { applyAppearance } from "../themes/manager";
 import { desktop, isDesktop } from "./bridge";
@@ -113,7 +114,19 @@ export function CaptureWindow() {
 
   return (
     <main className="min-h-dvh bg-surface p-4 text-on-surface">
-      <h1 className="mb-2 text-sm font-semibold">Quick Capture</h1>
+      <header className="mb-2 flex min-h-6 items-center justify-between gap-2">
+        <h1 className="text-sm font-semibold">Quick Capture</h1>
+        <button
+          type="button"
+          aria-label="Close"
+          title="Close"
+          disabled={saving}
+          onClick={() => void hide()}
+          className="grid size-6 place-items-center rounded text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
       <form onSubmit={(event) => void submit(event)} aria-busy={saving} className="space-y-1.5">
         <div className="flex gap-2">
           <label htmlFor="capture-draft" className="sr-only">
@@ -147,14 +160,6 @@ export function CaptureWindow() {
             className={primaryButtonClass(saving || !draft.trim())}
           >
             {saving ? "Saving…" : error && draft.trim() ? "Retry" : "Add task"}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void hide()}
-            className={secondaryButtonClass(saving)}
-          >
-            Hide
           </button>
         </div>
         <p

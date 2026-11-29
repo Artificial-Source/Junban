@@ -971,7 +971,7 @@ impl ServerState {
     pub(crate) async fn set_persisted_hosts(
         &self,
         persisted: Vec<String>,
-        enabled: bool,
+        enabled: Option<bool>,
     ) -> io::Result<dto::HostListResponse> {
         self.set_persisted_hosts_with(persisted, enabled, HostPolicy::save)
             .await
@@ -980,14 +980,15 @@ impl ServerState {
     async fn set_persisted_hosts_with(
         &self,
         mut persisted: Vec<String>,
-        enabled: bool,
+        enabled: Option<bool>,
         persist: impl FnOnce(&HostPolicy, &Path) -> io::Result<()> + Send + 'static,
     ) -> io::Result<dto::HostListResponse> {
         self.admin_write(move |state| {
-            {
+            let enabled = {
                 let book = state.hosts.read().expect("host policy poisoned");
                 persisted.retain(|host| !book.cli.contains(host));
-            }
+                enabled.unwrap_or(book.policy.enabled)
+            };
             persisted.sort_unstable();
             persisted.dedup();
             let next = HostPolicy {

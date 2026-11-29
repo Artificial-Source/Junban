@@ -301,7 +301,7 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
             .0,
         200
     );
-    restored_signal.changed().await.unwrap();
+    assert!(restored_signal.has_changed().unwrap());
     assert!(*restored_signal.borrow_and_update() && *donor.restore_completed().borrow());
     let native = format!("{headers}User-Agent: JunbanDesktop\r\n");
     let (code, document) = exchange(addr, "GET", "/", &native, &[]).await;
@@ -381,7 +381,7 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
     assert!(!*signal.borrow_and_update());
     let (code, response) = exchange(addr, "POST", "/api/v1/backup/restore", &auth, &bytes).await;
     assert_eq!(code, 200);
-    signal.changed().await.unwrap();
+    assert!(signal.has_changed().unwrap());
     assert!(*signal.borrow_and_update() && *recovery.restore_completed().borrow());
     assert!(
         String::from_utf8(response)

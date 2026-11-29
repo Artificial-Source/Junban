@@ -94,7 +94,7 @@ function pluginPanel(page: Page, pluginId: string) {
 }
 
 async function seedTask(body: CreateTaskRequest) {
-  const { event } = await api<MutationResponse>("/tasks", "POST", body);
+  const { event } = await api<MutationResponse>("/tasks", "POST", body, 201);
   const snapshot = event.snapshot;
   if (snapshot?.resource_type !== "task") throw new Error("Missing task in create receipt");
   return snapshot.task.id;
@@ -255,7 +255,7 @@ test.describe("external signed plugins", () => {
         contentType: "image/png",
       });
 
-      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       await page.getByRole("button", { name: "Extensions", exact: true }).click();
       await toggle.focus();
       await page.keyboard.press("Space");

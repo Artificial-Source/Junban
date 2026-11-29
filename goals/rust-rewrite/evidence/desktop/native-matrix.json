@@ -191,6 +191,9 @@
           },
           "picker_restore_restart": {
             "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "titlebar_double_click": {
+            "source": "linux-ed76a4de-titlebar.json"
           }
         },
         "stand_in": {
@@ -202,6 +205,10 @@
           {
             "file": "linux-ed76a4de-lifecycle.json",
             "verdict": "passed"
+          },
+          {
+            "file": "linux-ed76a4de-titlebar.json",
+            "verdict": "failed"
           }
         ],
         "absent": [

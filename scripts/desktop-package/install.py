@@ -165,9 +165,11 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
     machine = target.split("-", 1)[0]
     if platform.system() != platform_name:
         raise ScanError(f"{target} verification requires a {platform_name} host")
-    config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
-    if config.get("plugins", {}).get("updater") is not None:
-        raise ScanError("normal desktop configuration must not define an updater")
+    tauri_dir = ROOT / "src-tauri"
+    for path in (tauri_dir / "tauri.conf.json", *tauri_dir.glob("tauri.*.conf.json")):
+        config = json.loads(path.read_bytes())
+        if "updater" in config.get("plugins", {}) or config.get("bundle", {}).get("createUpdaterArtifacts"):
+            raise ScanError(f"normal desktop configuration must not define an updater: {path.name}")
     with tempfile.TemporaryDirectory(prefix="junban-package-") as scratch:
         with expanded(artifact, kind, Path(scratch)) as (source, scan):
             main, host, dist = bundle_layout(source, kind)

@@ -74,7 +74,7 @@ def linux(pid, text, press, prefix):
             state = node.get_state_set()
             name = node.get_name() or ""
             if not name and not press and (text_iface := node.get_text_iface()):
-                name = text_iface.get_text(0, min(text_iface.get_character_count(), 512))
+                name = Atspi.Text.get_text(text_iface, 0, min(Atspi.Text.get_character_count(text_iface), 512)) or ""
             match = name.startswith(text) if prefix else name == text
             if match and not press and state.contains(Atspi.StateType.SHOWING):
                 return True

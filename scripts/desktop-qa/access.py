@@ -53,6 +53,12 @@ def find(name=None, role=None, prefix=False, onscreen=True, root=None):
                 continue
             if name is not None:
                 label = node.get_name() or ''
+                # WebKit exposes paragraph/status content through Atspi.Text,
+                # not its accessible name. Never read the value of an input.
+                if not label and node.get_role_name() in ('paragraph', 'text', 'static', 'status bar', 'section'):
+                    iface = node.get_text_iface()
+                    if iface:
+                        label = Atspi.Text.get_text(iface, 0, min(Atspi.Text.get_character_count(iface), 512)) or ''
                 if not (label.startswith(name) if prefix else label == name):
                     continue
             if root is not None:
@@ -106,3 +112,24 @@ def task(title):
     type_text(title)
     key('Return')
     return observe('Complete task: ' + title)
+
+
+def main_window(pid):
+    ids = out('xdotool', 'search', '--onlyvisible', '--all', '--pid', str(pid), '--name', '^Junban$', check=False).splitlines()
+    return ids[0] if ids else None
+
+
+def geometry(window):
+    return out('xdotool', 'getwindowgeometry', '--shell', window)
+
+
+def add(pid, title):
+    return task(title)
+
+
+def visible_row(title):
+    return find('Complete task: ' + title)
+
+
+def capture_exists(pid):
+    return bool(out('xdotool', 'search', '--all', '--pid', str(pid), '--name', '^Junban Quick Capture$', check=False))

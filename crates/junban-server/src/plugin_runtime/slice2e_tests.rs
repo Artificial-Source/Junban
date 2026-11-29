@@ -1194,9 +1194,9 @@ async fn composition_scenario(paths: &FixturePaths) {
             "nested-service",
         )
         .as_deref(),
-        // The root was already durably active when this replacement child was
-        // built, so a fresh Store correctly starts without replaying activate.
-        Some(b"0".as_slice())
+        // Active is durable, but the activation counter is local to the Store:
+        // the replacement must activate exactly once before serving a client.
+        Some(b"1".as_slice())
     );
     assert_command_ok(
         &invoke_completed(

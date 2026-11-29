@@ -20,7 +20,6 @@ export function DesktopHosted() {
   const desktopStatus = useDesktopStatus();
   const status = desktopStatus?.status;
   const [policy, setPolicy] = useState<HostListResponse | null>(null);
-  const [enabled, setEnabled] = useState(false);
   const [hostnames, setHostnames] = useState("");
   const [pending, setPending] = useState<string | null>("load");
   const [notice, setNotice] = useState<{ kind: "error" | "success"; text: string } | null>(null);
@@ -29,7 +28,6 @@ export function DesktopHosted() {
 
   const acceptPolicy = useCallback((confirmed: HostListResponse) => {
     setPolicy(confirmed);
-    setEnabled(confirmed.enabled);
     setHostnames(confirmed.custom_hosts.join(", "));
   }, []);
 
@@ -67,6 +65,7 @@ export function DesktopHosted() {
   }
 
   function apply() {
+    if (!policy) return;
     const hosts = [
       ...new Set(
         hostnames
@@ -83,7 +82,7 @@ export function DesktopHosted() {
       return;
     }
     void act("apply", async () => {
-      acceptPolicy(await putHosts({ enabled, hosts }));
+      acceptPolicy(await putHosts({ enabled: policy.enabled, hosts }));
       await desktopStatus?.refresh();
       return "Hosting policy updated.";
     });
@@ -177,9 +176,21 @@ export function DesktopHosted() {
           >
             <SettingsToggle
               label="Hosted web access"
-              enabled={enabled}
+              enabled={policy.enabled}
               disabled={busy}
-              onToggle={() => setEnabled(!enabled)}
+              onToggle={() =>
+                void act("hosting", async () => {
+                  const confirmed = await putHosts({
+                    enabled: !policy.enabled,
+                    hosts: policy.custom_hosts,
+                  });
+                  setPolicy(confirmed);
+                  await desktopStatus?.refresh();
+                  return confirmed.enabled
+                    ? "Hosted web access enabled."
+                    : "Hosted web access disabled.";
+                })
+              }
             />
           </SettingRow>
           <dl className="space-y-2 text-xs text-on-surface-secondary">
@@ -309,20 +320,34 @@ export function DesktopHosted() {
             label="Launch at login"
             description="Start Junban in the tray without opening a window."
           >
-            <SettingsToggle
-              label="Launch at login"
-              enabled={status.autostart}
-              disabled={busy}
-              onToggle={() =>
-                void act("login", async () => {
-                  const confirmed = await desktopStatus.setAutostart(!status.autostart);
-                  if (confirmed === status.autostart)
-                    throw new Error("The operating system did not change launch at login.");
-                  return confirmed ? "Launch at login enabled." : "Launch at login disabled.";
-                })
-              }
-            />
+            {status.autostart !== null && (
+              <SettingsToggle
+                label="Launch at login"
+                enabled={status.autostart}
+                disabled={busy}
+                onToggle={() =>
+                  void act("login", async () => {
+                    const confirmed = await desktopStatus.setAutostart(!status.autostart);
+                    if (confirmed === status.autostart)
+                      throw new Error("The operating system did not change launch at login.");
+                    return confirmed ? "Launch at login enabled." : "Launch at login disabled.";
+                  })
+                }
+              />
+            )}
           </SettingRow>
+          {status.autostart === null && (
+            <SettingsStatusBanner kind="error">
+              {status.autostart_error ?? "Launch at login is unavailable."}{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void desktopStatus.refresh()}
+              >
+                Retry startup status
+              </button>
+            </SettingsStatusBanner>
+          )}
         </section>
       )}
 

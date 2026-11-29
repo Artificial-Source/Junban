@@ -12,6 +12,7 @@ import { AppLayout } from "./ui/app/AppLayout";
 import { ConnectionScreen } from "./ui/components/ConnectionScreen";
 import { desktop, isDesktop } from "./ui/desktop/bridge";
 import { DesktopStatusProvider } from "./ui/desktop/DesktopStatus";
+import { DesktopWindowFrame } from "./ui/desktop/DesktopWindowFrame";
 
 export default function App({ children }: { children?: ReactNode }) {
   const [auth, setAuth] = useState({ connected: false, rejected: false, generation: 0 });
@@ -69,43 +70,43 @@ export default function App({ children }: { children?: ReactNode }) {
     };
   }, [attempt, native]);
 
-  if (!auth.connected) {
-    if (native) {
-      return (
-        <main className="space-y-3 p-6 text-sm text-on-surface">
-          <p role="status">
-            {auth.rejected
-              ? "Could not connect to the Junban desktop session."
-              : "Connecting to Junban…"}
-          </p>
-          {auth.rejected && (
-            <button
-              type="button"
-              className="rounded-lg border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-focus"
-              onClick={() => {
-                setAuth((previous) => ({ ...previous, rejected: false }));
-                setAttempt((value) => value + 1);
-              }}
-            >
-              Retry connection
-            </button>
-          )}
-        </main>
-      );
-    }
-    return <ConnectionScreen rejected={auth.rejected} />;
+  if (!native && !auth.connected) return <ConnectionScreen rejected={auth.rejected} />;
+  // The QA acceptance entry shares the same token lifecycle without starting the workspace.
+  if (auth.connected && children !== undefined) {
+    return <Fragment key={auth.generation}>{children}</Fragment>;
   }
 
-  // The QA acceptance entry shares the same token lifecycle without starting the workspace.
-  if (children !== undefined) return <Fragment key={auth.generation}>{children}</Fragment>;
-
   return (
-    <DesktopStatusProvider key={auth.generation}>
-      <WorkspaceProvider>
-        <PluginProvider>
-          <AppLayout />
-        </PluginProvider>
-      </WorkspaceProvider>
+    <DesktopStatusProvider>
+      <DesktopWindowFrame>
+        {auth.connected ? (
+          <WorkspaceProvider key={auth.generation}>
+            <PluginProvider>
+              <AppLayout />
+            </PluginProvider>
+          </WorkspaceProvider>
+        ) : (
+          <main className="space-y-3 p-6 text-sm text-on-surface">
+            <p role="status">
+              {auth.rejected
+                ? "Could not connect to the Junban desktop session."
+                : "Connecting to Junban…"}
+            </p>
+            {auth.rejected && (
+              <button
+                type="button"
+                className="rounded-lg border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-focus"
+                onClick={() => {
+                  setAuth((previous) => ({ ...previous, rejected: false }));
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Retry connection
+              </button>
+            )}
+          </main>
+        )}
+      </DesktopWindowFrame>
     </DesktopStatusProvider>
   );
 }

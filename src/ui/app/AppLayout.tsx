@@ -244,10 +244,8 @@ export function AppLayout() {
       !catalogLoading &&
       !!settings &&
       (!native || !!notificationChannels?.some((channel) => channel !== "native")),
+    foregroundOnly: native,
     onInApp: (reminder) => {
-      if (native && (document.visibilityState !== "visible" || !document.hasFocus())) {
-        return false;
-      }
       showToast("info", reminder.title, {
         inverted: true,
         durationMs: 8000,
@@ -767,8 +765,12 @@ export function AppLayout() {
   return (
     <div
       ref={rootRef}
-      className={`flex h-screen flex-col bg-surface text-on-surface pb-[--height-bottom-nav] md:pb-0 ${
-        phase2VisualFixture ? "" : "md:h-[calc(100vh-25px)]"
+      className={`flex flex-col bg-surface pb-[--height-bottom-nav] text-on-surface md:pb-0 ${
+        native
+          ? "relative h-full"
+          : phase2VisualFixture
+            ? "h-screen"
+            : "h-screen md:h-[calc(100vh-25px)]"
       }`}
     >
       <a

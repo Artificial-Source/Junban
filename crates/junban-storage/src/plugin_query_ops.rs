@@ -192,14 +192,14 @@ fn count_completed_at(
             if !(1..=COMPLETION_WINDOW_DAYS_MAX).contains(&days) {
                 return Err(PluginQueryError::InvalidInput);
             }
-            Ok((from, before))
+            Ok((from, before, days))
         })
         .transpose()?;
     let as_of_date = zone.to_datetime(now).date();
     let tx = connection
         .unchecked_transaction()
         .map_err(|_| PluginQueryError::Unavailable)?;
-    let (from, before) = match bounds {
+    let (from, before, days) = match bounds {
         Some(bounds) => bounds,
         None => {
             let settings = crate::settings_ops::load_settings_tx(&tx)
@@ -214,16 +214,18 @@ fn count_completed_at(
             let before = from
                 .checked_add(7.days())
                 .map_err(|_| PluginQueryError::Unavailable)?;
-            (from, before)
+            (from, before, 7)
         }
     };
-    let count = select_completed(&tx, from, before, zone)?;
+    let mut daily = vec![0; days as usize];
+    select_completed(&tx, from, before, zone, &mut daily)?;
     tx.commit().map_err(|_| PluginQueryError::Unavailable)?;
     Ok(CompletionSummary {
         as_of_date: as_of_date.to_string(),
         from: from.to_string(),
         before: before.to_string(),
-        count,
+        count: daily.iter().sum(),
+        daily,
     })
 }
 
@@ -244,17 +246,17 @@ fn select_completed(
     from: Date,
     before: Date,
     zone: &TimeZone,
-) -> Result<u32, PluginQueryError> {
+    daily: &mut [u32],
+) -> Result<(), PluginQueryError> {
     let mut statement = connection
         .prepare_cached(COMPLETION_QUERY_SQL)
         .map_err(|_| PluginQueryError::Unavailable)?;
     let mut rows = statement
         .query([COMPLETION_QUERY_LIMIT])
         .map_err(|_| PluginQueryError::Unavailable)?;
-    let mut count = 0;
     for _ in 0..MAX_ANALYSIS_TASK_READ {
         let Some(row) = rows.next().map_err(|_| PluginQueryError::Unavailable)? else {
-            return Ok(count);
+            return Ok(());
         };
         let completed_at: Timestamp = row
             .get_ref(0)
@@ -267,7 +269,11 @@ fn select_completed(
         // or repeated; starting from instants avoids picking a wall-clock offset.
         let date = zone.to_datetime(completed_at).date();
         if from <= date && date < before {
-            count += 1;
+            let offset = from
+                .until(date)
+                .map_err(|_| PluginQueryError::Unavailable)?
+                .get_days();
+            daily[offset as usize] += 1;
         }
     }
     if rows
@@ -277,7 +283,7 @@ fn select_completed(
     {
         return Err(PluginQueryError::OperationTooLarge);
     }
-    Ok(count)
+    Ok(())
 }
 
 fn unix_now() -> Result<u64, PluginQueryError> {

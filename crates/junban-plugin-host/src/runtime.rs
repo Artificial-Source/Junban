@@ -1764,6 +1764,7 @@ mod tests {
             from: "2026-11-23".into(),
             before: "2026-11-30".into(),
             count: 42,
+            daily: vec![0, 0, 10, 0, 12, 0, 20],
         };
         let error = neutral::HostError {
             code: neutral::ErrorCode::Unavailable,

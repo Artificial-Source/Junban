@@ -26,7 +26,7 @@ pub(crate) struct LifecycleStatus {
 pub struct MaintenanceGate {
     /// When true, new normal API requests are rejected.
     maintenance_active: AtomicBool,
-    /// When true, the process needs a restart after a successful restore.
+    /// The normal runtime cannot resume once restore quiescence has begun.
     restart_required: AtomicBool,
     /// When true, only health + recovery routes are available.
     recovery_mode: AtomicBool,
@@ -35,7 +35,7 @@ pub struct MaintenanceGate {
     requests_drained: Notify,
     restore: Mutex<RestorePhase>,
     restore_finished: Notify,
-    restore_completed: tokio::sync::watch::Sender<bool>,
+    terminal_restart: tokio::sync::watch::Sender<bool>,
 }
 
 impl MaintenanceGate {
@@ -50,7 +50,7 @@ impl MaintenanceGate {
             requests_drained: Notify::new(),
             restore: Mutex::new(RestorePhase::Idle),
             restore_finished: Notify::new(),
-            restore_completed: tokio::sync::watch::Sender::new(false),
+            terminal_restart: tokio::sync::watch::Sender::new(false),
         })
     }
 
@@ -160,12 +160,11 @@ impl MaintenanceGate {
         Some(RestorePermit {
             gate: Arc::clone(self),
             restart_on_finish: false,
-            succeeded: false,
         })
     }
 
-    pub(crate) fn subscribe_restore_completed(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.restore_completed.subscribe()
+    pub(crate) fn restart_required_signal(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.terminal_restart.subscribe()
     }
 
     /// Called after the listener has stopped admitting uploads.
@@ -194,16 +193,9 @@ impl Drop for NormalAdmission<'_> {
 pub(crate) struct RestorePermit {
     gate: Arc<MaintenanceGate>,
     restart_on_finish: bool,
-    succeeded: bool,
 }
 
 impl RestorePermit {
-    /// Called by the cutover worker, never by the HTTP response waiter.
-    pub(crate) fn mark_success(&mut self) {
-        self.restart_on_finish = true;
-        self.succeeded = true;
-    }
-
     /// Keep restore admission closed upon exit, after the worker reaches a terminal result.
     pub(crate) fn require_restart_on_finish(&mut self) {
         self.restart_on_finish = true;
@@ -221,8 +213,12 @@ impl Drop for RestorePermit {
         } else {
             RestorePhase::Idle
         };
-        if self.succeeded {
-            self.gate.restore_completed.send_replace(true);
+        // Wait for the worker's terminal outcome, not the earlier quiescence
+        // fence. A failed normal cutover can still allow a recovery-only retry.
+        if self.restart_on_finish || self.gate.restart_required.load(Ordering::Acquire) {
+            self.gate
+                .terminal_restart
+                .send_if_modified(|notified| !std::mem::replace(notified, true));
         }
         self.gate.restore_finished.notify_waiters();
     }

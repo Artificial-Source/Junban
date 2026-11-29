@@ -281,7 +281,7 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
         "Host: {addr}\r\nAuthorization: Bearer {}\r\n",
         operator.trim()
     );
-    let mut restored_signal = donor.restore_completed();
+    let mut restored_signal = donor.restart_required_signal();
     assert!(!*restored_signal.borrow_and_update());
     assert!(
         exchange(
@@ -302,21 +302,21 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
         200
     );
     assert!(restored_signal.has_changed().unwrap());
-    assert!(*restored_signal.borrow_and_update() && *donor.restore_completed().borrow());
+    assert!(*restored_signal.borrow_and_update() && *donor.restart_required_signal().borrow());
     let native = format!("{headers}User-Agent: JunbanDesktop\r\n");
     let (code, document) = exchange(addr, "GET", "/", &native, &[]).await;
     assert_eq!(code, 200);
     let document = String::from_utf8(document).unwrap();
     assert!(document.contains("id=\"restart\"") && document.contains("microphone=()"));
+    assert!(document.contains(r#"<button id="quit">Quit Junban</button>"#));
+    assert!(!document.contains(operator.trim()));
     assert!(!document.contains("id=\"restore-form\""));
     assert_eq!(exchange(addr, "HEAD", "/", &native, &[]).await.0, 200);
     let (code, script) = exchange(addr, "GET", "/recovery.js", &native, &[]).await;
     assert_eq!(code, 200);
-    assert!(
-        String::from_utf8(script)
-            .unwrap()
-            .contains("invoke('desktop_restart')")
-    );
+    let script = String::from_utf8(script).unwrap();
+    assert!(script.contains("invoke('desktop_restart')"));
+    assert!(script.contains("invoke('desktop_window_action',{action:'quit'})"));
     for path in ["/capture.html", "/assets/app.js", "/api/v1/profile"] {
         assert_eq!(exchange(addr, "GET", path, &native, &[]).await.0, 503);
     }
@@ -362,10 +362,12 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
     let page = String::from_utf8(page).unwrap();
     assert!(page.contains("Restart Junban") && page.contains(" ipc:"));
     assert!(page.contains("camera=(), display-capture=(), microphone=()"));
+    assert!(page.contains(r#"<button id="quit">Quit Junban</button>"#));
     assert!(!page.contains("type=\"password\""));
     let (_, browser) = exchange(addr, "GET", "/", &format!("Host: {addr}\r\n"), &[]).await;
     let browser = String::from_utf8(browser).unwrap();
     assert!(browser.contains("type=\"password\"") && !browser.contains(" ipc:"));
+    assert!(!browser.contains("Quit Junban"));
     // Admission rejects the headers before requesting or staging any upload.
     assert_eq!(
         exchange(addr, "POST", "/api/v1/backup/restore", &native, &[])
@@ -377,12 +379,12 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
         .bootstrap("main", &format!("http://{addr}"))
         .unwrap();
     let auth = format!("{native}Authorization: Bearer {token}\r\n");
-    let mut signal = recovery.restore_completed();
+    let mut signal = recovery.restart_required_signal();
     assert!(!*signal.borrow_and_update());
     let (code, response) = exchange(addr, "POST", "/api/v1/backup/restore", &auth, &bytes).await;
     assert_eq!(code, 200);
     assert!(signal.has_changed().unwrap());
-    assert!(*signal.borrow_and_update() && *recovery.restore_completed().borrow());
+    assert!(*signal.borrow_and_update() && *recovery.restart_required_signal().borrow());
     assert!(
         String::from_utf8(response)
             .unwrap()
@@ -447,7 +449,7 @@ async fn shutdown_cancels_progressing_restore_upload_and_releases_profile() {
     })
     .await
     .expect("restore body admitted");
-    let mut signal = owner.restore_completed();
+    let mut signal = owner.restart_required_signal();
     assert!(!*signal.borrow_and_update());
     let trickle = async {
         loop {

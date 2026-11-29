@@ -29,6 +29,7 @@ import {
   applyImport,
   exportTasks,
   createBackup,
+  validateBackup,
   restoreBackup,
   getHosts,
   putHosts,
@@ -203,6 +204,21 @@ describe("mutation transport retries", () => {
       });
       expect(requestInit.body).toBe(JSON.stringify(body));
     }
+  });
+
+  it("keeps a fenced write single-shot so only its caller can replay it", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    const operation = "11111111-1111-4111-8111-111111111111";
+    const epoch = "22222222-2222-4222-8222-222222222222";
+    await expect(createTask({ title: "Keep my draft" }, operation, epoch)).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({
+      "Idempotency-Key": operation,
+      "X-Junban-Event-Epoch": epoch,
+    });
   });
 
   it("does not retry an HTTP error envelope", async () => {
@@ -1398,6 +1414,27 @@ describe("Phase 4 endpoint request shapes", () => {
     expect(backup.blob.size).toBe(3);
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/exports/tasks?format=csv");
     expect(fetchMock.mock.calls[1]![0]).toBe("/api/v1/backup");
+  });
+
+  it("checks the selected file without a restore or a success receipt from any other status", async () => {
+    const file = new File(["same bytes"], "selected.junban-backup");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(validateBackup(file)).resolves.toBeUndefined();
+    await expect(validateBackup(file)).rejects.toThrow();
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(url).toBe("/api/v1/backup/validate");
+      expect(init.body).toBe(file);
+    }
+  });
+
+  it("does not replay a restore if the response is lost", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(restoreBackup(new Blob(["backup"]))).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("restores backups, manages hosts, rotates tokens, and clears diagnostics", async () => {

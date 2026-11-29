@@ -541,6 +541,60 @@ async fn task_date_error_names_only_the_field_not_the_input() {
 }
 
 #[tokio::test]
+async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
+    let context = TestContext::new();
+    let input = "𝄞 rehearsal tomorrow p2";
+    let parse = |body: Value| {
+        authenticated(Method::POST, "/api/v1/parse/quick-entry")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let plain = json(context.request(parse(json!({"input": input}))).await).await;
+    assert!(plain.get("tokens").is_none() && plain.get("as_of_date").is_none());
+    let with_tokens = context.request(parse(json!({"input": input, "include_tokens": true}))).await;
+    assert_eq!(with_tokens.status(), StatusCode::OK);
+    let mut rich = json(with_tokens).await;
+    let fields = rich.as_object_mut().unwrap();
+    let tokens = fields.remove("tokens").unwrap();
+    let date = fields.remove("as_of_date").unwrap();
+    let date = date.as_str().unwrap().parse::<jiff::civil::Date>().unwrap();
+    assert_eq!(rich["due_date"], date.tomorrow().unwrap().to_string());
+    assert_eq!(rich, plain);
+    let offset = "𝄞 rehearsal ".encode_utf16().count();
+    assert_eq!(tokens, json!([
+        {"field": "due_date", "start": offset, "end": offset + 8},
+        {"field": "priority", "start": offset + 9, "end": offset + 11},
+    ]));
+}
+
+#[tokio::test]
+async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
+    let context = TestContext::new();
+    let preview = context.request(
+        authenticated(Method::POST, "/api/v1/imports/preview")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"format":"markdown","content":"- [ ] Original"}"#))
+            .unwrap()
+    ).await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let fingerprint = json(preview).await["content_fingerprint"].as_str().unwrap().to_owned();
+    let apply = context.request(
+        operation_header(authenticated(Method::POST, "/api/v1/imports/apply"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "format": "markdown", "content": "- [ ] Different", "fingerprint": fingerprint
+            }).to_string()))
+            .unwrap()
+    ).await;
+    assert_eq!(apply.status(), StatusCode::CONFLICT);
+    let error = json(apply).await;
+    assert_eq!(error["error"]["code"], "conflict");
+    assert_eq!(error["error"]["fields"]["fingerprint"], "The file changed. Preview it again.");
+    assert!(list_titles(&context, "search=Different").await.is_empty());
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context

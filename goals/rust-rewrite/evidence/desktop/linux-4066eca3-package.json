@@ -1,0 +1,171 @@
+{
+  "commit": "4066eca3d865219ea5d600ebf05d89944c41884b",
+  "target": "x86_64-unknown-linux-gnu",
+  "runner": {
+    "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "architecture": "x86_64",
+    "image": null,
+    "version": null
+  },
+  "package": {
+    "name": "Junban_0.1.0_amd64.deb",
+    "sha256": "885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3",
+    "format": "deb",
+    "os_signature": "Debian package; no OS publisher signing performed by this workflow"
+  },
+  "expanded": {
+    "files": 81,
+    "nested_archives": 0,
+    "native_files": {
+      "usr/bin/junban-desktop": {
+        "format": "ELF",
+        "machines": [
+          "x86_64"
+        ],
+        "imports": [
+          "libgdk-3.so.0",
+          "libgdk_pixbuf-2.0.so.0",
+          "libgobject-2.0.so.0",
+          "libglib-2.0.so.0",
+          "libcairo.so.2",
+          "libdbus-1.so.3",
+          "libwebkit2gtk-4.1.so.0",
+          "libgtk-3.so.0",
+          "libsoup-3.0.so.0",
+          "libgio-2.0.so.0",
+          "libjavascriptcoregtk-4.1.so.0",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libc.so.6",
+          "ld-linux-x86-64.so.2"
+        ]
+      },
+      "usr/bin/junban-plugin-host": {
+        "format": "ELF",
+        "machines": [
+          "x86_64"
+        ],
+        "imports": [
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libc.so.6",
+          "ld-linux-x86-64.so.2"
+        ]
+      }
+    }
+  },
+  "binary_info": {
+    "junban-desktop": {
+      "format": "ELF",
+      "machines": [
+        "x86_64"
+      ],
+      "imports": [
+        "libgdk-3.so.0",
+        "libgdk_pixbuf-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libcairo.so.2",
+        "libdbus-1.so.3",
+        "libwebkit2gtk-4.1.so.0",
+        "libgtk-3.so.0",
+        "libsoup-3.0.so.0",
+        "libgio-2.0.so.0",
+        "libjavascriptcoregtk-4.1.so.0",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "sha256": "24e09b2d1bed8c6dbea651a5efadbcdba00efefdd463501a691ee590130410f4"
+    },
+    "junban-plugin-host": {
+      "format": "ELF",
+      "machines": [
+        "x86_64"
+      ],
+      "imports": [
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "sha256": "e307f54f1247967da2abc4518fca688ed56fae7395756ab8b33ef983090852e2"
+    }
+  },
+  "assets_sha256": {
+    ".vite/manifest.json": "be7d41f3ec9abad1a0164b111e606b3ea4db28274372aad552e75bc0d4a3414f",
+    "assets/AIChatRoute-CqHRAHXX.js": "a344b1ce7a6a7203697ff9e125c7914293df43dd151ee3fce55f184be58c560e",
+    "assets/AiTab-dD6MXVwH.js": "81d16324eeeecc7b75f4e89d5e303d9c188dc7e1548e046761f0b9f3e286154a",
+    "assets/MarkdownPreview-DUsOGMdh.js": "aefa50db58cd0b2f9736972badc1a26de8035e7b5c17df29dee11efb974d3e0f",
+    "assets/PluginBrowser-AC27Z_C0.js": "35474b3c1927f3bd88f7f8323d1eadf70c4b50f7420940f35ceef6bd9bbfcdb6",
+    "assets/PluginsTab-DdE_mTaO.js": "0598502fd3d40f5cde1fef16779bbd66da6e2a83a5a9e2f5b765fb08e9143cdc",
+    "assets/VoiceTab-1obd90TZ.js": "23bb5880f7c48657488c0d5095dc2dd739979fd3cde87d5918c30a67b3a82406",
+    "assets/__vite-browser-external-wwA6K3d-.js": "1c287e9896ae1bde3a3fa17f0d2ff9efebf81b702c3ccaa6568b8168896a112e",
+    "assets/capture-Cp5OZ5AX.js": "3cbe4b40198c1436954220f600945e319bc13e7a83c21d79a65eb7cff4fc9170",
+    "assets/configure-transformers-BejVRECB.js": "0f4c22eacd9e4cfd5146606e40ab21538ccb5287a3accf960fb3278e669608f6",
+    "assets/core-CwBWH9_g.js": "747d7aa5e025963e2a521eb55b61b9c50bcda50475e4f9cc12cc251a9b0c9f64",
+    "assets/dist-CIBWLyqC.js": "0eec17c15d701d3a2ff3774690eae2742126efafa7a08f8e172df465965d7a11",
+    "assets/download-Cxx86how.js": "8060083d92b75026992f5a1fa97f494d3f2b159d624a1b7e70af160d80667a18",
+    "assets/event-BPUXyo88.js": "ea52063b7dbb5f2dafaa717d6286475f537e2aa896a52cfe307627070e8eff43",
+    "assets/kokoro-B-PNQoaf.js": "9defa20c8c2cf2d1fa178128626495a1bb5f325ee1a3401ab2a6001b0a8d4934",
+    "assets/kokoro-b8stq_qQ.js": "7cd4c40fcb7caa42e4cb939579cf15b400e6083e8a2e7418854c6ab6dabdefdb",
+    "assets/kokoro.worker-DRje1oc2.js": "ff8af52ce8664ade2b4551541f4e9fd3fd4ce4811faf5bdc944601dd61ecfd0b",
+    "assets/lib-BZdI0fdB.js": "43a844fb4a1ae50fc214e22ac886ee82b4efa1a49fd7fe7f3bd0f3501f40cad4",
+    "assets/load-kokoro-Bj_JBipU.js": "c0404128af25ea93219a4dc0c044711647ff1b566000b9044fa8ac1b6831ca50",
+    "assets/load-kokoro-cYnwNlCq.js": "b1e58019dd3214fcd85d509045f9de027c7e60e8cd6ad90ce1fc215f746b32de",
+    "assets/load-piper-B4ekere2.js": "74c80df7273c0e824d3f2e8aa84577b23dd902dffdeb517b946a41b8763d206b",
+    "assets/load-piper-CJu0_FfM.js": "1ebfa1b3801b484131c3b2dfd3170507bc5f6dcfed5890c6b5a79285f020b411",
+    "assets/load-vad-GoTHP7qB.js": "b5278ba60bdf3c053d5d50777040cf040e8f20bc144d6f8ce61214e1097bbcee",
+    "assets/load-whisper-CWY0NZtW.js": "3831ce653e46debf93943b362eaa760c7457e96c39ceda3d637d05115bad655a",
+    "assets/load-whisper-CqnTfNxj.js": "5b44cddbf516714606913e50fd5aa8f979dc125a24e4bc1577c4a3b1ce2e28f6",
+    "assets/local-BUuEibQM.js": "657adec0d6b15863aca947a1d263e9cee4eb2ae4a71554807fdb0d461508a2a4",
+    "assets/local-adapters-6VpZ4bCh.js": "fedfd4e1159b01d5dd1831adc082f24279f935f848d21805d3b5529cbe81cec4",
+    "assets/main-Cbh5vCog.js": "32428c4d89c9d18d3a612214f3e5d126b3234d6f4e0baadae25b1e94f3cab132",
+    "assets/manifest--hslZIxP.js": "95f97a7fc2521bffd3b3364c03cc8b1724888cef323a2227412eb457390335f6",
+    "assets/microphone-CkhsfgPt.js": "827922202ceb8528567667840d3cff67326773b01e9b24e090fd2519d43eab73",
+    "assets/ort-wasm-simd-threaded-4byDm7i3.wasm": "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3",
+    "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs": "c57ca56328877353a575e51bbca6f18450027d6c9bf2307a2cb2c41363b4de9f",
+    "assets/ort-wasm-simd-threaded-Cb7Av1V2.js": "ee8717876d9ed0140002b770e1b30e1c9ae8fcffbc1dc9a804ef42b12bf87eac",
+    "assets/ort-wasm-simd-threaded-CvumRTxy.js": "83d1d4241fff72b659463a9b5df2f784889476e0a55b6b4d0bd37d65ae6a5186",
+    "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+    "assets/ort-wasm-simd-threaded-DnY7SSyJ.js": "643d6e159f14eeae9b43b812da5be1a8499b3e153758132719d72af5a546f597",
+    "assets/ort-wasm-simd-threaded-HPx9Fdz-.js": "85b6f40290ec1ac0d0bfcd536de82c67911f2c4a3b95dcd6518af4052065fc47",
+    "assets/ort-wasm-simd-threaded-qh98TCA_.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+    "assets/ort.wasm.bundle.min-BP9ctMzq.js": "3e41c2a5fc2107ec2971ad3edbd5ebebc6392ce0455f7a756e4c488c06ff1402",
+    "assets/ort.wasm.bundle.min-BksmZ1-t.js": "964f345604fd94c262cde348cb770f7c93d8ef229790fc36b653003bbc453ec4",
+    "assets/piper-o91UDS6e-B38A6Qtd.js": "1ae1bd24b91b24589da13c24dce7d7429e1db2409694410d7b69cb6fa33cafce",
+    "assets/piper-o91UDS6e-J5iYteIH.js": "ff7264fae6bf7713a2c66b89f978704c583b627469cba9d0307bddb6087c38ed",
+    "assets/piper-tts-web-0MWruBpN.js": "cbf6e80cefb88a65b38ecd707f174e44b1146d4eeb549ae542bc42cab9527287",
+    "assets/piper-tts-web-v_nXYUsY.js": "d90717826256c4be8e25497f78a7513ca04de97713253b3d83bbc7fbd4e64d43",
+    "assets/piper.worker-CElM_A7A.js": "deae167860afbfad0dad0193be37cf9c86730e41360aeaae2e493974fc479c3f",
+    "assets/piper_phonemize-BLiv7uAp.js": "b44e75aa32734e4afd61fe3184c5ffe437fb25a76054ce01b65f4a29af2b3abb",
+    "assets/piper_phonemize-CobbV0n5.data": "29f1025eb23a5b5c192cd14a6efbce4509402ff265405072ee6f7d1a09b78f8c",
+    "assets/piper_phonemize-DXOsfxfN.js": "76d98267bad067010925d6bb38c07c62b25a8975b8af93c884de8060b38d5ca9",
+    "assets/piper_phonemize-DqQsg3fG.wasm": "b777cd107a91d2bcc6a1ea46f2c26a662a7407394fe84589198aeaa83dd7a9d6",
+    "assets/protocol-CUPqTxHG.js": "d8ae34eb6df20d92e030bcb7624363e57019ba1ded23e6af82ae632b176c5bb4",
+    "assets/rolldown-runtime-COiEfhsA.js": "174e7e98105b02138bee9b4c62dfc8a01980db395f9e6c916db999c091115562",
+    "assets/rolldown-runtime-C_GRQDe_.js": "d2ff715c7c662e0fb332dfa64b35d83dbd449b28227a784ba9446151cd0b3a8d",
+    "assets/same-origin-assets-Cl_OAojW.js": "a791bf3cdf58dde5d3e9bc0a3cfd578268d5f773911b255cdf6e62b593f56d17",
+    "assets/silero_vad_v5-DTO5FgpV.js": "f67bcc20df0ab4e56f98a97b96c60cccc008ae8221315c89b1133f089eefb035",
+    "assets/silero_vad_v5-Dt9-bTDn.onnx": "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f",
+    "assets/src-BTXrwTZi.css": "9726157f83b610abc8603f766e3439f72a56bb78d1154852f27c20f988aee589",
+    "assets/src-iehfmP49.js": "10dd393d699bd63d02e1ad46586776eeef52047b819ef6407a26d37eef34490b",
+    "assets/transformers.web-B2eQ_X8O.js": "f032ad14c2a41e639da38230b82d8bb99ae1948539f0755fc4690a1862c216db",
+    "assets/transformers.web-CRVo2NTj.js": "e62f6aa98c96426f1df333f240b5ea33be833b01a9f1549f8419f8d8a90ba641",
+    "assets/transformers.web-CqJE59x5.js": "83a6251234dcf541e83f923c8657a6295851f641077b38936ba0eb485034e180",
+    "assets/transport-BzW96DIx.js": "a96bf990751933f8d463338992b366df25b6dad780e397f5eba8f07fe287e60b",
+    "assets/useAiConfigController-Dj70QF35.js": "c86cc659973de598430c47b2619f5d6646449d5dd4b13b8c06c56040f4ec3eae",
+    "assets/vad-loader-G3Zx8HPs.js": "3de29de46a2e0e24fa1a0e87d8fe1b5f3189fdc867e348dcc75fe303ff6c1dbd",
+    "assets/vad.worklet.bundle.min-Dwb7F8gx.js": "b99e852e6afd95600e17da4719083513c1c015646383469c9e97bf1c667dc90f",
+    "assets/voices_static-D_OtJDHM--6wK0HO3.js": "563047abfe8d0f4eba573f4673e560db4497a4a2f2045e61c99fed070fd5f7f3",
+    "assets/voices_static-D_OtJDHM-B3vNA43t.js": "09a6a797700bd711c8c9859bf601fe0bd1006990f225951bfd04ac58868b98d3",
+    "assets/whisper.worker-DOeGeCPD.js": "e683b80fa0d89a4c325ea8610a3a4bafff608b337558da191f2e4fc0d40b0424",
+    "capture.html": "b3d3a6ca98e413eef7bd45bae19857531c185bf83f7f8ea80bc0a48da63d1c99",
+    "images/apple-touch-icon.png": "b9ab64a135ebce99c5d81d634db225545a1d3618aac764166c8d9b0e2bde0a5f",
+    "images/favicon-16x16.png": "b3f36646d9b7177053b492b5bd8c6944551d6219806ec89eb92815b1a1d9380d",
+    "images/favicon-32x32.png": "bdc728f66e8cbb711cde3227ef48977a4305d3f5537e31010ab3d3fd8d32cb3d",
+    "images/logo.svg": "7664e5d28ba27fb1141e6af5f9cf2b0eda945693e9055820f6aea0f0a01a91db",
+    "index.html": "012f4c07bd7c722430a72fc55a8664751b2267009b34f58d7a6870142606c102"
+  }
+}

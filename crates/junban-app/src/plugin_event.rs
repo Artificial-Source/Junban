@@ -1724,6 +1724,22 @@ mod tests {
     }
 
     #[test]
+    fn retained_monthly_task_rejects_invalid_anchor_at_decode() {
+        let mut encoded = serde_json::to_value(task(7)).unwrap();
+        encoded["due_date"] = serde_json::json!("2026-08-06");
+        encoded["recurrence_rule"] = serde_json::json!("monthly");
+        for anchor in [1, 31] {
+            encoded["recurrence_anchor_day"] = serde_json::json!(anchor);
+            let task: Task = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(task.recurrence_anchor_day.unwrap().get(), anchor);
+        }
+        for anchor in [0, 32] {
+            encoded["recurrence_anchor_day"] = serde_json::json!(anchor);
+            assert!(serde_json::from_value::<Task>(encoded.clone()).is_err());
+        }
+    }
+
+    #[test]
     fn task_snapshot_one_field_invariant_matrix_fails_closed() {
         let baseline = task(7);
         let malformed = vec![
@@ -1756,14 +1772,6 @@ mod tests {
                     ("due_date", serde_json::json!("2026-08-06")),
                     ("recurrence_rule", serde_json::json!("weekly")),
                     ("recurrence_anchor_day", serde_json::json!(5)),
-                ],
-            ),
-            with_json_fields(
-                &baseline,
-                &[
-                    ("due_date", serde_json::json!("2026-08-06")),
-                    ("recurrence_rule", serde_json::json!("monthly")),
-                    ("recurrence_anchor_day", serde_json::json!(0)),
                 ],
             ),
             with_json_fields(

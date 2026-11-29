@@ -185,25 +185,30 @@ describe("mutation transport retries", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("retries one transport failure with the same idempotency key and body", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockRejectedValueOnce(new TypeError("connection reset"))
-      .mockResolvedValueOnce(jsonResponse(201, mutationEvent()));
+  it("does not replay an unfenced mutation on a lost response", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
     vi.stubGlobal("fetch", fetchMock);
-
     const body = { title: "Retry task", due_date: null };
-    await createTask(body, "11111111-1111-4111-8111-111111111111");
+    const operation = "11111111-1111-4111-8111-111111111111";
+    await expect(createTask(body, operation)).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(init.credentials).toBe("same-origin");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": operation });
+    expect(init.body).toBe(JSON.stringify(body));
+  });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [, init] of fetchMock.mock.calls) {
-      const requestInit = init as RequestInit;
-      expect(requestInit.credentials).toBe("same-origin");
-      expect(requestInit.headers).toMatchObject({
-        "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
-      });
-      expect(requestInit.body).toBe(JSON.stringify(body));
-    }
+  it("does not infer permission to replay an operator or provider effect", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      authenticatedJson("/api/v1/plugins/community-policy", {
+        method: "PUT",
+        body: { enabled: false },
+        retryNetwork: true,
+      }),
+    ).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a fenced write single-shot so only its caller can replay it", async () => {
@@ -360,7 +365,7 @@ describe("mutation transport retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("times out hanging ordinary fetches once per attempt and retries mutations with the same key", async () => {
+  it("reports an ordinary write timeout without dispatching a second request", async () => {
     vi.useFakeTimers();
     const body = { title: "Hanging create" };
     const opId = "22222222-2222-4222-8222-222222222222";
@@ -381,7 +386,7 @@ describe("mutation transport retries", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const pending = createTask(body, opId);
-    // Attach rejection handler before advancing timers so the retry rejection is not unhandled.
+    // Attach the handler before advancing the synthetic deadline.
     const expectation = expect(pending).rejects.toMatchObject({
       name: "NetworkError",
       message: "Request timed out",
@@ -390,11 +395,9 @@ describe("mutation transport retries", () => {
     } satisfies Partial<NetworkError>);
 
     await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
-    await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
     await expectation;
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const [, init] of fetchMock.mock.calls) {
       const requestInit = init as RequestInit;
       expect(requestInit.headers).toMatchObject({ "Idempotency-Key": opId });

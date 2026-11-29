@@ -5199,6 +5199,63 @@ async fn create_automation_via_api(
 }
 
 #[tokio::test]
+async fn recurrence_preview_requires_read_and_never_changes_the_task_or_revision() {
+    let context = TestContext::new();
+    let (_, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_, data_token, _) = create_automation_via_api(&context, &["data"]).await;
+    let created = create_task(&context, "Review subscription").await;
+    let uri = format!(
+        "/api/v1/tasks/{}/recurrence-preview",
+        task_id_from(&created)
+    );
+    let revision = created["event"]["snapshot"]["task"]["revision"]
+        .as_u64()
+        .unwrap();
+    let before = get_json(&context, "/api/v1/sync-state").await.1;
+    let preview = |token: &str, base_revision| {
+        bearer(Method::POST, &uri, token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "base_revision": base_revision, "recurrence_rule": "monthly",
+                    "due_date": "2090-01-31", "due_time": null,
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        context
+            .request(preview(&data_token, revision))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        context
+            .request(preview(&read_token, revision + 1))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let response = context.request(preview(&read_token, revision)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["base_revision"], revision);
+    assert_eq!(
+        body["occurrences"],
+        json!([
+            {"due_date": "2090-02-28"}, {"due_date": "2090-03-31"}, {"due_date": "2090-04-30"},
+        ])
+    );
+    assert_eq!(get_json(&context, "/api/v1/sync-state").await.1, before);
+    assert_eq!(
+        list_titles(&context, "status=pending").await,
+        ["Review subscription"]
+    );
+}
+
+#[tokio::test]
 async fn automation_credential_create_list_revoke_idempotent_and_secret() {
     let mut context = TestContext::new();
     let (id, token, _) = create_automation_via_api(&context, &["read"]).await;

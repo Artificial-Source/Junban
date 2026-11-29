@@ -21,12 +21,12 @@ The source is each retained task’s effective completion instant, not the lates
 
 ## Deferred-item accounting
 
-| Earlier item | Product decision |
-| --- | --- |
-| W2-056 | Bounded retained completion total and daily buckets, with the limits above. Not event-log completeness. |
-| W2-057 | First-run capture, useful empty states, navigation and instruction copy belong to the everyday shell and planning packages. |
-| W2-058 | Clarify catalog/schema/help and test real scope-limited requests, not a parallel CLI or a broader MCP principal. |
-| W2-059 | Compare matched source builds, workload and units; server cgroup memory, browser asset transfer and MCP process RSS are different measurements. |
-| W2-060 | Native packaging, title bar, lifecycle, access boundary and whole-process-tree measurements stay with the desktop branch. |
+| Earlier item | Product decision                                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| W2-056       | Bounded retained completion total and daily buckets, with the limits above. Not event-log completeness.                                         |
+| W2-057       | First-run capture, useful empty states, navigation and instruction copy belong to the everyday shell and planning packages.                     |
+| W2-058       | Clarify catalog/schema/help and test real scope-limited requests, not a parallel CLI or a broader MCP principal.                                |
+| W2-059       | Compare matched source builds, workload and units; server cgroup memory, browser asset transfer and MCP process RSS are different measurements. |
+| W2-060       | Native packaging, title bar, lifecycle, access boundary and whole-process-tree measurements stay with the desktop branch.                       |
 
 Earlier screen or storage regressions are not counted as new product features; upstream evidence remains authoritative for them. No new account, sync service, always-on assistant, profile telemetry or permission channel was added.

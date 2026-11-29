@@ -444,8 +444,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 /**
- * Retry only ambiguous network failures, once, with the same key/body.
- * HTTP error envelopes and aborts are never retried.
+ * Retry an explicitly repeatable read once. Never use this to resolve an
+ * ambiguous write: only its owner knows the credential, epoch, body and key.
  */
 async function withNetworkRetry<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -516,22 +516,20 @@ async function sendJsonNoIdempotency<T>(
     body?: unknown;
   },
 ): Promise<T> {
-  return withNetworkRetry(async () => {
-    const headers =
-      options.body === undefined
-        ? authHeaders()
-        : { ...authHeaders(), "Content-Type": "application/json" };
-    return rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  });
+  const headers =
+    options.body === undefined
+      ? authHeaders()
+      : { ...authHeaders(), "Content-Type": "application/json" };
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -561,21 +559,19 @@ async function sendMutation<T>(
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
-  const body = options.body === undefined ? undefined : JSON.stringify(options.body);
-  const send = () =>
-    rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body,
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  if (options.expectedEventEpoch === undefined) return withNetworkRetry(send);
-  headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
-  return send();
+  if (options.expectedEventEpoch !== undefined) {
+    headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
+  }
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -602,9 +598,8 @@ export type AuthenticatedRequestOptions = {
    */
   timeoutMs?: number | null;
   /**
-   * Retry one ambiguous network failure with the same headers/body.
-   * Default: true for non-GET. Streaming POSTs must pass false — never
-   * auto-replay after an ambiguous dispatch.
+   * Opt in to one retry for a repeatable GET. A lost effect response never
+   * silently re-dispatches provider, plugin, or workspace authority.
    */
   retryNetwork?: boolean;
 };
@@ -634,7 +629,7 @@ export async function authenticatedFetch(
   options: AuthenticatedRequestOptions = {},
 ): Promise<Response> {
   const method = options.method ?? "GET";
-  const retryNetwork = options.retryNetwork ?? method !== "GET";
+  const retryNetwork = options.retryNetwork === true && method === "GET";
   const run = () =>
     rawFetch(
       path,
@@ -672,7 +667,7 @@ export async function authenticatedJson<T>(
       { timeoutMs: options.timeoutMs },
       parseResponse<T>,
     );
-  return (options.retryNetwork ?? method !== "GET") ? withNetworkRetry(run) : run();
+  return options.retryNetwork === true && method === "GET" ? withNetworkRetry(run) : run();
 }
 
 /**

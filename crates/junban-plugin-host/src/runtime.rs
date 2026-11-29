@@ -928,6 +928,8 @@ fn cancelled_host_error() -> bindings::junban::plugin::types::HostError {
 
 impl bindings::junban::plugin::types::Host for StoreState {}
 
+impl bindings::junban::plugin::completion_types::Host for StoreState {}
+
 impl bindings::junban::plugin::host_tasks::Host for StoreState {
     fn query_tasks(
         &mut self,
@@ -945,6 +947,33 @@ impl bindings::junban::plugin::host_tasks::Host for StoreState {
             HostCallReply::QueryTasks(neutral::WitResult::Ok(page)) => Ok(Ok(page.into())),
             HostCallReply::QueryTasks(neutral::WitResult::Err(error)) => Ok(Err(error.into())),
             HostCallReply::Cancelled(HostCallKind::QueryTasks) => Ok(Err(cancelled_host_error())),
+            _ => Err(wasmtime::Error::msg("capability reply kind mismatch")),
+        }
+    }
+}
+
+impl bindings::junban::plugin::host_completions::Host for StoreState {
+    fn count_completed(
+        &mut self,
+        window: Option<bindings::junban::plugin::completion_types::CompletionWindow>,
+    ) -> wasmtime::Result<
+        Result<
+            bindings::junban::plugin::completion_types::CompletionSummary,
+            bindings::junban::plugin::types::HostError,
+        >,
+    > {
+        let window = window
+            .map(TryInto::try_into)
+            .transpose()
+            .map_err(|_| self.failure(HostFailureCode::ResourceLimit))?;
+        match self.callback(HostCallRequest::CountCompleted(window))? {
+            HostCallReply::CountCompleted(neutral::WitResult::Ok(summary)) => {
+                Ok(Ok(summary.into()))
+            }
+            HostCallReply::CountCompleted(neutral::WitResult::Err(error)) => Ok(Err(error.into())),
+            HostCallReply::Cancelled(HostCallKind::CountCompleted) => {
+                Ok(Err(cancelled_host_error()))
+            }
             _ => Err(wasmtime::Error::msg("capability reply kind mismatch")),
         }
     }
@@ -1519,8 +1548,20 @@ fn add_actual_imports(linker: &mut Linker<StoreState>, imports: &[String]) -> wa
                     state
                 })?;
             }
+            "junban:plugin/completion-types@0.1.0" => {
+                plugin::completion_types::add_to_linker::<StoreState, HasSelf<StoreState>>(
+                    linker,
+                    |state| state,
+                )?;
+            }
             "junban:plugin/host-tasks@0.1.0" => {
                 plugin::host_tasks::add_to_linker::<StoreState, HasSelf<StoreState>>(
+                    linker,
+                    |state| state,
+                )?;
+            }
+            "junban:plugin/host-completions@0.1.0" => {
+                plugin::host_completions::add_to_linker::<StoreState, HasSelf<StoreState>>(
                     linker,
                     |state| state,
                 )?;
@@ -1620,15 +1661,20 @@ mod tests {
 
     use junban_plugin_sdk::{
         AuthorityFence, CallbackFence, Capability, ChildFrame, HOST_CALL_KINDS, HostCallKind,
-        HostFailureCode, InvocationOutcome, InvocationRequest, ParentFrame, Permission,
-        PermissionScope, RuntimeLimits, RuntimeProfile, UnscopedPermission,
-        canonical_permission_hash, inspect_component_for_runtime, private_body_types as neutral,
+        HostCallReply, HostCallRequest, HostFailureCode, InvocationMode, InvocationOutcome,
+        InvocationRequest, ParentFrame, ParentMessage, Permission, PermissionScope, RuntimeLimits,
+        RuntimeProfile, UnscopedPermission, canonical_permission_hash, decode_host_call_request,
+        inspect_component_for_runtime, private_body_types as neutral,
     };
-    use wasmtime::{Config, Engine, component::Linker};
+    use wasmtime::{Config, Engine, StoreLimitsBuilder, component::Linker};
+    use wasmtime_wasi::{WasiCtxBuilder, p2::pipe::MemoryOutputPipe};
+
+    use crate::bindings::junban::plugin::host_completions::Host as _;
 
     use super::{
-        CancelResult, InvokeRequest, LoadRequest, LoadedRuntime, OutboundMessage, PendingCallback,
-        SharedInvocationAdmission, SharedRuntimeStatus, StopReason, StoreState, add_actual_imports,
+        CallbackBridge, CancelResult, InvocationState, InvokeRequest, LoadRequest, LoadedRuntime,
+        OutboundMessage, PendingCallback, RuntimeLimiter, SharedInvocationAdmission,
+        SharedRuntimeStatus, StopReason, StoreState, add_actual_imports,
     };
 
     fn fence() -> AuthorityFence {
@@ -1644,7 +1690,9 @@ mod tests {
     #[test]
     fn selective_linker_covers_all_generated_host_import_adapters() {
         const INTERFACES: &[&str] = &[
+            "junban:plugin/completion-types@0.1.0",
             "junban:plugin/host-tasks@0.1.0",
+            "junban:plugin/host-completions@0.1.0",
             "junban:plugin/host-projects@0.1.0",
             "junban:plugin/host-tags@0.1.0",
             "junban:plugin/host-settings@0.1.0",
@@ -1654,7 +1702,7 @@ mod tests {
             "junban:plugin/host-log@0.1.0",
             "junban:plugin/host-services@0.1.0",
         ];
-        assert_eq!(HOST_CALL_KINDS.len(), 11);
+        assert_eq!(HOST_CALL_KINDS.len(), 12);
 
         let mut config = Config::new();
         config.wasm_component_model(true);
@@ -1665,6 +1713,146 @@ mod tests {
             .map(|interface| (*interface).to_owned())
             .collect::<Vec<_>>();
         add_actual_imports(&mut linker, &imports).unwrap();
+    }
+
+    fn completion_callback_store(
+        mode: InvocationMode,
+        grant: bool,
+    ) -> (StoreState, mpsc::Receiver<OutboundMessage>) {
+        let grants: Vec<_> = grant
+            .then_some(Permission {
+                capability: Capability::TasksRead,
+                scope: PermissionScope::Unscoped(UnscopedPermission {}),
+            })
+            .into_iter()
+            .collect();
+        let fence = fence();
+        let status = Arc::new(SharedRuntimeStatus::new(
+            fence.plugin_id.clone(),
+            Arc::new(SharedInvocationAdmission::default()),
+        ));
+        status.mark_loaded();
+        status.start(fence.clone(), Duration::from_secs(5)).unwrap();
+        let (outbound, receiver) = mpsc::sync_channel(1);
+        let store = StoreState {
+            limiter: RuntimeLimiter {
+                inner: StoreLimitsBuilder::new().build(),
+                resource_failure: false,
+            },
+            table: wasmtime::component::ResourceTable::new(),
+            wasi: WasiCtxBuilder::new().build(),
+            stderr: MemoryOutputPipe::new(1),
+            bridge: CallbackBridge { outbound, status },
+            grants: grants.clone(),
+            runtime_limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
+            invocation: Some(InvocationState {
+                fence,
+                mode,
+                grants,
+                next_callback_id: 1,
+                log_bytes: 0,
+                host_failure: None,
+            }),
+        };
+        (store, receiver)
+    }
+
+    #[test]
+    fn completion_host_call_returns_typed_success_error_and_cancellation() {
+        let summary = neutral::CompletionSummary {
+            as_of_date: "2026-11-29".into(),
+            from: "2026-11-23".into(),
+            before: "2026-11-30".into(),
+            count: 42,
+        };
+        let error = neutral::HostError {
+            code: neutral::ErrorCode::Unavailable,
+            field: None,
+            message: "completion count unavailable".into(),
+        };
+        let kind = HostCallKind::CountCompleted;
+        for (window, reply, expected) in [
+            (
+                None,
+                HostCallReply::CountCompleted(neutral::WitResult::Ok(summary.clone())),
+                Ok(summary),
+            ),
+            (
+                Some(neutral::CompletionWindow {
+                    from: "2026-11-23".into(),
+                    before: "2026-11-30".into(),
+                }),
+                HostCallReply::CountCompleted(neutral::WitResult::Err(error.clone())),
+                Err(error),
+            ),
+            (
+                None,
+                HostCallReply::Cancelled(kind),
+                Err(neutral::HostError {
+                    code: neutral::ErrorCode::Cancelled,
+                    field: None,
+                    message: "capability call cancelled".into(),
+                }),
+            ),
+        ] {
+            let (mut store, receiver) = completion_callback_store(InvocationMode::Render, true);
+            let status = Arc::clone(&store.bridge.status);
+            let binding_window = window.clone().map(Into::into);
+            let result = std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    // A failed assertion must still unblock the host trait call.
+                    struct UnloadOnDrop(Arc<SharedRuntimeStatus>);
+                    impl Drop for UnloadOnDrop {
+                        fn drop(&mut self) {
+                            self.0.mark_unloaded();
+                        }
+                    }
+                    let status = UnloadOnDrop(status);
+                    let message = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+                    let ChildFrame::CapabilityRequest {
+                        callback,
+                        kind: actual_kind,
+                        ..
+                    } = message.frame
+                    else {
+                        panic!("expected completion callback");
+                    };
+                    assert_eq!(actual_kind, kind);
+                    assert_eq!(callback.authority(), fence());
+                    assert_eq!(
+                        decode_host_call_request(actual_kind, &message.body).unwrap(),
+                        HostCallRequest::CountCompleted(window),
+                    );
+                    let (frame, body) = reply.into_parent_message(callback).unwrap().into_parts();
+                    status
+                        .0
+                        .route_callback(ParentMessage::new(frame, body))
+                        .unwrap();
+                });
+                store.count_completed(binding_window).unwrap()
+            });
+            let result = result
+                .map(|summary| summary.try_into().unwrap())
+                .map_err(|error| error.try_into().unwrap());
+            assert_eq!(result, expected);
+        }
+    }
+
+    #[test]
+    fn completion_host_call_denies_missing_grant_and_resync() {
+        for (mode, grant) in [
+            (InvocationMode::Render, false),
+            (InvocationMode::Resync, true),
+        ] {
+            let (mut store, receiver) = completion_callback_store(mode, grant);
+            // Avoid waiting for any callback that a regression might dispatch.
+            drop(receiver);
+            assert!(store.count_completed(None).is_err());
+            assert_eq!(
+                store.invocation.unwrap().host_failure,
+                Some(HostFailureCode::PermissionDenied),
+            );
+        }
     }
 
     #[test]

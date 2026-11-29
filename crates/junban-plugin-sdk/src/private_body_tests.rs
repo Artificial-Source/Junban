@@ -376,6 +376,19 @@ fn every_host_request_success_allowed_error_and_cancel_has_a_golden() {
             "4d184de8d0094b5189e34757ce50affb4a6f729ba2a29bceedf833e28731c9a7",
         ),
         (
+            HostCallRequest::CountCompleted(None),
+            r#"{"tag":"count-completed","val":null}"#,
+            "d9704126345c20d879d95ec5b6f1bf7e4b99de3bfe7671a3714455b051ce85e3",
+        ),
+        (
+            HostCallRequest::CountCompleted(Some(CompletionWindow {
+                from: "2026-11-23".into(),
+                before: "2026-11-30".into(),
+            })),
+            r#"{"tag":"count-completed","val":{"from":"2026-11-23","before":"2026-11-30"}}"#,
+            "97eadad99109d79cabfd732949ad9461692baaccb6cd3694cd6d938d068cbf8c",
+        ),
+        (
             HostCallRequest::QueryProjects(CatalogQuery {
                 cursor: None,
                 limit: 1,
@@ -470,6 +483,16 @@ fn every_host_request_success_allowed_error_and_cancel_has_a_golden() {
             "e8b28f7d06fbaad72a03b183a4ccac686c4b9497286b57f0e11ad862811236f8",
         ),
         (
+            HostCallReply::CountCompleted(WitResult::Ok(CompletionSummary {
+                as_of_date: "2026-11-29".into(),
+                from: "2026-11-23".into(),
+                before: "2026-11-30".into(),
+                count: 42,
+            })),
+            r#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":42}}}"#,
+            "b205b56ecf341b05175a2bf2eb3bca4048275c2ce2ebbcd2d3333d81034429a6",
+        ),
+        (
             HostCallReply::QueryProjects(WitResult::Ok(ProjectPage {
                 items: Vec::new(),
                 next_cursor: None,
@@ -559,6 +582,11 @@ fn every_host_request_success_allowed_error_and_cancel_has_a_golden() {
             HostCallReply::QueryTasks(WitResult::Err(host_error())),
             r#"{"tag":"query-tasks","val":{"tag":"err","val":{"code":"unavailable","field":null,"message":"later"}}}"#,
             "eaa64fa8923cfcfb59fa0d5c6d4b95959e183fea1bee72171f228c27df68204e",
+        ),
+        (
+            HostCallReply::CountCompleted(WitResult::Err(host_error())),
+            r#"{"tag":"count-completed","val":{"tag":"err","val":{"code":"unavailable","field":null,"message":"later"}}}"#,
+            "4518477a25eeaab9f56fdd0464ac10f557180d7b1735bf416b5232583b3ac92d",
         ),
         (
             HostCallReply::QueryProjects(WitResult::Err(host_error())),
@@ -844,6 +872,92 @@ fn canonical_decoder_rejects_structural_kind_branch_byte_and_numeric_alternates(
         request_size: HOST_CALLBACK_BODY_BYTES_MAX as u32 + 1,
     };
     assert!(validate_child_body(&oversized_frame, &[]).is_err());
+}
+
+#[test]
+fn completion_callback_requires_exact_option_kind_record_and_branch() {
+    let kind = HostCallKind::CountCompleted;
+    for body in [
+        br#"{"tag":"count-completed"}"#.as_slice(),
+        br#"{"tag":"count-completed","val":{"from":"2026-11-23"}}"#,
+        br#"{"tag":"count-completed","val":{"from":"2026-11-23","from":"2026-11-23","before":"2026-11-30"}}"#,
+        br#"{"tag":"count-completed","val":{"from":"2026-11-23","before":"2026-11-30","limit":1}}"#,
+        br#"{"tag":"count-completed","val":{"before":"2026-11-30","from":"2026-11-23"}}"#,
+        br#"{"tag":"get-settings","val":null}"#,
+    ] {
+        assert!(validate_child_body(&host_request_frame(kind, body), body).is_err());
+    }
+
+    let error_body = br#"{"tag":"count-completed","val":{"tag":"err","val":{"code":"unavailable","field":null,"message":"later"}}}"#;
+    for (kind, branch) in [
+        (kind, CapabilityReplyKind::Success),
+        (kind, CapabilityReplyKind::Cancelled),
+        (HostCallKind::QueryTasks, CapabilityReplyKind::Error),
+    ] {
+        assert!(
+            validate_parent_body(&host_reply_frame(kind, branch, error_body), error_body).is_err()
+        );
+    }
+    let overflow = br#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":4294967296}}}"#;
+    assert!(
+        validate_parent_body(
+            &host_reply_frame(kind, CapabilityReplyKind::Success, overflow),
+            overflow,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn completion_headers_deny_oversized_bodies_before_transport_reads_them() {
+    struct NoBodyRead;
+
+    impl std::io::Read for NoBodyRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("oversized completion callback should be rejected at the header");
+        }
+    }
+
+    let kind = HostCallKind::CountCompleted;
+    let request = [b' '; 257];
+    let reply = [b' '; 4097];
+    let request_frame = host_request_frame(kind, &request);
+    let reply_frame = host_reply_frame(kind, CapabilityReplyKind::Error, &reply);
+    assert!(read_child_body(&mut NoBodyRead, &request_frame).is_err());
+    assert!(read_parent_body(&mut NoBodyRead, &reply_frame).is_err());
+    assert!(matches!(
+        decode_host_call_request(kind, &request),
+        Err(SdkError::Protocol {
+            field: "body length"
+        })
+    ));
+    assert!(matches!(
+        decode_host_call_reply(kind, CapabilityReplyKind::Error, &reply),
+        Err(SdkError::Protocol {
+            field: "body length"
+        })
+    ));
+
+    let request = HostCallRequest::CountCompleted(Some(CompletionWindow {
+        from: "x".repeat(257),
+        before: "2026-11-30".into(),
+    }));
+    assert!(matches!(
+        request.into_child_message(callback()),
+        Err(SdkError::Protocol {
+            field: "body length"
+        })
+    ));
+    let reply = HostCallReply::CountCompleted(WitResult::Err(HostError {
+        message: "x".repeat(4097),
+        ..host_error()
+    }));
+    assert!(matches!(
+        reply.into_parent_message(callback()),
+        Err(SdkError::Protocol {
+            field: "body length"
+        })
+    ));
 }
 
 proptest! {

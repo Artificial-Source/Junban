@@ -791,6 +791,13 @@ impl PluginCallbackPort for BarrierCallbacks {
         })
     }
 
+    fn count_completed(
+        &self,
+        window: Option<wit::CompletionWindow>,
+    ) -> PluginCallbackFuture<wit::CompletionSummary> {
+        PluginCallbackPort::count_completed(&self.service, window)
+    }
+
     fn query_projects(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::ProjectPage> {
         PluginCallbackPort::query_projects(&self.service, request)
     }

@@ -2948,6 +2948,7 @@ name = "junban-desktop"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "futures-core",
  "gtk",
  "junban-server",
  "junban-storage",
@@ -2971,6 +2972,7 @@ dependencies = [
  "webkit2gtk",
  "windows-sys 0.61.2",
  "winreg",
+ "zbus 6.5.0",
 ]
 
 [[package]]

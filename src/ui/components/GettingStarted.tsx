@@ -12,12 +12,12 @@ export function GettingStarted({
   onDismiss,
 }: GettingStartedProps) {
   return (
-    <section className="mb-3 rounded-lg border border-border bg-surface-secondary p-4 animate-fade-in">
+    <section className="mb-3 animate-fade-in rounded-lg border border-border bg-surface-secondary p-4 motion-reduce:animate-none">
       <h2 className="text-sm font-semibold text-on-surface">Start with one task</h2>
       <p className="mt-1 text-sm text-on-surface-secondary">
         Your tasks are saved on the computer running Junban. No account needed.
       </p>
-      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+      <div className="mt-2 flex flex-col gap-2 md:flex-row md:flex-wrap">
         {EXAMPLES.map((text) => (
           <button
             key={text}

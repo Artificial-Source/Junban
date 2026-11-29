@@ -86,7 +86,7 @@ impl HostedOwner {
             } else {
                 junban_storage::PluginAccess::Unavailable
             };
-            let opened = ProfileOwner::open_with_plugin_access(&profile_dir, access);
+            let opened = ProfileOwner::open_for_owner(&profile_dir, desktop, access);
             let stack = match opened {
                 Ok(owner) => {
                     let token = load_or_create_token(&profile_dir)?;

@@ -226,11 +226,13 @@ pub enum PluginAccess {
 
 impl ProfileOwner {
     pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
-        Self::open_with_plugin_access(profile_dir, PluginAccess::Enabled)
+        Self::open_for_owner(profile_dir, false, PluginAccess::Enabled)
     }
 
-    pub fn open_with_plugin_access(
+    /// Desktop defaults apply only during fresh schema creation under the owner lock.
+    pub fn open_for_owner(
         profile_dir: impl AsRef<Path>,
+        desktop: bool,
         plugins: PluginAccess,
     ) -> Result<Self, OpenError> {
         let profile_dir = profile_dir.as_ref();
@@ -249,7 +251,7 @@ impl ProfileOwner {
         let database_path = profile_dir.join(DATABASE_FILE);
         open_private_file(&database_path)
             .map_err(|error| OpenError::Database(error.to_string()))?;
-        let repository = SqliteRepository::start(database_path, lock, plugins)?;
+        let repository = SqliteRepository::start(database_path, lock, desktop, plugins)?;
         Ok(Self { repository })
     }
 
@@ -1065,7 +1067,12 @@ impl Drop for Worker {
 }
 
 impl SqliteRepository {
-    fn start(database_path: PathBuf, lock: File, plugins: PluginAccess) -> Result<Self, OpenError> {
+    fn start(
+        database_path: PathBuf,
+        lock: File,
+        desktop: bool,
+        plugins: PluginAccess,
+    ) -> Result<Self, OpenError> {
         let profile_dir = database_path
             .parent()
             .ok_or_else(|| {
@@ -1082,10 +1089,12 @@ impl SqliteRepository {
         let join = thread::Builder::new()
             .name("junban-sqlite".to_owned())
             .spawn(move || {
-                let connection = open_connection(&database_path).and_then(|mut connection| {
-                    tx::CommitSubscribers::attach(&mut connection, live_subscribers)?;
-                    Ok(connection)
-                });
+                let connection = open_connection_for_owner(&database_path, desktop).and_then(
+                    |mut connection| {
+                        tx::CommitSubscribers::attach(&mut connection, live_subscribers)?;
+                        Ok(connection)
+                    },
+                );
                 match connection {
                     Ok(mut connection) => {
                         let startup = (plugins == PluginAccess::Enabled)
@@ -5529,7 +5538,12 @@ fn read_sync_state(connection: &Connection) -> Result<SyncState, RepositoryError
         .map_err(|error| RepositoryError::Storage(error.to_string()))
 }
 
+#[cfg(test)]
 fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
+    open_connection_for_owner(path, false)
+}
+
+fn open_connection_for_owner(path: &Path, desktop: bool) -> rusqlite::Result<Connection> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "foreign_keys", true)?;
@@ -5545,7 +5559,7 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
             )),
         )
     })?;
-    migration::migrate(&mut connection, profile_dir)?;
+    migration::migrate_for_owner(&mut connection, profile_dir, desktop)?;
     detail_ops::preserve_cyclic_relation_profile(&connection, profile_dir)?;
     backup_ops::repair_legacy_reconciliation_subjects(&connection, profile_dir).map_err(
         |error| {

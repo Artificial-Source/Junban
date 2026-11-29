@@ -1,7 +1,5 @@
 use super::*;
-use junban_domain::{
-    OperationId, ReminderChannel, ReminderChannelSet, SettingsPatch, TaskDraft, TaskTitle,
-};
+use junban_domain::{OperationId, TaskDraft, TaskTitle};
 use std::{fs, sync::mpsc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -557,18 +555,6 @@ async fn native_presentation_drains_before_profile_release() {
     }));
     let owner = HostedOwner::start(config).await.unwrap();
     let service = &owner.normal.as_ref().unwrap().service;
-    let mut prefs = service.get_settings().await.unwrap().notifications;
-    prefs.channels = ReminderChannelSet::new(vec![ReminderChannel::Native]).unwrap();
-    service
-        .patch_settings(
-            OperationId::new(),
-            SettingsPatch {
-                notifications: Some(prefs),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
     let task = service
         .create_task(
             OperationId::new(),

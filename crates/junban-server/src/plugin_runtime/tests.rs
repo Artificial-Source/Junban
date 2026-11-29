@@ -6346,8 +6346,9 @@ async fn no_plugin_owner_skips_missing_packages_without_changing_enabled_intent(
     let packages = profile_dir.join("plugins");
     let saved = profile_dir.join("saved-packages");
     fs::rename(&packages, &saved).unwrap();
-    let owner = ProfileOwner::open_with_plugin_access(
+    let owner = ProfileOwner::open_for_owner(
         &profile_dir,
+        true,
         junban_storage::PluginAccess::Unavailable,
     )
     .unwrap();

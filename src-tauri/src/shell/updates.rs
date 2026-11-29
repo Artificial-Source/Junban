@@ -91,13 +91,13 @@ pub(super) async fn verified(offer: &Update) -> Result<Vec<u8>, String> {
     #[cfg(target_os = "linux")]
     {
         let version = offer.version.clone();
-        return tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             verify_deb(&bytes, &version)
                 .map(|()| bytes)
                 .map_err(|e| format!("Not a compatible Junban update: {e}"))
         })
         .await
-        .map_err(|_| "Package validation stopped".to_string())?;
+        .map_err(|_| "Package validation stopped".to_string())?
     }
     #[cfg(not(target_os = "linux"))]
     Ok(bytes)

@@ -2471,4 +2471,52 @@ impl TryFrom<binding::KvPage> for neutral::KvPage {
     }
 }
 
+mod completions {
+use super::{neutral, AdapterResult, SdkError};
+use crate::bindings::junban::plugin::completion_types as binding;
+impl From<neutral::CompletionWindow> for binding::CompletionWindow {
+    fn from(value: neutral::CompletionWindow) -> Self {
+        Self {
+            from: value.from,
+            before: value.before,
+        }
+    }
+}
+
+impl TryFrom<binding::CompletionWindow> for neutral::CompletionWindow {
+    type Error = SdkError;
+    fn try_from(value: binding::CompletionWindow) -> AdapterResult<Self> {
+        Ok(Self {
+            from: value.from,
+            before: value.before,
+        })
+    }
+}
+
+impl From<neutral::CompletionSummary> for binding::CompletionSummary {
+    fn from(value: neutral::CompletionSummary) -> Self {
+        Self {
+            as_of_date: value.as_of_date,
+            from: value.from,
+            before: value.before,
+            count: value.count,
+            daily: value.daily,
+        }
+    }
+}
+
+impl TryFrom<binding::CompletionSummary> for neutral::CompletionSummary {
+    type Error = SdkError;
+    fn try_from(value: binding::CompletionSummary) -> AdapterResult<Self> {
+        Ok(Self {
+            as_of_date: value.as_of_date,
+            from: value.from,
+            before: value.before,
+            count: value.count,
+            daily: value.daily,
+        })
+    }
+}
+
+}
 }

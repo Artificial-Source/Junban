@@ -123,10 +123,6 @@ def geometry(window):
     return out('xdotool', 'getwindowgeometry', '--shell', window)
 
 
-def add(pid, title):
-    return task(title)
-
-
 def visible_row(title):
     return find('Complete task: ' + title)
 

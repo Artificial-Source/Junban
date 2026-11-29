@@ -2,10 +2,10 @@
 interface completion-types {
   /// Profile civil dates (YYYY-MM-DD), from inclusive to before exclusive.
   /// The interval must contain between 1 and 31 days.
-  record completion-window { from: string, before: string }
+  record completion-window { %from: string, before: string }
 
   /// A complete count for the returned interval. No truncated totals.
-  record completion-summary { as-of-date: string, from: string, before: string, count: u32 }
+  record completion-summary { as-of-date: string, %from: string, before: string, count: u32 }
 }
 
 interface host-completions {

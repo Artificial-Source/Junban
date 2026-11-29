@@ -684,9 +684,11 @@ test("macOS leaves room for native traffic lights and login read failure does no
   await expect(page.getByText(pluginWarning).first()).toBeVisible();
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();
   await expect(page.getByText("Cmd+Q", { exact: true })).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText(
-    "Quick Capture shortcut already belongs to another app.",
-  );
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Quick Capture shortcut already belongs to another app." }),
+  ).toBeVisible();
   const shortcut = page.getByRole("checkbox", { name: "Enable global shortcut" });
   await expect(shortcut).not.toBeChecked();
   const record = page.getByRole("button", { name: "Record shortcut" });
@@ -734,7 +736,14 @@ test("the hosted browser retains host edits until an operator explicitly enables
       if (body.hosts.includes("rejected.example.ts.net")) {
         await route.fulfill({
           status: 409,
-          json: { error: { code: "conflict", message: "This hostname is not available." } },
+          json: {
+            request_id: "host-policy-conflict",
+            error: {
+              code: "conflict",
+              message: "This hostname is not available.",
+              retryable: false,
+            },
+          },
         });
         return;
       }
@@ -758,7 +767,9 @@ test("the hosted browser retains host edits until an operator explicitly enables
   const draft = page.getByRole("textbox", { name: "Add hostname" });
   await draft.fill("rejected.example.ts.net");
   await page.getByRole("button", { name: "Add host", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("This hostname is not available.");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "This hostname is not available." }),
+  ).toBeVisible();
   await expect(draft).toHaveValue("rejected.example.ts.net");
   await enable.click();
   await expect(enable).toHaveCount(0);
@@ -816,8 +827,9 @@ test("hosted browser keeps fragment authentication and never offers native contr
   await page.goto(`${server.baseUrl}/capture.html`);
   await expect(page.getByText("Quick Capture is available in Junban desktop.")).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings"));
+  await page.goto(appUrlWithToken(server.baseUrl, server.token));
   await expect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(1);
+  await page.goto(`${server.baseUrl}/#/settings`);
   await page.getByRole("button", { name: "Hosted", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Allowed hosts" })).toBeVisible();
   await expect(page.getByRole("banner", { name: "Junban window controls" })).toHaveCount(0);

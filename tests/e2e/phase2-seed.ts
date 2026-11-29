@@ -167,8 +167,14 @@ export async function seedPhase2Workspace(
     );
   }
 
+  // The frozen Today scenes show one creation sequence across several projects.
+  let nextRank = 0;
   const createTask = async (seed: TaskSeed): Promise<string> => {
-    const body: Record<string, unknown> = { title: seed.title, due_date: seed.dueDate ?? null };
+    const body: Record<string, unknown> = {
+      title: seed.title,
+      due_date: seed.dueDate ?? null,
+      sort_order: nextRank++,
+    };
     if (seed.projectId) body.project_id = seed.projectId;
     if (seed.sectionId) body.section_id = seed.sectionId;
     if (seed.parentId) body.parent_id = seed.parentId;

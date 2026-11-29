@@ -113,6 +113,29 @@ async fn untrusted_profile_or_linked_metadata_never_falls_back_to_local_owner() 
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn unprotected_windows_profile_never_falls_back_to_local_owner() {
+    let root = unique_temp("unprotected-profile");
+    let profile = root.join("profile");
+    // Ordinary creation inherits the parent ACL; it does not protect the DACL.
+    fs::create_dir_all(&profile).unwrap();
+    write_runtime(&profile, "127.0.0.1:1".parse().unwrap(), "inert-profile");
+
+    let error = Session::connect(TargetOptions {
+        profile_dir: profile.clone(),
+        server: None,
+        credential_file: None,
+    })
+    .await
+    .err()
+    .expect("discovery must fail closed on the unprotected DACL");
+    assert_eq!(error.code(), "profile_authority_unverified");
+    assert!(!profile.join(TOKEN_FILE).exists());
+    assert!(!profile.join("junban.sqlite3").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn discovered_owner_does_not_take_second_lock() {
     let root = unique_temp("discover");

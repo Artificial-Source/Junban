@@ -9,13 +9,12 @@ use junban_domain::{
 use crate::{
     RequestId, ServerState,
     ai_chat::{
-        AiSse, PreparedPrompt, RUN_GENERATION, preflight_prepared_response,
+        AiSse, AiStreamPermit, PreparedPrompt, RUN_GENERATION, preflight_prepared_response,
         resume_prepared_response, start_prepared_response,
     },
     ai_context::load_recent_messages,
     ai_identity::AiResponseIdentity,
     error::{ApiError, validation_error},
-    sse::SseConnectionPermit,
 };
 
 pub(crate) struct EditInput {
@@ -28,7 +27,7 @@ pub(crate) async fn daily_briefing(
     request_id: RequestId,
     session_id: AiSessionId,
     operation_id: OperationId,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<AiSse, ApiError> {
     let identity = AiResponseIdentity::derive(operation_id);
@@ -118,7 +117,7 @@ pub(crate) async fn rewrite_response(
     operation_id: OperationId,
     kind: AiResponseRewriteKind,
     edit: Option<EditInput>,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<AiSse, ApiError> {
     let identity = AiResponseIdentity::derive(operation_id);

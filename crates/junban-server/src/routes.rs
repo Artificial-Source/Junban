@@ -2203,7 +2203,7 @@ pub async fn reminder_events(
     ))
 }
 
-fn stream_permit(
+pub(crate) fn stream_permit(
     state: &ServerState,
     request_id: &RequestId,
 ) -> Result<crate::sse::SseConnectionPermit, ApiError> {
@@ -2218,7 +2218,7 @@ fn stream_permit(
     })
 }
 
-fn stream_ended(request_id: &RequestId) -> ApiError {
+pub(crate) fn stream_ended(request_id: &RequestId) -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
         "authentication_required",

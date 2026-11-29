@@ -131,6 +131,57 @@ async fn operator_stream_admitted_before_rotation_never_joins_the_new_generation
 }
 
 #[tokio::test]
+async fn operator_rotation_ends_ai_setup_and_buffered_response() {
+    let context = TestContext::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let (release, blocked) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(blocking_chat_fixture(listener, ready, blocked));
+    let uri = format!("/api/v1/ai/sessions/{session}/responses");
+    let request = |op: OperationId| {
+        operation_header_key(authenticated(Method::POST, &uri), &op.to_string())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"message":"Fixture prompt"}"#))
+            .unwrap()
+    };
+    let op = OperationId::new();
+    let active = context.request(request(op)).await;
+    assert_eq!(active.status(), StatusCode::OK);
+    started.await.unwrap(); // The run has queued output; the provider now waits.
+    let (setup, resume) = pause_after_auth(
+        &context.state,
+        Router::new().route(
+            "/api/v1/ai/sessions/{session_id}/responses",
+            post(create_ai_response),
+        ),
+        request(OperationId::new()),
+    )
+    .await;
+    rotate(&context, TOKEN, OperationId::new()).await;
+    resume.notify_one();
+    assert_eq!(setup.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        context
+            .state
+            .ai_runtime()
+            .wait_drained(Duration::from_secs(2))
+            .await
+    );
+    assert!(active.into_body().frame().await.is_none());
+    let run_id = crate::ai_identity::AiResponseIdentity::derive(op).run_id;
+    let run = context
+        .state
+        .service
+        .get_ai_run_state(run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, junban_domain::AiRunPhase::Cancelled);
+    let _ = release.send(());
+    provider.await.unwrap();
+}
+
+#[tokio::test]
 async fn revocation_discards_buffered_catch_up_and_reminders_only_for_that_reader() {
     let context = TestContext::new();
     let (id, first, _) = create_automation_via_api(&context, &["read"]).await;

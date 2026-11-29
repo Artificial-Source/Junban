@@ -1,7 +1,5 @@
 //! Transport-only daily briefing and typed response history routes.
 
-use std::sync::Arc;
-
 use axum::{
     Json,
     extract::{Extension, Path, State, rejection::JsonRejection},
@@ -16,6 +14,7 @@ use crate::{
     ai_chat::AiSse,
     ai_response_actions::{EditInput, parse_focused_task_id},
     error::{ApiError, extract_json_with_limit, operation_id, parse_path_id},
+    sse::StreamAuthority,
 };
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -55,6 +54,7 @@ pub struct EditAiResponseRequest {
 pub async fn create_ai_daily_briefing(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<StreamAuthority>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<EmptyAiResponseActionRequest>, JsonRejection>,
@@ -62,8 +62,8 @@ pub async fn create_ai_daily_briefing(
     let session_id = parse_path_id(&session_id, AiSessionId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let _ = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
-    let permit = acquire_sse(&state, &request_id)?;
-    let serial = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let (permit, serial) =
+        crate::ai_chat::AiStreamPermit::acquire(&state, &request_id, authority).await?;
     crate::ai_response_actions::daily_briefing(
         state,
         request_id,
@@ -101,6 +101,7 @@ pub async fn create_ai_daily_briefing(
 pub async fn edit_ai_response(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<StreamAuthority>,
     Path((session_id, message_id)): Path<(String, String)>,
     headers: HeaderMap,
     payload: Result<Json<EditAiResponseRequest>, JsonRejection>,
@@ -110,8 +111,8 @@ pub async fn edit_ai_response(
     let operation_id = operation_id(&headers, &request_id)?;
     let body = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
     let focused_task_id = parse_focused_task_id(body.focused_task_id.as_deref(), &request_id)?;
-    let permit = acquire_sse(&state, &request_id)?;
-    let serial = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let (permit, serial) =
+        crate::ai_chat::AiStreamPermit::acquire(&state, &request_id, authority).await?;
     crate::ai_response_actions::rewrite_response(
         state,
         request_id,
@@ -155,6 +156,7 @@ pub async fn edit_ai_response(
 pub async fn retry_ai_response(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<StreamAuthority>,
     Path((session_id, message_id)): Path<(String, String)>,
     headers: HeaderMap,
     payload: Result<Json<EmptyAiResponseActionRequest>, JsonRejection>,
@@ -162,6 +164,7 @@ pub async fn retry_ai_response(
     empty_rewrite(
         state,
         request_id,
+        authority,
         session_id,
         message_id,
         headers,
@@ -197,6 +200,7 @@ pub async fn retry_ai_response(
 pub async fn regenerate_ai_response(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<StreamAuthority>,
     Path((session_id, message_id)): Path<(String, String)>,
     headers: HeaderMap,
     payload: Result<Json<EmptyAiResponseActionRequest>, JsonRejection>,
@@ -204,6 +208,7 @@ pub async fn regenerate_ai_response(
     empty_rewrite(
         state,
         request_id,
+        authority,
         session_id,
         message_id,
         headers,
@@ -217,6 +222,7 @@ pub async fn regenerate_ai_response(
 async fn empty_rewrite(
     state: ServerState,
     request_id: RequestId,
+    authority: StreamAuthority,
     session_id: String,
     message_id: String,
     headers: HeaderMap,
@@ -227,8 +233,8 @@ async fn empty_rewrite(
     let message_id = parse_path_id(&message_id, AiMessageId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let _ = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
-    let permit = acquire_sse(&state, &request_id)?;
-    let serial = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let (permit, serial) =
+        crate::ai_chat::AiStreamPermit::acquire(&state, &request_id, authority).await?;
     crate::ai_response_actions::rewrite_response(
         state,
         request_id,
@@ -241,19 +247,4 @@ async fn empty_rewrite(
         serial,
     )
     .await
-}
-
-fn acquire_sse(
-    state: &ServerState,
-    request_id: &RequestId,
-) -> Result<crate::sse::SseConnectionPermit, ApiError> {
-    state.try_acquire_sse().ok_or_else(|| {
-        ApiError::new(
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "sse_connection_limit",
-            "too many concurrent event streams",
-            true,
-            request_id,
-        )
-    })
 }

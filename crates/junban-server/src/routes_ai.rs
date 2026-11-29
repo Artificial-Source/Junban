@@ -1069,6 +1069,7 @@ pub async fn discover_ai_provider_models(
 pub async fn create_ai_response(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<crate::sse::StreamAuthority>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<CreateAiResponseRequest>, JsonRejection>,
@@ -1076,16 +1077,8 @@ pub async fn create_ai_response(
     let session_id = parse_path_id(&session_id, AiSessionId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
-    let permit = state.try_acquire_sse().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "sse_connection_limit",
-            "too many concurrent event streams",
-            true,
-            &request_id,
-        )
-    })?;
-    let serial = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let (permit, serial) =
+        crate::ai_chat::AiStreamPermit::acquire(&state, &request_id, authority).await?;
     crate::ai_chat::start_response(
         state.clone(),
         &request_id,

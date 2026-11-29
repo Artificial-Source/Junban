@@ -1315,9 +1315,10 @@ where
         apply: TransferApply,
     ) -> Result<CommittedMutation, AppError> {
         let fresh = preview_transfer(apply.format, &apply.content).map_err(map_transfer_error)?;
-        if fresh.content_fingerprint != apply.fingerprint
-            || !validate_preview_matches_apply(&fresh, &apply)
-        {
+        if fresh.content_fingerprint != apply.fingerprint {
+            return Err(AppError::ImportFingerprintMismatch);
+        }
+        if !validate_preview_matches_apply(&fresh, &apply) {
             return Err(AppError::Conflict);
         }
         self.repository

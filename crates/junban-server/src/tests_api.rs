@@ -526,6 +526,21 @@ async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
 }
 
 #[tokio::test]
+async fn task_date_error_names_only_the_field_not_the_input() {
+    let context = TestContext::new();
+    let response = context.request(
+        operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"title":"task","due_date":"private-canary"}"#))
+            .unwrap(),
+    ).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(body["error"]["fields"]["due_date"], "use a real YYYY-MM-DD date");
+    assert!(!body.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context

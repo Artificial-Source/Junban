@@ -265,7 +265,7 @@ pub(crate) fn restore_backup(
         Err(apply_error) => match rollback_live(connection, &rollback_path) {
             Ok(()) => {
                 let _ = fs::remove_file(&rollback_path);
-                Err(apply_error)
+                Err(RepositoryError::RestoreRolledBack(apply_error.to_string()))
             }
             Err(rollback_error) => {
                 // Fail closed across process death even when the damaged SQLite file remains
@@ -3938,7 +3938,7 @@ mod tests {
         let prepared = repo.prepare_restore(backup).await.unwrap();
         FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
         let error = repo.restore_backup(prepared).await.unwrap_err();
-        assert!(matches!(error, RepositoryError::Storage(_)));
+        assert!(matches!(error, RepositoryError::RestoreRolledBack(_)));
         let copied_epoch = POST_COPY_EPOCH.lock().unwrap().clone().unwrap();
         assert_ne!(copied_epoch, epoch_before);
 

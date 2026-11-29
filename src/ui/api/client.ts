@@ -63,6 +63,8 @@ import type {
   PatchTimeSlotRequest,
   ProfileResponse,
   QuickEntryDto,
+  RecurrencePreviewRequest,
+  RecurrencePreviewResponse,
   RelationListResponse,
   ReleaseReminderLeaseRequest,
   ReminderDeliveryLeaseDto,
@@ -991,6 +993,19 @@ export async function parseQuickEntry(
   signal?: AbortSignal,
 ): Promise<QuickEntryDto> {
   return authenticatedJson("/api/v1/parse/quick-entry", {
+    method: "POST",
+    body,
+    signal,
+    retryNetwork: false,
+  });
+}
+
+export function previewTaskRecurrence(
+  taskId: string,
+  body: RecurrencePreviewRequest,
+  signal?: AbortSignal,
+): Promise<RecurrencePreviewResponse> {
+  return authenticatedJson(`/api/v1/tasks/${taskId}/recurrence-preview`, {
     method: "POST",
     body,
     signal,

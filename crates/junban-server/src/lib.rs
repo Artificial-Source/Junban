@@ -1666,6 +1666,10 @@ fn api_route_table() -> Router<ServerState> {
             post(undo_operation),
         )
         .route("/api/v1/parse/quick-entry", post(parse_quick_entry_route))
+        .route(
+            "/api/v1/tasks/{task_id}/recurrence-preview",
+            post(routes::recurrence_preview::preview_task_recurrence),
+        )
         .route("/api/v1/parse/filter", post(parse_filter_route))
         .route("/api/v1/parse/text-import", post(parse_text_import_route))
         .route(
@@ -2656,6 +2660,7 @@ impl Modify for SecurityAddon {
         routes::list_task_activity,
         routes::undo_operation,
         routes::parse_quick_entry_route,
+        routes::recurrence_preview::preview_task_recurrence,
         routes::parse_filter_route,
         routes::parse_text_import_route,
         routes::events,
@@ -2831,6 +2836,11 @@ impl Modify for SecurityAddon {
         dto::MutationResponse,
         dto::ParseQuickEntryRequest,
         dto::QuickEntryDto,
+        dto::QuickEntryFieldDto,
+        dto::QuickEntryTokenDto,
+        routes::recurrence_preview::RecurrencePreviewRequest,
+        routes::recurrence_preview::RecurrencePreviewOccurrence,
+        routes::recurrence_preview::RecurrencePreviewResponse,
         dto::ParseFilterRequest,
         dto::ParsedFilterResponse,
         dto::TaskFilterDto,

@@ -308,6 +308,7 @@ pub struct CreateTaskRequest {
     #[schema(minimum = 1, maximum = 4)]
     #[serde(default)]
     pub priority: Option<u8>,
+    /// First due date for a recurring task; use an owner civil date (YYYY-MM-DD).
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
     #[serde(default)]
     pub due_date: Option<Date>,
@@ -337,6 +338,7 @@ pub struct CreateTaskRequest {
     pub tag_ids: Vec<String>,
     #[serde(default)]
     pub sort_order: Option<i64>,
+    /// Use Junban recurrence syntax, such as `weekly`, `weekdays`, or `every 2 weeks`.
     #[serde(default)]
     pub recurrence_rule: Option<String>,
 }
@@ -408,6 +410,7 @@ pub struct PatchTaskRequest {
     #[serde(default, deserialize_with = "double_option::deserialize")]
     #[schema(value_type = Option<Option<String>>, format = Uuid, nullable = true)]
     pub parent_id: Option<Option<String>>,
+    /// Replace the entire tag list with these exact IDs. Omit to keep existing tags.
     #[serde(default)]
     pub tag_ids: Option<Vec<String>>,
     #[serde(default)]
@@ -459,8 +462,10 @@ impl PatchTaskRequest {
 pub struct TaskListResponse {
     pub tasks: Vec<TaskDto>,
     pub revision: u64,
+    /// Current civil date sampled by the owner for this list.
     #[schema(value_type = String, format = Date)]
     pub as_of_date: Date,
+    /// Continue with the same filters and sort. Absent when no pages remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
@@ -643,7 +648,8 @@ pub enum BulkActionDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BulkTasksRequest {
-    #[schema(value_type = Vec<String>, format = Uuid)]
+    /// Supply each selected task UUID exactly once; at most 500 tasks per request.
+    #[schema(value_type = Vec<String>, format = Uuid, min_items = 1, max_items = 500)]
     pub task_ids: Vec<String>,
     pub action: BulkActionDto,
 }
@@ -897,6 +903,8 @@ impl From<CatalogSnapshot> for CatalogResponse {
 #[serde(deny_unknown_fields)]
 pub struct CreateProjectRequest {
     pub name: String,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     pub color: String,
     #[serde(default)]
     pub icon: Option<String>,
@@ -933,6 +941,8 @@ impl CreateProjectRequest {
 pub struct PatchProjectRequest {
     #[serde(default)]
     pub name: Option<String>,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
@@ -1015,6 +1025,8 @@ impl PatchSectionRequest {
 #[serde(deny_unknown_fields)]
 pub struct CreateTagRequest {
     pub name: String,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     pub color: String,
 }
 
@@ -1032,6 +1044,8 @@ impl CreateTagRequest {
 pub struct PatchTagRequest {
     #[serde(default)]
     pub name: Option<String>,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -1923,6 +1937,7 @@ impl AppendTimeSlotTaskRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReplaceTimeSlotTasksRequest {
+    /// All current slot member IDs, exactly once, in their new order. Use append/remove to change membership.
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub task_ids: Vec<String>,
 }
@@ -2214,6 +2229,50 @@ pub struct DiagnosticsResponse {
 #[serde(deny_unknown_fields)]
 pub struct ParseQuickEntryRequest {
     pub input: String,
+    /// Include exact source spans for interactive editing. Omit for plain parsing.
+    #[serde(default)]
+    pub include_tokens: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickEntryFieldDto {
+    DueDate,
+    Priority,
+    ProjectName,
+    TagNames,
+    EstimatedMinutes,
+    Dread,
+    Someday,
+    Deadline,
+    RecurrenceRule,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct QuickEntryTokenDto {
+    pub field: QuickEntryFieldDto,
+    /// Inclusive UTF-16 offset into the original input.
+    pub start: u16,
+    /// Exclusive UTF-16 offset into the original input.
+    pub end: u16,
+}
+
+impl From<junban_domain::QuickEntryToken> for QuickEntryTokenDto {
+    fn from(token: junban_domain::QuickEntryToken) -> Self {
+        use junban_domain::QuickEntryField as Field;
+        let field = match token.field {
+            Field::DueDate => QuickEntryFieldDto::DueDate,
+            Field::Priority => QuickEntryFieldDto::Priority,
+            Field::ProjectName => QuickEntryFieldDto::ProjectName,
+            Field::TagNames => QuickEntryFieldDto::TagNames,
+            Field::EstimatedMinutes => QuickEntryFieldDto::EstimatedMinutes,
+            Field::Dread => QuickEntryFieldDto::Dread,
+            Field::Someday => QuickEntryFieldDto::Someday,
+            Field::Deadline => QuickEntryFieldDto::Deadline,
+            Field::RecurrenceRule => QuickEntryFieldDto::RecurrenceRule,
+        };
+        Self { field, start: token.start, end: token.end }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -2238,6 +2297,12 @@ pub struct QuickEntryDto {
     pub deadline: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recurrence_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<QuickEntryTokenDto>>,
+    /// Owner civil date used for this preview's relative dates.
+    #[schema(value_type = Option<String>, format = Date)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of_date: Option<Date>,
 }
 
 impl From<QuickEntry> for QuickEntryDto {
@@ -2253,6 +2318,8 @@ impl From<QuickEntry> for QuickEntryDto {
             someday: entry.someday,
             deadline: entry.deadline,
             recurrence_rule: entry.recurrence_rule.map(|rule| rule.to_string()),
+            tokens: None,
+            as_of_date: None,
         }
     }
 }
@@ -2492,6 +2559,7 @@ pub struct ReminderListResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RescheduleReminderRequest {
+    /// Set or replace the reminder at this RFC 3339 instant with offset or Z. Does not change the due date.
     #[schema(value_type = String, format = DateTime)]
     pub remind_at: Timestamp,
 }
@@ -3776,6 +3844,7 @@ pub struct TransferPreviewResponse {
     pub project_names: Vec<String>,
     pub tag_names: Vec<String>,
     pub warnings: Vec<TransferWarningDto>,
+    /// Pass this value as `fingerprint` with the same content and format when applying.
     pub content_fingerprint: String,
 }
 
@@ -3804,6 +3873,7 @@ pub struct NameMappingDto {
 pub struct ImportApplyRequest {
     pub format: TransferFormatDto,
     pub content: String,
+    /// The preview's `content_fingerprint`; send the same bytes and format.
     pub fingerprint: String,
     #[serde(default)]
     pub project_name_mapping: Vec<NameMappingDto>,

@@ -85,6 +85,14 @@ impl ApiError {
                 false,
                 request_id,
             ),
+            AppError::ImportFingerprintMismatch => Self::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "The file changed. Preview it again.",
+                false,
+                request_id,
+            )
+            .with_field("fingerprint", "The file changed. Preview it again."),
             AppError::IdempotencyMismatch => Self::new(
                 StatusCode::CONFLICT,
                 "idempotency_mismatch",
@@ -111,6 +119,13 @@ impl ApiError {
                 "storage_unavailable",
                 "storage is temporarily unavailable",
                 true,
+                request_id,
+            ),
+            AppError::RestoreRolledBack => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "restore_rolled_back",
+                "Restore did not finish. Your original tasks and settings were restored. Restart Junban to continue.",
+                false,
                 request_id,
             ),
             AppError::CatastrophicRestore => Self::new(
@@ -186,6 +201,34 @@ pub fn extract_json<T>(
     request_id: &RequestId,
 ) -> Result<T, ApiError> {
     extract_json_with_limit(payload, request_id, MAX_BODY_BYTES)
+}
+
+/// Report only a known field, never the failed value or the extractor's raw diagnostic.
+pub fn extract_task_json<T>(
+    payload: Result<Json<T>, JsonRejection>,
+    request_id: &RequestId,
+) -> Result<T, ApiError> {
+    use std::error::Error;
+    use serde_path_to_error::Segment;
+
+    if let Err(JsonRejection::JsonDataError(rejection)) = &payload {
+        let mut source = rejection.source();
+        while let Some(error) = source {
+            if let Some(error) = error.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>() {
+                let mut path = error.path().iter();
+                if matches!(path.next(), Some(Segment::Map { key }) if key == "due_date")
+                    && path.next().is_none()
+                {
+                    return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_json",
+                        "request body contains an invalid due date", false, request_id)
+                        .with_field("due_date", "use a real YYYY-MM-DD date"));
+                }
+                break;
+            }
+            source = error.source();
+        }
+    }
+    extract_json(payload, request_id)
 }
 
 /// Decode a JSON body rejection using the effective transport ceiling for this route.

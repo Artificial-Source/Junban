@@ -565,6 +565,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             access: RouteAccess::Scope(AutomationScope::Read),
         },
         ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/tasks/{task_id}/recurrence-preview",
+            access: RouteAccess::Scope(AutomationScope::Read),
+        },
+        ClassifiedRoute {
             method: "GET",
             path: "/api/v1/tasks/{task_id}/comments",
             access: RouteAccess::Scope(AutomationScope::Read),

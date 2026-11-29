@@ -160,6 +160,7 @@ impl MaintenanceGate {
         Some(RestorePermit {
             gate: Arc::clone(self),
             restart_on_finish: false,
+            succeeded: false,
         })
     }
 
@@ -193,13 +194,14 @@ impl Drop for NormalAdmission<'_> {
 pub(crate) struct RestorePermit {
     gate: Arc<MaintenanceGate>,
     restart_on_finish: bool,
+    succeeded: bool,
 }
 
 impl RestorePermit {
     /// Called by the cutover worker, never by the HTTP response waiter.
-    pub(crate) fn publish_success(&mut self) {
-        self.require_restart_on_finish();
-        self.gate.restore_completed.send_replace(true);
+    pub(crate) fn mark_success(&mut self) {
+        self.restart_on_finish = true;
+        self.succeeded = true;
     }
 
     /// Keep restore admission closed upon exit, after the worker reaches a terminal result.
@@ -219,6 +221,9 @@ impl Drop for RestorePermit {
         } else {
             RestorePhase::Idle
         };
+        if self.succeeded {
+            self.gate.restore_completed.send_replace(true);
+        }
         self.gate.restore_finished.notify_waiters();
     }
 }

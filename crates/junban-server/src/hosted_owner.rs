@@ -81,7 +81,12 @@ impl HostedOwner {
         }
         let cli_hosting = !additional_hosts.is_empty();
         let (profile_dir, web_dir, mut stack, transport) = tokio::task::spawn_blocking(move || {
-            let opened = ProfileOwner::open(&profile_dir);
+            let access = if plugins_allowed {
+                junban_storage::PluginAccess::Enabled
+            } else {
+                junban_storage::PluginAccess::Unavailable
+            };
+            let opened = ProfileOwner::open_for_owner(&profile_dir, desktop, access);
             let stack = match opened {
                 Ok(owner) => {
                     let token = load_or_create_token(&profile_dir)?;
@@ -157,7 +162,8 @@ impl HostedOwner {
         let restore_completed = match &stack {
             Stack::Normal(state, _) => state.maintenance(),
             Stack::Recovery(state) => state.maintenance(),
-        }.subscribe_restore_completed();
+        }
+        .subscribe_restore_completed();
         match &mut stack {
             Stack::Normal(state, _) => {
                 state.desktop_session = desktop_session.clone();

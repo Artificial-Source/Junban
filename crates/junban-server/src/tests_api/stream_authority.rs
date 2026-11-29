@@ -298,7 +298,9 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     create_task(&context, "buffered before removal").await;
     let failed = context
         .state
-        .set_persisted_hosts_with(Vec::new(), Some(false), |_, _| Err(io::Error::other("disk full")))
+        .set_persisted_hosts_with(Vec::new(), Some(false), |_, _| {
+            Err(io::Error::other("disk full"))
+        })
         .await;
     assert!(failed.is_err());
     assert!(

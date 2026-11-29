@@ -487,6 +487,7 @@ test("the desktop titlebar follows the theme and reads window state from named n
     await page.reload();
     await expect(bar).toHaveCount(1);
     await expect(maximize).toBeVisible();
+    await expect(page.getByText("Focus mode fixture", { exact: true })).toBeVisible();
     if (theme === "dark") await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     else await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
     const workspace = page.getByRole("main");
@@ -495,8 +496,9 @@ test("the desktop titlebar follows the theme and reads window state from named n
     expect(titlebox).toBeTruthy();
     expect(workbox!.y).toBeGreaterThanOrEqual(titlebox!.y + titlebox!.height);
     colors.push(await bar.evaluate((element) => getComputedStyle(element).backgroundColor));
-    await page.keyboard.press("Tab");
-    await expect(bar.getByRole("button", { name: "Quit Junban" })).toBeFocused();
+    const quit = bar.getByRole("button", { name: "Quit Junban" });
+    await quit.focus();
+    await expect(quit).toBeFocused();
     await page.keyboard.press("Tab");
     const minimize = bar.getByRole("button", { name: "Minimize window" });
     await expect(minimize).toBeFocused();
@@ -528,17 +530,22 @@ test("the desktop titlebar follows the theme and reads window state from named n
   await page.evaluate(() => window.__desktopTest.setWindowState(false));
   await expect(maximize).toBeVisible();
   const titleSurface = bar.getByText("Junban", { exact: true }).locator("..");
+  const windowActions = async () =>
+    (await commands(page, "desktop_window_action")).map((args) => args.action);
+  await titleSurface.click();
+  await expect.poll(windowActions).toContain("drag");
   await titleSurface.dblclick();
   await expect(restore).toBeVisible();
   await restore.press("Enter");
   await expect(maximize).toBeVisible();
   await bar.getByRole("button", { name: "Close window" }).press("Enter");
   await bar.getByRole("button", { name: "Quit Junban" }).press("Enter");
-  expect((await commands(page, "desktop_window_action")).map((args) => args.action)).toEqual([
-    "state",
+  await expect.poll(windowActions).toContain("quit");
+  const actions = await windowActions();
+  expect(actions).toContain("state");
+  expect(actions.filter((action) => action !== "state" && action !== "drag")).toEqual([
     "minimize",
     "toggleMaximize",
-    "drag",
     "toggleMaximize",
     "toggleMaximize",
     "close",

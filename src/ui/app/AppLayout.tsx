@@ -249,7 +249,8 @@ export function AppLayout() {
   // Visual fixtures never emit audio.
   useEffect(() => {
     if (anyVisualFixture || !notifications) return;
-    return registerTaskEventHandler((event) => {
+    return registerTaskEventHandler((event, provisional) => {
+      if (provisional) return;
       const soundEvent = soundEventForTaskEvent(event.event_type);
       if (!soundEvent) return;
       if (

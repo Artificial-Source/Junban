@@ -379,6 +379,35 @@ fn extract_task_id(call: &Value) -> String {
 }
 
 #[test]
+fn read_only_credential_without_server_never_starts_an_operator_session() {
+    let root = unique_temp("read-only-without-server");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let credential = root.join("read-only.token");
+    create_scoped_credential(&profile, &["read"], &credential);
+
+    for use_flag in [true, false] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_junban-mcp"));
+        command
+            .arg("--data-dir")
+            .arg(&profile)
+            .env_remove("JUNBAN_CREDENTIAL_FILE");
+        if use_flag {
+            command.arg("--credential-file").arg(&credential);
+        } else {
+            command.env("JUNBAN_CREDENTIAL_FILE", &credential);
+        }
+        let output = command.output().expect("run junban-mcp");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("require --server"), "{stderr}");
+        assert!(output.stdout.is_empty(), "MCP served protocol frames");
+        assert!(!profile.join("runtime.json").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
     let root = unique_temp("full");
     let profile = root.join("profile");

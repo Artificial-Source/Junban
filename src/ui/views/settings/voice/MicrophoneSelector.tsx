@@ -3,8 +3,10 @@
  * Stores only the selected device ID in versioned non-secret localStorage.
  */
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Mic, RefreshCw } from "lucide-react";
+import { isDesktop } from "../../../desktop/bridge";
+import { reserveDesktopMicrophone, type DesktopMicrophone } from "../../../desktop/microphone";
 import {
   enumerateMicrophones,
   readMicPreferences,
@@ -27,20 +29,20 @@ export function MicrophoneSelector({
 }: MicrophoneSelectorProps = {}) {
   const selectId = useId();
   const [devices, setDevices] = useState<MicrophoneDevice[]>([]);
-  const [selectedId, setSelectedId] = useState(() => controlledId ?? readMicPreferences().deviceId);
+  const [storedId, setStoredId] = useState(() => readMicPreferences().deviceId);
+  const selectedId = controlledId ?? storedId;
   const [loading, setLoading] = useState(false);
   const [permission, setPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">(
     "unknown",
   );
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (controlledId !== undefined) setSelectedId(controlledId);
-  }, [controlledId]);
+  const microphone = useRef<DesktopMicrophone | null>(null);
+  const native = isDesktop();
+  useEffect(() => () => microphone.current?.release(), []);
 
   const applySelection = useCallback(
     (deviceId: string) => {
-      setSelectedId(deviceId);
+      setStoredId(deviceId);
       writeMicPreferences({ version: 1, deviceId });
       onSelectedIdChange?.(deviceId);
     },
@@ -67,25 +69,42 @@ export function MicrophoneSelector({
   const handleRequestPermission = async () => {
     setLoading(true);
     setError(null);
-    const result = await requestMicrophoneAccessAndEnumerate();
-    switch (result.status) {
-      case "granted":
-        setPermission("granted");
-        setDevices(result.devices);
-        break;
-      case "denied":
-        setPermission("denied");
-        setDevices([]);
-        break;
-      case "unsupported":
-        setPermission("unsupported");
-        setError("Microphone access is not supported in this browser.");
-        break;
-      case "failed":
-        setError("Could not access the microphone.");
-        break;
+    let session: DesktopMicrophone | undefined;
+    try {
+      if (native) {
+        session = reserveDesktopMicrophone();
+        microphone.current = session;
+        if (!(await session.ready)) return;
+      }
+      const result = await requestMicrophoneAccessAndEnumerate();
+      switch (result.status) {
+        case "granted":
+          setPermission("granted");
+          setDevices(result.devices);
+          break;
+        case "denied":
+          setPermission("denied");
+          setDevices([]);
+          break;
+        case "unsupported":
+          setPermission("unsupported");
+          setError(
+            native
+              ? "Microphone access is not supported on this desktop."
+              : "Microphone access is not supported in this browser.",
+          );
+          break;
+        case "failed":
+          setError("Could not access the microphone.");
+          break;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not access the microphone.");
+    } finally {
+      session?.release();
+      if (microphone.current === session) microphone.current = null;
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -103,8 +122,9 @@ export function MicrophoneSelector({
             <p className="flex items-start gap-1.5 text-xs text-warning">
               <AlertCircle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>
-                Microphone access was denied. Use your browser site settings to allow the
-                microphone, then try again.
+                {native
+                  ? "Microphone access was denied. Allow Junban to use the microphone in system settings, then try again."
+                  : "Microphone access was denied. Use your browser site settings to allow the microphone, then try again."}
               </span>
             </p>
           ) : (
@@ -114,6 +134,7 @@ export function MicrophoneSelector({
           )}
           <button
             type="button"
+            data-desktop-voice={native || undefined}
             disabled={disabled || loading || permission === "unsupported"}
             onClick={() => void handleRequestPermission()}
             className="flex items-center gap-2 rounded-lg bg-on-surface px-3 py-2 text-sm text-surface transition-opacity hover:opacity-90 disabled:opacity-50"

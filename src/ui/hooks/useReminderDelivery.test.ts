@@ -93,6 +93,28 @@ describe("presentReminderChannels", () => {
     });
     expect(result).toEqual({ failed: true });
   });
+
+  it("does not acknowledge a hidden desktop toast or a native-only preference", async () => {
+    const onInApp = vi.fn(() => false);
+    const result = await presentReminderChannels({
+      title: "Submit timesheet",
+      allowedChannels: ["native", "in_app"],
+      soundEnabled: false,
+      onInApp,
+    });
+    expect(onInApp).toHaveBeenCalledOnce();
+    expect(result).toEqual({ failed: true });
+    onInApp.mockClear();
+    await expect(
+      presentReminderChannels({
+        title: "Submit timesheet",
+        allowedChannels: ["native"],
+        soundEnabled: false,
+        onInApp,
+      }),
+    ).resolves.toEqual({ failed: true });
+    expect(onInApp).not.toHaveBeenCalled();
+  });
 });
 
 describe("useReminderDelivery", () => {
@@ -211,6 +233,35 @@ describe("useReminderDelivery", () => {
     );
     expect(onInApp).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: "task-1", title: "Ship docs" }),
+    );
+  });
+
+  it("claims on the replacement lease after one stale-lease wake", async () => {
+    let wake: (() => void) | undefined;
+    subscribeReminderWakes.mockImplementation((notify: () => void) => {
+      wake = notify;
+      return () => undefined;
+    });
+    acquireReminderLease.mockResolvedValueOnce({ fence_term: "fence-1" });
+    acquireReminderLease.mockResolvedValue({ fence_term: "fence-2" });
+    claimDueReminders
+      .mockResolvedValueOnce({ reminders: [] })
+      .mockRejectedValueOnce(new Error("reminder lease is no longer current"));
+
+    const onInApp = vi.fn();
+    renderHook(() =>
+      useReminderDelivery({ enabled: true, onInApp, allowedChannels: ["in_app", "native"] }),
+    );
+    await act(async () => {});
+    await act(async () => wake?.());
+
+    expect(onInApp).toHaveBeenCalledOnce();
+    expect(settleReminderDelivered).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fence_term: "fence-2",
+        task_id: "task-1",
+        channel: "in_app",
+      }),
     );
   });
 

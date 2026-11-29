@@ -401,8 +401,19 @@ enum ServerCommand {
 enum HostsCommand {
     Get,
     Set {
-        #[arg(long = "host", required = true)]
+        /// Configured hostname (repeatable); retained even when hosting is disabled.
+        #[arg(
+            long = "host",
+            required_unless_present = "clear",
+            conflicts_with = "clear"
+        )]
         hosts: Vec<String>,
+        /// Explicitly discard all configured hostnames. Listener/CLI hosts are unaffected.
+        #[arg(long)]
+        clear: bool,
+        /// Enable the listed hosts (defaults to true for a nonempty list).
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: Option<bool>,
     },
 }
 
@@ -708,8 +719,8 @@ async fn run(mode: OutputMode, args: Args) -> i32 {
                 with_session(options, async move |session| match action {
                     ServerCommand::Hosts { action } => match action {
                         HostsCommand::Get => server::hosts_get(session, mode).await,
-                        HostsCommand::Set { hosts } => {
-                            server::hosts_set(session, mode, hosts).await
+                        HostsCommand::Set { hosts, enabled, .. } => {
+                            server::hosts_set(session, mode, hosts, enabled).await
                         }
                     },
                     ServerCommand::RotateToken {

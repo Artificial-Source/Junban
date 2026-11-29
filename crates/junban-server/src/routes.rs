@@ -3448,6 +3448,7 @@ pub async fn get_allowed_hosts(State(state): State<ServerState>) -> Json<HostLis
         (status = 200, body = HostListResponse),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
         (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
@@ -3461,16 +3462,22 @@ pub async fn put_allowed_hosts(
 ) -> Result<Json<HostListResponse>, ApiError> {
     let body = extract_json(payload, &request_id)?;
     let enabled = body.enabled.unwrap_or(!body.hosts.is_empty());
-    let mut seen = std::collections::HashSet::with_capacity(body.hosts.len());
-    let mut persisted = Vec::with_capacity(body.hosts.len());
-    for (index, host) in body.hosts.into_iter().enumerate() {
-        validate_persisted_host(&host, index, &request_id)?;
-        if seen.insert(host.clone()) {
-            persisted.push(host);
-        }
+    if enabled && let Some(port) = state.unavailable_hosting_port {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "hosting_port_unavailable",
+            format!(
+                "Hosted access requires port {port}. Free that port, restart Junban, then apply again."
+            ),
+            false,
+            &request_id,
+        ));
+    }
+    for (index, host) in body.hosts.iter().enumerate() {
+        validate_persisted_host(host, index, &request_id)?;
     }
     let effective = state
-        .set_persisted_hosts(persisted, enabled)
+        .set_persisted_hosts(body.hosts, enabled)
         .await
         .map_err(|error| {
             state.log_diagnostic(

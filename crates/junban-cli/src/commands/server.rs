@@ -16,12 +16,14 @@ pub async fn hosts_set(
     session: &mut Session,
     mode: OutputMode,
     hosts: Vec<String>,
+    enabled: Option<bool>,
 ) -> Result<(), CliError> {
+    let enabled = enabled.unwrap_or(!hosts.is_empty());
     call_and_emit(
         session,
         mode,
         "put_allowed_hosts",
-        json!({ "hosts": hosts }),
+        json!({ "hosts": hosts, "enabled": enabled }),
     )
     .await
 }

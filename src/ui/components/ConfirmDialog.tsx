@@ -10,6 +10,7 @@ interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  confirmData?: Record<`data-${string}`, boolean | string>;
   cancelLabel?: string;
   /** Destructive styling for the confirm action (default true). */
   danger?: boolean;
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = "Confirm",
+  confirmData,
   cancelLabel = "Cancel",
   danger = true,
   pending = false,
@@ -88,6 +90,7 @@ export function ConfirmDialog({
             {cancelLabel}
           </button>
           <button
+            {...confirmData}
             type="button"
             onClick={onConfirm}
             disabled={pending}

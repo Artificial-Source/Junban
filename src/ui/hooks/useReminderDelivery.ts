@@ -38,7 +38,7 @@ export type ReminderPresentation = {
 
 export type UseReminderDeliveryOptions = {
   enabled: boolean;
-  onInApp: (reminder: ReminderPresentation) => void | Promise<void>;
+  onInApp: (reminder: ReminderPresentation) => boolean | void | Promise<boolean | void>;
   /**
    * Optional sound presentation. Must return whether audio actually played
    * (AudioContext unavailable/locked → false).
@@ -87,7 +87,7 @@ export async function presentReminderChannels(args: {
   title: string;
   allowedChannels: readonly ReminderChannelDto[];
   soundEnabled: boolean;
-  onInApp: () => void | Promise<void>;
+  onInApp: () => boolean | void | Promise<boolean | void>;
   playSound?: () => boolean | Promise<boolean>;
   tryWebNotification?: (title: string) => boolean | Promise<boolean>;
 }): Promise<{ channel: ReminderChannelDto } | { failed: true }> {
@@ -102,8 +102,7 @@ export async function presentReminderChannels(args: {
     }
   }
 
-  if (!presented && allowed.has("in_app")) {
-    await args.onInApp();
+  if (!presented && allowed.has("in_app") && (await args.onInApp()) !== false) {
     presented = "in_app";
   }
 
@@ -241,6 +240,7 @@ export function useReminderDelivery({
       if (!mounted || !fenceTerm || claimInFlight) return;
       claimInFlight = true;
       const term = fenceTerm;
+      let lost = false;
       try {
         const { reminders } = await claimDueReminders({
           fence_term: term,
@@ -252,20 +252,17 @@ export function useReminderDelivery({
           await deliverOne(reminder, term);
         }
       } catch (caught) {
-        // Stale fence / owner lost → recover and reacquire.
         const message = caught instanceof Error ? caught.message : "";
         if (/owner|fence|lease|stale/i.test(message) && fenceTerm === term) {
-          try {
-            await markOwnerLostReminders({ fence_term: term });
-          } catch {
-            // ignore
-          }
+          lost = true;
           fenceTerm = null;
           clearRenew();
-          await acquire();
         }
       } finally {
         claimInFlight = false;
+        // A replacement must claim only after the old single-flight guard is clear.
+        if (mounted && fenceTerm && fenceTerm !== term) void claimAndDeliver();
+        else if (mounted && lost) void acquire();
       }
     };
 
@@ -280,7 +277,7 @@ export function useReminderDelivery({
               fence_term: term,
               lease_secs: REMINDER_LEASE_SECS,
             });
-            if (!mounted) return;
+            if (!mounted || fenceTerm !== term) return;
             fenceTerm = lease.fence_term;
           } catch {
             if (fenceTerm === term) {

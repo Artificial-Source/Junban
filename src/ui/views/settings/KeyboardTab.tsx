@@ -3,6 +3,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { isDesktop } from "../../desktop/bridge";
+import { DesktopCaptureShortcut } from "../../desktop/DesktopCaptureShortcut";
 import { formatShortcutBinding } from "../../hooks/useKeyboardShortcuts";
 import {
   mergeShortcutRows,
@@ -160,6 +162,13 @@ export function KeyboardTab() {
         Edit one-stroke modifier bindings or two-key chords. Changes apply only after the server
         confirms them.
       </p>
+      {isDesktop() && (
+        <DesktopCaptureShortcut
+          shortcut={settings.capture_shortcut}
+          refreshSettings={refreshSettings}
+          disabled={busy || recordingId !== null}
+        />
+      )}
 
       {(error || rowError) && (
         <div className="mb-3">

@@ -687,7 +687,7 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Private profile file holding operator-added Host allowlist entries (JSON string array).
+/// Private host policy; legacy profiles contain a JSON array of active extra hosts.
 pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
 
 /// Private host policy. Disabling hosting retains the operator's configured names.
@@ -2319,7 +2319,30 @@ impl Repository for SqliteRepository {
         now: Timestamp,
         lease_secs: u64,
     ) -> RepositoryFuture<'_, ReminderDeliveryLease> {
-        mut_cmd!(self, AcquireReminderLease { now, lease_secs })
+        let native = false;
+        mut_cmd!(
+            self,
+            AcquireReminderLease {
+                now,
+                lease_secs,
+                native
+            }
+        )
+    }
+    fn acquire_native_reminder_lease(
+        &self,
+        now: Timestamp,
+        lease_secs: u64,
+    ) -> RepositoryFuture<'_, ReminderDeliveryLease> {
+        let native = true;
+        mut_cmd!(
+            self,
+            AcquireReminderLease {
+                now,
+                lease_secs,
+                native
+            }
+        )
     }
     fn renew_reminder_lease(
         &self,
@@ -2399,6 +2422,21 @@ impl Repository for SqliteRepository {
                 claim_attempt,
                 error,
                 now
+            }
+        )
+    }
+    fn defer_reminder(
+        &self,
+        claim: ClaimedReminder,
+        now: Timestamp,
+        retry_immediately: bool,
+    ) -> RepositoryFuture<'_, ()> {
+        mut_cmd!(
+            self,
+            DeferReminder {
+                claim,
+                now,
+                retry_immediately
             }
         )
     }
@@ -3446,6 +3484,7 @@ enum Command {
     AcquireReminderLease {
         now: Timestamp,
         lease_secs: u64,
+        native: bool,
         reply: oneshot::Sender<Result<ReminderDeliveryLease, RepositoryError>>,
     },
     RenewReminderLease {
@@ -3482,6 +3521,12 @@ enum Command {
         claim_attempt: u32,
         error: ReminderFailureCode,
         now: Timestamp,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
+    DeferReminder {
+        claim: ClaimedReminder,
+        now: Timestamp,
+        retry_immediately: bool,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
     },
     MarkOwnerLostReminders {
@@ -4417,11 +4462,15 @@ fn run_worker(
             Command::AcquireReminderLease {
                 now,
                 lease_secs,
+                native,
                 reply,
             } => {
-                let _ = reply.send(reminder_ops::acquire_reminder_lease(
-                    connection, now, lease_secs,
-                ));
+                let result = if native {
+                    reminder_ops::acquire_native_reminder_lease(connection, now, lease_secs)
+                } else {
+                    reminder_ops::acquire_reminder_lease(connection, now, lease_secs)
+                };
+                let _ = reply.send(result);
             }
             Command::RenewReminderLease {
                 fence_term,
@@ -4489,6 +4538,19 @@ fn run_worker(
                     claim_attempt,
                     error,
                     now,
+                ));
+            }
+            Command::DeferReminder {
+                claim,
+                now,
+                retry_immediately,
+                reply,
+            } => {
+                let _ = reply.send(reminder_ops::defer_reminder(
+                    connection,
+                    claim,
+                    now,
+                    retry_immediately,
                 ));
             }
             Command::MarkOwnerLostReminders {

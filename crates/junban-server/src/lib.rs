@@ -43,7 +43,7 @@ mod speech_runtime;
 mod sse;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -285,19 +285,31 @@ struct DesktopSession {
     host: Arc<str>,
     origin: Arc<str>,
     bearer: Arc<str>,
+    stop: CancellationToken,
 }
 impl DesktopSession {
-    fn new(address: SocketAddr) -> Self {
+    fn new(address: SocketAddr, stop: CancellationToken) -> Self {
         Self {
             host: address.to_string().into(),
             origin: format!("http://{address}").into(),
             bearer: generate_access_token().into(),
+            stop,
         }
     }
-    fn accepts(&self, headers: &HeaderMap, presented: &str) -> bool {
+    // The UA selects document presentation/CSP only. It is never a credential.
+    fn native_document(&self, headers: &HeaderMap) -> bool {
         headers
-            .get(header::HOST)
-            .is_some_and(|h| h.as_bytes() == self.host.as_bytes())
+            .get(header::USER_AGENT)
+            .is_some_and(|v| v == "JunbanDesktop")
+            && headers
+                .get(header::HOST)
+                .is_some_and(|v| v.as_bytes() == self.host.as_bytes())
+    }
+    fn accepts(&self, headers: &HeaderMap, presented: &str) -> bool {
+        !self.stop.is_cancelled()
+            && headers
+                .get(header::HOST)
+                .is_some_and(|h| h.as_bytes() == self.host.as_bytes())
             && headers
                 .get(header::ORIGIN)
                 .is_none_or(|o| o.as_bytes() == self.origin.as_bytes())
@@ -311,6 +323,7 @@ pub struct RecoveryState {
     owner: Arc<RecoveryOwner>,
     access_token: Arc<RwLock<String>>,
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
+    hosting_enabled: bool,
     auth_limiter: Arc<AuthLimiter>,
     maintenance: Arc<MaintenanceGate>,
     #[cfg(test)]
@@ -336,6 +349,7 @@ impl RecoveryState {
             owner: Arc::new(owner),
             desktop_session: None,
             access_token: Arc::new(RwLock::new(access_token)),
+            hosting_enabled: policy.enabled,
             allowed_hosts: Arc::new(RwLock::new(hosts)),
             auth_limiter: Arc::new(AuthLimiter::new()),
             maintenance,
@@ -496,16 +510,46 @@ impl AiResponseSetupTestGate {
 struct HostAuthorities {
     cli: Vec<String>,
     policy: HostPolicy,
+    sessions: CancellationToken,
+    custom_sessions: HashMap<String, CancellationToken>,
 }
 impl HostAuthorities {
-    fn allows(&self, host: &str) -> bool {
-        self.cli.iter().any(|name| name == host)
-            || (self.policy.enabled
-                && self
-                    .policy
-                    .custom_hosts
-                    .binary_search_by(|name| name.as_str().cmp(host))
-                    .is_ok())
+    fn new(cli: Vec<String>, policy: HostPolicy, shutdown: &CancellationToken) -> Self {
+        let mut hosts = Self {
+            cli,
+            policy: HostPolicy::default(),
+            sessions: shutdown.child_token(),
+            custom_sessions: HashMap::new(),
+        };
+        hosts.publish(policy);
+        hosts
+    }
+
+    fn generation(&self, host: &str) -> Option<&CancellationToken> {
+        if self.cli.iter().any(|name| name == host) {
+            Some(&self.sessions)
+        } else {
+            self.custom_sessions.get(host)
+        }
+    }
+
+    fn publish(&mut self, next: HostPolicy) {
+        self.custom_sessions.retain(|host, session| {
+            let keep = next.enabled && next.custom_hosts.binary_search(host).is_ok();
+            if !keep {
+                session.cancel();
+            }
+            keep
+        });
+        if next.enabled {
+            for host in &next.custom_hosts {
+                if !self.custom_sessions.contains_key(host) {
+                    self.custom_sessions
+                        .insert(host.clone(), self.sessions.child_token());
+                }
+            }
+        }
+        self.policy = next;
     }
 }
 
@@ -513,6 +557,7 @@ impl HostAuthorities {
 pub struct ServerState {
     desktop_session: Option<DesktopSession>,
     plugins_allowed: bool,
+    unavailable_hosting_port: Option<u16>,
     operator: Arc<RwLock<OperatorAuthority>>,
     admin_writer: Arc<AsyncMutex<()>>,
     pub(crate) service: AppService,
@@ -526,8 +571,6 @@ pub struct ServerState {
     /// Hashed automation credentials loaded fail-closed at startup.
     pub(crate) automation_credentials: Arc<AutomationCredentialStore>,
     shutdown: CancellationToken,
-    /// Global stream generation for maintenance; its parent is process shutdown.
-    session_cancel: Arc<Mutex<CancellationToken>>,
     /// Only one normal backup, restore, or export may own staged files at a time.
     staged_artifact_active: Arc<AtomicBool>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
@@ -656,15 +699,14 @@ impl ServerState {
             })),
             desktop_session: None,
             plugins_allowed: true,
+            unavailable_hosting_port: None,
             admin_writer: Arc::new(AsyncMutex::new(())),
-            hosts: Arc::new(RwLock::new(HostAuthorities {
-                cli: cli_hosts,
-                policy,
-            })),
+            hosts: Arc::new(RwLock::new(HostAuthorities::new(
+                cli_hosts, policy, &shutdown,
+            ))),
             profile_dir,
             auth_limiter: Arc::new(AuthLimiter::new()),
             automation_credentials: Arc::new(automation_credentials),
-            session_cancel: Arc::new(Mutex::new(shutdown.child_token())),
             shutdown,
             staged_artifact_active: Arc::new(AtomicBool::new(false)),
             diagnostics,
@@ -954,7 +996,11 @@ impl ServerState {
             };
             let result = persist(&next, &state.profile_dir);
             if was_published(&result) {
-                state.hosts.write().expect("host policy poisoned").policy = next;
+                state
+                    .hosts
+                    .write()
+                    .expect("host policy poisoned")
+                    .publish(next);
                 state.diagnostics.log(
                     DiagnosticSeverity::Info,
                     "hosts_updated",
@@ -1068,9 +1114,13 @@ impl ServerState {
     }
 
     pub(crate) fn invalidate_sessions(&self) {
-        let mut guard = self.session_cancel.lock().expect("session cancel poisoned");
-        guard.cancel();
-        *guard = self.shutdown.child_token();
+        let mut hosts = self.hosts.write().expect("host policy poisoned");
+        hosts.sessions.cancel();
+        hosts.sessions = self.shutdown.child_token();
+        let parent = hosts.sessions.clone();
+        for session in hosts.custom_sessions.values_mut() {
+            *session = parent.child_token();
+        }
     }
 
     /// Start the single process-global reminder wake coordinator.
@@ -1899,6 +1949,29 @@ async fn maintenance_guard(
         return next.run(request).await;
     }
 
+    // A native main window can be recreated after cutover. Expose only its
+    // restart control, not the workspace, capture, staging files or normal API.
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(path, "/" | "/recovery.js")
+        && gate.restart_required()
+        && state
+            .desktop_session
+            .as_ref()
+            .is_some_and(|s| s.native_document(request.headers()))
+    {
+        let mut response = if path == "/" {
+            recovery::restart_ui().into_response()
+        } else {
+            recovery::recovery_script().await
+        };
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if request.method() == Method::HEAD {
+            *response.body_mut() = axum::body::Body::empty();
+        }
+        return response;
+    }
     let (code, message, retryable) = if gate.recovery_mode() {
         (
             "recovery_mode",
@@ -1944,14 +2017,20 @@ async fn security_guard(
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
-    let host_allowed = host.is_some_and(|host| {
-        state
-            .hosts
-            .read()
-            .expect("host policy poisoned")
-            .allows(host)
-    });
-    if !host_allowed {
+    // Capture the host generation under the same lock as admission. Removing and
+    // re-adding a name must not revive an already admitted stream or buffered frame.
+    let path = request.uri().path();
+    let stream = matches!(
+        path,
+        "/api/v1/events" | "/api/v1/reminders/events" | "/api/v1/plugins/contributions/events"
+    ) || (request.method() == Method::POST
+        && path.starts_with("/api/v1/ai/sessions/"));
+    let admitted = {
+        let hosts = state.hosts.read().expect("host policy poisoned");
+        host.and_then(|host| hosts.generation(host))
+            .map(|generation| stream.then(|| generation.clone()))
+    };
+    let Some(session) = admitted else {
         state.log_diagnostic(
             DiagnosticSeverity::Warning,
             "host_not_allowed",
@@ -1969,7 +2048,7 @@ async fn security_guard(
             .into_response(),
             &request_id,
         );
-    }
+    };
 
     if is_unsafe(request.method())
         && let Some(origin) = request.headers().get(header::ORIGIN)
@@ -2019,7 +2098,7 @@ async fn security_guard(
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        let authenticated = match resolve_principal(&state, &request, presented) {
+        let authenticated = match resolve_principal(&state, &request, presented, session) {
             Some(authenticated) => authenticated,
             None => {
                 let status = state.auth_limiter.rejected_status();
@@ -2057,14 +2136,7 @@ async fn security_guard(
                 AuthorizationDecision::Allow
             }
             AuthenticatedRequest::Ordinary(principal, stream) => {
-                let decision = if matches!(principal, Principal::Desktop)
-                    && request.uri().path().starts_with("/api/v1/auth/")
-                    && request.uri().path() != "/api/v1/auth/principal"
-                {
-                    AuthorizationDecision::DenyOperatorOnly
-                } else {
-                    authorize(&principal, access)
-                };
+                let decision = authorize(&principal, access);
                 if decision == AuthorizationDecision::Allow {
                     request.extensions_mut().insert(principal);
                     if let Some(stream) = stream {
@@ -2135,6 +2207,8 @@ async fn security_guard(
         );
     }
     let api_request = request.uri().path().starts_with("/api");
+    let document =
+        DocumentPolicy::for_request(&request, state.desktop_session.as_ref(), OwnerMode::Normal);
     let response = next.run(request).await;
     let response = if api_request {
         normalize_api_error(response, &request_id)
@@ -2149,7 +2223,12 @@ async fn security_guard(
             &format!("request failed with status {}", response.status().as_u16()),
         );
     }
-    secure_response(response, &request_id)
+    let document = if document == DocumentPolicy::DesktopMain && !state.maintenance().is_normal() {
+        DocumentPolicy::DesktopRestricted
+    } else {
+        document
+    };
+    finish_response(response, &request_id, document)
 }
 
 struct OperatorAuthority {
@@ -2190,24 +2269,11 @@ fn resolve_principal(
     state: &ServerState,
     request: &Request,
     presented: Option<&str>,
+    session: Option<CancellationToken>,
 ) -> Option<AuthenticatedRequest> {
     let presented = presented?;
     let path = request.uri().path();
     let rotation = request.method() == Method::POST && path == "/api/v1/auth/rotate";
-    let ai_session_post =
-        request.method() == Method::POST && path.starts_with("/api/v1/ai/sessions/");
-    let session = (ai_session_post
-        || matches!(
-            path,
-            "/api/v1/events" | "/api/v1/reminders/events" | "/api/v1/plugins/contributions/events"
-        ))
-    .then(|| {
-        state
-            .session_cancel
-            .lock()
-            .expect("session cancel poisoned")
-            .clone()
-    });
     if state
         .desktop_session
         .as_ref()
@@ -2342,13 +2408,18 @@ async fn recovery_security_guard(
     }
 
     let api_request = request.uri().path().starts_with("/api");
+    let document = DocumentPolicy::for_request(
+        &request,
+        state.desktop_session.as_ref(),
+        OwnerMode::Recovery,
+    );
     let response = next.run(request).await;
     let response = if api_request {
         normalize_api_error(response, &request_id)
     } else {
         response
     };
-    secure_response(response, &request_id)
+    finish_response(response, &request_id, document)
 }
 
 fn normalize_api_error(response: Response, request_id: &RequestId) -> Response {
@@ -2413,7 +2484,40 @@ fn is_unsafe(method: &Method) -> bool {
     )
 }
 
-fn secure_response(mut response: Response, request_id: &RequestId) -> Response {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DocumentPolicy {
+    Other,
+    Browser,
+    DesktopMain,
+    DesktopRestricted,
+}
+
+impl DocumentPolicy {
+    fn for_request(request: &Request, session: Option<&DesktopSession>, mode: OwnerMode) -> Self {
+        let path = request.uri().path();
+        if path != "/" && !(mode == OwnerMode::Normal && path == "/capture.html") {
+            return Self::Other;
+        }
+        if !session.is_some_and(|s| s.native_document(request.headers())) {
+            return Self::Browser;
+        }
+        if path == "/" && mode == OwnerMode::Normal {
+            Self::DesktopMain
+        } else {
+            Self::DesktopRestricted
+        }
+    }
+}
+
+fn secure_response(response: Response, request_id: &RequestId) -> Response {
+    finish_response(response, request_id, DocumentPolicy::Other)
+}
+
+fn finish_response(
+    mut response: Response,
+    request_id: &RequestId,
+    document: DocumentPolicy,
+) -> Response {
     let headers = response.headers_mut();
     headers.insert(
         HeaderName::from_static("x-content-type-options"),
@@ -2427,11 +2531,43 @@ fn secure_response(mut response: Response, request_id: &RequestId) -> Response {
         HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("no-referrer"),
     );
+    if document != DocumentPolicy::Other {
+        headers.append(header::VARY, HeaderValue::from_static("User-Agent"));
+    }
+    let native = matches!(
+        document,
+        DocumentPolicy::DesktopMain | DocumentPolicy::DesktopRestricted
+    );
+    if native {
+        headers.insert(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(if document == DocumentPolicy::DesktopMain {
+                "camera=(), display-capture=(), microphone=(self)"
+            } else {
+                "camera=(), display-capture=(), microphone=()"
+            }),
+        );
+    }
+    macro_rules! csp {
+        ($ipc:literal, $frames:literal) => {
+            concat!(
+                "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'",
+                $ipc,
+                " https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'",
+                $frames
+            )
+        };
+    }
     headers.insert(
         HeaderName::from_static("content-security-policy"),
-        HeaderValue::from_static(
-            "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'",
-        ),
+        HeaderValue::from_static(if native {
+            csp!(
+                " ipc: http://ipc.localhost",
+                "; child-src 'none'; frame-src 'none'"
+            )
+        } else {
+            csp!("", "")
+        }),
     );
     if let Ok(value) = HeaderValue::from_str(&request_id.0) {
         headers.insert(HeaderName::from_static("x-request-id"), value);
@@ -3030,7 +3166,13 @@ impl RuntimeMetadataFile {
         };
         let mut json = serde_json::to_vec_pretty(&metadata).map_err(io::Error::other)?;
         json.push(b'\n');
-        atomic_replace_private_file(&path, &json)?;
+        if let Err(error) = atomic_replace_private_file(&path, &json) {
+            if junban_storage::durability_uncertain(&error) {
+                // Rename succeeded; don't leave a discovery record for a failed start.
+                drop(Self { path });
+            }
+            return Err(error);
+        }
         Ok(Self { path })
     }
 }

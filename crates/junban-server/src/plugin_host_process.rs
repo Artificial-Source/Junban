@@ -35,6 +35,9 @@ use junban_plugin_sdk::{
 use thiserror::Error;
 use uuid::Uuid;
 
+mod install_trust;
+pub use install_trust::{desktop_installation_blocked, desktop_installation_trusted};
+
 const WRITER_CHANNEL_CAPACITY: usize = 1;
 const READER_CHANNEL_CAPACITY: usize = 1;
 const READER_CONTROL_CHANNEL_CAPACITY: usize = 1;
@@ -74,6 +77,8 @@ pub enum PluginHostProcessError {
     ExecutableNotRegular,
     #[error("the plugin host executable is not executable")]
     ExecutableNotExecutable,
+    #[error("plugins cannot run from this installation; reinstall in a trusted location")]
+    InstallationUntrusted,
     #[error("the plugin host process could not be started")]
     SpawnFailed,
     #[error("the plugin host handshake exceeded its control deadline")]
@@ -2032,7 +2037,15 @@ fn child_frame_session(frame: &ChildFrame) -> &str {
     }
 }
 
+#[cfg(windows)]
+const HOST_FILENAME: &str = "junban-plugin-host.exe";
+#[cfg(not(windows))]
+const HOST_FILENAME: &str = "junban-plugin-host";
+
 fn discover_product_executable() -> Result<PathBuf, PluginHostProcessError> {
+    if let Some(result) = install_trust::desktop_sibling() {
+        return result;
+    }
     let current = std::env::current_exe()
         .map_err(|_| PluginHostProcessError::CurrentExecutableUnavailable)?;
     discover_product_executable_from(&current)
@@ -2047,10 +2060,7 @@ fn discover_product_executable_from(
     let directory = current_executable
         .parent()
         .ok_or(PluginHostProcessError::CurrentExecutableUnavailable)?;
-    let candidate = directory.join(format!(
-        "junban-plugin-host{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    let candidate = directory.join(HOST_FILENAME);
     validate_executable_metadata(&candidate)?;
     Ok(candidate)
 }
@@ -2060,10 +2070,10 @@ fn validate_explicit_executable(path: &Path) -> Result<(), PluginHostProcessErro
     if !path.is_absolute() {
         return Err(PluginHostProcessError::ExecutableNotAbsolute);
     }
-    validate_executable_metadata(path)
+    validate_executable_metadata(path).map(drop)
 }
 
-fn validate_executable_metadata(path: &Path) -> Result<(), PluginHostProcessError> {
+fn validate_executable_metadata(path: &Path) -> Result<fs::Metadata, PluginHostProcessError> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             PluginHostProcessError::ExecutableMissing
@@ -2080,7 +2090,7 @@ fn validate_executable_metadata(path: &Path) -> Result<(), PluginHostProcessErro
     if !metadata_is_executable(&metadata) {
         return Err(PluginHostProcessError::ExecutableNotExecutable);
     }
-    Ok(())
+    Ok(metadata)
 }
 
 #[cfg(windows)]

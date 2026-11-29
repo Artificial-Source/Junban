@@ -58,7 +58,10 @@ impl HostedOwner {
         Self::start_inner(config, false).await
     }
 
-    async fn start_inner(config: HostedConfig, plugins_allowed: bool) -> Result<Self, LocalApiOwnerError> {
+    async fn start_inner(
+        config: HostedConfig,
+        plugins_allowed: bool,
+    ) -> Result<Self, LocalApiOwnerError> {
         let HostedConfig {
             profile_dir,
             bind,
@@ -75,6 +78,7 @@ impl HostedOwner {
             )
             .into());
         }
+        let cli_hosting = !additional_hosts.is_empty();
         let (profile_dir, web_dir, mut stack, transport) = tokio::task::spawn_blocking(move || {
             let opened = ProfileOwner::open(&profile_dir);
             let stack = match opened {
@@ -101,20 +105,41 @@ impl HostedOwner {
             let web_dir = web_dir
                 .map(|web| separate_web_root(&profile_dir, &web))
                 .transpose()?;
+            if desktop && matches!(stack, Stack::Normal(..)) {
+                let entry = web_dir
+                    .as_ref()
+                    .expect("desktop has assets")
+                    .join("index.html");
+                if !entry.symlink_metadata()?.is_file() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "desktop index.html is not a regular file",
+                    )
+                    .into());
+                }
+            }
             Ok((profile_dir, web_dir, stack, OwnerTransport::generate()?))
         })
         .await
         .map_err(io::Error::other)??;
-        if let Stack::Normal(state, _) = &stack {
-            state.recover_ai_dispatches().await?;
-        }
+        let hosting = cli_hosting
+            || match &stack {
+                Stack::Normal(state, _) => {
+                    state
+                        .hosts
+                        .read()
+                        .expect("host policy poisoned")
+                        .policy
+                        .enabled
+                }
+                Stack::Recovery(state) => state.hosting_enabled,
+            };
         let listener = match TcpListener::bind(bind).await {
-            Err(error)
-                if desktop
-                    && error.kind() == io::ErrorKind::AddrInUse
-                    && !junban_storage::HostPolicy::load(&profile_dir)?.enabled =>
-            {
+            Err(error) if desktop && error.kind() == io::ErrorKind::AddrInUse && !hosting => {
                 TcpListener::bind(SocketAddr::new(bind.ip(), 0)).await?
+            }
+            Err(error) if desktop && error.kind() == io::ErrorKind::AddrInUse => {
+                return Err(io::Error::new(error.kind(), format!("Hosted access requires {bind}, but it is already in use. Free the port and retry.")).into());
             }
             result => result?,
         };
@@ -123,16 +148,24 @@ impl HostedOwner {
         if address.ip().is_loopback() {
             hosts.push(format!("localhost:{}", address.port()));
         }
-        let desktop_session = desktop.then(|| crate::DesktopSession::new(address));
+        let stop = match &stack {
+            Stack::Normal(state, _) => state.shutdown_token(),
+            Stack::Recovery(_) => CancellationToken::new(),
+        };
+        let desktop_session = desktop.then(|| crate::DesktopSession::new(address, stop.clone()));
         match &mut stack {
             Stack::Normal(state, _) => {
                 state.desktop_session = desktop_session.clone();
                 state.plugins_allowed = plugins_allowed;
+                if desktop && bind.port() != 0 && bind.port() != address.port() {
+                    state.unavailable_hosting_port = Some(bind.port());
+                }
+                state.recover_ai_dispatches().await?;
             }
             Stack::Recovery(state) => state.desktop_session = desktop_session.clone(),
         }
         let hosted = web_dir.is_some();
-        let (app, instance_id, normal, stop, mode) = match &stack {
+        let (app, instance_id, normal, mode) = match &stack {
             Stack::Normal(state, _) => {
                 state.add_cli_hosts(hosts).await;
                 let app = match web_dir {
@@ -143,7 +176,6 @@ impl HostedOwner {
                     app,
                     state.instance_id().to_owned(),
                     Some(state.clone()),
-                    state.shutdown_token(),
                     OwnerMode::Normal,
                 )
             }
@@ -157,7 +189,6 @@ impl HostedOwner {
                     recovery_router(state.clone(), web_dir.expect("recovery has assets")),
                     state.instance_id().to_owned(),
                     None,
-                    CancellationToken::new(),
                     OwnerMode::Recovery,
                 )
             }
@@ -213,6 +244,9 @@ impl HostedOwner {
                     state.begin_ai_shutdown();
                     shutdown.cancel();
                     state.wait_for_restore().await;
+                    // A disconnected admin request may still own its blocking write.
+                    // Keep discovery and the profile lock through that publication.
+                    drop(state.admin_writer.lock().await);
                     if hosted && !desktop {
                         // The standalone executable exits after its bounded drain.
                         state
@@ -271,22 +305,27 @@ impl HostedOwner {
     pub fn bootstrap(&self, label: &str, origin: &str) -> Option<&str> {
         let session = self.desktop_session.as_ref()?;
         (!self.stop.is_cancelled()
-            && matches!(label, "main" | "capture")
+            && (label == "main" || (label == "capture" && self.mode == OwnerMode::Normal))
             && origin == session.origin.as_ref())
         .then_some(&session.bearer)
     }
 
-    fn desktop_state(&self) -> io::Result<&ServerState> {
-        self.normal
+    fn desktop_state(&self) -> io::Result<(&ServerState, crate::maintenance::NormalAdmission<'_>)> {
+        let state = self
+            .normal
             .as_ref()
             .filter(|_| self.desktop_session.is_some() && !self.stop.is_cancelled())
-            .ok_or_else(|| io::Error::other("no active desktop workspace"))
+            .ok_or_else(|| io::Error::other("no active desktop workspace"))?;
+        let admission = state.maintenance().try_admit().ok_or_else(|| {
+            io::Error::other("desktop workspace is in maintenance; restart after restore")
+        })?;
+        Ok((state, admission))
     }
 
     /// Read SQLite preferences without opening a renderer (e.g. login startup).
     pub async fn capture_shortcut(&self) -> io::Result<junban_domain::CaptureShortcut> {
-        Ok(self
-            .desktop_state()?
+        let (state, _admission) = self.desktop_state()?;
+        Ok(state
             .service
             .get_settings()
             .await
@@ -303,7 +342,8 @@ impl HostedOwner {
             }),
             ..Default::default()
         };
-        self.desktop_state()?
+        let (state, _admission) = self.desktop_state()?;
+        state
             .service
             .patch_settings(junban_domain::OperationId::new(), patch)
             .await
@@ -313,12 +353,13 @@ impl HostedOwner {
 
     /// Invoked only by the native Copy action. Never return the secret through IPC.
     pub fn copy_access_token(&self, write: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
-        write(&self.desktop_state()?.current_token())
+        let (state, _admission) = self.desktop_state()?;
+        write(&state.current_token())
     }
 
     /// Rotate the durable operator credential without returning it to the renderer.
     pub async fn rotate_access_token(&self) -> io::Result<()> {
-        let state = self.desktop_state()?;
+        let (state, _admission) = self.desktop_state()?;
         state
             .rotate_token(
                 crate::RotationAuthority::Fresh(state.current_token()),
@@ -338,7 +379,10 @@ impl HostedOwner {
 
     /// Cancellation-safe: cancelling this wait does not abort teardown.
     pub async fn wait(&mut self) -> io::Result<()> {
-        (&mut self.joined).await.map_err(io::Error::other)?
+        let result = (&mut self.joined).await.map_err(io::Error::other)?;
+        self.normal.take();
+        self.desktop_session.take();
+        result
     }
     pub async fn shutdown(mut self) -> io::Result<()> {
         self.request_shutdown();

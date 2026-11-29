@@ -10,7 +10,7 @@ use axum::{
     Json,
     body::Body,
     extract::{Extension, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
 use http_body_util::BodyExt;
@@ -28,9 +28,12 @@ use crate::dto::{
 use crate::error::{ApiError, validation_error};
 use crate::{RecoveryState, RequestId, ServerState};
 
-pub(crate) async fn recovery_ui() -> Html<&'static str> {
-    Html(
-        r#"<!doctype html>
+pub(crate) async fn recovery_ui(
+    State(state): State<RecoveryState>,
+    headers: HeaderMap,
+) -> Html<&'static str> {
+    macro_rules! document {
+        ($auth:literal, $restart:literal) => { concat!(r#"<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Junban recovery</title></head>
 <body>
@@ -38,31 +41,84 @@ pub(crate) async fn recovery_ui() -> Html<&'static str> {
   <h1>Junban recovery</h1>
   <p>The database could not be opened. Restore a complete Junban backup, then restart the server.</p>
   <form id="restore-form">
-    <label>Access token <input id="token" type="password" autocomplete="off" required></label>
+"#, $auth, r#"
     <label>Complete backup <input id="backup" type="file" accept=".junban-backup,application/octet-stream" required></label>
+    <label><input type="checkbox" required> I understand this replaces the current database.</label>
     <button type="submit">Restore backup</button>
   </form>
   <p id="result" role="status" aria-live="polite"></p>
+"#, $restart, r#"
 </main>
 <script src="/recovery.js" defer></script>
 </body>
-</html>"#,
+</html>"#) };
+    }
+    Html(
+        if state
+            .desktop_session
+            .as_ref()
+            .is_some_and(|s| s.native_document(&headers))
+        {
+            document!("", r#"<button id="restart" hidden>Restart Junban</button>"#)
+        } else {
+            document!(
+                r#"<label>Access token <input id="token" type="password" autocomplete="off" required></label>"#,
+                ""
+            )
+        },
+    )
+}
+
+pub(crate) fn restart_ui() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Restart Junban</title></head>
+<body><main>
+  <h1>Restart Junban</h1>
+  <p>Restart Junban to reopen this workspace after restore.</p>
+  <button id="restart">Restart Junban</button>
+  <p id="result" role="status" aria-live="polite"></p>
+</main><script src="/recovery.js" defer></script></body></html>"#,
     )
 }
 
 pub(crate) async fn recovery_script() -> Response {
     const SCRIPT: &str = r#"const form=document.getElementById('restore-form');
 const result=document.getElementById('result');
-form.addEventListener('submit',async(event)=>{
+const restart=document.getElementById('restart');
+function showRestart(){
+  result.textContent='Restore complete or restart required. Restart Junban before continuing.';
+  form.hidden=true;
+  if(restart) restart.hidden=false;
+}
+async function checkStatus(){
+  try {
+    const response=await fetch('/api/v1/recovery/status',{cache:'no-store'});
+    if(response.ok && (await response.json()).restart_required) showRestart();
+  } catch (_) { /* Keep the restore form available. */ }
+}
+if(restart) restart.addEventListener('click',async()=>{
+  try { await window.__TAURI_INTERNALS__.invoke('desktop_restart'); }
+  catch (_) { result.textContent='Could not restart Junban. Quit and open it again.'; }
+});
+if(form) checkStatus();
+form?.addEventListener('submit',async(event)=>{
   event.preventDefault();
   result.textContent='Validating and restoring backup…';
-  const token=document.getElementById('token').value;
+  const submit=form.querySelector('button');
+  submit.disabled=true;
   const file=document.getElementById('backup').files[0];
   try {
+    const token=restart ? await window.__TAURI_INTERNALS__.invoke('desktop_bootstrap') : document.getElementById('token').value;
     const response=await fetch('/api/v1/backup/restore',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/octet-stream'},body:file});
     const body=await response.json();
-    result.textContent=response.ok?'Restore complete. Restart Junban before continuing.':(body.error?.message??'Restore failed.');
-  } catch (_) { result.textContent='Restore request failed.'; }
+    if(response.ok && body.restart_required) showRestart();
+    else result.textContent=body.error?.message??'Restore failed.';
+  } catch (_) {
+    result.textContent='Restore request failed. Check the backup and try again.';
+    await checkStatus();
+  } finally { submit.disabled=false; }
 });"#;
     (
         [(

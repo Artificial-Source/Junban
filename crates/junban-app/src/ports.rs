@@ -379,6 +379,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         lease_secs: u64,
     ) -> RepositoryFuture<'_, ReminderDeliveryLease>;
 
+    /// Take a fresh native fence only after outstanding claims have drained or expired.
+    /// The caller must first close browser lease and claim admission.
+    fn acquire_native_reminder_lease(
+        &self,
+        now: Timestamp,
+        lease_secs: u64,
+    ) -> RepositoryFuture<'_, ReminderDeliveryLease>;
+
     /// Control-plane: renew the lease for the exact current fence term.
     fn renew_reminder_lease(
         &self,
@@ -423,6 +431,15 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         claim_attempt: u32,
         error: ReminderFailureCode,
         now: Timestamp,
+    ) -> RepositoryFuture<'_, ()>;
+
+    /// Control-plane: return an exact live claim to pending, without a terminal result.
+    /// A handoff can make it immediately eligible for another delivery channel.
+    fn defer_reminder(
+        &self,
+        claim: ClaimedReminder,
+        now: Timestamp,
+        retry_immediately: bool,
     ) -> RepositoryFuture<'_, ()>;
 
     /// Control-plane: mark expired claimed rows failed/owner_lost under the new owner term.

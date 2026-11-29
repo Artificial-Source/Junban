@@ -87,6 +87,8 @@ pub enum RouteAccess {
     Authenticated,
     /// Operator bearer only.
     OperatorOnly,
+    /// Credential administration requires the durable operator, not a desktop launch.
+    DurableOperatorOnly,
     /// Automation may proceed with the named scope; operator always may.
     Scope(AutomationScope),
 }
@@ -127,22 +129,22 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
         ClassifiedRoute {
             method: "POST",
             path: "/api/v1/auth/rotate",
-            access: RouteAccess::OperatorOnly,
+            access: RouteAccess::DurableOperatorOnly,
         },
         ClassifiedRoute {
             method: "GET",
             path: "/api/v1/auth/credentials",
-            access: RouteAccess::OperatorOnly,
+            access: RouteAccess::DurableOperatorOnly,
         },
         ClassifiedRoute {
             method: "POST",
             path: "/api/v1/auth/credentials",
-            access: RouteAccess::OperatorOnly,
+            access: RouteAccess::DurableOperatorOnly,
         },
         ClassifiedRoute {
             method: "DELETE",
             path: "/api/v1/auth/credentials/{credential_id}",
-            access: RouteAccess::OperatorOnly,
+            access: RouteAccess::DurableOperatorOnly,
         },
         ClassifiedRoute {
             method: "GET",
@@ -949,7 +951,7 @@ pub fn classify_request(method: &Method, path: &str) -> RouteAccess {
         }
     }
     // Unknown / new API routes default fail-closed to operator-only.
-    RouteAccess::OperatorOnly
+    RouteAccess::DurableOperatorOnly
 }
 
 /// Authorize a principal against a route class.
@@ -959,7 +961,10 @@ pub fn authorize(principal: &Principal, access: RouteAccess) -> AuthorizationDec
         RouteAccess::Public => AuthorizationDecision::Allow,
         // Caller already resolved a valid principal; scopes are intentionally ignored.
         RouteAccess::Authenticated => AuthorizationDecision::Allow,
-        RouteAccess::OperatorOnly => {
+        RouteAccess::DurableOperatorOnly if !matches!(principal, Principal::Operator) => {
+            AuthorizationDecision::DenyOperatorOnly
+        }
+        RouteAccess::OperatorOnly | RouteAccess::DurableOperatorOnly => {
             if principal.is_operator() {
                 AuthorizationDecision::Allow
             } else {
@@ -1011,7 +1016,7 @@ mod tests {
     fn unknown_api_route_is_operator_only() {
         assert_eq!(
             classify_request(&Method::GET, "/api/v1/future-surface"),
-            RouteAccess::OperatorOnly
+            RouteAccess::DurableOperatorOnly
         );
     }
 

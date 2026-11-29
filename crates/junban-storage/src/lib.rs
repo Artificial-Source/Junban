@@ -687,7 +687,7 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Private profile file holding operator-added Host allowlist entries (JSON string array).
+/// Private host policy; legacy profiles contain a JSON array of active extra hosts.
 pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
 
 /// Private host policy. Disabling hosting retains the operator's configured names.

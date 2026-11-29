@@ -32,14 +32,36 @@ impl Drop for Profile {
 }
 
 async fn status(addr: SocketAddr, host: &str, method: &str, path: &str, token: &str) -> u16 {
+    exchange(
+        addr,
+        method,
+        path,
+        &format!("Host: {host}\r\nAuthorization: Bearer {token}\r\n"),
+        &[],
+    )
+    .await
+    .0
+}
+
+async fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
     let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
-    socket.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+    socket.write_all(format!("{method} {path} HTTP/1.1\r\n{headers}Connection: close\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+    socket.write_all(body).await.unwrap();
     let mut response = Vec::new();
     socket.read_to_end(&mut response).await.unwrap();
-    std::str::from_utf8(&response[9..12])
-        .unwrap()
-        .parse()
-        .unwrap()
+    (
+        std::str::from_utf8(&response[9..12])
+            .unwrap()
+            .parse()
+            .unwrap(),
+        response,
+    )
 }
 
 #[tokio::test]
@@ -64,6 +86,74 @@ async fn bootstrap_is_ephemeral_and_exactly_scoped() {
     for route in ["/api/v1/auth/rotate", "/api/v1/auth/credentials"] {
         assert_eq!(status(addr, &host, "POST", route, &bearer).await, 403);
     }
+    assert_eq!(
+        status(addr, &host, "GET", "/api/v1/auth/credentials", &bearer).await,
+        403
+    );
+    assert_eq!(
+        status(
+            addr,
+            &host,
+            "DELETE",
+            "/api/v1/auth/credentials/any",
+            &bearer
+        )
+        .await,
+        403
+    );
+    let headers =
+        format!("Host: {host}\r\nOrigin: https://{host}\r\nAuthorization: Bearer {bearer}\r\n");
+    assert_eq!(
+        exchange(addr, "GET", "/api/v1/profile", &headers, &[])
+            .await
+            .0,
+        401
+    );
+    let mut previous = String::new();
+    owner
+        .copy_access_token(|token| {
+            previous.push_str(token);
+            Ok(())
+        })
+        .unwrap();
+    owner.rotate_access_token().await.unwrap();
+    assert_eq!(
+        status(addr, &host, "GET", "/api/v1/profile", &previous).await,
+        401
+    );
+    assert_eq!(
+        status(addr, &host, "GET", "/api/v1/profile", &bearer).await,
+        200
+    );
+    let native = format!("Host: {host}\r\nUser-Agent: JunbanDesktop\r\n");
+    for path in ["/", "/capture.html"] {
+        let (_, document) = exchange(addr, "GET", path, &native, &[]).await;
+        let response = String::from_utf8(document).unwrap();
+        assert!(response.contains(" ipc: http://ipc.localhost"));
+        assert!(response.contains("frame-src 'none'"));
+        assert!(response.contains(if path == "/" {
+            "camera=(), display-capture=(), microphone=(self)"
+        } else {
+            "camera=(), display-capture=(), microphone=()"
+        }));
+    }
+    for (path, headers) in [
+        ("/", format!("Host: {host}\r\n")),
+        ("/index.html", native),
+        (
+            "/",
+            "Host: remote.example\r\nUser-Agent: JunbanDesktop\r\n".to_owned(),
+        ),
+    ] {
+        let (_, document) = exchange(addr, "GET", path, &headers, &[]).await;
+        assert!(
+            !String::from_utf8(document)
+                .unwrap()
+                .contains("ipc.localhost")
+        );
+    }
+    owner.request_shutdown();
+    assert!(owner.bootstrap("main", &origin).is_none());
     owner.shutdown().await.unwrap();
     let next = HostedOwner::start(root.config()).await.unwrap();
     assert_eq!(
@@ -81,17 +171,246 @@ async fn bootstrap_is_ephemeral_and_exactly_scoped() {
 }
 
 #[tokio::test]
+async fn busy_port_fallback_cannot_enable_hosting_and_legacy_hosting_requires_stable_port() {
+    let root = Profile::new();
+    let busy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let preferred = busy.local_addr().unwrap();
+    let config = || {
+        let mut config = root.config();
+        config.bind = preferred;
+        config.additional_hosts.clear();
+        config
+    };
+    let owner = HostedOwner::start(config()).await.unwrap();
+    assert_ne!(owner.address, preferred);
+    assert!(
+        owner
+            .bootstrap("main", &format!("http://{preferred}"))
+            .is_none()
+    );
+    let token = owner
+        .bootstrap("main", &format!("http://{}", owner.address))
+        .unwrap();
+    let headers = format!(
+        "Host: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n",
+        owner.address
+    );
+    let put = |body: &'static [u8]| exchange(owner.address, "PUT", "/api/v1/hosts", &headers, body);
+    assert_eq!(
+        put(br#"{"enabled":false,"hosts":["kept.example"]}"#)
+            .await
+            .0,
+        200
+    );
+    let (code, error) = put(br#"{"enabled":true,"hosts":["changed.example"]}"#).await;
+    assert_eq!(code, 409);
+    assert!(
+        String::from_utf8(error)
+            .unwrap()
+            .contains("hosting_port_unavailable")
+    );
+    let profile = config().profile_dir;
+    let policy = junban_storage::HostPolicy::load(&profile).unwrap();
+    assert!(!policy.enabled);
+    assert_eq!(policy.custom_hosts, ["kept.example"]);
+    assert!(matches!(
+        HostedOwner::start(config()).await,
+        Err(LocalApiOwnerError::AlreadyOwned)
+    ));
+    owner.shutdown().await.unwrap();
+    let path = profile.join(junban_storage::ALLOWED_HOSTS_FILE);
+    fs::write(&path, br#"["previous.example"]"#).unwrap();
+    assert!(
+        matches!(HostedOwner::start(config()).await, Err(LocalApiOwnerError::Io(e)) if e.kind() == io::ErrorKind::AddrInUse)
+    );
+    assert_eq!(fs::read(&path).unwrap(), br#"["previous.example"]"#);
+    assert!(!profile.join(crate::RUNTIME_FILE).exists());
+    drop(busy);
+    let owner = HostedOwner::start(config()).await.unwrap();
+    assert_eq!(owner.address, preferred);
+    assert_eq!(
+        status(preferred, "previous.example", "GET", "/api/v1/health", "").await,
+        200
+    );
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_publication_rolls_back_listener_lock_and_startup_participants() {
+    let root = Profile::new();
+    let mut config = root.config();
+    let profile = config.profile_dir.clone();
+    fs::create_dir_all(profile.join(crate::RUNTIME_FILE)).unwrap();
+    let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    config.bind = probe.local_addr().unwrap();
+    let address = config.bind;
+    drop(probe);
+    assert!(matches!(
+        HostedOwner::start(config).await,
+        Err(LocalApiOwnerError::Io(_))
+    ));
+    drop(TcpListener::bind(address).await.unwrap());
+    drop(ProfileOwner::open(&profile).unwrap());
+    fs::remove_dir(profile.join(crate::RUNTIME_FILE)).unwrap();
+    HostedOwner::start(root.config())
+        .await
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restored_task() {
+    let root = Profile::new();
+    let mut donor = HostedOwner::start(root.config()).await.unwrap();
+    let service = &donor.normal.as_ref().unwrap().service;
+    let ack = service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("restored from backup").unwrap()),
+        )
+        .await
+        .unwrap();
+    let id = ack.task().unwrap().id;
+    let backup = service.create_backup().await.unwrap();
+    let bytes = fs::read(backup.path()).unwrap();
+    drop(backup);
+    let addr = donor.address;
+    let token = donor.bootstrap("main", &format!("http://{addr}")).unwrap();
+    let headers = format!("Host: {addr}\r\nAuthorization: Bearer {token}\r\n");
+    assert_eq!(
+        exchange(addr, "POST", "/api/v1/backup/restore", &headers, &bytes)
+            .await
+            .0,
+        200
+    );
+    assert!(donor.capture_shortcut().await.is_err());
+    assert!(
+        donor
+            .set_capture_shortcut(false, "Ctrl+K".to_owned())
+            .await
+            .is_err()
+    );
+    assert!(
+        donor
+            .copy_access_token(|_| panic!("credential exposed during restore"))
+            .is_err()
+    );
+    assert!(donor.rotate_access_token().await.is_err());
+    donor.request_shutdown();
+    donor.wait().await.unwrap();
+    drop(ProfileOwner::open(root.config().profile_dir).unwrap());
+
+    let config = || {
+        let mut config = root.config();
+        config.profile_dir = root.0.join("damaged");
+        config
+    };
+    fs::create_dir(config().profile_dir).unwrap();
+    fs::write(config().profile_dir.join("junban.sqlite3"), b"corrupt").unwrap();
+    let recovery = HostedOwner::start(config()).await.unwrap();
+    assert_eq!(recovery.mode, OwnerMode::Recovery);
+    let addr = recovery.address;
+    assert!(
+        recovery
+            .bootstrap("capture", &format!("http://{addr}"))
+            .is_none()
+    );
+    let native = format!("Host: {addr}\r\nUser-Agent: JunbanDesktop\r\n");
+    let (_, page) = exchange(addr, "GET", "/", &native, &[]).await;
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("Restart Junban") && page.contains(" ipc:"));
+    assert!(page.contains("camera=(), display-capture=(), microphone=()"));
+    assert!(!page.contains("type=\"password\""));
+    let (_, browser) = exchange(addr, "GET", "/", &format!("Host: {addr}\r\n"), &[]).await;
+    let browser = String::from_utf8(browser).unwrap();
+    assert!(browser.contains("type=\"password\"") && !browser.contains(" ipc:"));
+    // Admission rejects the headers before requesting or staging any upload.
+    assert_eq!(
+        exchange(addr, "POST", "/api/v1/backup/restore", &native, &[])
+            .await
+            .0,
+        401
+    );
+    let token = recovery
+        .bootstrap("main", &format!("http://{addr}"))
+        .unwrap();
+    let auth = format!("{native}Authorization: Bearer {token}\r\n");
+    let (code, response) = exchange(addr, "POST", "/api/v1/backup/restore", &auth, &bytes).await;
+    assert_eq!(code, 200);
+    assert!(
+        String::from_utf8(response)
+            .unwrap()
+            .contains("\"restart_required\":true")
+    );
+    assert!(matches!(
+        ProfileOwner::open(config().profile_dir),
+        Err(OpenError::AlreadyOwned)
+    ));
+    assert!(TcpListener::bind(addr).await.is_err());
+    recovery.shutdown().await.unwrap();
+    let restored = HostedOwner::start(config()).await.unwrap();
+    assert_eq!(restored.mode, OwnerMode::Normal);
+    let addr = restored.address;
+    let token = restored
+        .bootstrap("main", &format!("http://{addr}"))
+        .unwrap();
+    let (_, task) = exchange(
+        addr,
+        "GET",
+        &format!("/api/v1/tasks/{id}"),
+        &format!("Host: {addr}\r\nAuthorization: Bearer {token}\r\n"),
+        &[],
+    )
+    .await;
+    assert!(
+        String::from_utf8(task)
+            .unwrap()
+            .contains("restored from backup")
+    );
+    restored.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn untrusted_installation_keeps_core_available_without_plugin_admission() {
     let root = Profile::new();
-    let owner = HostedOwner::start_without_plugins(root.config()).await.unwrap();
+    let owner = HostedOwner::start_without_plugins(root.config())
+        .await
+        .unwrap();
     let addr = owner.address;
     let host = addr.to_string();
     let token = owner.bootstrap("main", &format!("http://{addr}")).unwrap();
-    for path in ["/api/v1/plugins", "/api/v1/plugins/example/retry"] {
-        assert_eq!(status(addr, &host, "POST", path, token).await, 503);
+    for (method, path) in [
+        ("GET", "/api/v1/plugins"),
+        ("POST", "/api/v1/plugins/example/retry"),
+    ] {
+        assert_eq!(status(addr, &host, method, path, token).await, 503);
     }
-    assert_eq!(status(addr, &host, "GET", "/api/v1/profile", token).await, 200);
-    assert_eq!(status(addr, &host, "GET", "/api/v1/backup", token).await, 200);
+    assert_eq!(
+        status(addr, &host, "GET", "/api/v1/profile", token).await,
+        200
+    );
+    let headers = format!(
+        "Host: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nIdempotency-Key: {}\r\n",
+        OperationId::new()
+    );
+    assert_eq!(
+        exchange(
+            addr,
+            "POST",
+            "/api/v1/tasks",
+            &headers,
+            br#"{"title":"plugins not required"}"#
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        status(addr, &host, "GET", "/api/v1/backup", token).await,
+        200
+    );
     owner.shutdown().await.unwrap();
 }
 

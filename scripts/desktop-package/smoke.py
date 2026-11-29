@@ -1,0 +1,298 @@
+"""Exercise a native installed owner and its real signed Pomodoro guest."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from install import ROOT, powershell
+from scan import BLOCKED, NODE, hash_file
+
+PLUGIN = "pomodoro"
+PACKAGE_HASH = "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b"
+PUBLISHER = "35ab9815a29650c2985186daa06eef9362ff0312b89df0b080517ddcf18b8595"
+PLUGIN_API = f"/api/v1/plugins/{PLUGIN}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+def wait_for(label, condition, seconds=45):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if result := condition():
+            return result
+        time.sleep(0.2)
+    raise RuntimeError(f"timed out waiting for {label}")
+
+
+def process_table():
+    if os.name == "nt":
+        values = json.loads(powershell(
+            "@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath) | ConvertTo-Json -Compress"
+        ))
+        return {p["ProcessId"]: {"pid": p["ProcessId"], "ppid": p["ParentProcessId"],
+                                 "name": p["Name"], "path": p["ExecutablePath"]} for p in values}
+    values = subprocess.check_output(["ps", "-axo", "pid=,ppid=,state=,comm="], text=True)
+    processes = {}
+    for line in values.splitlines():
+        pid, ppid, state, name = line.strip().split(maxsplit=3)
+        if state.startswith("Z"):
+            continue
+        path = name if name.startswith("/") else None
+        if platform.system() == "Linux":
+            try:
+                path = os.readlink(f"/proc/{pid}/exe")
+            except OSError:
+                pass
+        processes[int(pid)] = {"pid": int(pid), "ppid": int(ppid), "name": Path(path or name).name, "path": path}
+    return processes
+
+
+def process_tree(pid, table):
+    children = {pid}
+    while True:
+        previous = len(children)
+        children.update(p["pid"] for p in table.values() if p["ppid"] in children)
+        if len(children) == previous:
+            return [table[p] for p in sorted(children) if p in table]
+
+
+def default_profile(root):
+    if os.name == "nt":
+        return root / "Junban"
+    if platform.system() == "Darwin":
+        return root / "Library/Application Support/Junban"
+    return root / "junban"
+
+
+def default_path():
+    if os.name == "nt":
+        windows = Path(os.environ["SystemRoot"])
+        return os.pathsep.join(str(p) for p in (windows / "System32", windows, windows / "System32/Wbem"))
+    return "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+class Owner:
+    def __init__(self, binary: Path, profile: Path, cwd: Path, *, launch_args=(), path=None):
+        if not (binary.is_absolute() and profile.is_absolute() and cwd.is_absolute()):
+            raise ValueError("installed binary, profile and launch directory must be absolute")
+        if cwd.is_relative_to(ROOT) or binary.is_relative_to(ROOT):
+            raise ValueError("cannot launch or run from the checkout")
+        self.binary, self.profile, self.cwd = binary, profile, cwd
+        self.host = binary.with_name("junban-plugin-host" + binary.suffix)
+        self.launch_args = launch_args
+        self.environment = {**os.environ, "PATH": path if path is not None else default_path()}
+        for key in ("LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "NODE_PATH", "JUNBAN_DATA_DIR",
+                    "JUNBAN_PLUGIN_HOST", "JUNBAN_WEB_ROOT", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"):
+            self.environment.pop(key, None)
+        if os.name == "nt":
+            self.environment["LOCALAPPDATA"] = str(profile.parent)
+        elif platform.system() == "Darwin":
+            self.environment["HOME"] = str(profile.parents[2])
+        else:
+            self.environment["XDG_DATA_HOME"] = str(profile.parent)
+        self.process = None
+
+    @property
+    def pid(self):
+        return self.process.pid
+
+    def __enter__(self):
+        self.cwd.mkdir(parents=True, exist_ok=True)
+        self.process = self.launch(*self.launch_args)
+        try:
+            self.attach(self.pid)
+        except BaseException:
+            self.stop()
+            raise
+        return self
+
+    def launch(self, *args):
+        return subprocess.Popen([self.binary, *args], cwd=self.cwd, env=self.environment,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def attach(self, expected_pid=None, *, not_pid=None):
+        def ready():
+            if expected_pid is not None and self.process and self.process.poll() is not None:
+                raise RuntimeError(f"installed owner {expected_pid} exited before readiness ({self.process.returncode})")
+            try:
+                record = json.loads((self.profile / "runtime.json").read_bytes())
+                pid = record["pid"]
+                if pid == not_pid or (expected_pid is not None and expected_pid != pid) or record["version"] != 2:
+                    return False
+                address = record["address"]
+                if not address.startswith("127.0.0.1:") or not address.split(":")[1].isdigit():
+                    raise RuntimeError("installed owner published a non-loopback address")
+                self.origin = f"http://{address}"
+                self.instance = record["instance_id"]
+                self._token = (self.profile / "access-token").read_text(encoding="utf-8").strip()
+                if len(self._token) < 64 or any(char.isspace() for char in self._token):
+                    raise RuntimeError("installed owner did not publish its synthetic profile credential")
+                self.request("GET", "/api/v1/health", authenticated=False)
+                self.request("GET", "/api/v1/sync-state")
+                return pid
+            except (OSError, json.JSONDecodeError):
+                return False
+        return wait_for("installed profile and authenticated product API", ready)
+
+    def request(self, method, path, body=None, status=200, *, authenticated=True):
+        if not path.startswith("/api/v1/"):
+            raise ValueError("use the installed public API")
+        headers = {"Accept": "application/json"}
+        if authenticated:
+            headers["Authorization"] = "Bearer " + self._token
+        if method != "GET":
+            headers.update({"Origin": self.origin, "Idempotency-Key": str(uuid.uuid4())})
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        outgoing = urllib.request.Request(self.origin + path, data=data, headers=headers, method=method)
+        try:
+            response = HTTP.open(outgoing, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            content = response.read(2 * 1024**2 + 1)
+            if len(content) > 2 * 1024**2:
+                raise RuntimeError(f"oversized response: {method} {path}")
+            result = json.loads(content) if "json" in response.headers.get("Content-Type", "") else content
+        if response.status != status:
+            code = result.get("error", {}).get("code") if isinstance(result, dict) else None
+            raise RuntimeError(f"{method} {path}: HTTP {response.status} ({code}), expected {status}")
+        return result
+
+    def stop(self):
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+
+    def __exit__(self, *_):
+        self.stop()
+
+
+def fixed_host_path(entry, host):
+    return entry["path"] and os.path.normcase(entry["path"]) == os.path.normcase(str(host))
+
+
+def capture_tree(pid, host, count):
+    def acceptable():
+        table = process_table()
+        tree = process_tree(pid, table)
+        for entry in tree:
+            if NODE.search(entry["name"]) or BLOCKED.search(entry["name"]):
+                raise RuntimeError(f"unexpected runnable component {entry['name']}")
+        all_hosts = [p for p in table.values() if fixed_host_path(p, host)]
+        host_pids = {item["pid"] for item in all_hosts}
+        known = {item["pid"] for item in tree}
+        if len(host_pids) == count and host_pids <= known and any(item["pid"] == pid for item in tree):
+            return {"owner_pid": pid, "tree": tree, "sibling_pids": sorted(host_pids)}
+        return None
+    return wait_for(f"process tree with exactly {count} installed sibling host(s)", acceptable)
+
+
+def activate(owner):
+    key = (ROOT / "plugins/registry/publisher-public-key.bin").read_bytes()
+    if hashlib.sha256(key).hexdigest() != PUBLISHER:
+        raise RuntimeError("fixture publisher fingerprint changed")
+    owner.request("PUT", f"/api/v1/plugins/publishers/{PUBLISHER}",
+                  {"public_key_base64": base64.b64encode(key).decode("ascii")})
+    owner.request("POST", f"/api/v1/plugins/registry/{PLUGIN}/install",
+                  {"version": "0.1.0", "expected_package_sha256": PACKAGE_HASH, "replace_existing": False})
+    plugin = owner.request("GET", PLUGIN_API)
+    if plugin["package_sha256"] != PACKAGE_HASH or not plugin["requested_permissions"]:
+        raise RuntimeError("installed plugin did not match the retained signed fixture")
+    owner.request("PUT", f"{PLUGIN_API}/grants", {"package_generation": plugin["package_generation"],
+                                                 "permissions": plugin["requested_permissions"]})
+    owner.request("POST", f"{PLUGIN_API}/enable")
+    return handshake(owner)
+
+
+def handshake(owner):
+    def surface():
+        plugin = owner.request("GET", PLUGIN_API)
+        if plugin.get("desired_enabled") is not True or plugin.get("runtime_state") != "active":
+            return None
+        return next((item for item in owner.request("GET", "/api/v1/plugins/contributions")["contributions"]
+                     if (item["plugin_id"], item["local_id"]) == (PLUGIN, "timer")), None)
+    contribution = wait_for("real activated Pomodoro contribution", surface)
+    fence = {key: contribution[key] for key in ("package_generation", "activation_epoch", "host_session_id")}
+    uuid.UUID(fence["host_session_id"])
+    owner.request("POST", f"{PLUGIN_API}/commands/reset", {**fence, "values": []})
+    reply = owner.request("POST", f"{PLUGIN_API}/surfaces/timer/render", fence)
+    timer = next(node for node in reply["surface"]["nodes"] if node["id"] == "timer-value")
+    if timer["content"]["val"]["value"] != "25:00":
+        raise RuntimeError("real signed Pomodoro plugin did not return the expected fenced metric")
+    return {"plugin": PLUGIN, "package_sha256": PACKAGE_HASH, "metric": "25:00", **fence}
+
+
+def add_task(owner, title):
+    return owner.request("POST", "/api/v1/tasks", {"title": title}, 201)["event"]["primary"]["id"]
+
+
+def task_preserved(owner, task, title):
+    value = owner.request("GET", f"/api/v1/tasks/{task}")
+    if value["title"] != title:
+        raise RuntimeError("installed owner did not preserve the task")
+
+
+def evidence(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def exercise(binary, expected_hash, output, temp):
+    launch_dir = temp / "outside-checkout"
+    profile = default_profile(temp / "profile")
+    if hash_file(binary) != expected_hash:
+        raise RuntimeError("native smoke was not run on the scanned artifact")
+    checks = {"artifact_binary_sha256": expected_hash, "cwd_outside_checkout": True, "http_not_native_input": True}
+    with Owner(binary, profile, launch_dir) as owner:
+        checks["clean"] = capture_tree(owner.pid, owner.host, 0)
+        title = "Installed desktop package smoke"
+        task = add_task(owner, title)
+        checks["activation"] = activate(owner)
+        checks["active"] = capture_tree(owner.pid, owner.host, 1)
+        old_instance = owner.instance
+        pid = checks["active"]["sibling_pids"][0]
+        owner.stop()
+        wait_for("orphaned sibling to exit after native parent death", lambda: pid not in process_table())
+        checks["active_parent_death"] = {"sibling_gone": True}
+    with Owner(binary, profile, launch_dir) as owner:
+        if owner.instance == old_instance:
+            raise RuntimeError("profile was not reacquired by a new installed owner")
+        task_preserved(owner, task, title)
+        checks["after_parent_death"] = {"data_preserved": True, "activation": handshake(owner),
+                                        "process": capture_tree(owner.pid, owner.host, 1)}
+    evidence(output, checks)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install-evidence", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    info = json.loads(args.install_evidence.read_bytes())
+    binary = Path(info["installed"]["main"])
+    with tempfile.TemporaryDirectory(prefix="junban-package-smoke-") as temp:
+        exercise(binary, info["binary_info"][binary.name]["sha256"], args.output, Path(temp).resolve())
+
+
+if __name__ == "__main__":
+    main()

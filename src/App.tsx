@@ -78,7 +78,7 @@ export default function App({ children }: { children?: ReactNode }) {
 
   return (
     <DesktopStatusProvider>
-      <DesktopWindowFrame>
+      <DesktopWindowFrame showSkipLink={auth.connected}>
         {auth.connected ? (
           <WorkspaceProvider key={auth.generation}>
             <PluginProvider>

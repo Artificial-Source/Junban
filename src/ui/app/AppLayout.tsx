@@ -333,11 +333,14 @@ export function AppLayout() {
 
   // Focus main content on view change and clear multi-select.
   useEffect(() => {
-    mainRef.current?.focus({ preventScroll: true });
+    // Leave startup keyboard focus in document order, ahead of desktop window controls.
+    if (!native || document.activeElement !== document.body) {
+      mainRef.current?.focus({ preventScroll: true });
+    }
     multiSelect.clear();
     // multiSelect.clear is stable; depend on route only so selection clears once per navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route]);
+  }, [route, native]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
@@ -773,12 +776,14 @@ export function AppLayout() {
             : "h-screen md:h-[calc(100vh-25px)]"
       }`}
     >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent-action focus:text-on-accent-action focus:rounded-lg focus:text-sm"
-      >
-        Skip to main content
-      </a>
+      {!native && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent-action focus:text-on-accent-action focus:rounded-lg focus:text-sm"
+        >
+          Skip to main content
+        </a>
+      )}
 
       <DesktopPluginWarning workspace />
 

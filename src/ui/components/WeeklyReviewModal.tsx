@@ -92,7 +92,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
   return createPortal(
     <div
       ref={backdropRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-titlebar-height,0px)] z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === backdropRef.current) onClose();
       }}
@@ -103,7 +103,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="weekly-review-title"
-        className="mx-3 flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-surface shadow-2xl animate-scale-fade-in sm:mx-auto"
+        className="mx-3 flex max-h-[var(--desktop-weekly-review-max-height,90vh)] w-full max-w-2xl flex-col rounded-xl border border-border bg-surface shadow-2xl animate-scale-fade-in sm:mx-auto"
       >
         <div className="flex items-center justify-between px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <div>

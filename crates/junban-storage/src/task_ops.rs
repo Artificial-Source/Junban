@@ -980,7 +980,40 @@ pub(crate) fn reorder_tasks(
         let parent_id = scope.parent_id.unwrap_or(None);
         let project_id = scope.project_id.unwrap_or(None);
         let section_id = scope.section_id.unwrap_or(None);
-        let mut scope_ids = scope_siblings(tx, parent_id, project_id, section_id)?;
+        // One extra row distinguishes an oversized or incomplete permutation without
+        // reading the rest of the scope.
+        let scan_limit = expected_order
+            .as_ref()
+            .map_or(ordered_ids.len(), |_| MAX_BULK_IDS)
+            .saturating_add(1);
+        let mut statement = tx
+            .prepare(
+                "SELECT id, sort_order, status = 'pending' FROM tasks
+                 WHERE parent_id IS ?1 AND project_id IS ?2 AND section_id IS ?3
+                 ORDER BY sort_order, id LIMIT ?4",
+            )
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map(
+                params![
+                    parent_id.map(|id| id.to_string()),
+                    project_id.map(|id| id.to_string()),
+                    section_id.map(|id| id.to_string()),
+                    i64::try_from(scan_limit).unwrap_or(i64::MAX),
+                ],
+                |row| {
+                    let id = parse_sql(row.get(0)?, TaskId::parse)?;
+                    Ok((id, SortOrder::new(row.get(1)?), row.get::<_, bool>(2)?))
+                },
+            )
+            .map_err(storage_error)?;
+        let mut scope_ids = Vec::new();
+        let mut current = HashMap::new();
+        for row in rows {
+            let (id, sort_order, pending) = row.map_err(storage_error)?;
+            scope_ids.push(id);
+            current.insert(id, (sort_order, pending));
+        }
         let expected_ids = expected_order.as_deref().unwrap_or(&scope_ids);
         validate_reorder_permutation(expected_ids, &ordered_ids).map_err(|error| {
             if matches!(
@@ -992,7 +1025,7 @@ pub(crate) fn reorder_tasks(
                 validation(error)
             }
         })?;
-        let visible_ids = if let Some(expected) = expected_order {
+        let ordered_ids = if let Some(expected) = expected_order {
             if expected.is_empty() {
                 return Err(RepositoryError::Conflict);
             }
@@ -1007,23 +1040,13 @@ pub(crate) fn reorder_tasks(
             {
                 return Err(RepositoryError::Conflict);
             }
-            Some(visible)
-        } else {
-            None
-        };
-        let before_tasks = scope_ids
-            .iter()
-            .map(|id| load_task(tx, *id))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ordered_ids = if let Some(visible) = visible_ids {
             // Substitute into the current slots, not the order the client last saw.
-            for ((slot, task), id) in scope_ids
+            for (slot, id) in scope_ids
                 .iter_mut()
-                .zip(&before_tasks)
-                .filter(|(slot, _)| visible.contains(&**slot))
+                .filter(|slot| visible.contains(&**slot))
                 .zip(ordered_ids)
             {
-                if task.status != TaskStatus::Pending {
+                if !current[slot].1 {
                     return Err(RepositoryError::Conflict);
                 }
                 *slot = id;
@@ -1032,53 +1055,58 @@ pub(crate) fn reorder_tasks(
         } else {
             ordered_ids
         };
-        for (index, id) in ordered_ids.iter().enumerate() {
-            let mut task = load_task(tx, *id)?;
-            task.sort_order = SortOrder::new(index as i64);
-            task.updated_at = now;
-            task.revision = revision;
-            update_task_row(tx, &task)?;
-        }
+        let mut before_tasks = Vec::new();
         let mut after_tasks = Vec::new();
-        for id in &ordered_ids {
-            after_tasks.push(load_task(tx, *id)?);
+        let mut affected_ids = Vec::new();
+        let mut activity = Vec::new();
+        for (index, id) in ordered_ids.into_iter().enumerate() {
+            let sort_order = SortOrder::new(index as i64);
+            if current[&id].0 == sort_order {
+                continue;
+            }
+            let before = load_task(tx, id)?;
+            let mut after = before.clone();
+            after.sort_order = sort_order;
+            after.updated_at = now;
+            after.revision = revision;
+            update_task_row(tx, &after)?;
+            before_tasks.push(before);
+            after_tasks.push(after);
+            affected_ids.push(id);
+            activity.push(field_activity(
+                revision,
+                u32::try_from(activity.len()).unwrap_or(u32::MAX),
+                op,
+                id,
+                TaskActivityAction::Updated,
+                Some("sort_order"),
+                None,
+                Some(sort_order.get().to_string()),
+                now,
+            ));
         }
-        let activity = ordered_ids
-            .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                field_activity(
-                    revision,
-                    u32::try_from(index).unwrap_or(u32::MAX),
-                    op,
-                    *id,
-                    TaskActivityAction::Updated,
-                    Some("sort_order"),
-                    None,
-                    Some((index as i64).to_string()),
-                    now,
-                )
-            })
-            .collect();
-        let before_ids: Vec<_> = before_tasks.iter().map(|task| task.id).collect();
-        let before_reminders = load_reminder_snapshot(tx, &before_ids, now)?;
-        let after_reminders = load_reminder_snapshot(tx, &ordered_ids, now)?;
-        let undo = undo_pair(
-            &restore_tasks_inverse(before_tasks, before_reminders),
-            &post_with_reminders(after_tasks, after_reminders),
-        )?;
+        let undo = if affected_ids.is_empty() {
+            None
+        } else {
+            // Reordering changes no reminder state; both images capture the same set.
+            let reminders = load_reminder_snapshot(tx, &affected_ids, now)?;
+            Some(undo_pair(
+                &restore_tasks_inverse(before_tasks, reminders.clone()),
+                &post_with_reminders(after_tasks, reminders),
+            )?)
+        };
         Ok(MutationEffect {
             event_type: EventType::new(EventType::TASK_REORDERED),
             primary: None,
             snapshot: None,
             affected: AffectedIds {
-                task_ids: ordered_ids,
+                task_ids: affected_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::TASKS,
             task_activity: activity,
             summary_subject: None,
-            undo: Some(undo),
+            undo,
             mark_undone: None,
             uncomplete_outcome: None,
         })

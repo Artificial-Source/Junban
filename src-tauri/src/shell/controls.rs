@@ -203,13 +203,24 @@ pub(super) async fn desktop_bind_download(
     desktop: State<'_, Desktop>,
     filename: String,
     url: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let s = desktop.admit(&window, "main").await?;
     desktop.downloads.lock().expect("download lock").bind(
         &s.origin,
         &filename,
         Url::parse(&url).map_err(err)?,
-    )
+    )?;
+    // WebKitGTK treats an anchor to a blob as top-level navigation before
+    // consulting its download policy. Keep navigation denied and start the
+    // exact authorized download on its originating WebView instead.
+    #[cfg(target_os = "linux")]
+    window
+        .with_webview(move |web| {
+            use webkit2gtk::WebViewExt;
+            let _ = web.inner().download_uri(&url);
+        })
+        .map_err(err)?;
+    Ok(cfg!(target_os = "linux"))
 }
 #[tauri::command]
 pub(super) async fn desktop_finish_download(

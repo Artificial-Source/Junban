@@ -1,11 +1,13 @@
 name: Desktop packages
 on:
   pull_request:
+  push:
+    branches: [desktop-packages]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'current' }}
   cancel-in-progress: true
 jobs:
   package:
@@ -32,17 +34,60 @@ jobs:
         with:
           node-version: "26.13.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Install Linux desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            acl binutils p7zip-full xvfb xauth dbus-x11 openbox xdotool at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick
       - name: Require native toolchain
         shell: bash
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
       - run: pnpm install --frozen-lockfile
+      - name: Reject prohibited package fixtures
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
+      - name: Verify platform install-trust rules
+        run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
       - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Inspect and install the native package
+        shell: bash
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          python3 -B scripts/desktop-package/install.py --target "$DESKTOP_TARGET" \
+            --bundle-dir target/release/bundle --evidence target/desktop-evidence/package.json
+      - name: Launch the installed artifact and exercise the real sibling
+        shell: bash
+        run: |
+          prefix=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            prefix=(dbus-run-session -- xvfb-run -a)
+          fi
+          "${prefix[@]}" python3 -B scripts/desktop-package/smoke.py \
+            --install-evidence target/desktop-evidence/package.json \
+            --output target/desktop-evidence/package-smoke.json
+      - name: Exercise CI-only signed installed updates
+        shell: bash
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          prefix=(python3)
+          if [ "$RUNNER_OS" = Linux ]; then
+            export GTK_A11Y=atspi GDK_BACKEND=x11
+            prefix=(dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' \
+              bash -c 'openbox & exec "$@"' _ /usr/bin/python3)
+          fi
+          "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
+            --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \
+            --output target/desktop-evidence/updater.json
+      - name: Upload PR evidence only
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.target }}-${{ github.sha }}
-          path: target/release/bundle/${{ matrix.bundle }}/*
-          if-no-files-found: error
+          name: desktop-evidence-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/desktop-evidence/*.json
+          if-no-files-found: warn
           retention-days: 7

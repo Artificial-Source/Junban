@@ -16,6 +16,12 @@ Renderer `817def4da7` passed 157 focused Vitest cases and four Chromium scenario
 
 The capture window keeps the existing theme and input placeholder and adds explicit Retry and Hide actions. Hosted settings distinguish effective, retained and startup hosts, report runtime state and login registration, and mask the token. The native warning is persistent instead of relying on a transient toast. No private reference screenshots are published.
 
+## Optimized Linux build and independent headless budget
+
+At clean combined source `efa079b948f6962e76c1ef1593da73ff82360e76`, `pnpm desktop build --bundles deb -- --locked` produced a 48,862,030-byte amd64 deb with SHA-256 `cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577`. The archive contains `usr/bin/junban-desktop` (55,346,168 bytes) and its executable sibling `junban-plugin-host` (16,406,672 bytes), both root:root, mode 0755. Archive inspection is not an installation test. This candidate includes the installation-trust and supervisor gates but predates the GTK download correction.
+
+The [five-sample headless report](phase-8-hosted-memory.json) (`dc84bbffb15ad4f5c162b59ce4d6ac9421067c474ea9c47026116938aa42ea48`) measured the optimized `junban-server` at the same source using `scripts/bench-hosted-server.py`. Median warm cgroup memory was 9.3008 MiB, maximum warm 11.5430 MiB, and maximum peak 11.6133 MiB. The independent 24/32 MiB gates passed. These are single-owner **hosted** cgroup results, not desktop RAM.
+
 ## Scope of native claims
 
 The package targets are Linux x64 deb, macOS Intel and ARM64 DMG, and Windows x64 and ARM64 per-user NSIS. Target names alone do not constitute evidence of install, trust, launch, update, restart, or display. No missing native evidence has been waived. Signed-update test keys are not production keys; no Developer ID, notarization or Authenticode signature is claimed.

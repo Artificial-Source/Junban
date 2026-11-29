@@ -16,6 +16,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Native / releasable areas that must stay free of Node runtime artifacts. */
 const NATIVE_ROOTS = ["crates", "src-tauri"];
 
+// Standalone scripts evaluated by the system WebView, never by a native JS runtime.
+// The fixture is supplied only to the separate black-box test's temporary web root.
+const WEBVIEW_SCRIPTS = new Set([
+  path.join("src-tauri", "boot", "boot.js"),
+  path.join("src-tauri", "src", "shell", "gestures.js"),
+  path.join("src-tauri", "tests", "webview-probe.js"),
+]);
+
 /** Explicit SDK authoring fixture: build-only Node, never a shipped backend. */
 const PLUGIN_SDK_TYPESCRIPT_CONSUMER = path.join(
   "crates",
@@ -127,7 +135,13 @@ for (const nativeRoot of NATIVE_ROOTS) {
         lower.endsWith(".cjs") ||
         lower.endsWith(".ts")
       ) {
-        errors.push(`${rel}: backend/native JavaScript or TypeScript is not allowed`);
+        if (!WEBVIEW_SCRIPTS.has(rel)) {
+          errors.push(`${rel}: backend/native JavaScript or TypeScript is not allowed`);
+        } else if (
+          /\b(?:import|require|process|Buffer|module|exports)\b/.test(fs.readFileSync(full, "utf8"))
+        ) {
+          errors.push(`${rel}: embedded WebView scripts must be standalone browser code`);
+        }
       }
       if (lower.endsWith(".rs")) {
         const source = fs.readFileSync(full, "utf8");

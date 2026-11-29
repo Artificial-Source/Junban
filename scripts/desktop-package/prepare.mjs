@@ -1,12 +1,14 @@
 // Native-target package inputs: rebuild the renderer and stage the matching host.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const options = { cwd: root, stdio: "inherit" };
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+// A package must not inherit stale assets even if Vite's output-cleaning defaults change.
+rmSync(path.join(root, "dist"), { recursive: true, force: true });
 for (const script of ["build", "check:release-graph"]) {
   execFileSync(pnpm, [script], { ...options, shell: process.platform === "win32" });
 }

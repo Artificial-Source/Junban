@@ -18,6 +18,31 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 import dbus
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+
+def retry_button():
+    # The native window is visible before WebKit has loaded and enabled Retry.
+    # Activate the actual accessible control, not a blind Return during loading.
+    queue = [Atspi.get_desktop(0)]
+    while queue:
+        item = queue.pop()
+        try:
+            if (
+                item.get_name() == "Retry"
+                and item.get_state_set().contains(Atspi.StateType.ENABLED)
+                and item.get_action_iface()
+            ):
+                return item.do_action(0)
+            queue.extend(
+                item.get_child_at_index(i) for i in range(item.get_child_count())
+            )
+        except Exception:  # another WebKit process may have just exited
+            continue
+    return False
 
 
 def eventually(read, label):
@@ -206,11 +231,9 @@ def check(binary):
         binary.rename(old_binary)
         click(window, 220, 42)
         eventually(lambda: not runtime.exists(), "old owner drained before relaunch")
-        boot = eventually(
-            lambda: windows("Junban"), "embedded retry after failed spawn"
-        )[0]
+        eventually(lambda: windows("Junban"), "embedded retry after failed spawn")
         shutil.copy2(old_binary, binary)
-        sp.run(["xdotool", "windowfocus", boot, "key", "Return"], check=True)
+        eventually(retry_button, "enabled Retry after failed spawn")
         successor = eventually(
             lambda: m if (m := metadata()) and m["pid"] != initial["pid"] else None,
             "visible successor owns listener",
@@ -237,24 +260,16 @@ def check(binary):
             [binary, "--hidden"], env={**os.environ, "XDG_DATA_HOME": str(bad_data)}
         )
         try:
-            startup = eventually(
-                lambda: windows("Junban"), "hidden startup error is visible"
-            )[0]
+            eventually(lambda: windows("Junban"), "hidden startup error is visible")
             assert not (bad_data / "junban/runtime.json").exists()
             bad_data.unlink()
             bad_data.mkdir()
 
-            def retry():
-                if (bad_data / "junban/runtime.json").exists():
-                    return True
-                sp.run(
-                    ["xdotool", "windowfocus", startup, "key", "Return"],
-                    check=False,
-                    stderr=sp.DEVNULL,
-                )
-                return False
-
-            eventually(retry, "embedded Retry opens the repaired workspace")
+            eventually(retry_button, "enabled Retry after repairing appdata")
+            eventually(
+                lambda: (bad_data / "junban/runtime.json").exists(),
+                "Retry opens workspace",
+            )
             tray_action(broken.pid, "Quit Junban")
             assert broken.wait(timeout=5) == 0
         finally:
@@ -313,7 +328,7 @@ if __name__ == "__main__":
                 "XDG_RUNTIME_DIR": str(runtime),
                 "XDG_SESSION_TYPE": "x11",
                 "GDK_BACKEND": "x11",
-                "NO_AT_BRIDGE": "1",
+                "GTK_MODULES": "atk-bridge",
                 "LIBGL_ALWAYS_SOFTWARE": "1",
                 "LC_ALL": "C.UTF-8",
             }

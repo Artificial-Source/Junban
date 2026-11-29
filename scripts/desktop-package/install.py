@@ -156,7 +156,7 @@ def install(artifact, source, kind):
     return destination
 
 
-def validate(target, artifact, evidence, *, inspect_only=False):
+def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None, revision=None):
     platform_name, kind, binary_format = TARGETS[target]
     machine = target.split("-", 1)[0]
     if platform.system() != platform_name:
@@ -167,7 +167,7 @@ def validate(target, artifact, evidence, *, inspect_only=False):
     with tempfile.TemporaryDirectory(prefix="junban-package-") as scratch:
         with expanded(artifact, kind, Path(scratch)) as (source, scan):
             main, host, dist = bundle_layout(source, kind)
-            fresh = asset_manifest(ROOT / "dist")
+            fresh = asset_manifest(fresh_dist or ROOT / "dist")
             if asset_manifest(dist) != fresh:
                 raise ScanError("packaged web assets do not match the fresh production dist")
             expected = {}
@@ -177,7 +177,7 @@ def validate(target, artifact, evidence, *, inspect_only=False):
                     raise ScanError(f"wrong target architecture for {executable}: {info}")
                 expected[executable.name] = {**info, "sha256": hash_file(executable)}
             result = {
-                "commit": command("git", "rev-parse", "HEAD", cwd=ROOT), "target": target,
+                "commit": revision or command("git", "rev-parse", "HEAD", cwd=ROOT), "target": target,
                 "runner": {"os": platform.platform(), "architecture": platform.machine(),
                            "image": os.environ.get("ImageOS"), "version": os.environ.get("ImageVersion")},
                 "package": {"name": artifact.name, "sha256": hash_file(artifact), "format": kind,
@@ -227,10 +227,19 @@ def main():
     inputs.add_argument("--artifact", type=Path)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--inspect-only", action="store_true", help="do not claim installed evidence")
+    parser.add_argument("--fresh-dist", type=Path, help="production dist from an explicitly reused build")
+    parser.add_argument("--artifact-revision", help="revision of an explicitly reused build")
     opts = parser.parse_args()
     artifact = opts.artifact or artifact_in(opts.bundle_dir, TARGETS[opts.target][1])
-    result = validate(opts.target, artifact.resolve(strict=True), opts.evidence, inspect_only=opts.inspect_only)
+    if (opts.fresh_dist is None) != (opts.artifact_revision is None):
+        parser.error("explicitly reused builds require both --fresh-dist and --artifact-revision")
+    result = validate(opts.target, artifact.resolve(strict=True), opts.evidence,
+                      inspect_only=opts.inspect_only, fresh_dist=opts.fresh_dist, revision=opts.artifact_revision)
     print(f"Verified {result['package']['name']} ({result['package']['sha256']})")
+    if installed := result.get("installed"):
+        keys = ("main", "host", "webview", "owner_modes_acl", "main_os_signature", "host_os_signature")
+        print(json.dumps({"runner": result["runner"], "binaries": result["binary_info"],
+                          "installed": {key: installed[key] for key in keys}}, indent=2))
 
 
 if __name__ == "__main__":

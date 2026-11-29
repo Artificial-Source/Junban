@@ -47,7 +47,7 @@ pub(super) async fn desktop_status(
         autostart: login::registration(&app, &desktop, None)?,
         shortcut_available: shortcut.available(),
         shortcut_reason: shortcut.reason().map(String::from),
-        plugin_warning: session.plugin_warning,
+        plugin_warning: (*desktop.installation_blocked.borrow()).then_some(PLUGIN_WARNING),
         update_configured: desktop.update_configured,
     })
 }

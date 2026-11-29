@@ -41,7 +41,10 @@ def windows_powershell(env=None):
     # directories; they precede the matching built-in Windows modules.
     env = {name: value for name, value in (os.environ if env is None else env).items()
            if name.upper() != "PSMODULEPATH"}
-    executable = Path(env["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    root = next((value for name, value in env.items() if name.upper() == "SYSTEMROOT"), None)
+    if not root:
+        raise ScanError("Windows PowerShell requires SystemRoot")
+    executable = Path(root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     return (executable, "-NoLogo", "-NoProfile", "-NonInteractive"), env
 
 

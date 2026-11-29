@@ -1,6 +1,11 @@
 use super::{AppHandle, Desktop, err};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::registration;
+
+#[cfg(target_os = "macos")]
 pub fn registration(app: &AppHandle, _: &Desktop, enabled: Option<bool>) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
     let os = app.autolaunch();

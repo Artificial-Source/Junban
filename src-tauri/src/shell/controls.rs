@@ -27,7 +27,10 @@ pub(super) async fn desktop_bootstrap(
 pub(super) struct Status {
     database_path: PathBuf,
     port: u16,
-    autostart: bool,
+    platform: &'static str,
+    autostart: Option<bool>,
+    autostart_error: Option<String>,
+    shortcut_registered: bool,
     shortcut_available: bool,
     shortcut_reason: Option<String>,
     plugin_warning: Option<&'static str>,
@@ -41,15 +44,83 @@ pub(super) async fn desktop_status(
 ) -> Result<Status, String> {
     let session = desktop.admit(&window, "main").await?;
     let shortcut = desktop.shortcut.lock().await;
+    let (autostart, autostart_error) = match login::registration(&app, &desktop, None) {
+        Ok(enabled) => (Some(enabled), None),
+        Err(reason) => (None, Some(reason)),
+    };
     Ok(Status {
         database_path: session.profile.join("junban.sqlite3"),
         port: session.owner.address.port(),
-        autostart: login::registration(&app, &desktop, None)?,
+        platform: std::env::consts::OS,
+        autostart,
+        autostart_error,
+        shortcut_registered: shortcut.registered(),
         shortcut_available: shortcut.available(),
         shortcut_reason: shortcut.reason().map(String::from),
         plugin_warning: (*desktop.installation_blocked.borrow()).then_some(PLUGIN_WARNING),
         update_configured: desktop.update_configured,
     })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum WindowAction {
+    State,
+    Minimize,
+    ToggleMaximize,
+    Drag,
+    Close,
+    Quit,
+    ResizeNorth,
+    ResizeNorthEast,
+    ResizeEast,
+    ResizeSouthEast,
+    ResizeSouth,
+    ResizeSouthWest,
+    ResizeWest,
+    ResizeNorthWest,
+}
+
+#[tauri::command]
+pub(super) async fn desktop_window_action(
+    app: AppHandle,
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    action: WindowAction,
+) -> Result<bool, String> {
+    let _session = desktop.admit(&window, "main").await?;
+    use WindowAction::*;
+    use tauri_runtime::ResizeDirection as Edge;
+    let main = window.as_ref().window();
+    match action {
+        State => (),
+        Minimize => main.minimize().map_err(err)?,
+        ToggleMaximize => {
+            if main.is_maximized().map_err(err)? {
+                main.unmaximize().map_err(err)?;
+            } else {
+                main.maximize().map_err(err)?;
+            }
+        }
+        Drag => main.start_dragging().map_err(err)?,
+        Close => {
+            main.close().map_err(err)?;
+            return Ok(false);
+        }
+        Quit => {
+            quit(&app);
+            return Ok(false);
+        }
+        ResizeNorth => main.start_resize_dragging(Edge::North).map_err(err)?,
+        ResizeNorthEast => main.start_resize_dragging(Edge::NorthEast).map_err(err)?,
+        ResizeEast => main.start_resize_dragging(Edge::East).map_err(err)?,
+        ResizeSouthEast => main.start_resize_dragging(Edge::SouthEast).map_err(err)?,
+        ResizeSouth => main.start_resize_dragging(Edge::South).map_err(err)?,
+        ResizeSouthWest => main.start_resize_dragging(Edge::SouthWest).map_err(err)?,
+        ResizeWest => main.start_resize_dragging(Edge::West).map_err(err)?,
+        ResizeNorthWest => main.start_resize_dragging(Edge::NorthWest).map_err(err)?,
+    }
+    main.is_maximized().map_err(err)
 }
 #[tauri::command]
 pub(super) async fn desktop_set_autostart(
@@ -87,10 +158,34 @@ pub(super) async fn desktop_copy_token(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
 ) -> Result<(), String> {
-    let s = clicked(&desktop, &window, Action::Copy).await?;
-    s.owner
-        .copy_access_token(|secret| desktop.clipboard.copy(secret))
-        .map_err(err)
+    drop(clicked(&desktop, &window, Action::Copy).await?);
+    // Move the owner admission to the UI thread, not a token snapshot. The
+    // renderer receives only success/failure. GTK owns Wayland selections.
+    let session = desktop.session.clone().lock_owned().await;
+    let app = window.app_handle().clone();
+    let (send, receive) = oneshot::channel();
+    window
+        .clone()
+        .run_on_main_thread(move || {
+            let state = app.state::<Desktop>();
+            let result = (|| {
+                let live = session.as_ref().ok_or("Workspace is closed")?;
+                if !state.running()
+                    || !window.is_focused().map_err(err)?
+                    || !window.url().is_ok_and(|u| {
+                        views::document(window.label(), &u, live.owner.address.port())
+                    })
+                {
+                    return Err("Copy requires the active Junban window".into());
+                }
+                live.owner
+                    .copy_access_token(|text| state.clipboard.copy_from_window(&window, text))
+                    .map_err(err)
+            })();
+            let _ = send.send(result);
+        })
+        .map_err(err)?;
+    receive.await.map_err(err)?
 }
 #[tauri::command]
 pub(super) async fn desktop_rotate_token(
@@ -119,7 +214,9 @@ pub(super) async fn desktop_hide_capture(
     desktop: State<'_, Desktop>,
 ) -> Result<(), String> {
     let _s = desktop.admit(&window, "capture").await?;
-    window.hide().map_err(err)
+    window.hide().map_err(err)?;
+    show_main_if_unreachable(window.app_handle());
+    Ok(())
 }
 #[tauri::command]
 pub(super) async fn desktop_trusted_gesture(

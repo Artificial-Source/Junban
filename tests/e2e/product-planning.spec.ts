@@ -42,6 +42,8 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   const recurrence = page.getByRole("button", { name: "Recurrence", exact: true });
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
   await expect(page.locator('[aria-label^="Next possible dates:"]')).toHaveAttribute("aria-label", /Mar 31.*Apr 30.*May 31/);
+  expect((await owner<TaskDto>(`/tasks/${february.id}`)).revision).toBe(february.revision);
+  expect((await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id)).toEqual([february.id]);
   await recurrence.press("Enter");
   const picker = page.getByRole("dialog", { name: "Recurrence", exact: true });
   await expect(picker).toBeVisible();
@@ -107,8 +109,22 @@ test.describe("phone planning lanes", () => {
     const title = "A long ordinary task title that should wrap comfortably inside the narrow calendar day";
     await createTask({ title, due_date: "2026-12-30" });
     await page.setViewportSize({ width: 320, height: 780 });
+    let refuseRange = true;
+    await page.route(/\/api\/v1\/calendar\/tasks\?/, async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (!refuseRange || query.get("from") === query.get("to")) return route.continue();
+      refuseRange = false;
+      await route.fulfill({
+        status: 503,
+        json: { request_id: "test-range", error: { code: "unavailable", message: "Calendar range unavailable", retryable: false } },
+      });
+    });
     await open(page, "/calendar");
     await page.getByRole("button", { name: "Week", exact: true }).click();
+    const rangeError = page.getByRole("alert").filter({ hasText: "Calendar range unavailable" });
+    await expect(rangeError).toBeVisible();
+    await rangeError.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(rangeError).toBeHidden();
     const track = page.getByRole("region", { name: "Calendar week" });
     const selected = track.getByRole("region", { name: /Wednesday, December 30, 2026/ });
     await expect(selected).toBeInViewport({ ratio: 0.9 });
@@ -120,7 +136,15 @@ test.describe("phone planning lanes", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await page.setViewportSize({ width: 390, height: 844 });
     const last = track.getByRole("region").last();
-    await last.getByRole("button").press("Enter");
+    const lastDate = last.getByRole("button");
+    await track.focus();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await page.keyboard.press("Tab");
+      if (await lastDate.evaluate((element) => element === document.activeElement)) break;
+    }
+    await expect(lastDate).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 0.85 });
+    await page.keyboard.press("Enter");
     await expect(track).toHaveCount(0);
     await expect(page.getByRole("heading", { name: /Jan.*2027/ })).toBeVisible();
   });
@@ -147,8 +171,19 @@ test.describe("phone planning lanes", () => {
     await expect(move).toBeVisible();
     expect(await board.evaluate((node) => node.scrollLeft)).toBe(scrolled);
     await move.tap();
-    await page.getByRole("menuitem", { name: "No Section", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: "No Section", exact: true }).tap();
     await expect(noSection.getByRole("button", { name: "Open task: Pack two umbrellas" })).toBeVisible();
+    await expect(noSection.getByRole("button", { name: "Move task Pack two umbrellas" })).toBeFocused();
     expect((await owner<TaskDto>(`/tasks/${task.id}`)).section_id ?? null).toBeNull();
+
+    const single = await owner<MutationResponse>("/projects", "POST", { name: "Single", color: "#3366ff", view: "board" });
+    await page.setViewportSize({ width: 320, height: 780 });
+    await open(page, `/projects/${single.event.affected.project_ids![0]}/board`);
+    const onlyBoard = page.getByRole("region", { name: "Single board" });
+    const onlyLane = onlyBoard.getByRole("region", { name: "No Section board column" });
+    await expect(onlyLane.getByText("Add a task to this project to get started.")).toBeVisible();
+    await expect(onlyBoard).not.toHaveAttribute("aria-describedby", /.+/);
+    const sizes = await onlyBoard.evaluate((node) => [node.clientWidth, node.scrollWidth]);
+    expect(sizes[0]).toBe(sizes[1]);
   });
 });

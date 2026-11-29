@@ -126,7 +126,7 @@ function ProjectView({
       });
       if (!result) {
         setReorderError("Could not reorder tasks. Try the move again.");
-        reload();
+        query.reload();
       }
       return result !== null;
     } finally {

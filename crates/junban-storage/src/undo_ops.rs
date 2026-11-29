@@ -22,7 +22,7 @@ use crate::ops_types::{
 };
 use crate::reminder_ops::{
     load_reminder_occurrence, load_reminder_snapshot, reminders_into_post,
-    replace_reminders_for_tasks, upsert_reminder_occurrence,
+    replace_reminders_for_tasks, restore_reminder_occurrence,
 };
 use crate::rows::{
     activity_action_str, delete_task_row, field_activity, insert_task, load_comment, load_project,
@@ -411,7 +411,7 @@ fn restore_closure(
         .map_err(storage_error)?;
     }
     for reminder in &closure.reminders {
-        upsert_reminder_occurrence(tx, reminder)?;
+        restore_reminder_occurrence(tx, reminder, None, now)?;
     }
     restore_planning_links(
         tx,
@@ -772,7 +772,7 @@ pub(crate) fn apply_inverse(
                 affected.push(restored.id);
                 source_ids.push(restored.id);
             }
-            replace_reminders_for_tasks(tx, &source_ids, source_reminders)?;
+            replace_reminders_for_tasks(tx, &source_ids, source_reminders, now)?;
             Ok(InverseApply {
                 affected: AffectedIds {
                     task_ids: affected,
@@ -837,7 +837,7 @@ pub(crate) fn apply_inverse(
                 }
             }
             let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
-            replace_reminders_for_tasks(tx, &task_ids, reminders)?;
+            replace_reminders_for_tasks(tx, &task_ids, reminders, now)?;
             // Reattach receipt-owned planning links after task rows exist again.
             let (time_slot_ids, time_block_ids) =
                 restore_planning_links(tx, slot_memberships, block_links, now, revision)?;

@@ -12,6 +12,8 @@
 //! while the task still wants that exact reminder. Terminal audit rows are
 //! compacted in-process under the frozen 90-day / 2_000-row / 2 MiB bounds.
 
+use std::collections::HashMap;
+
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
     AffectedIds, CommittedMutation, EventType, RepositoryError, ResourceRef, ResourceSnapshot,
@@ -287,7 +289,7 @@ pub(crate) fn compact_terminal_reminder_audit(
     Ok(())
 }
 
-pub(crate) fn upsert_reminder_occurrence(
+fn upsert_reminder_occurrence(
     tx: &Connection,
     occurrence: &ReminderOccurrence,
 ) -> Result<(), RepositoryError> {
@@ -343,12 +345,20 @@ pub(crate) fn delete_reminders_for_tasks(
     Ok(())
 }
 
-/// Replace all occurrence rows for the given tasks with the provided snapshot.
+/// Restore occurrence rows without transferring a revoked delivery claim.
 pub(crate) fn replace_reminders_for_tasks(
     tx: &Connection,
     task_ids: &[TaskId],
     reminders: &[ReminderOccurrence],
+    now: Timestamp,
 ) -> Result<(), RepositoryError> {
+    if reminders.is_empty() {
+        return delete_reminders_for_tasks(tx, task_ids);
+    }
+    let current: HashMap<_, _> = load_reminders_for_tasks(tx, task_ids)?
+        .into_iter()
+        .map(|row| ((row.task_id, row.remind_at), row))
+        .collect();
     delete_reminders_for_tasks(tx, task_ids)?;
     for occurrence in reminders {
         if !task_ids.contains(&occurrence.task_id) {
@@ -356,9 +366,39 @@ pub(crate) fn replace_reminders_for_tasks(
                 "reminder snapshot task_id outside restore set".into(),
             ));
         }
-        upsert_reminder_occurrence(tx, occurrence)?;
+        let live = current.get(&(occurrence.task_id, occurrence.remind_at));
+        restore_reminder_occurrence(tx, occurrence, live, now)?;
     }
     Ok(())
+}
+
+pub(crate) fn restore_reminder_occurrence(
+    tx: &Connection,
+    occurrence: &ReminderOccurrence,
+    current: Option<&ReminderOccurrence>,
+    now: Timestamp,
+) -> Result<(), RepositoryError> {
+    let attempts = current.map_or(occurrence.attempts, |row| {
+        row.attempts.max(occurrence.attempts)
+    });
+    let revoked =
+        occurrence.state == ReminderOccurrenceState::Claimed && current != Some(occurrence);
+    if !revoked && attempts == occurrence.attempts {
+        return upsert_reminder_occurrence(tx, occurrence);
+    }
+
+    let mut restored = occurrence.clone();
+    restored.attempts = attempts;
+    if revoked {
+        // Only an unchanged live claim may survive undo. A fresh claim must
+        // advance the attempt even if the same lease owner claims it again.
+        restored.state = ReminderOccurrenceState::Pending;
+        restored.claim_term = None;
+        restored.claim_expires_at = None;
+        restored.next_attempt_at = None;
+        restored.updated_at = now;
+    }
+    upsert_reminder_occurrence(tx, &restored)
 }
 
 /// Revoke superseded delivery immediately, including callbacks already in flight.

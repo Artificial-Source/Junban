@@ -5,9 +5,14 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CommittedEventDto } from "../api/client";
+import { playSound } from "../lib/sounds";
 import { AppLayout } from "./AppLayout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type TaskEventHandler = (event: CommittedEventDto, provisional?: boolean) => void;
+const taskEventHandlers = new Set<TaskEventHandler>();
 
 const workspaceMock = {
   catalog: {
@@ -26,7 +31,10 @@ const workspaceMock = {
   undo: vi.fn(),
   redo: vi.fn(),
   sseError: null,
-  registerTaskEventHandler: () => () => {},
+  registerTaskEventHandler: (handler: TaskEventHandler) => {
+    taskEventHandlers.add(handler);
+    return () => taskEventHandlers.delete(handler);
+  },
   settings: {
     appearance: {
       theme: "light" as const,
@@ -144,7 +152,7 @@ async function waitForText(container: HTMLElement, text: string, attempts = 40):
   throw new Error(`Timed out waiting for text: ${text}\nGot: ${container.textContent}`);
 }
 
-describe("AppLayout ai-chat route seam", () => {
+describe("AppLayout", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -179,5 +187,27 @@ describe("AppLayout ai-chat route seam", () => {
     const aiNav = container.querySelector('nav[aria-label="Views"] a[href="/ai-chat"]');
     expect(aiNav?.textContent).toContain("AI Chat");
     expect(aiNav?.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("plays a task sound once, when the provisional receipt arrives on the committed stream", async () => {
+    const event: CommittedEventDto = {
+      revision: 2,
+      operation_id: "completion",
+      event_type: "task.completed",
+      occurred_at: "2026-07-23T10:01:00Z",
+      affected: { task_ids: [] },
+      resync: { tasks: false, catalog: false, settings: false },
+    };
+    workspaceMock.settings.notifications.sound_enabled = true;
+    vi.mocked(playSound).mockClear();
+    try {
+      await act(async () => root.render(createElement(AppLayout)));
+      for (const handle of taskEventHandlers) handle(event, true);
+      expect(playSound).not.toHaveBeenCalled();
+      for (const handle of taskEventHandlers) handle(event);
+      expect(playSound).toHaveBeenCalledExactlyOnceWith("complete", 70);
+    } finally {
+      workspaceMock.settings.notifications.sound_enabled = false;
+    }
   });
 });

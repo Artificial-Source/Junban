@@ -80,7 +80,9 @@ def process_tree(pid, table):
 
 def default_profile(root):
     if os.name == "nt":
-        return root / "Junban"
+        # Never relocate LOCALAPPDATA: NSIS installs under its real value, and
+        # a fabricated parent would conceal overlap of the web and data roots.
+        return Path(os.environ["LOCALAPPDATA"]) / "ArtificialSource" / "Junban"
     if platform.system() == "Darwin":
         return root / "Library/Application Support/Junban"
     return root / "junban"
@@ -106,11 +108,9 @@ class Owner:
         for key in ("LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "NODE_PATH", "JUNBAN_DATA_DIR",
                     "JUNBAN_PLUGIN_HOST", "JUNBAN_WEB_ROOT", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"):
             self.environment.pop(key, None)
-        if os.name == "nt":
-            self.environment["LOCALAPPDATA"] = str(profile.parent)
-        elif platform.system() == "Darwin":
+        if platform.system() == "Darwin":
             self.environment["HOME"] = str(profile.parents[2])
-        else:
+        elif os.name != "nt":
             self.environment["XDG_DATA_HOME"] = str(profile.parent)
         self.process = None
 
@@ -408,16 +408,28 @@ def exercise(binary, expected_hash, output, temp, *, artifact=None, revision=Non
     if artifact:
         checks["installer_sha256"] = hash_file(artifact)
     try:
-        run_smoke(binary, expected_hash, temp, checks, artifact, revision, output)
+        profile = default_profile(temp / "profile")
+        if os.name == "nt":
+            if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or profile.exists():
+                raise RuntimeError("Windows package smoke needs a fresh disposable hosted-runner profile")
+            if profile.is_relative_to(binary.parent) or binary.parent.is_relative_to(profile):
+                raise RuntimeError("default Windows profile overlaps the installed application")
+            checks["real_default_profile_outside_install"] = str(profile)
+        try:
+            run_smoke(binary, expected_hash, temp, checks, artifact, revision, output, profile)
+        finally:
+            if os.name == "nt" and profile.exists():
+                # Only move the new fixture this invocation created, leaving
+                # the disposable runner's real default free for the updater.
+                profile.rename(temp / "completed-profile")
         checks["status"] = "passed"
     finally:
         evidence(output, checks)
         print(json.dumps(checks, indent=2))
 
 
-def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output):
+def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output, profile):
     launch_dir = temp / "outside-checkout"
-    profile = default_profile(temp / "profile")
     if hash_file(binary) != expected_hash:
         raise RuntimeError("native smoke was not run on the scanned artifact")
     with Owner(binary, profile, launch_dir) as owner:

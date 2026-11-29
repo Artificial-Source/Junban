@@ -58,23 +58,16 @@ fn resolve_query_names(
     Ok(())
 }
 
-pub(crate) fn list_analysis_tasks(
-    connection: &Connection,
-    as_of: TaskListAsOf,
-    scope: AnalysisTaskScope,
-) -> Result<TaskListPage, RepositoryError> {
-    let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let revision = global_revision(&tx)?;
-
-    let predicate = match &scope {
+fn analysis_task_sql(scope: &AnalysisTaskScope) -> String {
+    let predicate = match scope {
         AnalysisTaskScope::History => "1",
         AnalysisTaskScope::DueThroughToday => "status = 'pending' AND due_date <= ?2",
         AnalysisTaskScope::EndOfDay { .. } => {
             // SQLite's conversion is only a conservative prefilter. Use typed local
             // dates below, including for timestamps outside SQLite's accepted formats.
-            "(status = 'pending' AND due_date IN (?2, ?3))
+            "(status = 'pending' AND due_date IN (?1, ?2))
              OR (status = 'completed' AND completed_at IS NOT NULL
-                 AND coalesce(unixepoch(completed_at) BETWEEN ?4 AND ?5, 1))"
+                 AND coalesce(unixepoch(completed_at) BETWEEN ?3 AND ?4, 1))"
         }
         AnalysisTaskScope::Pending => "status = 'pending'",
         AnalysisTaskScope::Dreaded => "status = 'pending' AND dread > 0",
@@ -82,18 +75,33 @@ pub(crate) fn list_analysis_tasks(
             "status = 'pending' AND (estimated_minutes <= 15 OR priority IN (3, 4))"
         }
     };
+    let tail = match scope {
+        // Stream the superset without buffering wide task rows in a SQLite sort.
+        // The domain orders each group after exact local-date filtering and the cap.
+        AnalysisTaskScope::EndOfDay { .. } => "",
+        _ => "ORDER BY sort_order ASC, id ASC LIMIT ?1",
+    };
+    format!(
+        "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
+                status, priority, dread, estimated_minutes, actual_minutes,
+                project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
+                completed_at, cancelled_at, created_at, updated_at, revision,
+                remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
+         FROM tasks
+         WHERE {predicate}
+         {tail}"
+    )
+}
+
+pub(crate) fn list_analysis_tasks(
+    connection: &Connection,
+    as_of: TaskListAsOf,
+    scope: AnalysisTaskScope,
+) -> Result<TaskListPage, RepositoryError> {
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let revision = global_revision(&tx)?;
     let mut statement = tx
-        .prepare_cached(&format!(
-            "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
-                    status, priority, dread, estimated_minutes, actual_minutes,
-                    project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
-                    completed_at, cancelled_at, created_at, updated_at, revision,
-                    remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
-             FROM tasks
-             WHERE {predicate}
-             ORDER BY sort_order ASC, id ASC
-             LIMIT ?1"
-        ))
+        .prepare_cached(&analysis_task_sql(&scope))
         .map_err(storage_error)?;
     let limit = (MAX_ANALYSIS_TASK_READ + 1) as i64;
     let mut rows = match &scope {
@@ -117,7 +125,6 @@ pub(crate) fn list_analysis_tasks(
                 .map(|day| day.to_string());
             // The SQL predicate is a superset. Only limit the exact typed matches below.
             statement.query(params![
-                -1,
                 as_of.as_of_date.to_string(),
                 tomorrow,
                 utc_midnight - MARGIN_SECONDS,
@@ -548,4 +555,32 @@ pub(crate) fn list_tasks(
         as_of_date: as_of.as_of_date,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_of_day_prefilter_does_not_sort_candidates_in_sqlite() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        crate::migration::migrate(&mut connection, std::path::Path::new(".")).unwrap();
+        let sql = analysis_task_sql(&AnalysisTaskScope::EndOfDay {
+            zone: TimeZone::UTC,
+        });
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let plan = statement
+            .query_map(params!["2026-03-08", "2026-03-09", 0, 0], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            !plan.iter().any(|step| step.contains("ORDER BY")),
+            "{plan:?}"
+        );
+    }
 }

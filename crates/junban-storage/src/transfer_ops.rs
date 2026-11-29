@@ -1249,4 +1249,60 @@ mod tests {
             assert!(repo.list_catalog().await.unwrap().projects.is_empty());
         }
     }
+
+    #[tokio::test]
+    async fn todoist_import_bounds_catalog_expansion_and_deduplicates_labels() {
+        let (_dir, _owner, repo) = repository();
+        let format = TransferFormat::TodoistJson;
+        let sample = r#"{
+            "projects":[{"id":"p","name":"Work"}],
+            "labels":[{"id":1,"name":"Focus"}],
+            "items":[{"content":"Task","project_id":"p","labels":[1,"1","Focus"]}]
+        }"#;
+        let preview = repo.preview_import(format, sample.into()).await.unwrap();
+        assert_eq!(preview.drafts[0].project_name.as_deref(), Some("Work"));
+        assert_eq!(preview.drafts[0].tag_names, ["Focus"]);
+        let long_label = serde_json::json!({
+            "labels": [{"id": 1, "name": "x".repeat(junban_domain::MAX_TAG_NAME_CHARS + 1)}],
+            "items": [{"content": "Task", "labels": [1]}]
+        })
+        .to_string();
+        assert_eq!(
+            repo.preview_import(format, long_label).await,
+            Err(RepositoryError::Validation(
+                junban_domain::ValidationError::TooLong {
+                    field: "tag_name",
+                    max: junban_domain::MAX_TAG_NAME_CHARS,
+                }
+            ))
+        );
+
+        let labels = (0..45)
+            .map(|id| serde_json::json!({"id": id, "name": format!("{id:02}{}", "🗂".repeat(98))}))
+            .collect::<Vec<_>>();
+        let ids = (0..labels.len()).collect::<Vec<_>>();
+        let task = serde_json::json!({"content": "Task", "labels": ids});
+        let content =
+            serde_json::json!({"labels": labels, "items": vec![task; MAX_BULK_IDS]}).to_string();
+        let preview_error = repo
+            .preview_import(format, content.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            preview_error,
+            RepositoryError::Validation(junban_domain::ValidationError::Invalid {
+                field: "content",
+                reason,
+            }) if reason.contains("expanded Todoist")
+        ));
+        let mut input = apply(content);
+        input.format = format;
+        assert_eq!(
+            repo.apply_import(operation_id(), input, Timestamp::now())
+                .await,
+            Err(preview_error)
+        );
+        assert_eq!(repo.get_sync_state().await.unwrap().revision, 0);
+        assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+    }
 }

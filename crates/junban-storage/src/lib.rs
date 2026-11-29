@@ -2446,7 +2446,30 @@ impl Repository for SqliteRepository {
         fence_term: ReminderFenceTerm,
         now: Timestamp,
     ) -> RepositoryFuture<'_, ()> {
-        mut_cmd!(self, ReleaseReminderLease { fence_term, now })
+        let return_claims = false;
+        mut_cmd!(
+            self,
+            ReleaseReminderLease {
+                fence_term,
+                now,
+                return_claims
+            }
+        )
+    }
+    fn release_desktop_reminder_lease(
+        &self,
+        fence_term: ReminderFenceTerm,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, ()> {
+        let return_claims = true;
+        mut_cmd!(
+            self,
+            ReleaseReminderLease {
+                fence_term,
+                now,
+                return_claims
+            }
+        )
     }
     fn claim_due_reminders(
         &self,
@@ -3578,6 +3601,7 @@ enum Command {
     ReleaseReminderLease {
         fence_term: ReminderFenceTerm,
         now: Timestamp,
+        return_claims: bool,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
     },
     ClaimDueReminders {
@@ -4569,10 +4593,14 @@ fn run_worker(
             Command::ReleaseReminderLease {
                 fence_term,
                 now,
+                return_claims,
                 reply,
             } => {
                 let _ = reply.send(reminder_ops::release_reminder_lease(
-                    connection, fence_term, now,
+                    connection,
+                    fence_term,
+                    now,
+                    return_claims,
                 ));
             }
             Command::ClaimDueReminders {

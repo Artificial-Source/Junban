@@ -45,13 +45,17 @@ impl Fixture {
             std::env::temp_dir().join(format!("junban-reminder-handoff-{}", uuid::Uuid::new_v4())),
         );
         let owner = ProfileOwner::open(&dir.0).unwrap();
-        let state = ServerState::new(
+        let mut state = ServerState::new(
             owner.repository(),
             TOKEN.to_owned(),
             [HOST.to_owned()],
             &dir.0,
         )
         .unwrap();
+        state.desktop_session = Some(crate::DesktopSession::new(
+            HOST.parse().unwrap(),
+            state.shutdown_token(),
+        ));
         assert!(state.start_reminder_coordinator());
         Self {
             app: crate::api_only_router(state.clone()),
@@ -110,6 +114,16 @@ impl Fixture {
             ))
             .await
             .unwrap()
+    }
+
+    async fn desktop_post(&self, route: &str, data: Value) -> Response {
+        let mut request = request(Method::POST, route, "application/json", data.to_string());
+        let session = self.state.desktop_session.as_ref().unwrap();
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {}", session.bearer).parse().unwrap(),
+        );
+        self.app.clone().oneshot(request).await.unwrap()
     }
 
     async fn expect(&self, status: StatusCode, route: &str, data: Value) {
@@ -226,6 +240,65 @@ fn settle(term: &Value, claim: &Value) -> Value {
         "claim_attempt": claim["claim_attempt"],
         "channel": "in_app",
     })
+}
+
+#[tokio::test]
+async fn desktop_blur_releases_unpresented_claims_without_revoking_accepted_ones() {
+    let f = Fixture::new();
+    const RELEASE: &str = "/api/v1/reminders/lease/release";
+    let due = Timestamp::now();
+    let shown_id = f.schedule("already presented", due).await;
+    let lease = f.desktop_post(LEASE, json!({})).await;
+    assert_eq!(lease.status(), StatusCode::OK);
+    let old = decode(lease).await["fence_term"].take();
+    let claim = f.claim_one(&old).await;
+    assert_eq!(claim["task_id"], shown_id.to_string());
+    f.expect(StatusCode::NO_CONTENT, SETTLE, settle(&old, &claim))
+        .await;
+
+    let pending_id = f.schedule("claimed before losing focus", due).await;
+    let abandoned = f.claim_one(&old).await;
+    assert_eq!(abandoned["task_id"], pending_id.to_string());
+    let racing_id = f.schedule("claim racing with blur", due).await;
+    let mut wakes = f.browser_wakes().await;
+    let (racing, release) = tokio::join!(
+        f.desktop_post(CLAIM, json!({"fence_term": old})),
+        f.desktop_post(RELEASE, json!({"fence_term": old})),
+    );
+    assert_eq!(release.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(
+        racing.status(),
+        StatusCode::OK | StatusCode::CONFLICT
+    ));
+    f.expect(StatusCode::NO_CONTENT, SETTLE, settle(&old, &claim))
+        .await;
+    f.expect(StatusCode::CONFLICT, SETTLE, settle(&old, &abandoned))
+        .await;
+    let next = f.browser_lease_after_wake(&mut wakes).await["fence_term"].take();
+    let current_claims = f.post(CLAIM, json!({"fence_term": next})).await;
+    assert_eq!(current_claims.status(), StatusCode::OK);
+    let current_claims = decode(current_claims).await;
+    let claims = current_claims["reminders"].as_array().unwrap();
+    assert_eq!(claims.len(), 2);
+    for id in [pending_id, racing_id] {
+        assert!(
+            claims
+                .iter()
+                .any(|claim| claim["task_id"] == id.to_string())
+        );
+    }
+    assert_eq!(
+        f.desktop_post(RELEASE, json!({"fence_term": old}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    for claim in claims {
+        f.expect(StatusCode::NO_CONTENT, SETTLE, settle(&next, claim))
+            .await;
+    }
+    drop(wakes);
+    f.state.stop_reminder_coordinator().await;
 }
 
 #[tokio::test]

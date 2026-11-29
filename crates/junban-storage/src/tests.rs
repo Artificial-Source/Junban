@@ -1554,6 +1554,47 @@ async fn subset_reorder_uses_current_slots_and_rejects_stale_visible_tasks() {
 }
 
 #[tokio::test]
+async fn full_reorder_keeps_undo_for_an_unchanged_sibling() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let a = create_draft(&repository, draft("a")).await;
+    let b = create_draft(&repository, draft("b")).await;
+    let hidden = create_draft(&repository, draft("hidden")).await;
+    let scope = ReorderScope {
+        project_id: Some(None),
+        section_id: Some(None),
+        parent_id: Some(None),
+    };
+    repository
+        .reorder_tasks(operation(), scope.clone(), vec![a, b, hidden], None, now())
+        .await
+        .unwrap();
+    let complete = operation();
+    repository
+        .complete_task(complete, hidden, now(), temporal())
+        .await
+        .unwrap();
+    let hidden_before = repository.get_task(hidden).await.unwrap();
+
+    let reorder = operation();
+    let result = repository
+        .reorder_tasks(reorder, scope, vec![b, a, hidden], None, now())
+        .await
+        .unwrap();
+    assert_eq!(result.event.affected.task_ids, [b, a]);
+    assert_eq!(repository.get_task(hidden).await.unwrap(), hidden_before);
+    repository.undo(complete, operation(), now()).await.unwrap();
+    assert_eq!(
+        repository.get_task(hidden).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    repository.undo(reorder, operation(), now()).await.unwrap();
+    assert_eq!(repository.get_task(a).await.unwrap().sort_order.get(), 0);
+    assert_eq!(repository.get_task(b).await.unwrap().sort_order.get(), 1);
+}
+
+#[tokio::test]
 async fn move_rejects_descendant_parenting_and_undo_patch_conflicts() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

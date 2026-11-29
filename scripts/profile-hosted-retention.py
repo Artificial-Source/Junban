@@ -550,7 +550,11 @@ def massif(work, pid):
     # Detailed live stack tree, not a high-water or historical allocation trace.
     path = work/'snapshot.massif'
     path.unlink(missing_ok=True)
-    command('vgdb',f'--vgdb-prefix={work}/vgdb',f'--pid={pid}','detailed_snapshot',str(path))
+    # vgdb derives its FIFO suffix from the environment. Use the same empty
+    # identity environment as the transient service; locate the tool before it.
+    command('/usr/bin/env', '-i', 'HOME='+str(work), 'PATH='+os.defpath, 'LANG=C.UTF-8',
+            shutil.which('vgdb'), f'--vgdb-prefix={work}/vgdb', f'--pid={pid}',
+            '--cmd-time-out=8', 'detailed_snapshot', str(path))
     lines = path.read_text().splitlines()
     header = dict(line.split('=',1) for line in lines if line.startswith('mem_') and '=' in line)
     heap = int(header['mem_heap_B'])

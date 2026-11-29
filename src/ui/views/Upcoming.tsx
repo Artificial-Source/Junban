@@ -7,7 +7,7 @@ import { Clock } from "lucide-react";
 import { TaskInput } from "../components/TaskInput";
 import { TaskList, TaskPagination } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -79,7 +79,7 @@ export function Upcoming({
 }: UpcomingProps) {
   const today = useToday();
   const { catalog } = useWorkspace();
-  const { parseQuickEntry, createFromQuickEntry, patchTask } = useTaskMutations();
+  const { patchTask } = useTaskMutations();
   const query = useViewTasks({ view: "upcoming", status: "pending", limit: 100 });
   const { tasks, loading, error, reload, asOfDate, nextCursor } = query;
   // Prefer the server list as_of_date so overdue/future buckets match query membership.
@@ -123,16 +123,6 @@ export function Upcoming({
   }, [upcomingTasks]);
 
   const totalCount = overdueTasks.length + upcomingTasks.length;
-
-  const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    const parsed = await parseQuickEntry(input);
-    const result = await createFromQuickEntry(parsed);
-    if (!result) {
-      throw new Error("The task could not be created.");
-    }
-    return true;
-  };
-
   const handleReschedule = async () => {
     for (const task of overdueTasks) {
       await patchTask(task.id, { due_date: effectiveToday });
@@ -191,8 +181,8 @@ export function Upcoming({
       </p>
 
       <TaskInput
-        onParseAndCreate={handleParseAndCreate}
-        placeholder='Add an upcoming task... (e.g., "plan trip next monday p2")'
+        origin={{ name: "upcoming" }}
+        ownerDate={asOfDate}
         autoFocusTrigger={autoFocusTrigger}
       />
 
@@ -209,11 +199,13 @@ export function Upcoming({
       </h2>
 
       {dateGroups.length === 0 ? (
-        <EmptyState
-          icon={<Clock size={40} strokeWidth={1.25} />}
-          title={nextCursor ? "No upcoming tasks loaded" : "No upcoming tasks"}
-          description="Tasks with future due dates will appear here."
-        />
+        !nextCursor && !error && (
+          <EmptyState
+            icon={<Clock size={40} strokeWidth={1.25} />}
+            title="No upcoming tasks."
+            description="Add a future date to a task to see it here."
+          />
+        )
       ) : (
         <div className="space-y-6">
           {dateGroups.map((group) => (

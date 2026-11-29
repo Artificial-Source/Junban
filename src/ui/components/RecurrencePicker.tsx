@@ -8,7 +8,7 @@ import { everyNRule, formatRecurrenceLabel, RECURRENCE_PRESETS } from "../lib/re
 interface RecurrencePickerProps {
   value: string | null;
   onChange: (recurrence: string | null) => void | Promise<void>;
-  onClose: () => void;
+  onClose: (restoreFocus: boolean) => void;
   pending?: boolean;
 }
 
@@ -26,13 +26,17 @@ export function RecurrencePicker({
   const ref = useRef<HTMLDivElement>(null);
   const busy = pending || localPending;
 
-  const requestClose = useCallback(() => {
-    if (!pendingRef.current) onClose();
+  const requestClose = useCallback((restoreFocus: boolean) => {
+    if (!pendingRef.current) onClose(restoreFocus);
   }, [onClose]);
 
   useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+  }, []);
+
+  useEffect(() => {
     const onPointer = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) requestClose();
+      if (!ref.current?.contains(event.target as Node)) requestClose(false);
     };
     document.addEventListener("mousedown", onPointer);
     return () => document.removeEventListener("mousedown", onPointer);
@@ -43,7 +47,7 @@ export function RecurrencePicker({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        requestClose();
+        requestClose(true);
       }
     };
     document.addEventListener("keydown", onKey, true);
@@ -57,7 +61,7 @@ export function RecurrencePicker({
     setError(null);
     try {
       await onChange(recurrence);
-      onClose();
+      onClose(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The recurrence could not be saved.");
     } finally {
@@ -81,7 +85,7 @@ export function RecurrencePicker({
             type="button"
             disabled={busy}
             onClick={() => void commit(preset.value)}
-            className={`w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+            className={`min-h-11 w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-focus md:min-h-8 ${
               value === preset.value
                 ? "bg-accent-action/10 font-medium text-accent-foreground"
                 : "text-on-surface hover:bg-surface-secondary"

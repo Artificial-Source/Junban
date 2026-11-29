@@ -50,7 +50,7 @@ function ProjectView({
 }: ProjectProps & { isBoard: boolean }) {
   const today = useToday();
   const { catalog } = useWorkspace();
-  const { parseQuickEntry, createFromQuickEntry, moveTask, reorderTasks } = useTaskMutations();
+  const { moveTask, reorderTasks } = useTaskMutations();
   const { createSection, patchSection, deleteSection } = useCatalogMutations();
   const [addingSection, setAddingSection] = useState(false);
   const [sectionName, setSectionName] = useState("");
@@ -80,7 +80,7 @@ function ProjectView({
     sort: "sort_order_asc",
     limit: TASK_PAGE_LIMIT,
   });
-  const { tasks: projectTasks, loading, error, reload, nextCursor } = query;
+  const { tasks: projectTasks, loading, error, reload, nextCursor, asOfDate } = query;
   const completedQuery = useViewTasks({
     view: "project",
     project_id: project.id,
@@ -133,16 +133,6 @@ function ProjectView({
       setReorderPending(false);
     }
   };
-
-  const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    const parsed = await parseQuickEntry(input);
-    const result = await createFromQuickEntry(parsed, { project_id: project.id });
-    if (!result) {
-      throw new Error("The task could not be created.");
-    }
-    return true;
-  };
-
   const handleCreateSection = async () => {
     const name = sectionName.trim();
     if (!name || sectionPending) return;
@@ -209,14 +199,16 @@ function ProjectView({
           moreCompleted={Boolean(completedQuery.nextCursor)}
         />
         <TaskInput
-          onParseAndCreate={handleParseAndCreate}
-          placeholder={`Add a task to ${project.name}...`}
+          origin={{ name: "project", projectId: project.id, layout: "board" }}
+          projectDefault={project}
+          ownerDate={asOfDate}
           autoFocusTrigger={autoFocusTrigger}
         />
         <div className="mt-4">
           <Board
             project={project}
             tasks={projectTasks}
+            partial={Boolean(nextCursor || error)}
             sections={sections}
             onMoveTask={async (taskId, sectionId) => {
               const result = await moveTask(taskId, { section_id: sectionId, order: "keep" });
@@ -256,8 +248,9 @@ function ProjectView({
         moreCompleted={Boolean(completedQuery.nextCursor)}
       />
       <TaskInput
-        onParseAndCreate={handleParseAndCreate}
-        placeholder={`Add a task to ${project.name}...`}
+        origin={{ name: "project", projectId: project.id, layout: "list" }}
+        projectDefault={project}
+        ownerDate={asOfDate}
         autoFocusTrigger={autoFocusTrigger}
       />
       {reorderPending && (

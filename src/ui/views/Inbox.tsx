@@ -10,7 +10,6 @@ import { TaskInput } from "../components/TaskInput";
 import { TaskList, TaskPagination } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 
@@ -36,10 +35,9 @@ export function Inbox({
   autoFocusTrigger,
 }: InboxProps) {
   const today = useToday();
-  const { catalog } = useWorkspace();
-  const { parseQuickEntry, createFromQuickEntry } = useTaskMutations();
+  const { catalog, showGettingStarted } = useWorkspace();
   const query = useViewTasks({ view: "inbox", status: "pending,completed", limit: 100 });
-  const { tasks, loading, error, reload, nextCursor } = query;
+  const { tasks, loading, error, reload, nextCursor, asOfDate } = query;
 
   const tagMap = useMemo(() => {
     const map = new Map<string, TagDto>();
@@ -58,17 +56,6 @@ export function Inbox({
   }, [tasks]);
 
   const { indent, outdent } = useHierarchyActions(inboxTasks);
-
-  const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    const parsed = await parseQuickEntry(input);
-    // Inbox tasks have no project — don't default due_date so they stay in inbox.
-    const result = await createFromQuickEntry(parsed);
-    if (!result) {
-      throw new Error("The task could not be created.");
-    }
-    return true;
-  };
-
   if (loading) {
     return (
       <div>
@@ -107,7 +94,7 @@ export function Inbox({
           {nextCursor && " loaded"}
         </span>
       </div>
-      <TaskInput onParseAndCreate={handleParseAndCreate} autoFocusTrigger={autoFocusTrigger} />
+      <TaskInput origin={{ name: "inbox" }} ownerDate={asOfDate} firstRun autoFocusTrigger={autoFocusTrigger} />
       <TaskList
         tasks={inboxTasks}
         onToggle={onToggleTask}
@@ -115,7 +102,8 @@ export function Inbox({
         selectedTaskId={selectedTaskId}
         selectedTaskIds={selectedTaskIds}
         onMultiSelect={onMultiSelect}
-        emptyMessage="Your inbox is empty. Add a task above!"
+        emptyMessage={nextCursor || error ? null : "Your inbox is empty."}
+        emptyDescription={showGettingStarted ? undefined : "Add a task above to keep it here until you choose a project."}
         todayKey={today}
         tagMap={tagMap}
         onIndent={indent}

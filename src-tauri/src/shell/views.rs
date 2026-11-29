@@ -123,6 +123,9 @@ pub(super) fn grant(app: &AppHandle, session: &Session) -> tauri::Result<()> {
     }
     Ok(())
 }
+const CAPTURE_WIDTH: i32 = 680;
+const CAPTURE_HEIGHT: i32 = 140;
+
 pub(super) fn show(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     if window.label() != "capture" {
@@ -132,9 +135,18 @@ pub(super) fn show(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.unminimize()?;
     window.show()?;
-    if window.label() == "capture" {
-        // A window manager can place a previously unmapped window elsewhere.
-        window.center()?;
+    if window.label() == "capture"
+        && let Some(monitor) = window.current_monitor()?
+    {
+        // A newly mapped GTK window need not have a current outer-size
+        // configure event. Center using the capture's known logical size.
+        let work = monitor.work_area();
+        let size = tauri::LogicalSize::new(CAPTURE_WIDTH, CAPTURE_HEIGHT)
+            .to_physical::<i32>(monitor.scale_factor());
+        window.set_position(tauri::PhysicalPosition::new(
+            work.position.x + (work.size.width as i32 - size.width) / 2,
+            work.position.y + (work.size.height as i32 - size.height) / 2,
+        ))?;
     }
     window.set_focus()
 }
@@ -228,7 +240,7 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     } else {
         builder = builder
             .title("Junban Quick Capture")
-            .inner_size(680., 140.)
+            .inner_size(f64::from(CAPTURE_WIDTH), f64::from(CAPTURE_HEIGHT))
             .center()
             .decorations(false)
             .always_on_top(true)
@@ -244,7 +256,9 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             use webkit2gtk::glib::prelude::ObjectExt;
             // A nonresizable GtkWindow substitutes its natural 200px height
             // if its child has no size request, even with a 140px default.
-            platform.inner().set_property("height-request", 140_i32);
+            platform
+                .inner()
+                .set_property("height-request", CAPTURE_HEIGHT);
         })?;
     } else {
         window.with_webview(|platform| {

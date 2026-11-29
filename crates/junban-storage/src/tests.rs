@@ -1906,6 +1906,39 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn destination_temporary_file_remains_exclusive_and_is_cleaned_by_handle() {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+
+    let staging = TestDir::new();
+    let completed = staging.0.join("payload");
+    fs::write(&completed, b"inert data").unwrap();
+    let downloads = TestDir::new();
+    let occupied = downloads.0.join("backup");
+    fs::write(&occupied, b"previous").unwrap();
+    let names = std::iter::once_with(|| {
+        let pending = fs::read_dir(&downloads.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| *path != occupied)
+            .unwrap();
+        assert_eq!(
+            File::open(pending).unwrap_err().raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
+        "backup".into()
+    });
+    assert_eq!(
+        publish_private_copy(&downloads.0, &completed, names)
+            .unwrap_err()
+            .to_string(),
+        "too many files with that name"
+    );
+    assert_eq!(fs::read(&occupied).unwrap(), b"previous");
+    assert_eq!(fs::read_dir(&downloads.0).unwrap().count(), 1);
+}
+
 #[cfg(unix)]
 #[test]
 fn private_staging_is_exclusive_and_restriction_refuses_a_final_symlink() {

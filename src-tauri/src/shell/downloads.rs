@@ -21,19 +21,32 @@ struct Bound {
     stage: Option<Stage>,
     done: oneshot::Sender<Receipt>,
 }
-struct Stage(PathBuf);
+struct Stage {
+    directory: PathBuf,
+    #[cfg(windows)]
+    downloads: PathBuf,
+}
 impl Stage {
-    fn new(downloads: &Path) -> io::Result<Self> {
-        let stage = downloads.join(format!(".junban-export-{}", uuid::Uuid::new_v4()));
-        // Install owner-only inheritable permissions *before* a webview writes
-        // any backup bytes, including when Downloads is redirected/shared.
-        junban_storage::create_private_directory(&stage)?;
-        Ok(Self(stage))
+    fn new(downloads: &Path, #[cfg(windows)] private_root: &Path) -> io::Result<Self> {
+        #[cfg(not(windows))]
+        let private_root = downloads;
+        let directory = private_root.join(format!(".junban-export-{}", uuid::Uuid::new_v4()));
+        // WebView2 opens a pathname. Keep it under app-local data, not a
+        // redirected Downloads directory that may allow others to replace children.
+        #[cfg(windows)]
+        junban_storage::create_private_export_stage(&directory)?;
+        #[cfg(not(windows))]
+        junban_storage::create_private_directory(&directory)?;
+        Ok(Self {
+            directory,
+            #[cfg(windows)]
+            downloads: downloads.to_owned(),
+        })
     }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 impl Downloads {
@@ -87,15 +100,24 @@ impl Downloads {
         });
         Ok(())
     }
-    pub fn requested(&mut self, url: &Url, downloads: &Path) -> Option<PathBuf> {
+    pub fn requested(
+        &mut self,
+        url: &Url,
+        downloads: &Path,
+        #[cfg(windows)] private_root: &Path,
+    ) -> Option<PathBuf> {
         let bound = self
             .bound
             .as_mut()
             .filter(|b| &b.url == url && b.expires > Instant::now() && b.stage.is_none())?;
-        match Stage::new(downloads) {
-            Ok(dir) => {
-                let path = dir.0.join("payload");
-                bound.stage = Some(dir);
+        match Stage::new(
+            downloads,
+            #[cfg(windows)]
+            private_root,
+        ) {
+            Ok(stage) => {
+                let path = stage.directory.join("payload");
+                bound.stage = Some(stage);
                 bound.expires = Instant::now() + Duration::from_secs(900);
                 Some(path)
             }
@@ -104,7 +126,7 @@ impl Downloads {
                     .bound
                     .take()?
                     .done
-                    .send(Err("Cannot write to your Downloads folder".into()));
+                    .send(Err("Cannot prepare a private export".into()));
                 None
             }
         }
@@ -116,15 +138,14 @@ impl Downloads {
         &mut self,
         url: &Url,
         success: bool,
-        save: impl FnOnce(&Path, &str) -> io::Result<String> + Send + 'static,
+        save: impl FnOnce(&Stage, &str) -> io::Result<String> + Send + 'static,
     ) {
         let Some(bound) = self.bound.take_if(|b| b.url == *url) else {
             return;
         };
         self.publishing = Some(tauri::async_runtime::spawn_blocking(move || {
             let result = if let Some(stage) = bound.stage.filter(|_| success) {
-                save(&stage.0, &bound.filename)
-                    .map_err(|e| format!("Could not save the export: {e}"))
+                save(&stage, &bound.filename).map_err(|e| format!("Could not save the export: {e}"))
             } else {
                 Err("The download did not complete".into())
             };
@@ -152,22 +173,20 @@ impl Downloads {
             .ok_or_else(|| "No matching download".into())
     }
 }
-fn publish(stage: &Path, filename: &str) -> io::Result<String> {
-    let file = stage.join("payload");
+#[cfg(not(windows))]
+fn publish(stage: &Stage, filename: &str) -> io::Result<String> {
+    let file = stage.directory.join("payload");
     let meta = file.symlink_metadata()?;
     if !meta.is_file() || meta.len() == 0 {
         return Err(io::Error::other("empty or invalid export"));
     }
     junban_storage::restrict_private_file(&file)?;
     fs::OpenOptions::new().write(true).open(&file)?.sync_all()?;
-    let dir = stage.parent().expect("private stage in Downloads");
-    let (stem, ext) = filename.rsplit_once('.').expect("approved filename");
-    for n in 0..10000 {
-        let name = if n == 0 {
-            filename.into()
-        } else {
-            format!("{stem} ({n}).{ext}")
-        };
+    let dir = stage
+        .directory
+        .parent()
+        .expect("private stage in Downloads");
+    for name in numbered_names(filename) {
         match junban_storage::publish_private_artifact(&file, &dir.join(&name), false) {
             Ok(()) => return Ok(name),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
@@ -175,6 +194,26 @@ fn publish(stage: &Path, filename: &str) -> io::Result<String> {
         }
     }
     Err(io::Error::other("too many files with that name"))
+}
+
+#[cfg(windows)]
+fn publish(stage: &Stage, filename: &str) -> io::Result<String> {
+    junban_storage::publish_private_copy(
+        &stage.downloads,
+        &stage.directory.join("payload"),
+        numbered_names(filename),
+    )
+}
+
+fn numbered_names(filename: &str) -> impl Iterator<Item = String> {
+    let (stem, ext) = filename.rsplit_once('.').expect("approved filename");
+    (0..10000).map(move |n| {
+        if n == 0 {
+            filename.into()
+        } else {
+            format!("{stem} ({n}).{ext}")
+        }
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -184,9 +223,31 @@ mod tests {
     fn url(origin: &str) -> Url {
         Url::parse(&format!("blob:{origin}/{}", uuid::Uuid::new_v4())).unwrap()
     }
+    struct Directories {
+        downloads: tempfile::TempDir,
+        #[cfg(windows)]
+        local: tempfile::TempDir,
+    }
+    impl Directories {
+        fn new() -> Self {
+            Self {
+                downloads: tempfile::tempdir().unwrap(),
+                #[cfg(windows)]
+                local: tempfile::tempdir().unwrap(),
+            }
+        }
+        fn request(&self, downloads: &mut Downloads, blob: &Url) -> Option<PathBuf> {
+            downloads.requested(
+                blob,
+                self.downloads.path(),
+                #[cfg(windows)]
+                self.local.path(),
+            )
+        }
+    }
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_downloads_do_not_expose_staged_or_published_backups() {
+    async fn shared_downloads_never_stage_webview_bytes_and_publish_only_private_backups() {
         fn acl(path: &Path, script: &str) {
             let result = std::process::Command::new("powershell.exe")
                 .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -200,57 +261,62 @@ mod tests {
             );
         }
         const CHECK: &str = r#"$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:JUNBAN_TEST_PATH; $rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])); if ($rules.Count -eq 0 -or @($rules | Where-Object {$_.IdentityReference.Value -notin @('S-1-3-4',[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)}).Count) {throw 'non-private backup ACL'}"#;
-        let dir = tempfile::tempdir().unwrap();
+        let dirs = Directories::new();
+        let dir = dirs.downloads.path();
         acl(
-            dir.path(),
-            r#"$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:JUNBAN_TEST_PATH; $a.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new([System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'),'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')); Set-Acl -LiteralPath $env:JUNBAN_TEST_PATH -AclObject $a"#,
+            dir,
+            r#"$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:JUNBAN_TEST_PATH; $sid=[System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'); $a.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')); $a.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'DeleteSubdirectoriesAndFiles','None','None','Allow')); Set-Acl -LiteralPath $env:JUNBAN_TEST_PATH -AclObject $a"#,
         );
         let blob = url(ORIGIN);
         let mut d = Downloads::default();
         d.prepare(NAME.into()).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
-        let path = d.requested(&blob, dir.path()).unwrap();
+        let path = dirs.request(&mut d, &blob).unwrap();
+        assert!(path.starts_with(dirs.local.path()));
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
         acl(path.parent().unwrap(), CHECK);
         fs::write(&path, b"private backup").unwrap();
         acl(&path, CHECK);
         d.finished(&blob, true);
         let name = d.receipt(&blob).unwrap().await.unwrap().unwrap();
-        acl(&dir.path().join(&name), CHECK);
+        assert_eq!(fs::read(dir.join(&name)).unwrap(), b"private backup");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(dirs.local.path()).unwrap().count(), 0);
+        acl(&dir.join(&name), CHECK);
         acl(
-            &dir.path().join(name),
+            &dir.join(name),
             r#"$ErrorActionPreference='Stop'; if (!(Get-Acl -LiteralPath $env:JUNBAN_TEST_PATH).AreAccessRulesProtected) {throw 'published ACL is not protected'}"#,
         );
     }
     #[tokio::test]
     async fn complete_backup_is_published_without_replacing_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(NAME), b"previous").unwrap();
+        let dirs = Directories::new();
+        let dir = dirs.downloads.path();
+        fs::write(dir.join(NAME), b"previous").unwrap();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
         d.prepare(NAME.into()).unwrap();
         assert!(d.bind(ORIGIN, NAME, url("http://localhost:4219")).is_err());
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
-        assert!(d.requested(&url(ORIGIN), dir.path()).is_none());
-        let stage = d.requested(&blob, dir.path()).unwrap();
+        assert!(dirs.request(&mut d, &url(ORIGIN)).is_none());
+        let stage = dirs.request(&mut d, &blob).unwrap();
         fs::write(&stage, b"complete backup bytes").unwrap();
         d.finished(&blob, true); // WK supplies no final path.
         let name = d.receipt(&blob).unwrap().await.unwrap().unwrap();
         assert_eq!(name, "junban (1).junban-backup");
-        assert_eq!(
-            fs::read(dir.path().join(name)).unwrap(),
-            b"complete backup bytes"
-        );
-        assert_eq!(fs::read(dir.path().join(NAME)).unwrap(), b"previous");
+        assert_eq!(fs::read(dir.join(name)).unwrap(), b"complete backup bytes");
+        assert_eq!(fs::read(dir.join(NAME)).unwrap(), b"previous");
         assert!(!stage.exists());
     }
     #[tokio::test]
     async fn outstanding_publication_is_joined_even_if_the_document_navigates() {
-        let dir = tempfile::tempdir().unwrap();
+        let dirs = Directories::new();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
         d.prepare(NAME.into()).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
-        fs::write(d.requested(&blob, dir.path()).unwrap(), b"backup").unwrap();
+        let path = dirs.request(&mut d, &blob).unwrap();
+        fs::write(path, b"backup").unwrap();
         let mut receipt = d.receipt(&blob).unwrap();
         let (release, wait) = std::sync::mpsc::channel();
         d.finish_using(&blob, true, move |stage, name| {
@@ -268,20 +334,25 @@ mod tests {
         release.send(()).unwrap();
         joining.await.unwrap();
         assert_eq!(receipt.await.unwrap().unwrap(), NAME);
-        assert_eq!(fs::read(dir.path().join(NAME)).unwrap(), b"backup");
+        assert_eq!(
+            fs::read(dirs.downloads.path().join(NAME)).unwrap(),
+            b"backup"
+        );
     }
     #[tokio::test]
     async fn failed_download_removes_partial_file_and_rejects_receipt() {
-        let dir = tempfile::tempdir().unwrap();
+        let dirs = Directories::new();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
         assert!(d.prepare("../secrets".into()).is_err());
         d.prepare(NAME.into()).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
-        fs::write(d.requested(&blob, dir.path()).unwrap(), b"partial").unwrap();
+        let path = dirs.request(&mut d, &blob).unwrap();
+        fs::write(&path, b"partial").unwrap();
         let receipt = d.receipt(&blob).unwrap();
         d.finished(&blob, false);
         assert!(receipt.await.unwrap().is_err());
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(dirs.downloads.path()).unwrap().count(), 0);
     }
 }

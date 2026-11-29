@@ -13,6 +13,8 @@ mod package_store;
 mod plugin_ops;
 mod plugin_query_ops;
 mod plugin_validation;
+#[cfg(windows)]
+mod private_windows;
 mod query_ops;
 mod reminder_ops;
 mod rows;
@@ -28,6 +30,8 @@ mod undo_ops;
 pub use ai_secrets::{AiSecretStore, AiSecretStoreError};
 pub use junban_app::AiSecretBytes;
 pub use package_store::{PackageStoreError, PluginPackageStore};
+#[cfg(windows)]
+pub use private_windows::{create_private_export_stage, publish_private_copy};
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -334,16 +338,9 @@ pub fn create_private_directory(path: &Path) -> io::Result<()> {
 /// Exclusively create a directory with a protected, inheritable owner-only DACL.
 #[cfg(windows)]
 pub fn create_private_directory(path: &Path) -> io::Result<()> {
-    use std::{mem::size_of, os::windows::ffi::OsStrExt, ptr};
+    use std::{mem::size_of, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::{
-            Authorization::{
-                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-            },
-            SECURITY_ATTRIBUTES,
-        },
-        Storage::FileSystem::CreateDirectoryW,
+        Security::SECURITY_ATTRIBUTES, Storage::FileSystem::CreateDirectoryW,
     };
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
@@ -353,9 +350,35 @@ pub fn create_private_directory(path: &Path) -> io::Result<()> {
         ));
     }
     name.push(0);
-    // OWNER RIGHTS applies to the object's owner even for a custom profile
-    // beneath a shared directory. Protect the DACL from broader parent grants.
-    let sddl = windows_sys::w!("D:P(A;OICI;FA;;;OW)");
+    // OWNER RIGHTS applies to the object's owner; do not inherit a broader DACL.
+    with_private_descriptor(windows_sys::w!("D:P(A;OICI;FA;;;OW)"), |descriptor| {
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        // SAFETY: name and descriptor are live; CreateDirectoryW copies the descriptor.
+        #[allow(unsafe_code)]
+        if unsafe { CreateDirectoryW(name.as_ptr(), &attributes) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+#[cfg(windows)]
+fn with_private_descriptor<T>(
+    sddl: windows_sys::core::PCWSTR,
+    use_descriptor: impl FnOnce(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR) -> io::Result<T>,
+) -> io::Result<T> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        },
+    };
     let mut descriptor = ptr::null_mut();
     // SAFETY: SDDL is static and NUL terminated; descriptor is a writable out-pointer.
     #[allow(unsafe_code)]
@@ -370,20 +393,7 @@ pub fn create_private_directory(path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: 0,
-    };
-    // SAFETY: name and descriptor are live for this call, and CreateDirectoryW
-    // copies the security descriptor when creating the new directory.
-    #[allow(unsafe_code)]
-    let created = unsafe { CreateDirectoryW(name.as_ptr(), &attributes) };
-    let result = if created == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    };
+    let result = use_descriptor(descriptor);
     // SAFETY: successful SDDL conversion allocated this descriptor with LocalAlloc.
     #[allow(unsafe_code)]
     let _ = unsafe { LocalFree(descriptor) };

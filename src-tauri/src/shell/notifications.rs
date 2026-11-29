@@ -148,7 +148,7 @@ mod linux {
     pub fn send(
         session: &mut Option<zbus::Connection>,
         title: &str,
-    ) -> io::Result<impl Future<Output = ()> + Send + 'static> {
+    ) -> io::Result<impl Future<Output = ()> + Send + 'static + use<>> {
         let (id, close) = tauri::async_runtime::block_on(async {
             tokio::time::timeout(Duration::from_secs(5), notify(session, title, SERVICE))
                 .await

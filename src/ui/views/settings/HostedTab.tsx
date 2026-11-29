@@ -47,12 +47,14 @@ export function HostedTab() {
   }, [loadHosts]);
 
   const persistHosts = useCallback(
-    async (next: string[], enabled: boolean) => {
+    async (next: string[], enabled?: boolean) => {
       setSaving(true);
       setError(null);
       setFieldError(null);
       try {
-        setHostLists(await putHosts({ enabled, hosts: next }));
+        setHostLists(
+          await putHosts(enabled === undefined ? { hosts: next } : { enabled, hosts: next }),
+        );
         showToast("success", "Hosts updated");
         return true;
       } catch (err) {
@@ -89,16 +91,13 @@ export function HostedTab() {
       setFieldError("That host is already listed.");
       return;
     }
-    if (await persistHosts([...hostLists.custom_hosts, host], hostLists.enabled)) setDraftHost("");
+    if (await persistHosts([...hostLists.custom_hosts, host])) setDraftHost("");
   }, [draftHost, hostLists, persistHosts, saving]);
 
   const handleRemove = useCallback(
     (host: string) => {
       if (!hostLists || saving) return;
-      void persistHosts(
-        hostLists.custom_hosts.filter((item) => item !== host),
-        hostLists.enabled,
-      );
+      void persistHosts(hostLists.custom_hosts.filter((item) => item !== host));
     },
     [hostLists, persistHosts, saving],
   );

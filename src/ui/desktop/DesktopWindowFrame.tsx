@@ -19,7 +19,9 @@ const resizeGrips = [
 
 type WindowAction = Parameters<typeof desktop.windowAction>[0];
 
-function NativeWindowFrame({ children }: { children: ReactNode }) {
+type FrameProps = { children: ReactNode; showSkipLink: boolean };
+
+function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
   const platform = useDesktopStatus()?.status?.platform;
   const customFrame = platform === "linux" || platform === "windows";
   const [maximized, setMaximized] = useState<boolean | null>(null);
@@ -70,9 +72,22 @@ function NativeWindowFrame({ children }: { children: ReactNode }) {
   const maximizeLabel = maximized ? "Restore window" : "Maximize window";
   return (
     <div className="relative flex h-dvh flex-col bg-surface">
+      {showSkipLink && (
+        <a
+          href="#main-content"
+          onClick={(event) => {
+            event.preventDefault();
+            document.getElementById("main-content")?.focus();
+          }}
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[90] focus:rounded-lg focus:bg-accent-action focus:px-4 focus:py-2 focus:text-sm focus:text-on-accent-action"
+        >
+          Skip to main content
+        </a>
+      )}
       <header
         aria-label="Junban window controls"
-        className="relative z-[70] flex h-8 shrink-0 items-center border-b border-border bg-surface-secondary text-on-surface"
+        data-desktop-titlebar
+        className="relative z-[70] flex h-(--desktop-titlebar-height) shrink-0 items-center border-b border-border bg-surface-secondary text-on-surface"
       >
         <div
           className={`flex h-full min-w-0 flex-1 items-center gap-1.5 select-none ${customFrame ? "pl-3" : "pl-20"}`}
@@ -156,6 +171,6 @@ function NativeWindowFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function DesktopWindowFrame({ children }: { children: ReactNode }) {
-  return isDesktop() ? <NativeWindowFrame>{children}</NativeWindowFrame> : children;
+export function DesktopWindowFrame(props: FrameProps) {
+  return isDesktop() ? <NativeWindowFrame {...props} /> : props.children;
 }

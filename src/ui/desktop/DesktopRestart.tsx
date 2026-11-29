@@ -19,7 +19,11 @@ export function DesktopRestart() {
   }
 
   return (
-    <main className="mx-auto max-w-lg space-y-4 p-6 text-on-surface">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto max-w-lg space-y-4 p-6 text-on-surface"
+    >
       <h1 className="text-lg font-semibold">Restart required</h1>
       <p className="text-sm text-on-surface-muted">
         The backup was restored. Restart Junban to open the restored profile before making any more

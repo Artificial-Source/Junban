@@ -6,14 +6,20 @@ import { applyAppearance } from "../themes/manager";
 import { desktop, isDesktop } from "./bridge";
 import { captureSubmission, type CaptureSubmission } from "./captureSubmission";
 
+type RecoveredDraft = { text: string; state: "available" | "editing" | "saved" };
+
 export function CaptureWindow() {
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const hiding = useRef(false);
   const attempt = useRef<CaptureSubmission | null>(null);
   const opening = useRef<Promise<void> | null>(null);
+  const edited = useRef(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [recovery, setRecovery] = useState<RecoveredDraft | null>(null);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [discarding, setDiscarding] = useState(false);
   const [error, setError] = useState<{ message: string; locked: boolean } | null>(null);
   const native = isDesktop();
 
@@ -67,10 +73,26 @@ export function CaptureWindow() {
       void hide();
     };
     focus();
+    let disposed = false;
+    void desktop
+      .readRecoveredCaptureDraft()
+      .then((text) => {
+        if (disposed || !text) return;
+        if (edited.current) {
+          setRecovery({ text, state: "available" });
+        } else {
+          setRecovery({ text, state: "editing" });
+          setDraft(text);
+        }
+      })
+      .catch(() => {
+        if (!disposed) setRecoveryError("Could not check for a recovered draft.");
+      });
     window.addEventListener("focus", focus);
     window.addEventListener("blur", hideOnBlur);
     window.addEventListener("keydown", hideOnEscape);
     return () => {
+      disposed = true;
       appearanceRead++;
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", hideOnBlur);
@@ -90,6 +112,17 @@ export function CaptureWindow() {
       await attempt.current.save();
       attempt.current = null;
       setDraft("");
+      if (recovery?.state === "editing") {
+        setRecovery({ ...recovery, state: "saved" });
+        try {
+          await desktop.clearRecoveredCaptureDraft();
+          setRecovery(null);
+          setRecoveryError(null);
+        } catch {
+          setRecoveryError("Task saved, but the recovered draft could not be cleared.");
+          return;
+        }
+      }
       await hide();
     } catch (err) {
       const message = err instanceof Error ? err.message : "The task could not be saved.";
@@ -101,6 +134,28 @@ export function CaptureWindow() {
     } finally {
       busy.current = false;
       setSaving(false);
+    }
+  }
+
+  async function discardRecovery() {
+    if (busy.current) return;
+    busy.current = true;
+    setDiscarding(true);
+    try {
+      await desktop.clearRecoveredCaptureDraft();
+      if (recovery?.state === "editing") {
+        attempt.current = null;
+        setDraft("");
+        setError(null);
+      }
+      setRecovery(null);
+      setRecoveryError(null);
+    } catch {
+      setRecoveryError("Could not discard the recovered draft. Try again.");
+    } finally {
+      busy.current = false;
+      setDiscarding(false);
+      input.current?.focus();
     }
   }
 
@@ -120,14 +175,18 @@ export function CaptureWindow() {
           type="button"
           aria-label="Close"
           title="Close"
-          disabled={saving}
+          disabled={saving || discarding}
           onClick={() => void hide()}
           className="grid size-6 place-items-center rounded text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
         >
           <X size={16} aria-hidden="true" />
         </button>
       </header>
-      <form onSubmit={(event) => void submit(event)} aria-busy={saving} className="space-y-1.5">
+      <form
+        onSubmit={(event) => void submit(event)}
+        aria-busy={saving || discarding}
+        className="space-y-1.5"
+      >
         <div className="flex gap-2">
           <label htmlFor="capture-draft" className="sr-only">
             Task
@@ -136,10 +195,11 @@ export function CaptureWindow() {
             id="capture-draft"
             ref={input}
             value={draft}
-            readOnly={saving || error?.locked}
+            readOnly={saving || discarding || error?.locked}
             aria-describedby="capture-feedback"
             placeholder={'Quick capture... (e.g., "buy milk tomorrow p1 #groceries")'}
             onChange={(event) => {
+              edited.current = true;
               attempt.current = null;
               setDraft(event.target.value);
               setError(null);
@@ -156,19 +216,55 @@ export function CaptureWindow() {
           />
           <button
             type="submit"
-            disabled={saving || !draft.trim()}
-            className={primaryButtonClass(saving || !draft.trim())}
+            disabled={saving || discarding || !draft.trim()}
+            className={primaryButtonClass(saving || discarding || !draft.trim())}
           >
             {saving ? "Saving…" : error && draft.trim() ? "Retry" : "Add task"}
           </button>
         </div>
-        <p
-          id="capture-feedback"
-          className={`text-xs ${error ? "text-error" : "text-on-surface-muted"}`}
-          role="status"
-        >
-          {error?.message ?? "Enter to add · Esc to hide"}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <p
+            id="capture-feedback"
+            className={`text-xs ${error || recoveryError ? "text-error" : "text-on-surface-muted"}`}
+            role="status"
+          >
+            {error?.message ??
+              recoveryError ??
+              (recovery?.state === "editing"
+                ? "Draft recovered after restart. Review it before adding."
+                : recovery?.state === "available"
+                  ? "An earlier capture draft is available."
+                  : "Enter to add · Esc to hide")}
+          </p>
+          {recovery && (
+            <div className="flex flex-wrap gap-2">
+              {recovery.state === "available" && (
+                <button
+                  type="button"
+                  disabled={saving || discarding || error?.locked}
+                  onClick={() => {
+                    attempt.current = null;
+                    setError(null);
+                    setDraft(recovery.text);
+                    setRecovery({ ...recovery, state: "editing" });
+                    input.current?.focus();
+                  }}
+                  className="rounded text-xs text-accent-foreground underline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+                >
+                  Use recovered draft
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={saving || discarding || error?.locked}
+                onClick={() => void discardRecovery()}
+                className="rounded text-xs text-on-surface-secondary underline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+              >
+                {discarding ? "Discarding…" : "Discard recovered draft"}
+              </button>
+            </div>
+          )}
+        </div>
       </form>
     </main>
   );

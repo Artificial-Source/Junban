@@ -82,7 +82,7 @@ export function DesktopHosted() {
       return;
     }
     void act("apply", async () => {
-      acceptPolicy(await putHosts({ enabled: policy.enabled, hosts }));
+      acceptPolicy(await putHosts({ hosts }));
       await desktopStatus?.refresh();
       return "Hosting policy updated.";
     });
@@ -324,7 +324,7 @@ export function DesktopHosted() {
               <SettingsToggle
                 label="Launch at login"
                 enabled={status.autostart}
-                disabled={busy}
+                disabled={busy || !!status.autostart_error}
                 onToggle={() =>
                   void act("login", async () => {
                     const confirmed = await desktopStatus.setAutostart(!status.autostart);
@@ -336,7 +336,7 @@ export function DesktopHosted() {
               />
             )}
           </SettingRow>
-          {status.autostart === null && (
+          {(status.autostart === null || status.autostart_error) && (
             <SettingsStatusBanner kind="error">
               {status.autostart_error ?? "Launch at login is unavailable."}{" "}
               <button

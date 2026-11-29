@@ -183,6 +183,14 @@ test("connection details, first capture and palette have keyboard focus without 
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
   await expect(search).toBeFocused();
+
+  const sidebar = page.getByRole("complementary", { name: "Main navigation" });
+  await sidebar.getByRole("button", { name: "Add task", exact: true }).press("Enter");
+  await expect(draft).toBeFocused();
+  await sidebar.getByRole("link", { name: "Inbox", exact: true }).press("Enter");
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.getByRole("main")).toBeFocused();
+  await expect(taskComposer(page)).not.toBeFocused();
 });
 
 test.describe("phone", () => {

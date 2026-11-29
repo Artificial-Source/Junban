@@ -760,6 +760,31 @@ async fn incremental_first_delta_before_terminal() {
     );
 }
 
+#[tokio::test]
+async fn provider_terminal_ends_text_delivery() {
+    let prefix = b"data: {\"choices\":[{\"delta\":{\"content\":\"fake-fixture-\"}}]}\n\n";
+    let terminal = b"data: [DONE]\n\n";
+    let suffix = b"data: {\"choices\":[{\"delta\":{\"content\":\"key\"}}]}\n\n";
+    for chunks in [
+        vec![[prefix.as_slice(), terminal, suffix].concat()],
+        vec![prefix.to_vec(), terminal.to_vec(), suffix.to_vec()],
+    ] {
+        let events = stream_family_incremental(ProviderKind::OpenAiChatCompletions, chunks)
+            .await
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                NormalizedStreamEvent::RunStarted,
+                NormalizedStreamEvent::TextDelta {
+                    text: "fake-fixture-".into()
+                },
+                NormalizedStreamEvent::Completed,
+            ]
+        );
+    }
+}
+
 /// Wave 3e: fragmented UTF-8/event order via incremental sink for all four families.
 #[tokio::test]
 async fn incremental_fragmented_sse_all_four_families() {

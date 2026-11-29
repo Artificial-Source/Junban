@@ -165,7 +165,7 @@ export type TogglePttOptions = {
 
 /** Start or stop push-to-talk for the current utterance generation. */
 export function togglePushToTalk(rt: VoiceRuntime, options: TogglePttOptions): void {
-  if (options.fixture) return;
+  if (__JUNBAN_QA__ && options.fixture) return;
   if (!rt.enabled) return;
   if (rt.callActive.current) return;
 

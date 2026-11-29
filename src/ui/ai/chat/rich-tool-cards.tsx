@@ -45,7 +45,7 @@ function WorkloadBar({
   const pct = Math.min(100, Math.round((weight / 16) * 100));
   // Immutable Phase 6 captures froze the track without a tinted fill (success utilities
   // did not paint in the legacy capture stylesheet).
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <div className="flex items-center gap-2 text-xs">
@@ -105,7 +105,7 @@ function DayPlanCard({ data }: { data: Record<string, unknown> }) {
     recentCompletionRate?: number;
   } | null;
 
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <div className={phase6 ? "space-y-1.5" : "space-y-3"}>
@@ -269,7 +269,7 @@ export function ChatTaskCard({
     </>
   );
 
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
   return (
     <div
       className={
@@ -313,7 +313,7 @@ function CardWrapper({ toolName, children }: { toolName: string; children: React
   const meta = RICH_META[toolName];
   if (!meta) return <>{children}</>;
   const Icon = meta.icon;
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
   return (
     <div
       className={
@@ -361,7 +361,7 @@ export const RichToolResultCard = memo(function RichToolResultCard({
   if (!data) return null;
 
   if (result.tool === "plan_my_day") {
-    if (isPhase6VisualFixture()) {
+    if (__JUNBAN_QA__ && isPhase6VisualFixture()) {
       // Capture froze a denser, less-chromed day plan than the production card.
       return (
         <div className="rounded-xl border border-border bg-surface overflow-hidden">

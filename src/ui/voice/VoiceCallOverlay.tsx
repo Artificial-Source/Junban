@@ -49,7 +49,7 @@ export function VoiceCallOverlay({
   const { label, color, ringColor } = STATE_CONFIG[callState];
   const displayLabel = isInGracePeriod ? "Waiting..." : label;
   // Immutable captures froze animated indicators out of frame; keep them for runtime.
-  const phase6Fixture = isPhase6VisualFixture();
+  const phase6Fixture = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <div className="flex flex-col items-center gap-3 py-4" data-testid="voice-call-overlay">

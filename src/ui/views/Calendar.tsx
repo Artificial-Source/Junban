@@ -34,7 +34,8 @@ interface CalendarProps {
 export function Calendar({ onSelectTask, onToggleTask, projectId = null }: CalendarProps) {
   const { catalog, settings } = useWorkspace();
   const { patchTask } = useTaskMutations();
-  const preservePhase3Calendar = isVisualFixture(window.location.search, "phase-3");
+  const preservePhase3Calendar =
+    __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
   const weekStartDay = preservePhase3Calendar
     ? 1
     : weekStartToDayNumber(settings?.date_time.week_start ?? "sunday");

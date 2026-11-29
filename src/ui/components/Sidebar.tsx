@@ -111,10 +111,12 @@ export function Sidebar({
   inboxCount,
   todayCount,
   onOpenProjectModal,
-  phase2VisualFixture = false,
-  phase3VisualFixture = false,
+  phase2VisualFixture: qaPhase2 = false,
+  phase3VisualFixture: qaPhase3 = false,
   pluginTools = [],
 }: SidebarProps) {
+  const phase2VisualFixture = __JUNBAN_QA__ && qaPhase2;
+  const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   // Labels only — matching accelerator lives in useChord (Meta on Apple, Control elsewhere).

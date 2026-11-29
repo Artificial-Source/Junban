@@ -37,12 +37,12 @@ test.beforeAll(async () => {
       copyFileSync(src, dest);
     }
   }
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
   seed = await seedPhase2Workspace(server.baseUrl, server.token);
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 test.beforeEach(async ({ page }) => {

@@ -1,0 +1,151 @@
+"""Exercise one release deb under a private dpkg root; never chmod a system install.
+
+Run under junban-heavy, a private D-Bus session and Xvfb. The launch, activation
+and data assertions use the installed desktop and its public API, not UI input.
+Use desktop-qa's weak-placement probe separately for the visible warning.
+"""
+import argparse
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def permissions(path):
+    metadata = path.lstat()
+    return {"uid": metadata.st_uid, "gid": metadata.st_gid,
+            "mode": oct(stat.S_IMODE(metadata.st_mode)), "acl": command("getfacl", "-cne", "--", path)}
+
+
+@contextlib.contextmanager
+def watch_opens(path):
+    """An exec opens its backing file. Unlike a PID sample, this also sees short-lived opens."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    init = libc.inotify_init1
+    init.argtypes = [ctypes.c_int]
+    watch = libc.inotify_add_watch
+    watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    fd = init(os.O_CLOEXEC | os.O_NONBLOCK)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "cannot initialize inotify")
+    try:
+        # IN_OPEN | IN_DELETE_SELF | IN_MOVE_SELF; overflow/lost watches are
+        # readable too and therefore never become false evidence of no opens.
+        if watch(fd, os.fsencode(path), 0x20 | 0x400 | 0x800) < 0:
+            raise OSError(ctypes.get_errno(), "cannot watch installed sibling")
+        yield lambda: bool(select.select([fd], [], [], 0)[0])
+    finally:
+        os.close(fd)
+
+
+def install(artifact, root):
+    db = root / "var/lib/dpkg"
+    db.mkdir(parents=True)
+    (db / "status").touch()
+    # Dependencies are provided by the actual runner; only the package DB and
+    # installed files live in the private root. Do not run chrootless scripts.
+    command("dpkg", f"--root={root}", "--force-not-root", "--force-depends", "--no-triggers", "--install", artifact)
+    package = command("dpkg-deb", "--field", artifact, "Package")
+    if command("dpkg-query", f"--admindir={db}", "--show", "--showformat=${Status}", package) != "install ok installed":
+        raise RuntimeError("private dpkg installation was not configured")
+    host = root / "usr/bin/junban-plugin-host"
+    bins = [p for p in host.parent.iterdir() if p.is_file() and p != host]
+    if len(bins) != 1 or not host.is_file():
+        raise RuntimeError("expected exactly the desktop binary and its installed sibling")
+    return bins[0], host
+
+
+def exercise(args, smoke, work):
+    root, profile, cwd = work / "install", work / "data/junban", work / "outside-checkout"
+    binary, host = install(args.artifact, root)
+    record = {"revision": args.revision, "artifact_sha256": sha256(args.artifact),
+              "binary_sha256": sha256(binary), "sibling_sha256": sha256(host),
+              "installation": "dpkg --root, current UID, host system libraries; not system-wide",
+              "secure_permissions": {str(p).replace(str(work), "$FIXTURE").replace(str(Path.home()), "$HOME"): permissions(p)
+                                     for p in [binary, host, *host.parents]},
+              "native_input": False, "stop": "abrupt native parent termination between runs"}
+    fields = ("desired_enabled", "package_generation", "package_sha256", "granted_permissions")
+    title = "Task from restricted installation"
+    with smoke.Owner(binary, profile, cwd) as owner:
+        record["secure_idle"] = smoke.capture_tree(owner.pid, host, 0)
+        with watch_opens(host) as opened:
+            record["activation"] = smoke.activate(owner)
+            if not opened():
+                raise RuntimeError("positive control did not observe an open of the installed host")
+        active = smoke.capture_tree(owner.pid, host, 1)
+        old_host = active["sibling_pids"][0]
+        record["secure_host_pid"] = old_host
+        healthy = owner.request("GET", smoke.PLUGIN_API)
+    smoke.wait_for("secure sibling exit", lambda: old_host not in smoke.process_table())
+
+    # Only this new installation, below a mode-0700 test directory, is ever
+    # weakened. No content substitution or alternate executable is involved.
+    directory = host.parent
+    original = stat.S_IMODE(directory.stat().st_mode)
+    directory.chmod(original | stat.S_IWGRP)
+    try:
+        record["weak_sibling_directory"] = permissions(directory)
+        with watch_opens(host) as opened:
+            with smoke.Owner(binary, profile, cwd) as owner:
+                blocked = owner.request("GET", smoke.PLUGIN_API, status=503)
+                code = blocked["error"]["code"]
+                if code != "plugin_installation_untrusted":
+                    raise RuntimeError(f"unexpected plugin denial: {code}")
+                task = smoke.add_task(owner, title)
+                smoke.task_preserved(owner, task, title)
+                exported = owner.request("GET", "/api/v1/exports/tasks?format=json")
+                if isinstance(exported, bytes):
+                    exported = json.loads(exported)
+                if exported["format"] != "junban_tasks" or [t["title"] for t in exported["tasks"]].count(title) != 1:
+                    raise RuntimeError("weak installation did not export the acknowledged task")
+                record["weak_host_pids"] = smoke.capture_tree(owner.pid, host, 0)["sibling_pids"]
+            if opened():
+                raise RuntimeError("weak run opened or replaced the previously activated host")
+        record["weak"] = {"api_denial": code, "host_opened": False, "task_created_and_exported": True}
+    finally:
+        directory.chmod(original)
+
+    with smoke.Owner(binary, profile, cwd) as owner:
+        record["repaired_activation"] = smoke.handshake(owner)  # without regranting or enabling
+        repaired = owner.request("GET", smoke.PLUGIN_API)
+        if any(repaired[key] != healthy[key] for key in fields):
+            raise RuntimeError("plugin configuration changed during disabled placement")
+        smoke.task_preserved(owner, task, title)
+        record["restored_config_fields"] = list(fields)
+    smoke.evidence(args.output, record)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifact", type=Path, required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--package-scripts", type=Path, default=Path(__file__).resolve().parents[5] / "scripts/desktop-package")
+    args = parser.parse_args()
+    sys.path.insert(0, str(args.package_scripts.resolve(strict=True)))
+    import smoke
+    args.artifact = args.artifact.resolve(strict=True)
+    # Mode is part of the test. Don't inherit the developer's permissive umask.
+    os.umask(0o022)
+    with tempfile.TemporaryDirectory(prefix=".junban-trust-", dir=Path.home()) as work:
+        exercise(args, smoke, Path(work))
+
+
+if __name__ == "__main__":
+    main()

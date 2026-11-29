@@ -11,6 +11,7 @@ class EvidenceTest(unittest.TestCase):
         a = {'mode': 'lifecycle', 'artifact': {'deb_sha256': 'a' * 64, 'revision': '1' * 40},
              'verdict': 'failed', 'observations': {'hidden_login_launch': {'classification': 'stand-in'}}}
         b = {'mode': 'measure', 'artifact': {'deb_sha256': 'b' * 64, 'revision': '2' * 40},
+             'environment': {'display_class': 'real Wayland/GPU seat'},
              'verdict': 'over-budget', 'summary': {'at_or_below_target': False}}
         target = TARGETS[0]
         m = matrix([(target, 'a.json', a), (target, 'b.json', b)])['targets']
@@ -21,3 +22,10 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn('actual_os_login', m[target][1]['absent'])
         self.assertIsNone(m[TARGETS[1]][0]['artifact_sha256'])
         self.assertIn('workspace', m[TARGETS[1]][0]['absent'])
+
+    def test_virtual_display_cannot_replace_physical_seat_gate(self):
+        sample = {'mode': 'measure', 'artifact_sha256': 'a' * 64, 'verdict': 'passed',
+                  'summary': {'at_or_below_target': True}, 'environment': {'display_class': 'stand-in (X11 CI desktop)'}}
+        row = matrix([(TARGETS[0], 'x11.json', sample)])['targets'][TARGETS[0]][0]
+        self.assertIn('desktop_pss', row['absent'])
+        self.assertIn('x11_diagnostic_pss', row['stand_in'])

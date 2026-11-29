@@ -1,0 +1,250 @@
+{
+  "classification": "stand-in",
+  "diagnostic": "system WebKit empty GTK view; Python GTK launcher, no Tauri/Junban; not an installed product or budget sample",
+  "kernel": "7.0.0-44-generic",
+  "webkit": "2.52.6-0ubuntu0.26.04.2",
+  "settle_seconds": 10,
+  "requested_webkit_disable_compositing_mode": false,
+  "geometry": "WINDOW=8388621\nX=121\nY=130\nWIDTH=1200\nHEIGHT=800\nSCREEN=0",
+  "settled": {
+    "start_ns": 589869500375114,
+    "end_ns": 589869572611213,
+    "processes": [
+      {
+        "pid": 242511,
+        "ppid": 242492,
+        "start_ticks": 58985886,
+        "comm": "python3",
+        "executable": "python3.14",
+        "pss_bytes": 113694720,
+        "pss_components_bytes": {
+          "Anon": 53796864,
+          "File": 54134784,
+          "Shmem": 5763072
+        }
+      },
+      {
+        "pid": 242587,
+        "ppid": 242511,
+        "start_ticks": 58985916,
+        "comm": "WebKitNetworkPr",
+        "executable": "WebKitNetworkProcess",
+        "pss_bytes": 35971072,
+        "pss_components_bytes": {
+          "Anon": 17256448,
+          "File": 18714624,
+          "Shmem": 0
+        }
+      },
+      {
+        "pid": 242588,
+        "ppid": 242511,
+        "start_ticks": 58985916,
+        "comm": "WebKitWebProces",
+        "executable": "WebKitWebProcess",
+        "pss_bytes": 185927680,
+        "pss_components_bytes": {
+          "Anon": 93184000,
+          "File": 88893440,
+          "Shmem": 3850240
+        }
+      }
+    ],
+    "bytes": 335593472
+  },
+  "post_checkpoint_maps": [
+    {
+      "pid": 242511,
+      "executable": "python3.14",
+      "families_bytes": {
+        "other_file_mapping": {
+          "pss": 3471360,
+          "private_clean": 536576,
+          "private_dirty": 528384,
+          "shared_clean": 13758464,
+          "shared_dirty": 0
+        },
+        "anonymous_heap_stack_unattributed": {
+          "pss": 35999744,
+          "private_clean": 0,
+          "private_dirty": 35999744,
+          "shared_clean": 0,
+          "shared_dirty": 0
+        },
+        "other_shared_memory_unknown_use": {
+          "pss": 5763072,
+          "private_clean": 0,
+          "private_dirty": 0,
+          "shared_clean": 0,
+          "shared_dirty": 11526144
+        },
+        "graphics_driver_mesa_llvm_nvidia": {
+          "pss": 36401152,
+          "private_clean": 2682880,
+          "private_dirty": 9633792,
+          "shared_clean": 83058688,
+          "shared_dirty": 0
+        },
+        "anonymous_executable_unattributed": {
+          "pss": 8192,
+          "private_clean": 0,
+          "private_dirty": 8192,
+          "shared_clean": 8192,
+          "shared_dirty": 0
+        },
+        "other_shared_library": {
+          "pss": 12931072,
+          "private_clean": 1269760,
+          "private_dirty": 3686400,
+          "shared_clean": 38883328,
+          "shared_dirty": 0
+        },
+        "webkit_jsc_library": {
+          "pss": 14636032,
+          "private_clean": 2678784,
+          "private_dirty": 3702784,
+          "shared_clean": 23924736,
+          "shared_dirty": 0
+        },
+        "graphics_surface_or_device_named": {
+          "pss": 3407872,
+          "private_clean": 32768,
+          "private_dirty": 3375104,
+          "shared_clean": 8192,
+          "shared_dirty": 0
+        },
+        "audio_or_multimedia_library": {
+          "pss": 808960,
+          "private_clean": 36864,
+          "private_dirty": 237568,
+          "shared_clean": 1536000,
+          "shared_dirty": 0
+        }
+      }
+    },
+    {
+      "pid": 242587,
+      "executable": "WebKitNetworkProcess",
+      "families_bytes": {
+        "other_file_mapping": {
+          "pss": 20480,
+          "private_clean": 12288,
+          "private_dirty": 8192,
+          "shared_clean": 28672,
+          "shared_dirty": 0
+        },
+        "anonymous_heap_stack_unattributed": {
+          "pss": 6340608,
+          "private_clean": 0,
+          "private_dirty": 6340608,
+          "shared_clean": 0,
+          "shared_dirty": 0
+        },
+        "anonymous_executable_unattributed": {
+          "pss": 8192,
+          "private_clean": 0,
+          "private_dirty": 8192,
+          "shared_clean": 8192,
+          "shared_dirty": 0
+        },
+        "graphics_driver_mesa_llvm_nvidia": {
+          "pss": 10198016,
+          "private_clean": 0,
+          "private_dirty": 4419584,
+          "shared_clean": 29372416,
+          "shared_dirty": 0
+        },
+        "other_shared_library": {
+          "pss": 6927360,
+          "private_clean": 1269760,
+          "private_dirty": 2539520,
+          "shared_clean": 21516288,
+          "shared_dirty": 0
+        },
+        "audio_or_multimedia_library": {
+          "pss": 780288,
+          "private_clean": 20480,
+          "private_dirty": 237568,
+          "shared_clean": 1511424,
+          "shared_dirty": 0
+        },
+        "webkit_jsc_library": {
+          "pss": 11502592,
+          "private_clean": 1495040,
+          "private_dirty": 3702784,
+          "shared_clean": 19628032,
+          "shared_dirty": 0
+        }
+      }
+    },
+    {
+      "pid": 242588,
+      "executable": "WebKitWebProcess",
+      "families_bytes": {
+        "other_shared_memory_unknown_use": {
+          "pss": 3850240,
+          "private_clean": 0,
+          "private_dirty": 8192,
+          "shared_clean": 0,
+          "shared_dirty": 7684096
+        },
+        "anonymous_heap_stack_unattributed": {
+          "pss": 76787712,
+          "private_clean": 0,
+          "private_dirty": 76787712,
+          "shared_clean": 0,
+          "shared_dirty": 0
+        },
+        "other_file_mapping": {
+          "pss": 671744,
+          "private_clean": 12288,
+          "private_dirty": 8192,
+          "shared_clean": 6520832,
+          "shared_dirty": 0
+        },
+        "graphics_driver_mesa_llvm_nvidia": {
+          "pss": 41787392,
+          "private_clean": 7966720,
+          "private_dirty": 9633792,
+          "shared_clean": 83517440,
+          "shared_dirty": 0
+        },
+        "graphics_surface_or_device_named": {
+          "pss": 18862080,
+          "private_clean": 61440,
+          "private_dirty": 18800640,
+          "shared_clean": 4096,
+          "shared_dirty": 0
+        },
+        "other_shared_library": {
+          "pss": 8455168,
+          "private_clean": 1986560,
+          "private_dirty": 2764800,
+          "shared_clean": 25059328,
+          "shared_dirty": 0
+        },
+        "anonymous_executable_unattributed": {
+          "pss": 40960,
+          "private_clean": 0,
+          "private_dirty": 40960,
+          "shared_clean": 8192,
+          "shared_dirty": 0
+        },
+        "webkit_jsc_library": {
+          "pss": 34486272,
+          "private_clean": 19054592,
+          "private_dirty": 3710976,
+          "shared_clean": 33185792,
+          "shared_dirty": 0
+        },
+        "audio_or_multimedia_library": {
+          "pss": 755712,
+          "private_clean": 36864,
+          "private_dirty": 237568,
+          "shared_clean": 1429504,
+          "shared_dirty": 0
+        }
+      }
+    }
+  ]
+}

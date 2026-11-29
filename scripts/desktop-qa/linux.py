@@ -77,13 +77,14 @@ def launch(binary, args=(), profile=None):
         except Exception:
             # Diagnose the boundary before killing the process. Names are from a
             # disposable synthetic session only; never dump editable values or URLs.
-            if guard.poll() is None:
+            if guard.poll() is None and not os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
                 if os.environ.get('DISPLAY'):
                     print('private display on failure:', ui.out('xwininfo', '-root', '-tree')[-5000:], file=sys.stderr)
-                labels = [(n.get_role_name(), n.get_name()[:120]) for n in ui.walk()
-                          if n.get_role_name() in ('frame', 'document web', 'heading', 'push button', 'entry', 'alert')
-                          and n.get_name() and not re.search(r'[a-fA-F0-9]{32,}', n.get_name())]
-                print('private accessibility controls:', labels[:70], file=sys.stderr)
+                with contextlib.suppress(ui.GLib.Error):  # A replaced window may already be defunct.
+                    labels = [(n.get_role_name(), n.get_name()[:120]) for n in ui.walk()
+                              if n.get_role_name() in ('frame', 'document web', 'heading', 'button', 'push button', 'entry', 'alert')
+                              and n.get_name() and not re.search(r'[a-fA-F0-9]{32,}', n.get_name())]
+                    print('private accessibility controls:', labels[:70], file=sys.stderr)
             raise
         finally:
             # Quit is tested separately, never inferred from harness cleanup.
@@ -116,12 +117,15 @@ def quit_app(guard):
 
 def measure(args, report):
     # All seeds are made via installed UI, with the owner shut down before copying the synthetic profile.
+    display = ui
+    if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
+        import seat as display
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         seed = root / 'seed'
-        with launch(args.binary, profile=seed) as (guard, _):
-            ui.until('seed main', lambda: ui.windows('Junban'))
-            ui.task(SEED)
+        with launch(args.binary, profile=seed) as (guard, receipt):
+            ui.until('seed main', lambda: display.main_window(receipt['pid']))
+            display.add(receipt['pid'], SEED)
             quit_app(guard)
         report['protocol'] = dict(dataset=[SEED], workload=f'inline Add {WORK}; read committed row in Today',
                                   cache='same stopped SQLite seed; empty private WebKit, XDG cache and state each run; OS page cache retained',
@@ -133,21 +137,28 @@ def measure(args, report):
             profile = root / str(number)
             shutil.copytree(seed / 'data/junban', profile / 'data/junban')
             with launch(args.binary, profile=profile) as (guard, receipt):
-                seen = ui.until('visible main', lambda: ui.windows('Junban'))[0]
-                ui.observe('Complete task: ' + SEED)
+                seen = ui.until('visible main', lambda: display.main_window(receipt['pid']))
+                ui.until('rendered initial task', lambda: display.visible_row(SEED))
                 stamp = time.monotonic_ns()
                 sample = dict(number=number, **receipt, observed_render_ns=stamp, render_ns=stamp - receipt['spawn_ns'])
                 samples.append(sample)
                 sample['render'] = accounting.snapshot(guard.pid, receipt['pid'])
-                sample['main_geometry'] = ui.out('xdotool', 'getwindowgeometry', '--shell', seen)
+                if args.mode == 'calibrate' or number == 1:
+                    import mapping
+                    sample['post_render_maps'] = mapping.at_settled(sample['render'])
+                sample['main_geometry'] = display.geometry(seen)
                 require(runtime(profile / 'data', receipt['pid']), 'visible data does not belong to this launch')
-                ui.task(WORK)
+                display.add(receipt['pid'], WORK)
                 sample['input_ack_ns'] = time.monotonic_ns()
                 time.sleep(SETTLE)
-                ui.observe('Complete task: ' + WORK)
-                require(not ui.out('xdotool', 'search', '--name', '^Junban Quick Capture$', check=False),
-                        'capture unexpectedly exists, including unmapped windows')
+                ui.until('settled task visible', lambda: display.visible_row(WORK))
+                require(not display.capture_exists(receipt['pid']), 'capture unexpectedly exists')
                 sample['settled'] = accounting.snapshot(guard.pid, receipt['pid'])
+                if args.mode == 'calibrate' or number == 1:
+                    import mapping
+                    sample['post_checkpoint_maps'] = mapping.at_settled(sample['settled'])
+                print(f"sample {number}: render {sample['render']['bytes']} settled {sample['settled']['bytes']} bytes; "
+                      f"observation {sample['render_ns']/1e6:.1f} ms", flush=True)
                 quit_app(guard)
             shutil.rmtree(profile)
         if args.mode == 'measure':
@@ -161,6 +172,8 @@ def main():
     parser.add_argument('--artifact', type=Path, required=True)
     parser.add_argument('--revision', required=True, help='full source commit used to build the deb')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--diagnostic-no-compositing', action='store_true',
+                        help='one calibration launch only; never a change to production or authoritative measurement')
     args = parser.parse_args()
     args.artifact = args.artifact.resolve(strict=True)
     args.binary = args.binary.resolve(strict=True)
@@ -169,16 +182,26 @@ def main():
             'run inside x11-session.sh, never against a personal session/profile')
     require(not any(k.startswith(('WEBKIT_DISABLE_', 'WEBKIT_INSPECTOR', 'WEBKIT_FORCE_SANDBOX')) for k in os.environ),
             'refusing altered WebKit sandbox, acceleration, or inspector settings')
+    seat_mode = bool(os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'))
+    require(not seat_mode or args.mode in ('calibrate', 'measure'), 'real seat supports targeted measurement only')
+    if args.diagnostic_no_compositing:
+        require(args.mode == 'calibrate', 'compositing contrast is diagnostic only')
+        os.environ['WEBKIT_DISABLE_COMPOSITING_MODE'] = '1'
     report = dict(schema=1, mode=args.mode, platform='x86_64-unknown-linux-gnu', verdict='failed',
                   environment=dict(kernel=platform.release(), os=platform.freedesktop_os_release().get('PRETTY_NAME'),
                                    webkit=ui.out('dpkg-query', '-W', '-f=${Version}', 'libwebkit2gtk-4.1-0'),
-                                   display_server=ui.out('dpkg-query', '-W', '-f=${Version}', 'xvfb'),
-                                   window_manager=ui.out('openbox', '--version').splitlines()[0],
+                                   display_server='native Wayland' if seat_mode else ui.out('dpkg-query', '-W', '-f=${Version}', 'xvfb'),
+                                   window_manager='Hyprland' if seat_mode else ui.out('openbox', '--version').splitlines()[0],
                                    graphics_environment={k: os.environ[k] for k in ('__GLX_VENDOR_LIBRARY_NAME', 'LIBGL_ALWAYS_SOFTWARE', 'GDK_SCALE', 'GDK_DPI_SCALE') if k in os.environ},
                                    cpu=platform.machine(), viewport='1440x1000x24 @96dpi; GDK_SCALE=1',
                                    compositor='private Xvfb + Openbox, no compositing manager',
                                    load_average_at_start=os.getloadavg(), display_class='stand-in (X11 CI desktop)',
                                    tray='private StatusNotifierWatcher client of actual installed menu'))
+    report['environment']['requested_webkit_disable_compositing_mode'] = args.diagnostic_no_compositing
+    if seat_mode:
+        import seat
+        report['environment'].update(compositor=seat.compositor('version').splitlines()[0],
+                                     viewport='native scale; see per-launch geometry', display_class='real Wayland/GPU seat')
     try:
         report['artifact'] = installed(args)
         if args.mode in ('measure', 'calibrate'):

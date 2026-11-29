@@ -31,7 +31,9 @@ def matrix(inputs):
         if doc.get('classification') == 'real' and doc.get('probe') == 'task control in installed workspace via OS accessibility':
             group['real']['workspace'] = dict(source=filename)
         if doc.get('mode') == 'measure' and doc.get('verdict') in ('passed', 'over-budget') and doc.get('summary'):
-            group['real']['desktop_pss'] = dict(source=filename, result=doc['verdict'])
+            real_seat = doc.get('environment', {}).get('display_class') == 'real Wayland/GPU seat'
+            key = 'desktop_pss' if real_seat else 'x11_diagnostic_pss'
+            group['real' if real_seat else 'stand_in'][key] = dict(source=filename, result=doc['verdict'])
     for target, artifacts in list(targets.items()):
         rows = list(artifacts.values()) or [dict(artifact_sha256=None, revision=None, real={}, stand_in={}, sources=[])]
         for row in rows:

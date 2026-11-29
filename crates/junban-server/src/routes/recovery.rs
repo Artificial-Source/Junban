@@ -33,7 +33,7 @@ pub(crate) async fn recovery_ui(
     headers: HeaderMap,
 ) -> Html<&'static str> {
     macro_rules! document {
-        ($auth:literal, $restart:literal) => { concat!(r#"<!doctype html>
+        ($auth:literal, $controls:literal) => { concat!(r#"<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Junban recovery</title></head>
 <body>
@@ -47,7 +47,7 @@ pub(crate) async fn recovery_ui(
     <button type="submit">Restore backup</button>
   </form>
   <p id="result" role="status" aria-live="polite"></p>
-"#, $restart, r#"
+"#, $controls, r#"
 </main>
 <script src="/recovery.js" defer></script>
 </body>
@@ -59,7 +59,11 @@ pub(crate) async fn recovery_ui(
             .as_ref()
             .is_some_and(|s| s.native_document(&headers))
         {
-            document!("", r#"<button id="restart" hidden>Restart Junban</button>"#)
+            document!(
+                "",
+                r#"<button id="restart" hidden>Restart Junban</button>
+  <button id="quit">Quit Junban</button>"#
+            )
         } else {
             document!(
                 r#"<label>Access token <input id="token" type="password" autocomplete="off" required></label>"#,
@@ -78,6 +82,7 @@ pub(crate) fn restart_ui() -> Html<&'static str> {
   <h1>Restart Junban</h1>
   <p>Restart Junban to reopen this workspace after restore.</p>
   <button id="restart">Restart Junban</button>
+  <button id="quit">Quit Junban</button>
   <p id="result" role="status" aria-live="polite"></p>
 </main><script src="/recovery.js" defer></script></body></html>"#,
     )
@@ -101,6 +106,10 @@ async function checkStatus(){
 if(restart) restart.addEventListener('click',async()=>{
   try { await window.__TAURI_INTERNALS__.invoke('desktop_restart'); }
   catch (_) { result.textContent='Could not restart Junban. Quit and open it again.'; }
+});
+document.getElementById('quit')?.addEventListener('click',async()=>{
+  try { await window.__TAURI_INTERNALS__.invoke('desktop_window_action',{action:'quit'}); }
+  catch (_) { result.textContent='Could not quit Junban.'; }
 });
 if(form) checkStatus();
 form?.addEventListener('submit',async(event)=>{
@@ -175,7 +184,7 @@ pub(super) async fn restore_backup(
     tokio::spawn(async move {
         let result = restore_owned_profile(&state, upload, &worker_request_id).await;
         if result.is_ok() {
-            restore_permit.mark_success();
+            restore_permit.require_restart_on_finish();
         }
         drop(artifact_permit);
         drop(restore_permit);
@@ -309,7 +318,6 @@ pub(crate) async fn recovery_restore_backup(
             owner
                 .complete_restore(candidate)
                 .map_err(|_| restore_worker_failed(&worker_request_id))?;
-            permit.mark_success();
             #[cfg(test)]
             state.pause_restore(crate::RecoveryRestoreStage::AfterCutover);
             Ok(Json(RestoreResponse {

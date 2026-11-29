@@ -36,7 +36,7 @@ pub struct HostedOwner {
     pub instance_id: String,
     pub mode: OwnerMode,
     desktop_session: Option<crate::DesktopSession>,
-    restore_completed: tokio::sync::watch::Receiver<bool>,
+    terminal_restart: tokio::sync::watch::Receiver<bool>,
     pub owner_key_pin: OwnerKeyPin,
     pub(crate) normal: Option<ServerState>,
     stop: CancellationToken,
@@ -159,11 +159,11 @@ impl HostedOwner {
             Stack::Recovery(_) => CancellationToken::new(),
         };
         let desktop_session = desktop.then(|| crate::DesktopSession::new(address, stop.clone()));
-        let restore_completed = match &stack {
+        let terminal_restart = match &stack {
             Stack::Normal(state, _) => state.maintenance(),
             Stack::Recovery(state) => state.maintenance(),
         }
-        .subscribe_restore_completed();
+        .restart_required_signal();
         match &mut stack {
             Stack::Normal(state, _) => {
                 state.desktop_session = desktop_session.clone();
@@ -304,7 +304,7 @@ impl HostedOwner {
             instance_id,
             mode,
             desktop_session,
-            restore_completed,
+            terminal_restart,
             owner_key_pin,
             normal,
             stop,
@@ -312,9 +312,10 @@ impl HostedOwner {
         })
     }
 
-    /// Sticky readback for every client-initiated, successfully committed restore.
-    pub fn restore_completed(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.restore_completed.clone()
+    /// Sticky after a restore worker finishes and this owner cannot resume,
+    /// whether cutover succeeded or failed. Preflight errors do not signal.
+    pub fn restart_required_signal(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.terminal_restart.clone()
     }
 
     /// The caller supplies the window identity and document origin read by Rust,

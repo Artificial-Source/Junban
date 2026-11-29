@@ -2,6 +2,7 @@
 mod clipboard;
 mod controls;
 mod downloads;
+mod draft;
 mod login;
 #[cfg(target_os = "macos")]
 mod mac_instance;
@@ -133,7 +134,7 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     }
     let session = slot.insert(Session {
         origin: format!("http://{}", owner.address),
-        restored: owner.restore_completed(),
+        restored: owner.restart_required_signal(),
         owner,
         profile,
         proof: uuid::Uuid::new_v4().to_string(),
@@ -163,8 +164,8 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
             && restored.same_channel(&session.restored)
         {
             desktop.clear_interaction();
-            if let Err(error) = views::show_restored(&handle, session) {
-                report(&handle, &error.to_string());
+            if let Err(error) = views::show_restored(&handle, session).await {
+                report(&handle, &error);
             }
         }
     });
@@ -299,7 +300,14 @@ async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
         .map_err(|_| "Junban is already restarting or stopping")?;
     let mut slot = desktop.session.lock().await;
     desktop.clear_interaction();
-    if let Err(e) = destroy_privileged(app).await {
+    let close = async {
+        if let Some(s) = slot.as_ref().filter(|s| *s.restored.borrow()) {
+            // Restart/Quit can win the session lock ahead of the restore watcher.
+            draft::preserve(app, s).await?;
+        }
+        destroy_privileged(app).await
+    };
+    if let Err(e) = close.await {
         desktop.phase.store(previous, Ordering::Release);
         report(app, &e);
         return Err(e);
@@ -467,6 +475,8 @@ pub fn run() {
             controls::desktop_copy_token,
             controls::desktop_rotate_token,
             controls::desktop_open_capture,
+            controls::desktop_recovered_capture_draft,
+            controls::desktop_clear_recovered_capture_draft,
             controls::desktop_hide_capture,
             controls::desktop_voice_session,
             controls::desktop_admit_microphone,

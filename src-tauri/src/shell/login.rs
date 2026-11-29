@@ -3,7 +3,15 @@ use super::{AppHandle, Desktop, err};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::registration;
+pub(super) use windows::{registration, status};
+
+#[cfg(not(windows))]
+pub(super) fn status(
+    app: &AppHandle,
+    desktop: &Desktop,
+) -> Result<(bool, Option<&'static str>), String> {
+    registration(app, desktop, None).map(|enabled| (enabled, None))
+}
 
 #[cfg(target_os = "macos")]
 pub fn registration(app: &AppHandle, _: &Desktop, enabled: Option<bool>) -> Result<bool, String> {

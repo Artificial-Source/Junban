@@ -112,7 +112,12 @@ pub(super) fn grant(app: &AppHandle, session: &Session) -> tauri::Result<()> {
         ("main", MAIN_PERMISSIONS),
         (
             "capture",
-            &["allow-desktop-bootstrap", "allow-desktop-hide-capture"][..],
+            &[
+                "allow-desktop-bootstrap",
+                "allow-desktop-hide-capture",
+                "allow-desktop-recovered-capture-draft",
+                "allow-desktop-clear-recovered-capture-draft",
+            ][..],
         ),
     ] {
         let mut c = CapabilityBuilder::new(format!("{label}-{}", session.owner.instance_id))
@@ -153,17 +158,38 @@ pub(super) fn show(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.set_focus()
 }
-pub(super) fn show_restored(app: &AppHandle, session: &Session) -> tauri::Result<()> {
+pub(super) async fn show_restored(app: &AppHandle, session: &Session) -> Result<(), String> {
     if let Some(capture) = app.get_webview_window("capture") {
-        capture.destroy()?;
+        super::draft::preserve(app, session).await?;
+        capture.destroy().map_err(super::err)?;
     }
     if let Some(main) = app.get_webview_window("main") {
         // Reload even when the path has not changed: after external restore
         // the owner serves only the restart document at the current URL.
-        main.reload()?;
-        show(&main)
+        let (send, recv) = tokio::sync::oneshot::channel();
+        let window = main.clone();
+        main.run_on_main_thread(move || {
+            let result = (|| {
+                window.set_decorations(true)?;
+                #[cfg(target_os = "macos")]
+                {
+                    use objc2_app_kit::{NSWindow, NSWindowStyleMask, NSWindowTitleVisibility};
+                    // SAFETY: this is Tauri's live NSWindow, on its GUI thread.
+                    #[allow(unsafe_code)]
+                    let ns = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+                    ns.setStyleMask(ns.styleMask() - NSWindowStyleMask::FullSizeContentView);
+                    ns.setTitlebarAppearsTransparent(false);
+                    ns.setTitleVisibility(NSWindowTitleVisibility::Visible);
+                }
+                window.reload()?;
+                show(&window)
+            })();
+            let _ = send.send(result.map_err(super::err));
+        })
+        .map_err(super::err)?;
+        recv.await.map_err(super::err)?
     } else {
-        open(app, session, Launch::Main)
+        open(app, session, Launch::Main).map_err(super::err)
     }
 }
 pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri::Result<()> {
@@ -210,12 +236,14 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
         builder = builder.data_directory(app.path().app_cache_dir()?.join("webviews/app"));
     }
     if label == "main" {
+        let custom_frame =
+            session.owner.mode == junban_server::OwnerMode::Normal && !*session.restored.borrow();
         #[cfg(any(target_os = "linux", windows))]
         {
-            builder = builder.decorations(false);
+            builder = builder.decorations(!custom_frame);
         }
         #[cfg(target_os = "macos")]
-        {
+        if custom_frame {
             builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
@@ -253,12 +281,16 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
                         if state.running()
                             && web.url().is_ok_and(|u| document(web.label(), &u, port)) =>
                     {
-                        if let Some(path) = web
-                            .path()
-                            .download_dir()
-                            .ok()
-                            .and_then(|dir| d.requested(&url, &dir))
-                        {
+                        if let Some(path) = web.path().download_dir().ok().and_then(|dir| {
+                            #[cfg(windows)]
+                            {
+                                d.requested(&url, &dir, &web.path().app_local_data_dir().ok()?)
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                d.requested(&url, &dir)
+                            }
+                        }) {
                             *destination = path;
                             true
                         } else {

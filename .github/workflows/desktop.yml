@@ -40,7 +40,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             acl binutils p7zip-full xvfb xauth dbus-x11 openbox xdotool at-spi2-core \
-            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick
+            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick dunst x11-utils
       - name: Require native toolchain
         shell: bash
         run: |
@@ -53,6 +53,7 @@ jobs:
         run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
       - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
       - name: Inspect and install the native package
+        id: install
         shell: bash
         env:
           DESKTOP_TARGET: ${{ matrix.target }}
@@ -62,23 +63,46 @@ jobs:
       - name: Launch the installed artifact and exercise the real sibling
         shell: bash
         run: |
-          prefix=()
+          prefix=(python3)
           if [ "$RUNNER_OS" = Linux ]; then
-            prefix=(dbus-run-session -- xvfb-run -a)
+            prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
           fi
-          "${prefix[@]}" python3 -B scripts/desktop-package/smoke.py \
+          "${prefix[@]}" -B scripts/desktop-package/smoke.py --bundle-dir target/release/bundle \
             --install-evidence target/desktop-evidence/package.json \
             --output target/desktop-evidence/package-smoke.json
+      - name: Observe the installed Linux lifecycle
+        if: runner.os == 'Linux'
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          package=target/desktop-evidence/package.json
+          binary=$(jq -er '.installed.main' "$package")
+          deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
+          bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py lifecycle \
+            --binary "$binary" --artifact "$deb" --revision "$SOURCE_SHA" \
+            --output "$PWD/target/desktop-evidence/linux-lifecycle.json"
+      - name: Reject weakened install placement without losing tasks or plugin configuration
+        if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          package=target/desktop-evidence/package.json
+          deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
+          bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 \
+            crates/junban-server/src/plugin_host_process/install_trust/installed_linux.py \
+            --private-parent "$HOME" --artifact "$deb" --revision "$SOURCE_SHA" \
+            --output "$PWD/target/desktop-evidence/linux-install-trust.json"
       - name: Exercise CI-only signed installed updates
         shell: bash
+        if: "!cancelled() && steps.install.outcome == 'success'"
         env:
           DESKTOP_TARGET: ${{ matrix.target }}
         run: |
           prefix=(python3)
           if [ "$RUNNER_OS" = Linux ]; then
-            export GTK_A11Y=atspi GDK_BACKEND=x11
-            prefix=(dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' \
-              bash -c 'openbox & exec "$@"' _ /usr/bin/python3)
+            export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+            export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+            prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
           fi
           "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
             --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \

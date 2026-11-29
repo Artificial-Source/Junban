@@ -98,13 +98,17 @@ def bundle_layout(root, kind):
         with (contents / "Info.plist").open("rb") as source:
             main = contents / "MacOS" / plistlib.load(source)["CFBundleExecutable"]
         return main, main.with_name("junban-plugin-host"), contents / "Resources" / "dist"
-    folder = root / "usr/bin" if kind == "deb" else root
     suffix = ".exe" if kind == "nsis" else ""
-    main = one((p for name in ("junban-desktop", "Junban", "junban")
-                if (p := folder / (name + suffix)).is_file() and (os.name != "nt" or name != "Junban")),
-               "main Junban executable")
+    if kind == "nsis":
+        host = one(root.rglob("junban-plugin-host.exe"), "NSIS bundled sibling host")
+        folder = host.parent
+    else:
+        folder = root / "usr/bin"
+        host = folder / "junban-plugin-host"
+    main = one((p for name in ("junban-desktop", "junban")
+                if (p := folder / (name + suffix)).is_file()), "main Junban executable")
     dist = one((p.parent for p in root.rglob("index.html") if p.parent.name == "dist"), "production dist tree")
-    return main, folder / ("junban-plugin-host" + suffix), dist
+    return main, host, dist
 
 
 def ensure_bytes(source, destination):
@@ -186,9 +190,10 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
             }
             if not inspect_only:
                 destination = install(artifact, source, kind)
-                installed_main = destination / main.relative_to(source)
-                installed_host = destination / host.relative_to(source)
-                installed_dist = destination / dist.relative_to(source)
+                relative_to = main.parent if kind == "nsis" else source
+                installed_main = destination / main.relative_to(relative_to)
+                installed_host = destination / host.relative_to(relative_to)
+                installed_dist = destination / dist.relative_to(relative_to)
                 if kind == "deb":
                     files = [p for p in source.rglob("*") if p.is_file()
                              and "DEBIAN" not in p.relative_to(source).parts]

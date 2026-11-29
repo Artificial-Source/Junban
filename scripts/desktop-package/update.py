@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import json
 import os
@@ -64,8 +65,8 @@ def build_version(directory, bundles, kind, version, feed, key):
     pattern = {"deb": f"deb/*_{version}_*.deb", "dmg": f"dmg/*_{version}_*.dmg", "nsis": f"nsis/*_{version}_*-setup.exe"}[kind]
     package = one(bundles.glob(pattern), f"CI {version} {kind}")
     payload = package if kind != "dmg" else one((bundles / "macos").glob("*.app.tar.gz"), "macOS updater tarball")
-    with payload.open("rb") as source:
-        if kind == "dmg":
+    if kind == "dmg":
+        with payload.open("rb") as source:
             Scanner().inspect(source, payload.name, 0, payload)
     result = directory / package.name
     shutil.copy2(package, result)
@@ -74,16 +75,22 @@ def build_version(directory, bundles, kind, version, feed, key):
     else:
         download = directory / payload.name
         shutil.copy2(payload, download)
-    signature = Path(str(payload) + ".sig").read_text(encoding="utf-8").strip()
-    if not signature:
-        raise RuntimeError("the updater payload did not receive its signed version")
+    signature = signed_version(payload, version)
     return result, Offer(version, download, signature)
+
+
+def signed_version(artifact, version):
+    signature = Path(str(artifact) + ".sig").read_text(encoding="utf-8").strip()
+    record = base64.b64decode(signature, validate=True).decode("utf-8").splitlines()
+    if len(record) != 4 or not record[2].startswith("trusted comment: ") or not record[2].endswith(f"\tversion:{version}"):
+        raise RuntimeError("the updater signature does not bind this application version")
+    return signature
 
 
 def alternate_signature(artifact, key, *, version=B):
     env = {**clean_signing_env(), "TAURI_SIGNING_PRIVATE_KEY_PATH": str(key), "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": ""}
     tauri("signer", "sign", "--app-version", version, artifact, env=env, quiet=True)
-    return Path(str(artifact) + ".sig").read_text(encoding="utf-8").strip()
+    return signed_version(artifact, version)
 
 
 def linux_fixtures(directory, offer, key, main):

@@ -1,5 +1,8 @@
 import gzip
 import io
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -69,6 +72,21 @@ class ScanTests(unittest.TestCase):
             with self.subTest(dependency=dependency), self.assertRaisesRegex(ScanError, "dependency"):
                 check_imports("innocent", [dependency])
         check_imports("junban-plugin-host", ["libsqlite3.so.0", "libgtk-3.so.0", "kernel32.dll"])
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "native ELF fixture requires cc")
+    def test_rejects_real_renamed_elf_linking_node(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lib = root / "libnode-fixture.so"
+            (root / "library.c").write_text("int fixture(void) { return 0; }\n")
+            (root / "entry.c").write_text("extern int fixture(void); int main(void) { return fixture(); }\n")
+            package = root / "package"
+            package.mkdir()
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wl,-soname,libnode-fixture.so", "-o", lib,
+                            root / "library.c"], check=True)
+            subprocess.run(["cc", "-o", package / "renamed-program", root / "entry.c", lib], check=True)
+            with self.assertRaisesRegex(ScanError, "renamed-program: prohibited native dependency libnode-fixture.so"):
+                Scanner().tree(package)
 
     def test_assets_must_match_fresh_production_tree_including_unlisted_files(self):
         with tempfile.TemporaryDirectory() as temp:

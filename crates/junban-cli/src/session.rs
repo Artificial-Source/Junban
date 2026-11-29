@@ -10,9 +10,9 @@ use serde::de::DeserializeOwned;
 use junban_server::{AutomationScope, PrincipalKindDto, PrincipalResponse};
 
 use crate::discovery::{
-    ExplicitTarget, HEALTH_PROBE_TIMEOUT, HealthPayload, OWNER_RETRY_ATTEMPTS, OWNER_RETRY_DELAY,
-    RuntimeHint, TargetOptions, load_credential_file, load_operator_token,
-    metadata_address_is_loopback, read_runtime_hint, validate_explicit_server,
+    ExplicitTarget, HEALTH_PROBE_TIMEOUT, HealthPayload, LocalProfile, OWNER_RETRY_ATTEMPTS,
+    OWNER_RETRY_DELAY, TargetOptions, load_credential_file, metadata_address_is_loopback,
+    validate_explicit_server,
 };
 use crate::error::CliError;
 use crate::executor::{
@@ -537,33 +537,29 @@ struct LocalAttachment {
 async fn attach_local(profile_dir: &std::path::Path) -> Result<LocalAttachment, CliError> {
     let mut last_busy = false;
     for attempt in 0..OWNER_RETRY_ATTEMPTS {
-        if let Some(attachment) = try_discover_local(profile_dir).await? {
+        if let Some(attachment) = try_discover_local(profile_dir, None).await? {
             return Ok(attachment);
         }
 
         match LocalApiOwner::start(profile_dir.to_path_buf()).await {
             Ok(owner) => {
-                let base_url = format!("https://{}", owner.address());
-                let client = Session::pinned_client(owner.owner_key_pin())?;
-                let instance_id = owner.instance_id().to_owned();
-                let health = probe_health(&client, &base_url).await?;
-                if health.instance_id != instance_id {
-                    owner.shutdown().await;
-                    return Err(CliError::runtime(
-                        "instance_mismatch",
-                        "temporary owner health instance_id did not match runtime metadata",
-                    ));
+                let result = try_discover_local(profile_dir, Some(&owner)).await;
+                match result {
+                    Ok(Some(mut attachment)) => {
+                        attachment.mode = SessionMode::TemporaryOwner;
+                        attachment.local_owner = Some(owner);
+                        return Ok(attachment);
+                    }
+                    result => {
+                        owner.shutdown().await;
+                        return Err(result.err().unwrap_or_else(|| {
+                            CliError::runtime(
+                                "instance_mismatch",
+                                "temporary owner did not match verified discovery metadata and health",
+                            )
+                        }));
+                    }
                 }
-                // This client pins the owner on pooled and newly dialed connections.
-                let bearer = load_operator_token(profile_dir)?;
-                return Ok(LocalAttachment {
-                    client,
-                    base_url,
-                    bearer,
-                    instance_id,
-                    mode: SessionMode::TemporaryOwner,
-                    local_owner: Some(owner),
-                });
             }
             Err(junban_server::LocalApiOwnerError::AlreadyOwned) => {
                 last_busy = true;
@@ -589,35 +585,50 @@ async fn attach_local(profile_dir: &std::path::Path) -> Result<LocalAttachment, 
 
 async fn try_discover_local(
     profile_dir: &std::path::Path,
+    expected: Option<&LocalApiOwner>,
 ) -> Result<Option<LocalAttachment>, CliError> {
-    let RuntimeHint::Present(metadata) = read_runtime_hint(profile_dir) else {
-        return Ok(None);
+    let invalid_authority = |error| {
+        CliError::auth(
+            "profile_authority_unverified",
+            format!("could not verify the local profile directory or its authority files: {error}"),
+        )
     };
-    if !metadata_address_is_loopback(&metadata) {
-        // Automatic discovery never leaves loopback; ignore non-loopback hints.
-        return Ok(None);
-    }
-    let base_url = format!("https://{}", metadata.address);
-    let client = Session::pinned_client(metadata.owner_key_pin)?;
-    let health = match probe_health(&client, &base_url).await {
-        Ok(health) => health,
-        Err(_) => return Ok(None), // stale pid/port: ignore and fall through
+    let profile = match LocalProfile::open(profile_dir) {
+        Ok(profile) => profile,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(invalid_authority(error)),
     };
-    if health.instance_id != metadata.instance_id {
-        // Do not load or send the operator token to a mismatched process.
-        return Ok(None);
+    let metadata = profile.runtime_metadata().map_err(invalid_authority)?;
+    if let Some(metadata) = metadata
+        && expected.is_none_or(|owner| {
+            metadata.address == owner.address()
+                && metadata.owner_key_pin == owner.owner_key_pin()
+                && metadata.instance_id == owner.instance_id()
+        })
+        && metadata_address_is_loopback(&metadata)
+    {
+        let base_url = format!("https://{}", metadata.address);
+        let client = Session::pinned_client(metadata.owner_key_pin)?;
+        if let Ok(health) = probe_health(&client, &base_url).await
+            && health.instance_id == metadata.instance_id
+        {
+            // The pin and bearer come from the same verified, held directory.
+            return Ok(Some(LocalAttachment {
+                client,
+                base_url,
+                bearer: profile.load_operator_token()?,
+                instance_id: metadata.instance_id,
+                mode: SessionMode::Discovered,
+                local_owner: None,
+            }));
+        }
     }
-    // A matching public instance ID alone never authorizes a bearer. The
-    // authenticated TLS client (not just the verified URL) is the attachment.
-    let bearer = load_operator_token(profile_dir)?;
-    Ok(Some(LocalAttachment {
-        client,
-        base_url,
-        bearer,
-        instance_id: metadata.instance_id,
-        mode: SessionMode::Discovered,
-        local_owner: None,
-    }))
+    // Do not start an owner on a token path that is linked or otherwise unsafe.
+    // This opens the entry for validation only; it never reads the bearer.
+    if expected.is_none() {
+        profile.verify_token_path().map_err(invalid_authority)?;
+    }
+    Ok(None)
 }
 
 pub async fn probe_health(client: &Client, base_url: &str) -> Result<HealthPayload, CliError> {

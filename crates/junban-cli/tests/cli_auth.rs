@@ -25,8 +25,12 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_operator_token(profile: &std::path::Path) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{}\n", "66".repeat(32))).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(
+        &profile.join(TOKEN_FILE),
+        format!("{}\n", "66".repeat(32)).as_bytes(),
+    )
+    .unwrap();
 }
 
 fn junban() -> Command {

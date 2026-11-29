@@ -34,8 +34,9 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_token(profile: &std::path::Path, token: &str) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{token}\n")).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(&profile.join(TOKEN_FILE), format!("{token}\n").as_bytes())
+        .unwrap();
 }
 
 fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &str) {
@@ -46,9 +47,9 @@ fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &s
         instance_id: instance_id.to_owned(),
         owner_key_pin: OwnerKeyPin([0; 32]),
     };
-    fs::write(
-        profile.join(RUNTIME_FILE),
-        serde_json::to_vec_pretty(&metadata).unwrap(),
+    junban_storage::write_private_file(
+        &profile.join(RUNTIME_FILE),
+        &serde_json::to_vec_pretty(&metadata).unwrap(),
     )
     .unwrap();
 }
@@ -75,6 +76,40 @@ async fn temporary_owner_status_releases_lock() {
 
     let owner = ProfileOwner::open(&profile).expect("lock released after temporary owner");
     drop(owner);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn untrusted_profile_or_linked_metadata_never_falls_back_to_local_owner() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let root = unique_temp("untrusted-profile");
+    let profile = root.join("profile");
+    junban_storage::ensure_private_dir(&profile).unwrap();
+    let address = "127.0.0.1:1".parse().unwrap();
+    write_runtime(&profile, address, "inert-profile");
+    fs::set_permissions(&profile, fs::Permissions::from_mode(0o770)).unwrap();
+
+    for linked in [false, true] {
+        if linked {
+            fs::set_permissions(&profile, fs::Permissions::from_mode(0o700)).unwrap();
+            let inert = root.join("inert.json");
+            fs::rename(profile.join(RUNTIME_FILE), &inert).unwrap();
+            symlink(inert, profile.join(RUNTIME_FILE)).unwrap();
+        }
+        let error = Session::connect(TargetOptions {
+            profile_dir: profile.clone(),
+            server: None,
+            credential_file: None,
+        })
+        .await
+        .err()
+        .expect("discovery must fail closed");
+        assert_eq!(error.code(), "profile_authority_unverified");
+        assert!(!profile.join(TOKEN_FILE).exists());
+        assert!(!profile.join("junban.sqlite3").exists());
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

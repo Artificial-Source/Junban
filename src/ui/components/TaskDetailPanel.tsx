@@ -117,7 +117,7 @@ export function TaskDetailPanel({
   phase3VisualFixture: qaPhase3 = false,
 }: TaskDetailPanelProps) {
   const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
-  const { catalog, revision, settings, runMutation, submitMutation, retryMutation, getMutationScope, mutationOperations } = useWorkspace();
+  const { catalog, revision, settings, submitMutation, retryMutation, getMutationScope, mutationOperations } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
   const {
@@ -1548,14 +1548,18 @@ export function TaskDetailPanel({
                     : "hidden"
                 }
               >
+                {draftDirty && !unconfirmedEdit && !savingEdit.current && (
+                  <p className="mb-1 text-xs text-on-surface-muted">Unsaved changes</p>
+                )}
                 {(!unconfirmedEdit || mutationOperations[unconfirmedEdit]?.canRetry || pending) && (
                   <button
                     type="button"
+                    aria-busy={savingEdit.current || undefined}
                     onClick={() => void handleSave()}
                     disabled={pending || (!unconfirmedEdit && conflicts.length > 0)}
                     className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {savingEdit.current ? "Saving…" : unconfirmedEdit ? "Retry save" : "Save changes"}
+                    {savingEdit.current ? "Saving…" : unconfirmedEdit ? "Retry same change" : "Save changes"}
                   </button>
                 )}
               </div>
@@ -1869,7 +1873,12 @@ export function TaskDetailPanel({
 
                 {/* Reminder */}
                 <div className="order-4 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
-                  <div className="relative">
+                  <div className="relative" onKeyDown={(event) => {
+                    if (!editingReminder || event.key !== "Escape") return;
+                    event.preventDefault();
+                    setEditingReminder(false);
+                    reminderTrigger.current?.focus();
+                  }}>
                     <label className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted">
                       <Bell size={12} aria-hidden="true" /> Reminder
                     </label>
@@ -1879,7 +1888,7 @@ export function TaskDetailPanel({
                       onClick={() => setEditingReminder((prev) => !prev)}
                       aria-label={committed.remind_at ? "Edit reminder" : "Set reminder"}
                       aria-expanded={editingReminder}
-                      className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
+                      className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       {committed.remind_at ? (
                         new Date(committed.remind_at).toLocaleString(undefined, {
@@ -1905,34 +1914,30 @@ export function TaskDetailPanel({
                       </button>
                     )}
                     {editingReminder && (
-                      <div className="mt-2 space-y-2" onKeyDown={(event) => {
-                        if (event.key !== "Escape") return;
-                        event.preventDefault();
-                        setEditingReminder(false);
-                        reminderTrigger.current?.focus();
-                      }}>
+                      <div className="mt-2 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="datetime-local"
-                          value={reminderInput}
-                          onChange={(e) => setReminderInput(e.target.value)}
-                          disabled={savingReminder || Boolean(unconfirmedReminder)}
-                          aria-label={
-                            committed.remind_at ? "Edit reminder time" : "Set reminder time"
-                          }
-                          className="min-w-0 flex-1 rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingReminder || Boolean(unconfirmedReminder) || !reminderInput.trim()}
-                          onClick={handleSaveReminder}
-                          className="min-h-11 rounded-md bg-accent-action/10 px-2 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent-action/20 focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-8"
-                        >
-                          Schedule
-                        </button>
+                          <input
+                            type="datetime-local"
+                            value={reminderInput}
+                            onChange={(e) => setReminderInput(e.target.value)}
+                            disabled={savingReminder || Boolean(unconfirmedReminder)}
+                            aria-label={committed.remind_at ? "Edit reminder time" : "Set reminder time"}
+                            className="min-w-0 flex-1 rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingReminder || Boolean(unconfirmedReminder) || !reminderInput.trim()}
+                            onClick={handleSaveReminder}
+                            className="min-h-11 rounded-md bg-accent-action/10 px-2 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent-action/20 focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-8"
+                          >
+                            Schedule
+                          </button>
                         </div>
                         {committed.status === "pending" && committed.remind_at && (
-                          <ReminderSnooze disabled={savingReminder || Boolean(unconfirmedReminder)} onSnooze={(iso) => void saveReminder(iso, true)} />
+                          <ReminderSnooze
+                            disabled={savingReminder || Boolean(unconfirmedReminder)}
+                            onSnooze={(iso) => void saveReminder(iso, true)}
+                          />
                         )}
                       </div>
                     )}
@@ -1995,6 +2000,7 @@ export function TaskDetailPanel({
                     )}
                     {showRecurrencePicker && (
                       <RecurrencePicker
+                        trigger={recurrenceTrigger}
                         value={draft.recurrence_rule || null}
                         pending={pending}
                         onChange={(value) => {

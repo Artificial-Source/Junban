@@ -97,8 +97,8 @@ export function CalendarTaskCard({
       <div className="flex items-start">
         {isCancelled ? (
           <span
-            className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center text-on-surface-muted md:min-h-6 md:min-w-6 ${
-              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
+            className={`flex shrink-0 items-center justify-center text-on-surface-muted ${
+              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px min-h-11 min-w-11 md:min-h-6 md:min-w-6"
             }`}
             aria-hidden="true"
           >
@@ -112,8 +112,8 @@ export function CalendarTaskCard({
             aria-busy={pending || undefined}
             aria-describedby={error ? errorId : undefined}
             aria-label={completionLabel}
-            className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 md:min-h-6 md:min-w-6 ${
-              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
+            className={`flex shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
+              isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px min-h-11 min-w-11 md:min-h-6 md:min-w-6"
             }`}
           >
             {isCompleted ? (
@@ -144,7 +144,7 @@ export function CalendarTaskCard({
           }`}
         >
           <span
-            className={`block line-clamp-3 wrap-anywhere md:line-clamp-2 ${
+            className={`block wrap-anywhere ${isDay ? "line-clamp-2" : "line-clamp-3 md:line-clamp-2"} ${
               isPending ? "text-on-surface" : "text-on-surface-muted line-through"
             }`}
           >

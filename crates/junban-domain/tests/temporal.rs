@@ -177,12 +177,20 @@ fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
         (
             date(2026, 3, 7),
             2,
-            ["2026-03-08T07:30:00Z", "2026-03-09T06:30:00Z", "2026-03-10T06:30:00Z"],
+            [
+                "2026-03-08T07:30:00Z",
+                "2026-03-09T06:30:00Z",
+                "2026-03-10T06:30:00Z",
+            ],
         ),
         (
             date(2026, 10, 31),
             1,
-            ["2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z", "2026-11-03T06:30:00Z"],
+            [
+                "2026-11-01T05:30:00Z",
+                "2026-11-02T06:30:00Z",
+                "2026-11-03T06:30:00Z",
+            ],
         ),
     ] {
         let result = task
@@ -193,7 +201,10 @@ fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
                 as_of,
             )
             .unwrap();
-        assert_eq!(result.map(|next| next.due_instant.unwrap().to_string()), expected);
+        assert_eq!(
+            result.map(|next| next.due_instant.unwrap().to_string()),
+            expected
+        );
     }
 }
 

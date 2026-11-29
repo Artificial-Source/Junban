@@ -9,8 +9,6 @@ import { QuickAddModal } from "./QuickAddModal";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const parseQuickEntry = vi.fn();
-const createFromQuickEntry = vi.fn();
 const applyTemplate = vi.fn();
 const onClose = vi.fn();
 
@@ -40,8 +38,6 @@ const variableTemplate: TemplateDto = {
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
-    parseQuickEntry: (...args: unknown[]) => parseQuickEntry(...args),
-    createFromQuickEntry: (...args: unknown[]) => createFromQuickEntry(...args),
     applyTemplate: (...args: unknown[]) => applyTemplate(...args),
   }),
 }));
@@ -56,6 +52,7 @@ vi.mock("../context/WorkspaceContext", () => ({
       saved_filters: [],
       revision: 1,
     },
+    mutationOperations: {},
   }),
 }));
 
@@ -83,8 +80,6 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  parseQuickEntry.mockReset();
-  createFromQuickEntry.mockReset();
   applyTemplate.mockReset().mockResolvedValue({ event: { revision: 2 } });
   onClose.mockReset();
 });

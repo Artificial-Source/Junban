@@ -103,7 +103,8 @@ pub(crate) async fn preview_task_recurrence(
         ));
     }
     let occurrences = if let Some(rule) = payload.recurrence_rule {
-        let rule = RecurrenceRule::new(&rule).map_err(|error| validation_error(error, &request_id))?;
+        let rule =
+            RecurrenceRule::new(&rule).map_err(|error| validation_error(error, &request_id))?;
         task.preview_recurrence(rule, payload.due_date, due_time, as_of_date)
             .map_err(|error| validation_error(error, &request_id))?
             .into_iter()

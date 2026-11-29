@@ -487,7 +487,10 @@ where
                 let base = input.as_ptr().addr();
                 let end_of_first = first.as_ptr().addr() - base + first.len();
                 let start_of_last = source.as_ptr().addr() - base;
-                if input[end_of_first..start_of_last].chars().all(char::is_whitespace) {
+                if input[end_of_first..start_of_last]
+                    .chars()
+                    .all(char::is_whitespace)
+                {
                     emit(field, first, source);
                 } else {
                     // Intervening metadata is not part of either date word.

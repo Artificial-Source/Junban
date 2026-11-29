@@ -123,3 +123,28 @@ pub(crate) async fn preview_task_recurrence(
         occurrences,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::RecurrencePreviewRequest;
+
+    #[test]
+    fn recurrence_preview_schedule_requires_explicit_nulls() {
+        let body = serde_json::json!({
+            "base_revision": 17,
+            "recurrence_rule": null,
+            "due_date": null,
+            "due_time": null,
+        });
+        let schedule: RecurrencePreviewRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(schedule.base_revision, 17);
+        assert!(schedule.recurrence_rule.is_none());
+        assert!(schedule.due_date.is_none());
+        assert!(schedule.due_time.is_none());
+        for field in ["recurrence_rule", "due_date", "due_time"] {
+            let mut incomplete = body.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<RecurrencePreviewRequest>(incomplete).is_err());
+        }
+    }
+}

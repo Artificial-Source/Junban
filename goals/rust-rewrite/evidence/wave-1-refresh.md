@@ -29,6 +29,7 @@ The only product frontend updates deferred at resolution were releases inside pn
 
 ## Local verification
 
+- 2026-11-29: updated only the root lock’s curve25519-dalek from 5.0.0 to 5.1.0 for [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html), with no waiver; none of the four standalone guest locks contain the crate.
 - `cargo fmt --all -- --check` and strict workspace/all-targets/all-features Clippy passed with Rust 1.100.0. `cargo audit` 0.23.0 returned success with only the chrono notice above; `cargo deny check` 0.22.1 passed all four gates. `pnpm audit:dependencies` reported no known vulnerabilities.
 - `cargo test --locked --workspace --all-features` passed 1,273 tests with four Rust test threads. Cargo and rustc used disk-backed build scratch. The test processes used a disposable owner-only disk directory outside `.cache`, because the signing-key safety policy correctly rejects keys in cache directories. An earlier concurrent run had two child-process fixture failures; the final run kept all assertions and test cases intact.
 - All seven launched-child containment cases and the retained TypeScript oversized-import test passed on Linux after the Wasmtime bump. The finish/cancel race test now enforces the existing single-terminal protocol even when a natural outcome wins before the exact cancel.

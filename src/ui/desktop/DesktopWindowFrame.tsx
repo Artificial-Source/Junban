@@ -17,6 +17,8 @@ const resizeGrips = [
   ["resizeNorthWest", "left-0 top-0 size-2 cursor-nw-resize"],
 ] as const;
 
+const dragThreshold = 4;
+
 type WindowAction = Parameters<typeof desktop.windowAction>[0];
 
 type FrameProps = { children: ReactNode; showSkipLink: boolean };
@@ -27,6 +29,7 @@ function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
   const [maximized, setMaximized] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stateRevision = useRef(0);
+  const pendingDrag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!customFrame) return;
@@ -90,12 +93,29 @@ function NativeWindowFrame({ children, showSkipLink }: FrameProps) {
         className="relative z-[70] flex h-(--desktop-titlebar-height) shrink-0 items-center border-b border-border bg-surface-secondary text-on-surface"
       >
         <div
-          className={`flex h-full min-w-0 flex-1 items-center gap-1.5 select-none ${customFrame ? "pl-3" : "pl-20"}`}
-          onMouseDown={(event) => {
-            if (event.button !== 0 || !platform) return;
-            event.preventDefault();
-            if (event.detail === 2) void act("toggleMaximize");
-            else if (event.detail === 1) void act("drag");
+          className={`flex h-full min-w-0 flex-1 touch-none items-center gap-1.5 select-none ${customFrame ? "pl-3" : "pl-20"}`}
+          onPointerDown={(event) => {
+            if (!platform || !event.isPrimary || event.button !== 0) return;
+            const { pointerId, clientX: x, clientY: y } = event;
+            event.currentTarget.setPointerCapture(pointerId);
+            pendingDrag.current = { pointerId, x, y };
+          }}
+          onPointerMove={(event) => {
+            const start = pendingDrag.current;
+            if (!start || start.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (dx * dx + dy * dy < dragThreshold * dragThreshold) return;
+            pendingDrag.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+            // The OS takes over the pointer here, so don't call it for a click.
+            void act("drag");
+          }}
+          onLostPointerCapture={(event) => {
+            if (pendingDrag.current?.pointerId === event.pointerId) pendingDrag.current = null;
+          }}
+          onDoubleClick={(event) => {
+            if (platform && event.button === 0) void act("toggleMaximize");
           }}
         >
           <img

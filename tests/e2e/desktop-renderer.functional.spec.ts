@@ -588,22 +588,31 @@ test("the desktop titlebar follows the theme and reads window state from named n
   const titleSurface = bar.getByText("Junban", { exact: true }).locator("..");
   const windowActions = async () =>
     (await commands(page, "desktop_window_action")).map((args) => args.action);
-  await titleSurface.click();
-  await expect.poll(windowActions).toContain("drag");
   await titleSurface.dblclick();
   await expect(restore).toBeVisible();
   await restore.press("Enter");
   await expect(maximize).toBeVisible();
+  await titleSurface.click({ position: { x: 24, y: 16 } });
+  const { x, y } = (await titleSurface.boundingBox())!;
+  await page.mouse.move(x + 88, y + 16);
+  await page.mouse.down();
+  await page.mouse.move(x + 90, y + 16);
+  expect(await windowActions()).not.toContain("drag");
+  await page.mouse.move(x + 106, y + 16);
+  await expect.poll(windowActions).toContain("drag");
+  await page.mouse.move(x + 120, y + 16);
+  await page.mouse.up();
   await bar.getByRole("button", { name: "Close window" }).press("Enter");
   await bar.getByRole("button", { name: "Quit Junban" }).press("Enter");
   await expect.poll(windowActions).toContain("quit");
   const actions = await windowActions();
   expect(actions).toContain("state");
-  expect(actions.filter((action) => action !== "state" && action !== "drag")).toEqual([
+  expect(actions.filter((action) => action !== "state")).toEqual([
     "minimize",
     "toggleMaximize",
     "toggleMaximize",
     "toggleMaximize",
+    "drag",
     "close",
     "quit",
   ]);

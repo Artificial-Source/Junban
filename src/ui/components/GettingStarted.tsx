@@ -1,0 +1,42 @@
+const EXAMPLES = ["Return library books tomorrow p2", "Water herbs every:weekly"];
+
+interface GettingStartedProps {
+  onChooseExample: (text: string) => void;
+  canChooseExample: boolean;
+  onDismiss: () => void;
+}
+
+export function GettingStarted({
+  onChooseExample,
+  canChooseExample,
+  onDismiss,
+}: GettingStartedProps) {
+  return (
+    <section className="mb-3 rounded-lg border border-border bg-surface-secondary p-4 animate-fade-in">
+      <h2 className="text-sm font-semibold text-on-surface">Start with one task</h2>
+      <p className="mt-1 text-sm text-on-surface-secondary">
+        Your tasks are saved on the computer running Junban. No account needed.
+      </p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        {EXAMPLES.map((text) => (
+          <button
+            key={text}
+            type="button"
+            disabled={!canChooseExample}
+            onClick={() => onChooseExample(text)}
+            className="min-h-11 rounded-md border border-border px-3 py-1.5 text-left font-mono text-xs text-on-surface-secondary hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:text-on-surface-muted disabled:hover:bg-transparent md:min-h-8"
+          >
+            {text}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="min-h-11 self-start rounded-md px-2 text-sm text-on-surface-muted underline hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+        >
+          Not now
+        </button>
+      </div>
+    </section>
+  );
+}

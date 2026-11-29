@@ -63,6 +63,9 @@ jobs:
       - name: Test native singleton, login and file permissions
         if: runner.os != 'Linux'
         run: cargo test --locked --release -p junban-desktop --all-features
+      - name: Test handle-bound backup publication on NTFS
+        if: runner.os == 'Windows'
+        run: cargo test --locked --release -p junban-storage destination_temporary_file_remains_exclusive_and_is_cleaned_by_handle
       - name: Install the separate hosted-browser test peer
         if: runner.os == 'Linux'
         run: pnpm exec playwright install chromium --with-deps

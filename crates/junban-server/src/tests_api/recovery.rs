@@ -25,7 +25,7 @@ use tower::ServiceExt;
 use super::{
     HOST, TEST_CONTEXT_SEQUENCE, TOKEN, TestContext, authenticated, bearer,
     create_automation_via_api, create_task_payload, default_voice_config, json, operation_header,
-    read_sse_chunk, request, response_bytes, task_id_from,
+    read_sse_chunk, reopen_test_context, request, response_bytes, task_id_from,
 };
 use crate::routes::recovery::{BackupValidationCheckpoint, restore_failure_after_quiescence};
 use crate::{
@@ -90,10 +90,13 @@ async fn backup_validate_keeps_the_live_profile_and_stream_unchanged() {
     let (plugin_policy, runtime) = {
         let changed = target
             .request(
-                operation_header(authenticated(Method::PUT, "/api/v1/plugins/community-policy"))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"enabled":true}"#))
-                    .unwrap(),
+                operation_header(authenticated(
+                    Method::PUT,
+                    "/api/v1/plugins/community-policy",
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"enabled":true}"#))
+                .unwrap(),
             )
             .await;
         assert_eq!(changed.status(), StatusCode::OK);
@@ -111,7 +114,11 @@ async fn backup_validate_keeps_the_live_profile_and_stream_unchanged() {
             target.state.plugin_runtime.snapshot().await.unwrap(),
         )
     };
-    let get = |path: &str| authenticated(Method::GET, path).body(Body::empty()).unwrap();
+    let get = |path: &str| {
+        authenticated(Method::GET, path)
+            .body(Body::empty())
+            .unwrap()
+    };
     let sync_before = json(target.request(get("/api/v1/sync-state")).await).await;
     let recovery_before = json(target.request(get("/api/v1/recovery/status")).await).await;
     let maintenance_before = json(target.request(get("/api/v1/maintenance/status")).await).await;
@@ -153,7 +160,9 @@ async fn backup_validate_keeps_the_live_profile_and_stream_unchanged() {
     {
         assert_eq!(
             json(
-                target.request(get("/api/v1/plugins/community-policy")).await,
+                target
+                    .request(get("/api/v1/plugins/community-policy"))
+                    .await,
             )
             .await,
             plugin_policy,
@@ -191,7 +200,9 @@ async fn backup_validate_requires_operator_octet_stream_and_normal_admission() {
             "operator_required",
         ),
         (
-            authenticated(Method::POST, VALIDATE).body(Body::empty()).unwrap(),
+            authenticated(Method::POST, VALIDATE)
+                .body(Body::empty())
+                .unwrap(),
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_media_type",
         ),
@@ -257,7 +268,10 @@ async fn backup_validate_cancelled_response_keeps_slot_until_candidate_cleanup()
         .request(validation_upload(Body::from(backup.clone())))
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert_eq!(json(response).await["error"]["code"], "staged_artifact_conflict");
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "staged_artifact_conflict"
+    );
     assert_eq!(staged_file_count(&profile_dir), 1);
     assert!(context.state.maintenance().is_normal());
 
@@ -280,11 +294,12 @@ async fn backup_validate_cancelled_response_keeps_slot_until_candidate_cleanup()
 }
 
 #[tokio::test]
-async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
-    let context = TestContext::new();
+async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile() {
+    let donor = TestContext::new();
+    let original = create_task_payload(&donor, json!({ "title": "Backed-up task" })).await;
     for index in 0..64 {
         create_task_payload(
-            &context,
+            &donor,
             json!({
                 "title": format!("backup task {index}"),
                 "description": "x".repeat(10_000),
@@ -292,25 +307,35 @@ async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
         )
         .await;
     }
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(backup_response.status(), StatusCode::OK);
-    let backup = response_bytes(backup_response).await;
+    let backup = download_backup(&donor).await;
     assert!(backup.len() > MAX_BODY_BYTES);
 
     let backup = Bytes::from(backup);
-    let checked = context
+    let mut target = TestContext::new();
+    let sentinel = create_task_payload(&target, json!({ "title": "Keep until restore" })).await;
+    let original_path = format!("/api/v1/tasks/{}", task_id_from(&original));
+    let sentinel_path = format!("/api/v1/tasks/{}", task_id_from(&sentinel));
+    let get = |path: &str| {
+        authenticated(Method::GET, path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let before = target.state.service.get_sync_state().await.unwrap();
+    let checked = target
         .request(validation_upload(Body::from(backup.clone())))
         .await;
     assert_eq!(checked.status(), StatusCode::NO_CONTENT);
-    assert!(context.state.maintenance().is_normal());
+    assert_eq!(
+        target.request(get(&sentinel_path)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        target.request(get(&original_path)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(target.state.service.get_sync_state().await.unwrap(), before);
 
-    let restored = context
+    let restored = target
         .request(
             authenticated(Method::POST, "/api/v1/backup/restore")
                 .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -319,7 +344,30 @@ async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
         )
         .await;
     assert_eq!(restored.status(), StatusCode::OK);
-    assert!(context.state.maintenance().restart_required());
+    assert_eq!(json(restored).await, json!({ "restart_required": true }));
+    assert_eq!(
+        target.request(get(&original_path)).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let directory = target.directory.clone();
+    target.preserve_directory = true;
+    drop(target);
+    let reopened = reopen_test_context(directory);
+    let after = reopened.state.service.get_sync_state().await.unwrap();
+    assert_ne!(after.event_epoch, before.event_epoch);
+    assert_eq!(
+        reopened.request(get(&original_path)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        reopened.request(get(&sentinel_path)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        donor.request(get(&original_path)).await.status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -373,22 +421,66 @@ async fn held_download_rejects_other_staged_operations_without_creating_files() 
 }
 
 #[tokio::test]
-async fn backup_validate_cancelled_upload_releases_staging() {
-    assert_cancelled_upload_releases_staging(VALIDATE).await;
+async fn backup_validate_disconnected_upload_releases_staging() {
+    use tokio::{
+        io::AsyncWriteExt,
+        net::{TcpListener, TcpStream},
+    };
+    use tokio_util::sync::CancellationToken;
+
+    let context = TestContext::new();
+    let profile = context.directory.join("profile");
+    let backup = download_backup(&context).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let stop = CancellationToken::new();
+    let listener = tokio::spawn(crate::serve_http(
+        listener,
+        context.app.clone(),
+        stop.clone(),
+        |socket| std::future::ready(Ok(socket)),
+    ));
+    client.write_all(format!(
+        "POST {VALIDATE} HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\nJNBK",
+        backup.len()
+    ).as_bytes()).await.unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while staged_file_count(&profile) != 1 {
+        assert!(Instant::now() < deadline, "upload never entered staging");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let response = context
+        .request(validation_upload(Body::from(backup.clone())))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    drop(client);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while staged_file_count(&profile) != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "disconnected upload was not cleaned up"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.cancel();
+    listener.await.unwrap().unwrap();
+    let valid = context.request(validation_upload(Body::from(backup))).await;
+    assert_eq!(valid.status(), StatusCode::NO_CONTENT);
+    assert_eq!(staged_file_count(&profile), 0);
 }
 
 #[tokio::test]
 async fn held_restore_upload_rejects_staged_operations_and_cleans_up_on_cancel() {
-    assert_cancelled_upload_releases_staging("/api/v1/backup/restore").await;
-}
-
-async fn assert_cancelled_upload_releases_staging(path: &'static str) {
     let context = TestContext::new();
     let profile_dir = context.directory.join("profile");
     let app = context.app.clone();
     let upload = tokio::spawn(async move {
         app.oneshot(
-            authenticated(Method::POST, path)
+            authenticated(Method::POST, "/api/v1/backup/restore")
                 .header(header::CONTENT_TYPE, "application/octet-stream")
                 .body(Body::from_stream(HeldBodyStream {
                     first: Some(Bytes::from_static(b"JNBK")),
@@ -961,7 +1053,11 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
                         .unwrap(),
                 )
                 .await;
-            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{path}"
+            );
             assert_eq!(staged_file_count(&context.directory.join("profile")), 0);
             assert!(context.state.maintenance().is_normal());
             assert_eq!(

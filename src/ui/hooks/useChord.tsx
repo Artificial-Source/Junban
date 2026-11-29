@@ -95,21 +95,22 @@ export function normalizeKey(
 }
 
 export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord: ChordState } {
-  const [pendingChord, setPendingChord] = useState<string | null>(null);
+  const [indicator, setIndicator] = useState<{ enabled: boolean; pending: string | null }>({
+    enabled,
+    pending: null,
+  });
+  if (indicator.enabled !== enabled) setIndicator({ enabled, pending: null });
   const commandsRef = useRef(commands);
   commandsRef.current = commands;
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!enabled) {
-      pendingChordRef.current = null;
-      setPendingChord(null);
-      return;
-    }
+    if (!enabled) return;
 
     function clearChord() {
-      setPendingChord(null);
+      if (pendingChordRef.current === null) return;
+      setIndicator({ enabled, pending: null });
       pendingChordRef.current = null;
       if (chordTimerRef.current) {
         clearTimeout(chordTimerRef.current);
@@ -150,7 +151,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
         const [first, second] = command.binding.split(" ");
         if (second && first === pressed) {
           e.preventDefault();
-          setPendingChord(pressed);
+          setIndicator({ enabled, pending: pressed });
           pendingChordRef.current = pressed;
           if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
           chordTimerRef.current = setTimeout(clearChord, TWO_KEY_CHORD_TIMEOUT_MS);
@@ -188,7 +189,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
     };
   }, [enabled]);
 
-  return { chord: { pending: enabled ? pendingChord : null } };
+  return { chord: { pending: enabled ? indicator.pending : null } };
 }
 
 export function ChordIndicator({ chord }: { chord: ChordState }) {

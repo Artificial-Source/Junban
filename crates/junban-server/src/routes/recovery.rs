@@ -175,7 +175,7 @@ pub(super) async fn restore_backup(
     tokio::spawn(async move {
         let result = restore_owned_profile(&state, upload, &worker_request_id).await;
         if result.is_ok() {
-            restore_permit.publish_success();
+            restore_permit.mark_success();
         }
         drop(artifact_permit);
         drop(restore_permit);
@@ -309,7 +309,7 @@ pub(crate) async fn recovery_restore_backup(
             owner
                 .complete_restore(candidate)
                 .map_err(|_| restore_worker_failed(&worker_request_id))?;
-            permit.publish_success();
+            permit.mark_success();
             #[cfg(test)]
             state.pause_restore(crate::RecoveryRestoreStage::AfterCutover);
             Ok(Json(RestoreResponse {

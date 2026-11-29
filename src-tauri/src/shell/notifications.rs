@@ -247,7 +247,6 @@ mod linux {
                 let server = zbus::connection::Builder::session()
                     .unwrap()
                     .serve_at(PATH, TestNotifications(record))
-                    .unwrap()
                     .build()
                     .await
                     .unwrap();
@@ -269,11 +268,21 @@ mod linux {
                         .await
                         .unwrap()
                 );
-                let second = notify(&mut presenter.session, "test <body>", destination)
+                let (id, close) = notify(&mut presenter.session, "test <body>", destination)
                     .await
                     .unwrap();
                 assert_eq!(sent.try_recv().unwrap(), sender);
-                drop(second);
+                server
+                    .emit_signal(
+                        None::<&str>,
+                        PATH,
+                        SERVICE,
+                        "NotificationClosed",
+                        &(id, 2_u32),
+                    )
+                    .await
+                    .unwrap();
+                assert!(wait_for_notification_closed(close, id).await);
                 drop(presenter);
                 while observer
                     .name_has_owner(sender.as_str().try_into().unwrap())

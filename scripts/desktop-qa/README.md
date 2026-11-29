@@ -11,13 +11,19 @@ bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux
   --binary /usr/bin/junban-desktop --artifact /absolute/Junban.deb --revision "$SOURCE_SHA" --output /absolute/results/memory.json
 ```
 
+For an unprivileged same-host install, `bash scripts/desktop-qa/install-prefix.sh /absolute/Junban.deb /private/new/root` checks host dependencies then uses a separate dpkg database. Include `/usr/sbin` in `PATH` for dpkg. Pass `/private/new/root/usr/bin/junban-desktop` to the probe. Do not weaken shared system directories or execute package scripts outside their dpkg root.
+
 `weak-placement` takes the same arguments as `lifecycle`; run it only in an isolated, deliberately weakened installation where the installed plugin host has group/other write permission. It does not modify the install itself. It checks the workspace and Extensions warnings, task creation, exported JSON and host absence at the checkpoint; separately pre-enable a plugin to prove denial of an actual launch (package/trust coverage).
+
+`wayland` uses the same isolated session wrapper but starts a headless GNOME compositor and requires `gnome-shell` with virtual monitor support. It requires a real Wayland socket with no X11 fallback, observes capture before main and the disabled global shortcut control. It is not evidence of a physical login or an unlocked user's banner.
 
 The X11 wrapper creates private HOME, XDG paths, Xvfb, Openbox, a11y bus and session bus. The status-notifier client activates the **exported native menu**; it is not a screenshot or observation of a real panel. The XDG login test reads and executes the OS-registered command rather than simulating a user login. No HTTP request stands in for a keyboard, picker, native download or renderer observation. Screenshots contain synthetic tasks and only the product window; immutable reference images are not rewritten or uploaded. Do not publish complete backup files or personal profiles.
 
 The performance probe creates one fixed task through the installed UI, Quits, and copies only the closed seed profile for each of five process launches. Observe the main window **and** the accessibility control for that task; measure from immediately before exec-spawn using monotonic time. Input is validated by actually adding a second task and reading its committed row. Record PSS at first observation and after ten seconds of settlement. The product supervisor is a child subreaper exclusive to that launch; its own memory and the driver/display/DBus processes are excluded, but every product descendant (including WebKit helpers adopted after reparenting) is included. Missing smaps is a failure, never zero or Rust-only RSS. OS file pages remain warm; WebKit cache is fresh per run. `0` = completed, `2` = measured median above 150,000,000 bytes, other nonzero = incomplete/failed. This is **not** the independent five-sample `scripts/bench-hosted-server.py` protocol.
 
 On macOS/Windows package jobs, while a synthetic task is actually present on the initial screen, run `python scripts/desktop-qa/native-observe.py --pid PID --binary ABS_INSTALLED_EXE --artifact INSTALLER --revision SHA --task-title TITLE --output native.json`. This checks process identity and reads the actual native accessibility tree (AX / WebView2 UIA); it neither types into macOS nor requests TCC permission. Exit 3 with an `absent` record means no witness; do not convert to a readiness pass.
+
+Use `python3 scripts/desktop-qa/matrix.py --record TARGET=report.json ... --output native-matrix.json` to generate a five-target coverage index. Missing targets and manual checks remain absent. Rows with different installer hashes are deliberately not combined.
 
 ## Separate human/native witnesses
 

@@ -56,9 +56,11 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await expect(page.getByText("Task updated", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Complete task: Close the month", exact: true }).click();
   await expect.poll(async () => (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ due_date }) => due_date)).toEqual(["2027-03-31"]);
-  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+  const completion = page.getByRole("status").filter({ hasText: "Task completed" });
+  await completion.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(async () => (await owner<TaskDto>(`/tasks/${february.id}`)).status).toBe("pending");
   expect((await owner<TaskDto>(`/tasks/${february.id}`)).title).toBe("Close the month");
+  expect((await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id)).toEqual([february.id]);
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
 });
 
@@ -123,7 +125,7 @@ test.describe("phone planning lanes", () => {
       });
     });
     await open(page, "/calendar");
-    await page.getByRole("button", { name: "Week", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Week", exact: true })).toBeChecked();
     const rangeError = page.getByRole("alert").filter({ hasText: "Calendar range unavailable" });
     await expect(rangeError).toBeVisible();
     await rangeError.getByRole("button", { name: "Retry", exact: true }).click();

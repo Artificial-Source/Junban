@@ -237,7 +237,9 @@ test.describe("QA voice fixtures", () => {
     await expect(page.getByTestId("voice-button")).toBeVisible();
     const probe = await page.evaluate(() => {
       const p = (
-        window as unknown as { __junbanVoiceProbe: { fetchCalls: string[]; stoppedTracks: string[] } }
+        window as unknown as {
+          __junbanVoiceProbe: { fetchCalls: string[]; stoppedTracks: string[] };
+        }
       ).__junbanVoiceProbe;
       return { fetches: p.fetchCalls.length, stops: p.stoppedTracks.length };
     });

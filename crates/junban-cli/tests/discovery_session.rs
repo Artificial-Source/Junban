@@ -261,11 +261,18 @@ async fn every_new_connection_requires_the_discovered_owner_key() {
     let root = unique_temp("new-connection-pin");
     let profile = root.join("profile");
     write_token(&profile, &"12".repeat(32));
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-    socket.set_nonblocking(true).unwrap();
-    let address = socket.local_addr().unwrap();
-    let start_fixture = |transport: OwnerTransport, headers_seen: Arc<AtomicUsize>| {
-        let listener = tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap();
+    // Give each fixture its own listening socket. Duplicating and registering
+    // the same socket twice can leave an outstanding Windows accept attached
+    // to the first Tokio registration.
+    let bind = |address| {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind(address).unwrap();
+        socket.listen(16).unwrap()
+    };
+    let listener = bind("127.0.0.1:0".parse().unwrap());
+    let address = listener.local_addr().unwrap();
+    let start_fixture = |listener, transport: OwnerTransport, headers_seen: Arc<AtomicUsize>| {
         let router = Router::new().fallback(move |headers: HeaderMap, uri: Uri| {
             if headers.contains_key("authorization") {
                 headers_seen.fetch_add(1, Ordering::SeqCst);
@@ -285,7 +292,7 @@ async fn every_new_connection_requires_the_discovered_owner_key() {
     let first = OwnerTransport::generate().unwrap();
     let metadata = RuntimeMetadataFile::create(&profile, address, "fixture", first.pin()).unwrap();
     let trusted = Arc::new(AtomicUsize::new(0));
-    let first_server = start_fixture(first, trusted.clone());
+    let first_server = start_fixture(listener, first, trusted.clone());
     let mut session = Session::connect(TargetOptions {
         profile_dir: profile.clone(),
         server: None,
@@ -307,7 +314,11 @@ async fn every_new_connection_requires_the_discovered_owner_key() {
 
     // Same fixture address and public identity, independently generated key.
     let unrelated = Arc::new(AtomicUsize::new(0));
-    let replacement = start_fixture(OwnerTransport::generate().unwrap(), unrelated.clone());
+    let replacement = start_fixture(
+        bind(address),
+        OwnerTransport::generate().unwrap(),
+        unrelated.clone(),
+    );
     assert!(
         session
             .principal_capabilities()

@@ -3,7 +3,7 @@
  */
 import { useMemo, useState } from "react";
 import { TaskInput } from "../components/TaskInput";
-import { TaskList, TaskPagination } from "../components/TaskList";
+import { TaskList, TaskViewResults } from "../components/TaskList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -80,7 +80,7 @@ function ProjectView({
     sort: "sort_order_asc",
     limit: TASK_PAGE_LIMIT,
   });
-  const { tasks: projectTasks, loading, error, reload, nextCursor, asOfDate } = query;
+  const { tasks: projectTasks, error, nextCursor, asOfDate } = query;
   const completedQuery = useViewTasks({
     view: "project",
     project_id: project.id,
@@ -162,31 +162,6 @@ function ProjectView({
   const projectName = () => project.name;
   const projectColor = () => project.color;
 
-  if (loading) {
-    return (
-      <div>
-        <ProjectHeader project={project} taskCount={0} completedCount={0} />
-        <p className="mt-4 text-sm text-on-surface-muted" role="status">
-          Loading…
-        </p>
-      </div>
-    );
-  }
-
-  if (error && !nextCursor) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load project: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   // Board view
   if (isBoard) {
     return (
@@ -204,23 +179,24 @@ function ProjectView({
           ownerDate={asOfDate}
           autoFocusTrigger={autoFocusTrigger}
         />
-        <div className="mt-4">
-          <Board
-            project={project}
-            tasks={projectTasks}
-            partial={Boolean(nextCursor || error)}
-            sections={sections}
-            onMoveTask={async (taskId, sectionId) => {
-              const result = await moveTask(taskId, { section_id: sectionId, order: "keep" });
-              return result !== null;
-            }}
-            onToggleTask={onToggleTask}
-            onSelectTask={onSelectTask}
-            selectedTaskId={selectedTaskId}
-            tagMap={tagMap}
-          />
-        </div>
-        <TaskPagination query={query} />
+        <TaskViewResults query={query}>
+          <div className="mt-4">
+            <Board
+              project={project}
+              tasks={projectTasks}
+              partial={Boolean(nextCursor || error)}
+              sections={sections}
+              onMoveTask={async (taskId, sectionId) => {
+                const result = await moveTask(taskId, { section_id: sectionId, order: "keep" });
+                return result !== null;
+              }}
+              onToggleTask={onToggleTask}
+              onSelectTask={onSelectTask}
+              selectedTaskId={selectedTaskId}
+              tagMap={tagMap}
+            />
+          </div>
+        </TaskViewResults>
         <AddSectionControl
           adding={addingSection}
           name={sectionName}
@@ -253,107 +229,108 @@ function ProjectView({
         ownerDate={asOfDate}
         autoFocusTrigger={autoFocusTrigger}
       />
-      {reorderPending && (
-        <p role="status" className="text-sm text-on-surface-muted">
-          Reordering tasks…
-        </p>
-      )}
-      {reorderError && (
-        <p role="alert" className="text-sm text-error">
-          {reorderError}
-        </p>
-      )}
+      <TaskViewResults query={query}>
+        {reorderPending && (
+          <p role="status" className="text-sm text-on-surface-muted">
+            Reordering tasks…
+          </p>
+        )}
+        {reorderError && (
+          <p role="alert" className="text-sm text-error">
+            {reorderError}
+          </p>
+        )}
 
-      {/* Unsectioned tasks */}
-      {sections.length === 0 ? (
-        <TaskList
-          tasks={unsectionedTasks}
-          onToggle={onToggleTask}
-          onSelect={onSelectTask}
-          selectedTaskId={selectedTaskId}
-          selectedTaskIds={selectedTaskIds}
-          onMultiSelect={onMultiSelect}
-          emptyMessage="No tasks in this project yet"
-          emptyDescription="Add a task above to get started."
-          todayKey={today}
-          tagMap={tagMap}
-          projectName={() => projectName()}
-          projectColor={() => projectColor()}
-          onIndent={indent}
-          onOutdent={outdent}
-          onReorder={handleReorder}
-        />
-      ) : (
-        <div className="space-y-4">
-          {/* Unsectioned tasks first */}
-          {unsectionedTasks.length > 0 && (
-            <SectionTaskList
-              tasks={unsectionedTasks}
-              onToggle={onToggleTask}
-              onSelect={onSelectTask}
-              selectedTaskId={selectedTaskId}
-              selectedTaskIds={selectedTaskIds}
-              onMultiSelect={onMultiSelect}
-              todayKey={today}
-              tagMap={tagMap}
-              emptyMessage=""
-              onIndent={indent}
-              onOutdent={outdent}
-              onReorder={handleReorder}
-            />
-          )}
-          {sections.map((section) => (
-            <SectionGroup
-              key={section.id}
-              section={section}
-              tasks={tasksBySection.get(section.id) ?? []}
-              partial={Boolean(nextCursor)}
-              onToggle={onToggleTask}
-              onSelect={onSelectTask}
-              selectedTaskId={selectedTaskId}
-              selectedTaskIds={selectedTaskIds}
-              onMultiSelect={onMultiSelect}
-              todayKey={today}
-              tagMap={tagMap}
-              onToggleCollapse={() => patchSection(section.id, { collapsed: !section.collapsed })}
-              onRequestDelete={() => setDeleteSectionTarget(section)}
-              onIndent={indent}
-              onOutdent={outdent}
-              onReorder={handleReorder}
-            />
-          ))}
-          <AddSectionControl
-            adding={addingSection}
-            name={sectionName}
-            pending={sectionPending}
-            onStart={() => setAddingSection(true)}
-            onNameChange={setSectionName}
-            onSubmit={() => void handleCreateSection()}
-            onCancel={() => {
-              setAddingSection(false);
-              setSectionName("");
-            }}
+        {/* Unsectioned tasks */}
+        {sections.length === 0 ? (
+          <TaskList
+            tasks={unsectionedTasks}
+            onToggle={onToggleTask}
+            onSelect={onSelectTask}
+            selectedTaskId={selectedTaskId}
+            selectedTaskIds={selectedTaskIds}
+            onMultiSelect={onMultiSelect}
+            emptyMessage={nextCursor || error ? null : "No tasks in this project yet"}
+            emptyDescription="Add a task above to get started."
+            todayKey={today}
+            tagMap={tagMap}
+            projectName={() => projectName()}
+            projectColor={() => projectColor()}
+            onIndent={indent}
+            onOutdent={outdent}
+            onReorder={handleReorder}
           />
-        </div>
-      )}
+        ) : (
+          <div className="space-y-4">
+            {/* Unsectioned tasks first */}
+            {unsectionedTasks.length > 0 && (
+              <SectionTaskList
+                tasks={unsectionedTasks}
+                onToggle={onToggleTask}
+                onSelect={onSelectTask}
+                selectedTaskId={selectedTaskId}
+                selectedTaskIds={selectedTaskIds}
+                onMultiSelect={onMultiSelect}
+                todayKey={today}
+                tagMap={tagMap}
+                emptyMessage=""
+                onIndent={indent}
+                onOutdent={outdent}
+                onReorder={handleReorder}
+              />
+            )}
+            {sections.map((section) => (
+              <SectionGroup
+                key={section.id}
+                section={section}
+                tasks={tasksBySection.get(section.id) ?? []}
+                partial={Boolean(nextCursor || error)}
+                onToggle={onToggleTask}
+                onSelect={onSelectTask}
+                selectedTaskId={selectedTaskId}
+                selectedTaskIds={selectedTaskIds}
+                onMultiSelect={onMultiSelect}
+                todayKey={today}
+                tagMap={tagMap}
+                onToggleCollapse={() => patchSection(section.id, { collapsed: !section.collapsed })}
+                onRequestDelete={() => setDeleteSectionTarget(section)}
+                onIndent={indent}
+                onOutdent={outdent}
+                onReorder={handleReorder}
+              />
+            ))}
+            <AddSectionControl
+              adding={addingSection}
+              name={sectionName}
+              pending={sectionPending}
+              onStart={() => setAddingSection(true)}
+              onNameChange={setSectionName}
+              onSubmit={() => void handleCreateSection()}
+              onCancel={() => {
+                setAddingSection(false);
+                setSectionName("");
+              }}
+            />
+          </div>
+        )}
 
-      {sections.length === 0 && (
-        <div className="mt-3">
-          <AddSectionControl
-            adding={addingSection}
-            name={sectionName}
-            pending={sectionPending}
-            onStart={() => setAddingSection(true)}
-            onNameChange={setSectionName}
-            onSubmit={() => void handleCreateSection()}
-            onCancel={() => {
-              setAddingSection(false);
-              setSectionName("");
-            }}
-          />
-        </div>
-      )}
-      <TaskPagination query={query} />
+        {sections.length === 0 && (
+          <div className="mt-3">
+            <AddSectionControl
+              adding={addingSection}
+              name={sectionName}
+              pending={sectionPending}
+              onStart={() => setAddingSection(true)}
+              onNameChange={setSectionName}
+              onSubmit={() => void handleCreateSection()}
+              onCancel={() => {
+                setAddingSection(false);
+                setSectionName("");
+              }}
+            />
+          </div>
+        )}
+      </TaskViewResults>
 
       <ConfirmDialog
         open={deleteSectionTarget !== null}

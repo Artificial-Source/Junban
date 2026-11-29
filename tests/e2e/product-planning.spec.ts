@@ -66,7 +66,10 @@ test.describe("local reminder", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: "America/New_York" });
   test("tomorrow snoozes to 09:00 across spring DST without changing the due date", async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-03-07T17:00:00Z"));
-    const task = await createTask({ title: "Move the reminder only", due_date: "2026-03-05", remind_at: "2026-03-06T11:00:00Z" });
+    const task = await createTask({ title: "Move the reminder only", due_date: "2026-03-05" });
+    await owner<MutationResponse>(`/tasks/${task.id}/reminders/reschedule`, "POST", {
+      remind_at: "2026-03-06T11:00:00Z",
+    });
     await open(page, `/tasks/${task.id}`);
     await page.getByRole("button", { name: "Edit reminder", exact: true }).tap();
     const group = page.getByRole("group", { name: "Snooze reminder" });

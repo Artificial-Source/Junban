@@ -1,7 +1,7 @@
 /**
  * Phase 2 TaskList with multiselect support and optional drag-and-drop reorder.
  */
-import { useState, useRef, useCallback, useMemo } from "react";
+import { useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { ClipboardList } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
 import { depthsFromParentGraph } from "../lib/taskHierarchy";
@@ -43,6 +43,25 @@ export function TaskPagination({ query, showInitialError }: TaskPaginationProps)
         {loadingMore ? "Loading more tasks…" : error ? "Retry" : "Load more tasks"}
       </button>
     </div>
+  );
+}
+
+/** Keep read failures and refreshes below the independently mounted composer. */
+export function TaskViewResults({
+  query,
+  children,
+}: {
+  query: TaskPaginationProps["query"] & { loading: boolean };
+  children: ReactNode;
+}) {
+  if (query.loading) {
+    return <p className="text-sm text-on-surface-muted" role="status">Loading tasks…</p>;
+  }
+  return (
+    <>
+      {(!query.error || query.nextCursor) && children}
+      <TaskPagination query={query} showInitialError />
+    </>
   );
 }
 

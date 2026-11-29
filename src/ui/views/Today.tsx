@@ -6,7 +6,7 @@
  */
 import { useMemo } from "react";
 import { TaskInput } from "../components/TaskInput";
-import { TaskPagination } from "../components/TaskList";
+import { TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
 import { TodayHeader } from "./today/TodayHeader";
 import { TodayTaskList } from "./today/TodayTaskList";
@@ -50,7 +50,7 @@ export function Today({
   const { patchTask } = useTaskMutations();
   const { showGettingStarted } = useWorkspace();
   const query = useViewTasks({ view: "today", status: "pending", limit: 100 });
-  const { tasks, loading, error, reload, asOfDate, nextCursor } = query;
+  const { tasks, loading, error, asOfDate, nextCursor } = query;
 
   // Use server as_of_date if available, otherwise browser local date
   const effectiveToday = asOfDate ?? today;
@@ -109,38 +109,6 @@ export function Today({
     }
   };
 
-  if (loading) {
-    return (
-      <div>
-        <TodayHeader
-          totalCount={0}
-          todayCompletedCount={0}
-          ringTotal={0}
-          onPlanMyDay={onPlanMyDay}
-          onEndOfDay={onEndOfDay}
-          onWeeklyReview={onWeeklyReview}
-        />
-        <p className="text-sm text-on-surface-muted" role="status">
-          Loading tasks…
-        </p>
-      </div>
-    );
-  }
-
-  if (error && !nextCursor) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load tasks: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div>
       <TodayHeader
@@ -151,13 +119,13 @@ export function Today({
         onEndOfDay={onEndOfDay}
         onWeeklyReview={onWeeklyReview}
       />
-      {nextCursor && (
+      {!loading && nextCursor && (
         <p className="mb-2 text-xs text-on-surface-muted">
           Counts and workload reflect loaded tasks.
         </p>
       )}
 
-      {workloadMinutes > 0 && (
+      {!loading && (!error || nextCursor) && workloadMinutes > 0 && (
         <p className="mb-2 text-xs text-on-surface-muted" aria-live="polite">
           Workload: {Math.floor(workloadMinutes / 60)}h {workloadMinutes % 60}m estimated
         </p>
@@ -171,27 +139,27 @@ export function Today({
         autoFocusTrigger={autoFocusTrigger}
       />
 
-      <OverdueSection
-        tasks={overdueTasks}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        onReschedule={handleReschedule}
-        selectedTaskId={selectedTaskId}
-      />
-
-      <TodayTaskList
-        todayTasks={todayTasks}
-        overdueTasks={overdueTasks}
-        partial={Boolean(nextCursor || error)}
-        firstRun={showGettingStarted}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        selectedTaskId={selectedTaskId}
-        selectedTaskIds={selectedTaskIds}
-        onMultiSelect={onMultiSelect}
-        todayKey={effectiveToday}
-      />
-      <TaskPagination query={query} />
+      <TaskViewResults query={query}>
+        <OverdueSection
+          tasks={overdueTasks}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          onReschedule={handleReschedule}
+          selectedTaskId={selectedTaskId}
+        />
+        <TodayTaskList
+          todayTasks={todayTasks}
+          overdueTasks={overdueTasks}
+          partial={Boolean(nextCursor || error)}
+          firstRun={showGettingStarted}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
+          todayKey={effectiveToday}
+        />
+      </TaskViewResults>
     </div>
   );
 }

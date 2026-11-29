@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskInput } from "./TaskInput";
+import { Inbox } from "../views/Inbox";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -9,6 +10,11 @@ const parse = vi.fn();
 const prepare = vi.fn();
 const save = vi.fn();
 const refreshTaskViews = vi.fn().mockResolvedValue(undefined);
+const taskQuery = { tasks: [], loading: false, error: null as string | null, asOfDate: "2026-11-25", nextCursor: null, loadingMore: false };
+vi.mock("../hooks/useViewTasks", () => ({
+  useViewTasks: () => ({ ...taskQuery, reload: vi.fn(), loadMore: vi.fn() }),
+}));
+vi.mock("../hooks/useHierarchyActions", () => ({ useHierarchyActions: () => ({}) }));
 vi.mock("../api/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api/client")>(),
   parseQuickEntry: (...args: unknown[]) => parse(...args),
@@ -46,6 +52,8 @@ beforeEach(() => {
   parse.mockReset();
   save.mockReset().mockResolvedValue({ status: "confirmed" });
   prepare.mockReset().mockReturnValue({ save, forget: vi.fn() });
+  taskQuery.loading = false;
+  taskQuery.error = null;
 });
 
 afterEach(() => {
@@ -143,4 +151,37 @@ it("keeps an unconfirmed draft locked and replays without parsing or preparing a
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(parse).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("");
+});
+
+it("keeps the same focused Inbox draft and retry across a failed task-list refresh", async () => {
+  const view = createElement(Inbox, {
+    selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn(),
+  });
+  const renderInbox = () => act(() => root.render(view));
+  renderInbox();
+  input = container.querySelector("input")!;
+  parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
+  save.mockResolvedValueOnce({ status: "unconfirmed", operationId: "create-1" });
+  act(() => {
+    input.focus();
+    edit("Read");
+  });
+  await act(async () => submit());
+
+  taskQuery.loading = true;
+  renderInbox();
+  expect(container.textContent).toContain("Loading tasks…");
+  expect(container.querySelector("input")).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("Read");
+
+  taskQuery.loading = false;
+  taskQuery.error = "Unavailable";
+  renderInbox();
+  expect(container.textContent).toContain("Could not load tasks: Unavailable");
+  expect(container.textContent).toContain("Couldn’t confirm the save");
+  expect(input.value).toBe("Read");
+  await act(async () => submit());
+  expect(input.value).toBe("");
+  expect(save).toHaveBeenCalledTimes(2);
 });

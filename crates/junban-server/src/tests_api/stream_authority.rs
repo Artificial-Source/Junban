@@ -269,7 +269,7 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     let names = || vec!["old.example".to_owned(), "kept.example".to_owned()];
     context
         .state
-        .set_persisted_hosts(names(), true)
+        .set_persisted_hosts(names(), Some(true))
         .await
         .unwrap();
     let events = context.event_uri(0).await;
@@ -298,7 +298,7 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     create_task(&context, "buffered before removal").await;
     let failed = context
         .state
-        .set_persisted_hosts_with(Vec::new(), false, |_, _| Err(io::Error::other("disk full")))
+        .set_persisted_hosts_with(Vec::new(), Some(false), |_, _| Err(io::Error::other("disk full")))
         .await;
     assert!(failed.is_err());
     assert!(
@@ -309,7 +309,7 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     create_task(&context, "queued").await;
     context
         .state
-        .set_persisted_hosts(vec!["kept.example".into()], true)
+        .set_persisted_hosts(vec!["kept.example".into()], Some(true))
         .await
         .unwrap();
     assert_eq!(
@@ -318,7 +318,7 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     );
     context
         .state
-        .set_persisted_hosts(names(), true)
+        .set_persisted_hosts(names(), Some(true))
         .await
         .unwrap();
     resume.notify_one();
@@ -340,7 +340,7 @@ async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_othe
     );
     context
         .state
-        .set_persisted_hosts(names(), false)
+        .set_persisted_hosts(names(), Some(false))
         .await
         .unwrap();
     assert!(kept.frame().await.is_none() && fresh.frame().await.is_none());
@@ -360,7 +360,7 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
         state
             .set_persisted_hosts_with(
                 vec!["first.example".to_owned()],
-                true,
+                Some(true),
                 move |policy, dir| {
                     policy.save(dir)?;
                     persisted.send(()).unwrap();
@@ -375,7 +375,7 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
     assert!(first.await.unwrap_err().is_cancelled());
     let second = context
         .state
-        .set_persisted_hosts(vec!["second.example".to_owned()], true);
+        .set_persisted_hosts(vec!["second.example".to_owned()], None);
     tokio::pin!(second);
     tokio::select! { biased; _ = &mut second => panic!("writer passed unpublished predecessor"), () = std::future::ready(()) => {} }
     assert_eq!(

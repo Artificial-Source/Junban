@@ -406,6 +406,22 @@ with no browser or MCP process. Do not use the quick workload for a budget verdi
 (cd "$candidate" && python3 scripts/bench-hosted-server.py --mode phase1 --output "$evidence/hosted-candidate.json")
 ```
 
+Keep raw harness output private. To project the raw results onto the fields needed for a public
+matched comparison, run this for each raw JSON:
+
+```bash
+jq '{
+  revision: .host.git_commit, dirty: .host.git_dirty,
+  host: (.host | {os, cpu_model, cpu_count, rustc_version}),
+  server: (.binary | {sha256, size_bytes}), protocol, evidence_status,
+  samples: [.samples[] | {
+    sample_index, cleanup_success,
+    warm_bytes: .warm.cgroup_current_bytes, peak_bytes: .warm.cgroup_peak_bytes
+  }],
+  summary: (.summary | {warm_cgroup_mib, warm_cgroup_peak_mib, budget_passed})
+}' "$raw_hosted_json"
+```
+
 Keep the five-sample warm median, maximum warm/current and maximum peak for each revision and the
 pass/fail verdict. Exclude credentials, request bodies and local profile paths from published
 evidence. Apply the frozen regression rule to median growth; the 24/32 MiB ceilings remain absolute.

@@ -1,0 +1,51 @@
+# Product visual observations
+
+## Build and authority
+
+These observations are from optimized `junban-server` and the QA entry built from composed source
+`dc2e8e5d3579d0b8a2a8fc097f0f692d31106c52` on Linux x86_64. The tracked contract generated before
+compilation was committed in that revision. The composed branch subsequently received test-only
+fixes. Provenance confirmed by the integration lead's build receipt; artifact fingerprints:
+
+- Optimized server SHA-256: `9a1dcd1a709ccb2eecb8acce3daa451b2fc4c94cee743c65ea6a184eef11cc92`.
+- QA Vite manifest SHA-256: `07e68638ed6b4cfa22fbd113e582279e31606e3897428f95ad3ad99787e2b443`.
+- Production Vite manifest SHA-256: `edefd98ad95309eba41854cfc292808384d92095f44003f7e0baebb5999c5d28`.
+
+The production release-graph check passed on these build artifacts: four JS files, 781,807 bytes in
+its static main closure; 51 JS files, 3,859,003 bytes across both release entry roots with dynamic
+imports. Those are release-graph check counts, not measured transfer or a matched delta.
+
+## Historical comparisons: inspected candidate differences
+
+The unmodified historical comparators ran on the composed QA artifacts. These are direct
+comparisons with retained PNGs, **not** a matched clean desktop-base capture. No approved reference,
+mask, pixel threshold, or tolerance was changed.
+
+- **Today desktop/mobile and Upcoming desktop:** 19,025 / 21,490 / 16,007 differing pixels. The
+  labelled Task field and Add task control increase composer height and shift downstream rows. On
+  the phone, the separate floating button is gone and Add is in the nav. Existing row titles and
+  hierarchy are still recognizable. Adjacent Inbox desktop and Project List desktop passed their
+  historical comparators as written, which does not imply byte-identical images.
+- **Drawer, Nord board, Quick Add template:** 10,977 / 18,377 / 15,579 differing pixels. Drawer
+  differences are concentrated in changed navigation and the darkened composer. The desktop board
+  still has its lanes and cards; the composer above it moves their positions. Quick Add changes are
+  concentrated in the modal composer and template shell.
+- **Desktop task detail:** 20,757 differing pixels in both the editor and underlying planner. The
+  larger editor difference needs separate review, not automatic acceptance as shared chrome.
+- **Calendar Month mobile:** 6,670 differing pixels. The bottom nav and removed floating button are
+  expected; the diff also reaches the header and date positions. Leave this unexplained until a
+  matched desktop-base comparison. Calendar Day, Calendar Week desktop, and the historical
+  reminder/recurrence comparator passed on the candidate as written.
+- **Review and Settings journeys:** three historical review selectors matched both More and Today
+  buttons; the desktop Settings locator looked for a button rather than the new link. These
+  were journey failures before screenshot, not pixel deviations. The lead owns the corrected
+  historical journeys and approval.
+
+## Signed starter production evidence
+
+The author team's real Chromium operator-review journey rendered `Pending Task Preview` and
+`No pending tasks.` after explicitly enabling the signed Rust starter in a disposable profile.
+The 1440×900 capture `extensions-starter-panel-desktop-light.png` (SHA-256
+`457bf6d408d7f48349a0c172d452125b28c397b98a24495a191959fe81cc190e`) was inspected. The panel is
+readable in the sidebar; no credentials are visible. A transient nudge toast is also visible, so
+retain it as functional visual evidence rather than a stable comparator.

@@ -1740,6 +1740,16 @@ mod tests {
     }
 
     #[test]
+    fn retained_task_rejects_unresolvable_time_zone_at_decode() {
+        let mut encoded = serde_json::to_value(task(7)).unwrap();
+        encoded["due_date"] = serde_json::json!("2026-08-06");
+        encoded["due_time"] = serde_json::json!({"time": "09:30:00", "time_zone": "UTC"});
+        assert!(serde_json::from_value::<Task>(encoded.clone()).is_ok());
+        encoded["due_time"]["time_zone"] = serde_json::json!("invalid");
+        assert!(serde_json::from_value::<Task>(encoded).is_err());
+    }
+
+    #[test]
     fn task_snapshot_one_field_invariant_matrix_fails_closed() {
         let baseline = task(7);
         let malformed = vec![
@@ -1777,13 +1787,6 @@ mod tests {
             with_json_fields(
                 &baseline,
                 &[("recurrence_source_id", serde_json::json!(TASK_ID))],
-            ),
-            with_json_fields(
-                &baseline,
-                &[(
-                    "due_time",
-                    serde_json::json!({"time": "09:30:00", "time_zone": "invalid"}),
-                )],
             ),
             with_json_fields(
                 &baseline,

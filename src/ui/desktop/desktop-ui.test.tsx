@@ -11,6 +11,7 @@ import {
 } from "../api/client";
 import { MicrophoneSelector } from "../views/settings/voice/MicrophoneSelector";
 import { desktop } from "./bridge";
+import { downloadDesktopArtifact } from "./download";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +50,50 @@ afterEach(async () => {
   Reflect.deleteProperty(navigator, "mediaDevices");
   history.replaceState({}, "", "/");
 });
+
+it.each([true, false])(
+  "completes the desktop export without duplicating a native-started download (%s)",
+  async (nativeStarted) => {
+    const filename = "junban.junban-backup";
+    const url = "blob:http://127.0.0.1:4219/backup";
+    const browserUrl = URL;
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends browserUrl {
+        static createObjectURL = () => url;
+        static revokeObjectURL = revokeObjectURL;
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "desktop_bind_download") return nativeStarted;
+      if (command === "desktop_finish_download") {
+        expect(revokeObjectURL).not.toHaveBeenCalled();
+        return "Junban (1).junban-backup";
+      }
+    });
+    try {
+      await expect(
+        downloadDesktopArtifact(filename, async () => ({
+          blob: new Blob(["exported bytes"]),
+          filename,
+          contentType: "application/octet-stream",
+        })),
+      ).resolves.toBe("Junban (1).junban-backup");
+      expect(click).toHaveBeenCalledTimes(nativeStarted ? 0 : 1);
+      expect(invoke.mock.calls).toEqual([
+        ["desktop_prepare_download", { filename }, undefined],
+        ["desktop_bind_download", { filename, url }, undefined],
+        ["desktop_finish_download", { url }, undefined],
+      ]);
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(url);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 function microphoneButton() {
   const button = node.querySelector<HTMLButtonElement>("button[data-desktop-voice]");

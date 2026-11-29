@@ -36,6 +36,7 @@ pub struct HostedOwner {
     pub instance_id: String,
     pub mode: OwnerMode,
     desktop_session: Option<crate::DesktopSession>,
+    restore_completed: tokio::sync::watch::Receiver<bool>,
     pub owner_key_pin: OwnerKeyPin,
     pub(crate) normal: Option<ServerState>,
     stop: CancellationToken,
@@ -153,6 +154,10 @@ impl HostedOwner {
             Stack::Recovery(_) => CancellationToken::new(),
         };
         let desktop_session = desktop.then(|| crate::DesktopSession::new(address, stop.clone()));
+        let restore_completed = match &stack {
+            Stack::Normal(state, _) => state.maintenance(),
+            Stack::Recovery(state) => state.maintenance(),
+        }.subscribe_restore_completed();
         match &mut stack {
             Stack::Normal(state, _) => {
                 state.desktop_session = desktop_session.clone();
@@ -293,11 +298,17 @@ impl HostedOwner {
             instance_id,
             mode,
             desktop_session,
+            restore_completed,
             owner_key_pin,
             normal,
             stop,
             joined,
         })
+    }
+
+    /// Sticky readback for every client-initiated, successfully committed restore.
+    pub fn restore_completed(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.restore_completed.clone()
     }
 
     /// The caller supplies the window identity and document origin read by Rust,

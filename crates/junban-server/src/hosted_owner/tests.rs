@@ -279,12 +279,16 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
     let addr = donor.address;
     let token = donor.bootstrap("main", &format!("http://{addr}")).unwrap();
     let headers = format!("Host: {addr}\r\nAuthorization: Bearer {token}\r\n");
+    let mut restored_signal = donor.restore_completed();
+    assert!(!*restored_signal.borrow_and_update());
     assert_eq!(
         exchange(addr, "POST", "/api/v1/backup/restore", &headers, &bytes)
             .await
             .0,
         200
     );
+    restored_signal.changed().await.unwrap();
+    assert!(*restored_signal.borrow_and_update() && *donor.restore_completed().borrow());
     let native = format!("{headers}User-Agent: JunbanDesktop\r\n");
     let (code, document) = exchange(addr, "GET", "/", &native, &[]).await;
     assert_eq!(code, 200);
@@ -359,8 +363,12 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
         .bootstrap("main", &format!("http://{addr}"))
         .unwrap();
     let auth = format!("{native}Authorization: Bearer {token}\r\n");
+    let mut signal = recovery.restore_completed();
+    assert!(!*signal.borrow_and_update());
     let (code, response) = exchange(addr, "POST", "/api/v1/backup/restore", &auth, &bytes).await;
     assert_eq!(code, 200);
+    signal.changed().await.unwrap();
+    assert!(*signal.borrow_and_update() && *recovery.restore_completed().borrow());
     assert!(
         String::from_utf8(response)
             .unwrap()

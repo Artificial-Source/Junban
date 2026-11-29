@@ -168,6 +168,12 @@ def window_controls(w, click, is_visible, restore):
             0.15,
             "mousemove_relative",
             "--",
+            5,
+            5,
+            "sleep",
+            0.1,
+            "mousemove_relative",
+            "--",
             h,
             v,
             "sleep",
@@ -563,6 +569,9 @@ if __name__ == "__main__":
             }
             if "JUNBAN_TEST_WM_LIB_DIR" in os.environ:
                 env["LD_LIBRARY_PATH"] = os.environ["JUNBAN_TEST_WM_LIB_DIR"]
+            for name in ("XDG_CONFIG_DIRS", "XDG_DATA_DIRS"):
+                if name in os.environ:
+                    env[name] = os.environ[name]
             sp.run(
                 [
                     "xvfb-run",

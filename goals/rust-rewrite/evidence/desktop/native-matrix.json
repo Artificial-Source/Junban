@@ -52,6 +52,10 @@
           },
           "picker_restore_restart": {
             "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "desktop_pss": {
+            "source": "linux-a5d63521-seeded-wayland.json",
+            "result": "over-budget"
           }
         },
         "stand_in": {
@@ -95,12 +99,15 @@
           {
             "file": "linux-a5d63521-functional-recheck.json",
             "verdict": "failed"
+          },
+          {
+            "file": "linux-a5d63521-seeded-wayland.json",
+            "verdict": "over-budget"
           }
         ],
         "absent": [
           "accessibility",
           "actual_os_login",
-          "desktop_pss",
           "gnome_banner_lifetime",
           "mic_consent",
           "reminder_banner",
@@ -260,6 +267,12 @@
           },
           "picker_restore_restart": {
             "source": "linux-4066eca3-lifecycle.json"
+          },
+          "reminder_banner": {
+            "source": "linux-4066eca3-gnome-history.json"
+          },
+          "gnome_banner_lifetime": {
+            "source": "linux-4066eca3-gnome-history.json"
           }
         },
         "stand_in": {
@@ -271,16 +284,18 @@
           {
             "file": "linux-4066eca3-lifecycle.json",
             "verdict": "passed"
+          },
+          {
+            "file": "linux-4066eca3-gnome-history.json",
+            "verdict": "passed"
           }
         ],
         "absent": [
           "accessibility",
           "actual_os_login",
           "desktop_pss",
-          "gnome_banner_lifetime",
           "mic_consent",
           "no_host_at_checkpoint",
-          "reminder_banner",
           "visual_comparison",
           "warning",
           "wayland_fallback"

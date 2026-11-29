@@ -241,7 +241,7 @@ function PluginsTabBody({
       await transport.replaceGrants(pluginId, permissionPlugin.packageGeneration, permissions, {
         operationId: createPluginOperationId(),
       });
-      if (!permissionPlugin.desiredEnabled) {
+      if (permissionPlugin.provenance === "bundled" && !permissionPlugin.desiredEnabled) {
         enabling = true;
         await transport.enablePlugin(pluginId, { operationId: createPluginOperationId() });
       }
@@ -519,6 +519,7 @@ function PluginsTabBody({
                   onToggleExpand={() =>
                     setExpandedPlugin(expandedPlugin === plugin.pluginId ? null : plugin.pluginId)
                   }
+                  toggling={toggling.has(plugin.pluginId)}
                   onToggle={() => void handleToggle(plugin.pluginId)}
                   onRequestApproval={() => setPermissionPlugin(plugin)}
                   onRevoke={() => void handleRevoke(plugin.pluginId)}
@@ -564,16 +565,27 @@ function PluginsTabBody({
 
       <section className="mb-8">
         <div className="border-t border-border pt-6">
-          <button
-            type="button"
-            onClick={() => setBrowserOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover"
-          >
-            <Puzzle size={16} />
-            Browse Community Plugins
-          </button>
+          <div className="flex flex-col items-start gap-2 md:flex-row md:flex-wrap md:items-center">
+            <button
+              type="button"
+              onClick={() => setBrowserOpen(true)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover md:min-h-0"
+            >
+              <Puzzle aria-hidden="true" size={16} />
+              Browse Community Plugins
+            </button>
+            <a
+              href="https://github.com/Artificial-Source/Junban/blob/c253f063b6b512e767e8bb3d5697c22b3b4e8a99/docs/plugin-authoring-for-ai.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center rounded text-sm text-accent-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus md:min-h-6"
+            >
+              Make a plugin with AI
+            </a>
+          </div>
           <p className="mt-2 text-xs text-on-surface-muted">
-            Discover and install extensions from the community.
+            Give your coding assistant the starter and tell it what you want to see. You review
+            permissions before it can run.
           </p>
         </div>
       </section>

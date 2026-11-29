@@ -1,8 +1,8 @@
 {
-  "source_revision": "ed76a4de7b7effe237eac159fc1d33bb7f2da04d",
+  "source_revision": "4066eca3d865219ea5d600ebf05d89944c41884b",
   "package": "Junban_0.1.0_amd64.deb",
-  "sha256": "b36c3463fa78b5707ebf907cb6888e1fbea6533db0a6abdc81edc88b2a69a290",
-  "client": "WINDOW=8388937\nX=380\nY=430\nWIDTH=680\nHEIGHT=140\nSCREEN=0",
+  "sha256": "885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3",
+  "client": "WINDOW=8388929\nX=380\nY=430\nWIDTH=680\nHEIGHT=140\nSCREEN=0",
   "display_dpi": 96,
   "output_scale": 1,
   "compositor": "Openbox 3.6.1",

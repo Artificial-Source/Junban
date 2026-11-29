@@ -1,0 +1,334 @@
+"""Black-box native shell regression with a small, non-shipping renderer.
+
+Run with a built junban-desktop under junban-heavy; the driver creates its own
+Xvfb, D-Bus, home, resources and AppData. Never run against the login session.
+"""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+
+import dbus
+
+
+def eventually(read, label):
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        value = read()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise RuntimeError("Timed out: " + label)
+
+
+def tray_action(pid, label):
+    bus = dbus.SessionBus()
+    daemon = dbus.Interface(
+        bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"),
+        "org.freedesktop.DBus",
+    )
+    for name in bus.list_names():
+        if not name.startswith(":"):
+            continue
+        try:
+            if daemon.GetConnectionUnixProcessID(name) != pid:
+                continue
+        except dbus.DBusException:
+            continue
+        paths = ["/"]
+        while paths:
+            path = paths.pop()
+            obj = bus.get_object(name, path, introspect=False)
+            try:
+                node = ET.fromstring(
+                    obj.Introspect(dbus_interface="org.freedesktop.DBus.Introspectable")
+                )
+            except dbus.DBusException:
+                continue
+            if node.find("interface[@name='com.canonical.dbusmenu']") is not None:
+                menu = dbus.Interface(obj, "com.canonical.dbusmenu")
+                _, layout = menu.GetLayout(0, 1, ["label"])
+                labels = {
+                    str(props.get("label", "")).replace("_", ""): item
+                    for item, props, _ in layout[2]
+                }
+                assert all(
+                    x in labels
+                    for x in (
+                        "Show Junban",
+                        "Hide Junban",
+                        "Quick Capture",
+                        "Quit Junban",
+                    )
+                ), labels
+                menu.Event(
+                    labels[label],
+                    "clicked",
+                    dbus.Int32(0, variant_level=1),
+                    dbus.UInt32(0),
+                )
+                return
+            paths += [
+                path.rstrip("/") + "/" + child.attrib["name"]
+                for child in node.findall("node")
+            ]
+    raise RuntimeError("Junban did not export its native tray menu")
+
+
+def check(binary):
+    home = Path.home()
+    downloads = home / "Downloads"
+    profile = Path(os.environ["XDG_DATA_HOME"]) / "junban"
+    runtime = profile / "runtime.json"
+    downloads.mkdir()
+    config = Path(os.environ["XDG_CONFIG_HOME"])
+    config.mkdir()
+    (config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+    previous = downloads / "junban.junban-backup"
+    previous.write_bytes(b"preserve existing")
+    proc = sp.Popen([binary, "--hidden"], start_new_session=True)
+    metadata = lambda: json.loads(runtime.read_text()) if runtime.exists() else None
+
+    def api(path, content=None):
+        req = urllib.request.Request(
+            "http://" + metadata()["address"] + path,
+            data=content,
+            headers={
+                "Authorization": "Bearer "
+                + (profile / "access-token").read_text().strip(),
+                "Content-Type": "application/octet-stream",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            return response.read()
+
+    def tasks():
+        data = json.loads(api("/api/v1/tasks"))
+        return [row["title"] for row in data["tasks"]]
+
+    def windows(title):
+        r = sp.run(
+            ["xdotool", "search", "--onlyvisible", "--name", "^" + title + "$"],
+            capture_output=True,
+            text=True,
+        )
+        return r.stdout.split()
+
+    def click(w, x, y):
+        sp.run(
+            [
+                "xdotool",
+                "windowraise",
+                w,
+                "windowfocus",
+                w,
+                "mousemove",
+                "--window",
+                w,
+                str(x),
+                str(y),
+                "click",
+                "1",
+            ],
+            check=True,
+        )
+
+    try:
+        initial = eventually(metadata, "hidden owner publishes discovery")
+        assert not windows("Junban") and not windows("Junban Quick Capture")
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        eventually(
+            lambda: "capture refused main status" in tasks(),
+            "capture can bootstrap but cannot invoke main status",
+        )
+        assert windows("Junban Quick Capture") and not windows("Junban")
+        capture = windows("Junban Quick Capture")[0]
+        sp.run(["xdotool", "windowfocus", capture, "key", "Escape"], check=True)
+        eventually(
+            lambda: not windows("Junban Quick Capture"), "capture hides on Escape"
+        )
+        sp.run([binary], check=True, timeout=8)
+        eventually(lambda: "main ready" in tasks(), "main ready")
+        tray_action(initial["pid"], "Hide Junban")
+        eventually(lambda: not windows("Junban"), "tray hides but retains workspace")
+        registration = config / "autostart/org.artificialsource.junban.desktop"
+        argv = shlex.split(
+            next(
+                line[5:]
+                for line in registration.read_text().splitlines()
+                if line.startswith("Exec=")
+            )
+        )
+        assert argv == ["/usr/bin/env", str(binary).replace("%", "%%"), "--hidden"]
+        sp.run(["gio", "launch", registration], check=True, timeout=8)
+        assert not windows("Junban")
+        sp.run(["xdotool", "key", "ctrl+alt+j"], check=True)
+        eventually(
+            lambda: windows("Junban Quick Capture"),
+            "registered global shortcut opens capture",
+        )
+        tray_action(initial["pid"], "Show Junban")
+        window = eventually(lambda: windows("Junban"), "visible main")[0]
+        click(window, 380, 42)
+        eventually(
+            lambda: "voice gate closed after active input" in tasks(), "voice gate"
+        )
+        click(window, 60, 42)
+
+        def exported():
+            rows = tasks()
+            for row in rows:
+                if row.startswith("export error:"):
+                    raise RuntimeError(row)
+            return "published: junban (1).junban-backup" in rows
+
+        eventually(exported, "WKGTK backup callback and receipt")
+        assert previous.read_bytes() == b"preserve existing"
+        restored = json.loads(
+            api(
+                "/api/v1/backup/restore",
+                (downloads / "junban (1).junban-backup").read_bytes(),
+            )
+        )
+        assert restored["restart_required"]
+        # Simulate the package manager removing the running image. Retry must
+        # launch the original installed PATH, not Linux's now-renamed image.
+        old_binary = binary.with_suffix(".replaced")
+        binary.rename(old_binary)
+        click(window, 220, 42)
+        eventually(lambda: not runtime.exists(), "old owner drained before relaunch")
+        boot = eventually(
+            lambda: windows("Junban"), "embedded retry after failed spawn"
+        )[0]
+        shutil.copy2(old_binary, binary)
+        sp.run(["xdotool", "windowfocus", boot, "key", "Return"], check=True)
+        successor = eventually(
+            lambda: m if (m := metadata()) and m["pid"] != initial["pid"] else None,
+            "visible successor owns listener",
+        )
+        eventually(lambda: windows("Junban"), "main visible without forwarded --hidden")
+        eventually(
+            lambda: tasks().count("main ready") == 2,
+            "restored task and new main are live",
+        )
+        assert "capture refused main status" in tasks() and not any(
+            t.startswith("published:") for t in tasks()
+        )
+        assert proc.wait(timeout=5) == 0
+        tray_action(successor["pid"], "Quit Junban")
+        eventually(lambda: not runtime.exists(), "Quit removes owner discovery")
+        singleton = "org.artificialsource.junban.SingleInstance"
+        eventually(
+            lambda: not dbus.SessionBus().name_has_owner(singleton),
+            "Quit releases singleton",
+        )
+        bad_data = home / "blocked-appdata"
+        bad_data.touch()
+        broken = sp.Popen(
+            [binary, "--hidden"], env={**os.environ, "XDG_DATA_HOME": str(bad_data)}
+        )
+        try:
+            startup = eventually(
+                lambda: windows("Junban"), "hidden startup error is visible"
+            )[0]
+            assert not (bad_data / "junban/runtime.json").exists()
+            bad_data.unlink()
+            bad_data.mkdir()
+
+            def retry():
+                if (bad_data / "junban/runtime.json").exists():
+                    return True
+                sp.run(
+                    ["xdotool", "windowfocus", startup, "key", "Return"],
+                    check=False,
+                    stderr=sp.DEVNULL,
+                )
+                return False
+
+            eventually(retry, "embedded Retry opens the repaired workspace")
+            tray_action(broken.pid, "Quit Junban")
+            assert broken.wait(timeout=5) == 0
+        finally:
+            if broken.poll() is None:
+                broken.kill()
+                broken.wait(timeout=3)
+        print(
+            "PASS hidden startup, capture-only admission, XDG login, native shortcut/tray, mic gate, GTK backup collision, restore, failed spawn/visible restart, boot Retry, Quit",
+            flush=True,
+        )
+    finally:
+        # Only the process group we created. The explicit successor inherits it.
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except sp.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--isolated":
+        check(Path(sys.argv[2]))
+    else:
+        src = Path(sys.argv[1]).resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix="junban-native-probe-") as tmp:
+            base = Path(tmp)
+            binary = base / "Jun ban 25%/target/debug/junban-desktop"
+            binary.parent.mkdir(parents=True)
+            (binary.parent / ".cargo-lock").touch()
+            shutil.copy2(src, binary)
+            dist = binary.parent / "dist"
+            dist.mkdir()
+            for name in ["index.html", "capture.html"]:
+                (dist / name).write_text(
+                    '<!doctype html><link rel="stylesheet" href="/test.css"><button id="backup" data-desktop-download>Backup</button><button id="restart">Restart</button><button id="voice" data-desktop-voice>Voice</button><script defer src="/test.js"></script>'
+                )
+            (dist / "test.css").write_text(
+                "html,body {margin:0} button {width:150px;height:85px}"
+            )
+            shutil.copyfile(
+                Path(__file__).with_name("webview-probe.js"), dist / "test.js"
+            )
+            home = base / "home"
+            home.mkdir()
+            runtime = base / "run"
+            runtime.mkdir(mode=0o700)
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(home),
+                "XDG_DATA_HOME": str(home / "data"),
+                "XDG_CACHE_HOME": str(home / "cache"),
+                "XDG_CONFIG_HOME": str(home / "config"),
+                "XDG_RUNTIME_DIR": str(runtime),
+                "XDG_SESSION_TYPE": "x11",
+                "GDK_BACKEND": "x11",
+                "NO_AT_BRIDGE": "1",
+                "LIBGL_ALWAYS_SOFTWARE": "1",
+                "LC_ALL": "C.UTF-8",
+            }
+            sp.run(
+                [
+                    "xvfb-run",
+                    "-a",
+                    "dbus-run-session",
+                    "--",
+                    sys.executable,
+                    __file__,
+                    "--isolated",
+                    binary,
+                ],
+                env=env,
+                check=True,
+                timeout=100,
+            )

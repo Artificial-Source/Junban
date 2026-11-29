@@ -60,6 +60,9 @@ jobs:
           xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features
           xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop \
             delayed_cross_process_paste_after_copy_returns -- --ignored
+      - name: Test native singleton, login and file permissions
+        if: runner.os != 'Linux'
+        run: cargo test --locked --release -p junban-desktop --all-features
       - name: Install the separate hosted-browser test peer
         if: runner.os == 'Linux'
         run: pnpm exec playwright install chromium --with-deps

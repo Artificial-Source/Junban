@@ -99,6 +99,15 @@ CREATE TABLE events (
 /// Existing profiles receive a verified private online snapshot before any write,
 /// including repairs of previously migrated profiles. Callers hold the owner lock.
 pub(crate) fn migrate(connection: &mut Connection, profile_dir: &Path) -> rusqlite::Result<()> {
+    migrate_for_owner(connection, profile_dir, false)
+}
+
+/// Only a profile initialized by a desktop owner receives desktop defaults.
+pub(crate) fn migrate_for_owner(
+    connection: &mut Connection,
+    profile_dir: &Path,
+    desktop: bool,
+) -> rusqlite::Result<()> {
     let starting_version = starting_version(connection)?;
     if starting_version > CURRENT_SCHEMA_VERSION {
         return Err(unsupported_schema(starting_version));
@@ -146,7 +155,7 @@ pub(crate) fn migrate(connection: &mut Connection, profile_dir: &Path) -> rusqli
                 2 => apply_v2(&transaction)?,
                 3 => apply_v3(&transaction)?,
                 4 => apply_v4(&transaction)?,
-                5 => apply_v5(&transaction)?,
+                5 => apply_v5(&transaction, desktop && starting_version == 0)?,
                 6 => apply_v6(&transaction)?,
                 7 => {
                     if (3..=6).contains(&starting_version) {
@@ -1703,7 +1712,7 @@ INSERT INTO ai_quota(
 }
 
 /// Expand settings into a typed aggregate and stamp a durable event-history epoch.
-fn apply_v5(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+fn apply_v5(transaction: &Transaction<'_>, desktop_defaults: bool) -> rusqlite::Result<()> {
     use junban_domain::{AppSettings, NudgeRuleKind, NudgeRuleSettings, TaskId, WorkHours};
 
     // Capture any Phase 3 allowlisted temporal keys before rebuilding the table.
@@ -1795,6 +1804,14 @@ CREATE TABLE app_settings (
         && let Ok(channels) = parse_legacy_channels(raw)
     {
         settings.notifications.channels = channels;
+    } else if desktop_defaults {
+        use junban_domain::{ReminderChannel, ReminderChannelSet};
+        settings.notifications.channels = ReminderChannelSet::new(vec![
+            ReminderChannel::InApp,
+            ReminderChannel::Sound,
+            ReminderChannel::Native,
+        ])
+        .map_err(|error| migration_err(error.to_string()))?;
     }
 
     settings.validate().map_err(|error| {
@@ -2171,7 +2188,7 @@ fn canonical_schema(version: i64) -> rusqlite::Result<Vec<MigrationSchemaObject>
             2 => apply_v2(&transaction)?,
             3 => apply_v3(&transaction)?,
             4 => apply_v4(&transaction)?,
-            5 => apply_v5(&transaction)?,
+            5 => apply_v5(&transaction, false)?,
             6 => apply_v6(&transaction)?,
             7 => apply_v7(&transaction)?,
             _ => return Err(unsupported_schema(version)),
@@ -2484,6 +2501,58 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self._dir);
         }
+    }
+
+    #[test]
+    fn fresh_desktop_defaults_to_native_without_rewriting_existing_preferences() {
+        use junban_domain::{ReminderChannel, ReminderChannelSet, SettingsPatch};
+
+        const BROWSER: [ReminderChannel; 2] = [ReminderChannel::InApp, ReminderChannel::Sound];
+        let channels = |connection: &Connection| {
+            crate::settings_ops::get_settings(connection)
+                .unwrap()
+                .notifications
+                .channels
+        };
+        let web = TestDb::new();
+        let mut connection = web.open();
+        web.migrate(&mut connection).unwrap();
+        assert_eq!(channels(&connection).as_slice(), BROWSER);
+        migrate_for_owner(&mut connection, web.profile_dir(), true).unwrap();
+        assert_eq!(channels(&connection).as_slice(), BROWSER);
+
+        let desktop = TestDb::new();
+        let mut connection = desktop.open();
+        migrate_for_owner(&mut connection, desktop.profile_dir(), true).unwrap();
+        assert_eq!(
+            channels(&connection).as_slice(),
+            [
+                ReminderChannel::InApp,
+                ReminderChannel::Sound,
+                ReminderChannel::Native
+            ]
+        );
+        assert_eq!(crate::tx::global_revision(&connection).unwrap(), 0);
+
+        let mut opted_out = crate::settings_ops::get_settings(&connection)
+            .unwrap()
+            .notifications;
+        opted_out.channels = ReminderChannelSet::new(BROWSER.to_vec()).unwrap();
+        crate::settings_ops::patch_settings(
+            &mut connection,
+            OperationId::new(),
+            SettingsPatch {
+                notifications: Some(opted_out),
+                ..Default::default()
+            },
+            Timestamp::now(),
+        )
+        .unwrap();
+        drop(connection);
+        let mut reopened = desktop.open();
+        migrate_for_owner(&mut reopened, desktop.profile_dir(), true).unwrap();
+        assert_eq!(channels(&reopened).as_slice(), BROWSER);
+        assert_eq!(crate::tx::global_revision(&reopened).unwrap(), 1);
     }
 
     fn seed_v1_with_sample_rows(connection: &mut Connection) {
@@ -5149,7 +5218,7 @@ INSERT INTO task_activity(
                     2 => apply_v2(&tx).unwrap(),
                     3 => apply_v3(&tx).unwrap(),
                     4 => apply_v4(&tx).unwrap(),
-                    5 => apply_v5(&tx).unwrap(),
+                    5 => apply_v5(&tx, false).unwrap(),
                     6 => apply_v6(&tx).unwrap(),
                     7 => apply_v7(&tx).unwrap(),
                     _ => unreachable!(),

@@ -1,0 +1,23 @@
+/// Bounded queries about retained tasks, not a log of every transition.
+interface completion-types {
+  /// Profile civil dates (YYYY-MM-DD), from inclusive to before exclusive.
+  /// The interval must contain between 1 and 31 days.
+  record completion-window { %from: string, before: string }
+
+  /// A complete count for the returned interval. Daily contains one count per
+  /// owner civil day starting at `from`, including zeroes; its sum is `count`.
+  /// Neither task records nor truncated totals are returned.
+  record completion-summary { as-of-date: string, %from: string, before: string, count: u32, daily: list<u32> }
+}
+
+interface host-completions {
+  use types.{host-error};
+  use completion-types.{completion-window, completion-summary};
+
+  /// Requires tasks:read. None selects the current week in the owner's time zone
+  /// using the saved first weekday. A retained, currently completed task counts
+  /// once at its effective completion instant, independently of plugin activation.
+  /// Deleted or reopened tasks and pending recurrence successors do not count.
+  /// If the bounded read cannot establish the complete answer it returns an error.
+  count-completed: func(window: option<completion-window>) -> result<completion-summary, host-error>;
+}

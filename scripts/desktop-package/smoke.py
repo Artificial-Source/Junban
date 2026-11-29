@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import stat
 import subprocess
 import sys
@@ -419,9 +420,9 @@ def exercise(binary, expected_hash, output, temp, *, artifact=None, revision=Non
             run_smoke(binary, expected_hash, temp, checks, artifact, revision, output, profile)
         finally:
             if os.name == "nt" and profile.exists():
-                # Only move the new fixture this invocation created, leaving
-                # the disposable runner's real default free for the updater.
-                profile.rename(temp / "completed-profile")
+                # Disposable hosted runner; this path did not exist on entry.
+                # TEMP may be on another volume, so don't rename across drives.
+                shutil.rmtree(profile)
         checks["status"] = "passed"
     finally:
         evidence(output, checks)

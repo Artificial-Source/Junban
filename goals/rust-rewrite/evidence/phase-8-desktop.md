@@ -22,6 +22,12 @@ At clean combined source `efa079b948f6962e76c1ef1593da73ff82360e76`, `pnpm deskt
 
 The [five-sample headless report](phase-8-hosted-memory.json) (`dc84bbffb15ad4f5c162b59ce4d6ac9421067c474ea9c47026116938aa42ea48`) measured the optimized `junban-server` at the same source using `scripts/bench-hosted-server.py`. Median warm cgroup memory was 9.3008 MiB, maximum warm 11.5430 MiB, and maximum peak 11.6133 MiB. The independent 24/32 MiB gates passed. These are single-owner **hosted** cgroup results, not desktop RAM.
 
+## Installed trust and native WebKit behavior
+
+The [Linux trust probe](phase-8-linux-install-trust.json) installed the `efa079b9` deb with `dpkg --root` under the current UID, using system libraries. It did not modify `/usr`. No plugin host ran while idle. Enabling the signed Pomodoro plugin started the installed sibling and returned its `25:00` contribution. Making the sibling directory group-writable prevented a replacement child, including after reopening the profile. A task could still be created and exported. Restoring secure permissions let the plugin run again without losing its desired state, package identity, grants or failure count. The probe verified the API and process state, not visible warning text. It predates the additional effective-execute-access check.
+
+The native Linux WebKit driver, on a debug binary and test page rather than an installed production renderer, saved a complete backup to `junban (1).junban-backup` without changing the existing file, restored those bytes, saw old discovery disappear, and used the visible Retry control after an induced restart failure. It observed a fresh visible main window, read back the restored task and quit via the tray. On a separate unlocked GNOME Shell 50.1 Wayland virtual monitor, the real notification daemon accepted foreground and tray reminders; AT-SPI observed each matching visible banner after backend acknowledgement. These were not witnessed OS login, physical microphone input, or installed-package GNOME observations.
+
 ## Scope of native claims
 
 The package targets are Linux x64 deb, macOS Intel and ARM64 DMG, and Windows x64 and ARM64 per-user NSIS. Target names alone do not constitute evidence of install, trust, launch, update, restart, or display. No missing native evidence has been waived. Signed-update test keys are not production keys; no Developer ID, notarization or Authenticode signature is claimed.

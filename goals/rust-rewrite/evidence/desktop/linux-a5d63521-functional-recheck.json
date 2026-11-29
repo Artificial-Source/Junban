@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "mode": "lifecycle",
+  "verdict": "failed",
+  "artifact": {
+    "deb_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+    "binary_sha256": "bac848c3ebd843134ce9bf13bf49ad9483e77570b289cec60cbf05c632352238",
+    "binary": "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc"
+  },
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      8.02783203125,
+      9.61181640625,
+      27.86279296875
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu",
+    "requested_webkit_disable_compositing_mode": false
+  },
+  "failures": {
+    "theme_screens": "RuntimeError: capture open/reopen bounds [[380, 430, 680, 200], [0, 800, 680, 200]], expected [380, 430, 680, 140]"
+  },
+  "command": "bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py lifecycle --binary $HOME/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop --artifact $HOME/.cache/junban-overnight/desktop-artifacts/a5d63521e1cd1752685b580f7e91a67004c76bbc/Junban_0.1.0_amd64.deb --revision a5d63521e1cd1752685b580f7e91a67004c76bbc --output $HOME/.cache/junban-overnight/desktop-functional/lifecycle.json",
+  "observations": {
+    "capture_geometry": {
+      "classification": "real",
+      "opened": [
+        380,
+        430,
+        680,
+        200
+      ],
+      "reopened": [
+        0,
+        800,
+        680,
+        200
+      ],
+      "expected": [
+        380,
+        430,
+        680,
+        140
+      ],
+      "moved_before_hide": [
+        0,
+        0
+      ],
+      "matched": false
+    },
+    "os_registration": {
+      "classification": "real",
+      "command": [
+        "/usr/bin/env",
+        "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+        "--hidden"
+      ]
+    },
+    "hidden_login_launch": {
+      "classification": "stand-in",
+      "command": [
+        "/usr/bin/env",
+        "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+        "--hidden"
+      ],
+      "detail": "executed registered OS entry; no actual login or first-frame flash observation"
+    },
+    "capture": {
+      "classification": "real",
+      "shortcut": "Ctrl+Shift+Space (X11)",
+      "verified": "autofocused submission before main, exact command reopen, Escape, committed row in main"
+    },
+    "backup_download": {
+      "classification": "real",
+      "bytes": 606505,
+      "sha256": "c4d5240bba208213a185eefd0d4eb84ca9d52252a5e434c390642fcd7b5cfc0a"
+    },
+    "picker_restore_restart": {
+      "classification": "real",
+      "previous_pid": 682252,
+      "new_pid": 686648,
+      "visible": true,
+      "original_launch_hidden": true,
+      "pre_backup_task_present": true,
+      "post_backup_task_absent": true
+    },
+    "quit": {
+      "classification": "real",
+      "pid": 679433,
+      "no_surviving_product_tree": true,
+      "metadata_removed": true,
+      "listener_closed": true
+    }
+  }
+}

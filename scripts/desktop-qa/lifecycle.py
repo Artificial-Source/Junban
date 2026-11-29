@@ -53,6 +53,7 @@ def export(title):
 
 def appearance_pairs(args, evidence):
     shots = {}
+    positions = []
     for name in ('Light', 'Dark'):
         settings('Appearance')
         radio = ui.observe(name, role='radio button', onscreen=False)
@@ -69,11 +70,20 @@ def appearance_pairs(args, evidence):
         ui.observe('Task', role='entry')
         shots[name + '_capture'] = dict(**picture(args, 'capture-' + name.lower(), 'Junban Quick Capture'),
                                         geometry=ui.out('xdotool', 'getwindowgeometry', '--shell', window))
+        bounds = dict(line.split('=', 1) for line in shots[name + '_capture']['geometry'].splitlines())
+        positions.append([int(bounds[key]) for key in ('X', 'Y', 'WIDTH', 'HEIGHT')])
+        if name == 'Light':
+            ui.out('xdotool', 'windowmove', '--sync', window, '0', '0')
         ui.key('Escape')
         ui.until('capture hidden', lambda: not ui.windows('Junban Quick Capture'))
         tray.menu('Show Junban')
     evidence['theme_screens'] = dict(classification='real', screenshots=shots,
                                      limitation='observed synthetic screens, not approval of parity')
+    width, height = map(int, ui.out('xdotool', 'getdisplaygeometry').split())
+    expected = [(width - 680) // 2, (height - 140) // 2, 680, 140]
+    evidence['capture_geometry'] = dict(classification='real', opened=positions[0], reopened=positions[1],
+                                        expected=expected, moved_before_hide=[0, 0], matched=positions == [expected]*2)
+    require(positions == [expected]*2, f'capture open/reopen bounds {positions}, expected {expected}')
 
 
 def close_restore(args, evidence, guard, owner):
@@ -154,19 +164,12 @@ def backup_restore(args, evidence, guard, owner, *, hidden=False):
     picker_button = ui.observe('Restore backup…', role='push button', onscreen=False)
     require(picker_button.grab_focus(), 'could not focus native file-picker trigger')
     ui.key('Return')
-    def native_picker():
-        active = ui.out('xdotool', 'getactivewindow')
-        title = ui.out('xdotool', 'getwindowname', active)
-        if title in ('Open', 'Open File', 'Select a File', 'Choose File', 'Choose Files', 'File Upload'):
-            return title
-        return ui.find(role='file chooser')
-    try:
-        ui.until('native file picker', native_picker)
-    except TimeoutError as exc:
-        raise RuntimeError('No native chooser; active title: ' + ui.out('xdotool', 'getactivewindow', 'getwindowname')) from exc
-    ui.key('ctrl+l')
-    ui.type_text(str(path))
-    ui.key('Return')
+    chooser = ui.observe(role='file chooser')
+    # In GTK's Recent view, completing a path can leave the file unselected.
+    # Choose the exported file in the Downloads listing, just as a user would.
+    ui.click_node(ui.observe('Downloads', root=chooser))
+    ui.click_node(ui.observe(path.name, root=chooser))
+    ui.click_node(ui.observe('Open', role='push button', root=chooser))
     ui.observe('Restore complete backup?')
     ui.click('Restore backup', role='push button')
     ui.click('Restart Junban', role='push button')
@@ -245,4 +248,4 @@ def run(args, report):
             quit_app(guard)
     if failures:
         report['failures'] = failures
-        raise RuntimeError('installed lifecycle failures: ' + ', '.join(failures))
+        raise RuntimeError('installed lifecycle failures: ' + '; '.join(f'{name}: {reason}' for name, reason in failures.items()))

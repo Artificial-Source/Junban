@@ -25,6 +25,7 @@ Discovery rules:
 1. Without `--server`, read private runtime metadata and connect to the loopback owner over TLS using the per-start public key pinned in that metadata. Verify the key on every connection before sending a bearer. A matching public health response alone is not proof of ownership.
 2. If no owner is available, start one in-process API-only owner (`LocalApiOwner`) only after acquiring the exclusive profile lock. It shuts down when the command exits. A failed identity check never falls back to sending the operator token over unverified HTTP.
 3. Explicit `--server` never uses the operator token. It requires a credential file, rejects URL userinfo/fragments, requires HTTPS off-loopback, and never follows redirects.
+4. Supplying a credential file via the flag or environment without `--server` is an error; it never selects the operator token.
 
 ## Catalog discovery
 

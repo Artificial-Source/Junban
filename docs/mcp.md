@@ -57,6 +57,7 @@ Rules:
 
 - Explicit `--server` never uses the profile operator token.
 - Credential file is required (`--credential-file` or `JUNBAN_CREDENTIAL_FILE`).
+- Supplying either credential-file option without `--server` fails before MCP serves any tools.
 - URL userinfo/fragments are rejected. Non-loopback targets require HTTPS. Redirects are never followed with a bearer attached.
 - Raw tokens must never appear in argv logs, MCP results, resources, prompts, or chat.
 

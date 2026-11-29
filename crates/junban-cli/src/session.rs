@@ -129,6 +129,12 @@ impl Session {
             return Self::connect_explicit(client, server, options.credential_file.as_deref())
                 .await;
         }
+        if options.credential_file.is_some() {
+            return Err(CliError::usage(
+                "server_required_for_credential_file",
+                "--credential-file and JUNBAN_CREDENTIAL_FILE require --server",
+            ));
+        }
         Self::connect_local(options.profile_dir).await
     }
 

@@ -3150,16 +3150,29 @@ mod tests {
 
     #[test]
     fn reference_bulk_complete_command_requires_typed_task_ids() {
-        let source: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../plugins/reference/import-typescript/plugin-source.json"
-        ))
-        .unwrap();
-        let command: junban_plugin_sdk::CommandDeclaration =
-            serde_json::from_value(source["commands"][0].clone()).unwrap();
+        let registry = junban_app::bundled_plugin_registry().unwrap();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == "import-typescript")
+            .unwrap();
+        let bytes = BUNDLED_REGISTRY_PACKAGES
+            .iter()
+            .find_map(|(name, bytes)| (*name == entry.filename).then_some(*bytes))
+            .unwrap();
+        let manifest = junban_plugin_sdk::verify_package(bytes).unwrap().manifest;
+        let command = &manifest.commands[0];
         assert_eq!(command.id, "bulk-complete");
         let input =
             serde_json::to_value(PluginCommandInputDto::from(command.inputs[0].clone())).unwrap();
-        assert_eq!(input, source["commands"][0]["inputs"][0]);
+        assert_eq!(
+            input,
+            serde_json::json!({
+                "id": "task-ids", "label": "Tasks", "description": "The unique tasks to complete.",
+                "kind": "task-id-list", "required": true
+            })
+        );
         assert!(!valid_command_values(&command.inputs, &[]));
         let valid = NamedValue {
             name: "task-ids".into(),

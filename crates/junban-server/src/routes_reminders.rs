@@ -9,6 +9,7 @@ use crate::{
         SettleReminderDeliveredRequest, SettleReminderFailedRequest,
     },
     error::{ApiError, extract_json, operation_id, parse_path_id, validation_error},
+    native_reminders::NativeAvailability,
     reminder_wake::open_reminder_sse_stream,
     routes::stream_permit,
 };
@@ -18,7 +19,60 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use junban_domain::TaskId;
+use junban_app::AppError;
+use junban_domain::{ReminderChannel, ReminderFenceTerm, TaskId, ValidationError};
+
+/// Serialize the preference check and lease/claim write against native
+/// takeover. Release and settlement must stay open for draining browser work.
+async fn admit_browser_delivery<'a>(
+    state: &'a ServerState,
+    request_id: &RequestId,
+) -> Result<tokio::sync::MutexGuard<'a, NativeAvailability>, ApiError> {
+    let native = state.reminder_wakes.native.lock().await;
+    let preferences = state
+        .service
+        .reminder_preferences()
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
+    let channels = preferences.channels.as_slice();
+    if matches!(*native, NativeAvailability::Delivering(_))
+        || (native.has_priority() && channels.contains(&ReminderChannel::Native))
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "native reminder delivery has lease priority",
+            true,
+            request_id,
+        ));
+    }
+    if !channels.iter().any(|channel| match channel {
+        ReminderChannel::InApp | ReminderChannel::WebNotification => true,
+        ReminderChannel::Sound => preferences.sound_enabled && preferences.reminder_sound,
+        ReminderChannel::Native => false,
+    }) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "no browser reminder channel is enabled",
+            true,
+            request_id,
+        ));
+    }
+    Ok(native)
+}
+
+async fn reject_native_fence(
+    state: &ServerState,
+    term: &ReminderFenceTerm,
+    request_id: &RequestId,
+) -> Result<(), ApiError> {
+    let native = state.reminder_wakes.native.lock().await;
+    if matches!(&*native, NativeAvailability::Delivering(owner) if owner == term) {
+        return Err(ApiError::from_app(AppError::Conflict, request_id));
+    }
+    Ok(())
+}
 
 // ── reminders ──────────────────────────────────────────────────────────────
 
@@ -158,6 +212,7 @@ pub async fn acquire_reminder_lease(
     payload: Result<Json<AcquireReminderLeaseRequest>, JsonRejection>,
 ) -> Result<Json<ReminderDeliveryLeaseDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
+    let _admission = admit_browser_delivery(&state, &request_id).await?;
     let lease = state
         .service
         .acquire_reminder_lease(payload.lease_secs)
@@ -190,6 +245,7 @@ pub async fn renew_reminder_lease(
 ) -> Result<Json<ReminderDeliveryLeaseDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
+    let _admission = admit_browser_delivery(&state, &request_id).await?;
     let lease = state
         .service
         .renew_reminder_lease(fence_term, payload.lease_secs)
@@ -222,6 +278,7 @@ pub async fn release_reminder_lease(
 ) -> Result<StatusCode, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
+    reject_native_fence(&state, &fence_term, &request_id).await?;
     state
         .service
         .release_reminder_lease(fence_term)
@@ -254,11 +311,21 @@ pub async fn claim_due_reminders(
 ) -> Result<Json<ClaimRemindersResponse>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
+    let _admission = admit_browser_delivery(&state, &request_id).await?;
     let reminders = state
         .service
         .claim_due_reminders(fence_term, payload.limit, payload.claim_secs)
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+        .map_err(|error| match error {
+            AppError::Conflict => ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "reminder lease is no longer current",
+                true,
+                &request_id,
+            ),
+            other => ApiError::from_app(other, &request_id),
+        })?;
     state.notify_reminder_wake();
     Ok(Json(ClaimRemindersResponse {
         reminders: reminders.into_iter().map(Into::into).collect(),
@@ -290,6 +357,17 @@ pub async fn settle_reminder_delivered(
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
     let task_id = TaskId::parse(&payload.task_id).map_err(|e| validation_error(e, &request_id))?;
+    reject_native_fence(&state, &fence_term, &request_id).await?;
+    let channel = ReminderChannel::from(payload.channel);
+    if channel == ReminderChannel::Native {
+        return Err(validation_error(
+            ValidationError::Invalid {
+                field: "channel",
+                reason: "native delivery is settled by the desktop owner",
+            },
+            &request_id,
+        ));
+    }
     state
         .service
         .settle_reminder_delivered(
@@ -297,7 +375,7 @@ pub async fn settle_reminder_delivered(
             task_id,
             payload.remind_at,
             payload.claim_attempt,
-            payload.channel.into(),
+            channel,
         )
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
@@ -330,6 +408,7 @@ pub async fn settle_reminder_failed(
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
     let task_id = TaskId::parse(&payload.task_id).map_err(|e| validation_error(e, &request_id))?;
+    reject_native_fence(&state, &fence_term, &request_id).await?;
     state
         .service
         .settle_reminder_failed(
@@ -368,6 +447,7 @@ pub async fn mark_owner_lost_reminders(
 ) -> Result<Json<MarkOwnerLostRemindersResponse>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
+    reject_native_fence(&state, &fence_term, &request_id).await?;
     let marked = state
         .service
         .mark_owner_lost_reminders(fence_term, payload.limit)

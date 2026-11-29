@@ -24,6 +24,24 @@ def main_window(pid):
     return None
 
 
+def fixed_viewport(window):
+    """Size only our mapped client, never the focused window or compositor configuration."""
+    monitor = os.environ.get('JUNBAN_QA_MONITOR')
+    if monitor is None:
+        return window
+    address, pid = window['address'], int(window['pid'])
+    if not re.fullmatch(r'0x[0-9a-fA-F]+', address) or not re.fullmatch(r'[0-9]+', monitor):
+        raise ValueError('invalid owned window or monitor selector')
+    sel = f'"address:{address}"'
+    compositor('eval', f'local w=hl.get_window({sel}); assert(w and w.pid=={pid}); '
+               f'hl.dispatch(hl.dsp.window.move({{window={sel},monitor={monitor},follow=false}})); '
+               f'hl.dispatch(hl.dsp.window.float({{window={sel},action="on"}})); '
+               f'hl.dispatch(hl.dsp.window.resize({{window={sel},x=1200,y=800,relative=false}}))')
+    return ui.until('owned 1200x800 window on requested monitor', lambda: next(
+        (w for w in own_windows(pid) if w['address'] == address and w['monitor'] == int(monitor)
+         and w['size'] == [1200, 800] and w['floating']), None))
+
+
 def geometry(window):
     monitor = next(m for m in json.loads(compositor('-j', 'monitors')) if m['id'] == window['monitor'])
     return dict(client_pixels_logical=window['size'], screen_pixels=[monitor['width'], monitor['height']],
@@ -35,32 +53,6 @@ def visible_row(title):
     if not found or not found.get_state_set().contains(ui.Atspi.StateType.SHOWING):
         return None
     return found
-
-
-def add(pid, title):
-    # Target the address even if focus changes during the test. Missing targets
-    # fail closed in send_key_state; wtype/virtual-keyboard broadcasts are unsafe.
-    window = ui.until('mapped native Junban window', lambda: main_window(pid))
-    address = window['address']
-    if not re.fullmatch('0x[0-9a-fA-F]+', address):
-        raise ValueError('invalid compositor window selector')
-    entry = ui.observe(role='entry', onscreen=False)
-    entry.grab_focus()
-    # WebKitGTK exposes an entry but not the EditableText interface here.
-    # Send real down/up pairs only to the confirmed window; never to the seat.
-    calls = []
-    for ch in [*title, '\n']:
-        key = {' ': 'space', '\n': 'Return'}.get(ch, ch.lower())
-        if not re.fullmatch('[a-z]|space|Return', key):
-            raise ValueError('unsupported synthetic workload character')
-        mod = 'SHIFT' if ch.isupper() else ''
-        for state in ('down', 'up'):
-            calls.append(f'hl.dispatch(hl.dsp.send_key_state({{mods="{mod}",key="{key}",state="{state}",window="address:{address}"}}))')
-    if not any(w['address'] == address for w in own_windows(pid)):
-        raise RuntimeError('owned window disappeared; not sending input')
-    if compositor('eval', ';'.join(calls)) != 'ok':
-        raise RuntimeError('window-targeted input rejected')
-    return ui.until('visible committed row: ' + title, lambda: visible_row(title))
 
 
 def capture_exists(pid):

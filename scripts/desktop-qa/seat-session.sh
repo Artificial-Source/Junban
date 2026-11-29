@@ -9,7 +9,15 @@ export JUNBAN_QA_COMPOSITOR_RUNTIME=$XDG_RUNTIME_DIR
 case $WAYLAND_DISPLAY in /*) ;; *) export WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY";; esac
 [[ -S $WAYLAND_DISPLAY ]] || exit 1
 base=$(mktemp -d)
-trap 'rm -rf -- "$base"' EXIT
+# D-Bus activated GVfs/portal helpers can finish unmounting just after the bus exits.
+cleanup() {
+    for _ in {1..30}; do
+        rm -rf -- "$base" 2>/dev/null && return
+        sleep .1
+    done
+    rm -rf -- "$base"
+}
+trap cleanup EXIT
 export HOME="$base/home" XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" XDG_STATE_HOME="$base/state"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 unset DISPLAY AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE NO_AT_BRIDGE GTK_MODULES GDK_SCALE GDK_DPI_SCALE

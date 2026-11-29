@@ -10,6 +10,8 @@ COUNTERS = {'Pss': 'pss', 'Private_Clean': 'private_clean', 'Private_Dirty': 'pr
 
 def family(path, perms):
     s = path.lower()
+    if path.endswith('/junban-desktop'):
+        return 'junban_executable'
     if any(word in s for word in ('dmabuf', 'dma-buf', 'drm/', 'memfd:wayland', 'gbm_bo', '/dev/nvidia', 'renderd')):
         return 'graphics_surface_or_device_named'
     if any(word in s for word in ('libllvm', 'libgallium', 'swrast', 'dri.so', 'libmesa', 'libegl_mesa', 'libglx_mesa', 'libnvidia', 'libvulkan', 'libdrm')):
@@ -43,7 +45,22 @@ def summarize(text):
     return dict(result)
 
 
+def graphics_devices(pid):
+    # Presence of a device FD is evidence of access, not GPU utilization or resident VRAM.
+    devices = set()
+    for fd in Path('/proc', str(pid), 'fd').iterdir():
+        try:
+            target = str(fd.readlink())
+        except FileNotFoundError:
+            continue  # FD closed after the directory listing.
+        if target.startswith(('/dev/dri/', '/dev/nvidia')):
+            devices.add(target)
+    return sorted(devices)
+
+
 def at_settled(snapshot):
     return [dict(pid=r['pid'], executable=r['executable'],
+                 threads=sum(1 for _ in Path('/proc', str(r['pid']), 'task').iterdir()),
+                 graphics_device_fds=graphics_devices(r['pid']),
                  families_bytes=summarize(Path('/proc', str(r['pid']), 'smaps').read_text()))
             for r in snapshot['processes']]

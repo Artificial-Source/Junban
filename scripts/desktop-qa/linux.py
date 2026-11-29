@@ -116,28 +116,40 @@ def quit_app(guard):
 
 
 def measure(args, report):
-    # All seeds are made via installed UI, with the owner shut down before copying the synthetic profile.
     display = ui
     if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
         import seat as display
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         seed = root / 'seed'
-        with launch(args.binary, profile=seed) as (guard, receipt):
-            ui.until('seed main', lambda: display.main_window(receipt['pid']))
-            display.add(receipt['pid'], SEED)
+        with launch(args.binary, ['--hidden'] if args.seed_cli else [], profile=seed) as (guard, receipt):
+            if args.seed_cli:
+                ui.until('private seed owner', lambda: runtime(seed / 'data', receipt['pid']))
+                for title in (SEED, WORK):
+                    subprocess.run([args.seed_cli, '--data-dir', seed / 'data/junban', 'task', 'add', title,
+                                    '--due-date', time.strftime('%Y-%m-%d')], stdout=subprocess.DEVNULL,
+                                   check=True, timeout=10)
+            else:
+                ui.until('seed main', lambda: display.main_window(receipt['pid']))
+                ui.task(SEED)
             quit_app(guard)
         report['protocol'] = dict(dataset=[SEED], workload=f'inline Add {WORK}; read committed row in Today',
                                   cache='same stopped SQLite seed; empty private WebKit, XDG cache and state each run; OS page cache retained',
                                   checkpoints='first observed visible completed-row control for seed, then fixed settle after added row',
                                   poll_interval_ms=50, settle_seconds=SETTLE, attribution='exclusive child subreaper; all live descendants including adopted helpers; retries unstable PID/starttime inventory',
                                   units='smaps_rollup Pss kB × 1024; bytes', capture='never requested; no capture window permitted')
+        if args.seed_cli:
+            report['protocol'].update(dataset=[SEED, WORK], workload='read-only workspace with two CLI-seeded tasks',
+                                      checkpoints='observe seeded row, wait ten seconds, observe second row',
+                                      seed_cli_sha256=digest(args.seed_cli))
         samples = report['runs'] = []
         for number in range(1, 2 if args.mode == 'calibrate' else 6):
             profile = root / str(number)
             shutil.copytree(seed / 'data/junban', profile / 'data/junban')
             with launch(args.binary, profile=profile) as (guard, receipt):
                 seen = ui.until('visible main', lambda: display.main_window(receipt['pid']))
+                if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
+                    seen = display.fixed_viewport(seen)
                 ui.until('rendered initial task', lambda: display.visible_row(SEED))
                 stamp = time.monotonic_ns()
                 sample = dict(number=number, **receipt, observed_render_ns=stamp, render_ns=stamp - receipt['spawn_ns'])
@@ -148,9 +160,12 @@ def measure(args, report):
                     sample['post_render_maps'] = mapping.at_settled(sample['render'])
                 sample['main_geometry'] = display.geometry(seen)
                 require(runtime(profile / 'data', receipt['pid']), 'visible data does not belong to this launch')
-                display.add(receipt['pid'], WORK)
-                sample['input_ack_ns'] = time.monotonic_ns()
-                time.sleep(SETTLE)
+                if args.seed_cli:
+                    time.sleep(max(0, SETTLE - (time.monotonic_ns() - stamp) / 1e9))
+                else:
+                    ui.task(WORK)
+                    sample['input_ack_ns'] = time.monotonic_ns()
+                    time.sleep(SETTLE)
                 ui.until('settled task visible', lambda: display.visible_row(WORK))
                 require(not display.capture_exists(receipt['pid']), 'capture unexpectedly exists')
                 sample['settled'] = accounting.snapshot(guard.pid, receipt['pid'])
@@ -172,20 +187,26 @@ def main():
     parser.add_argument('--artifact', type=Path, required=True)
     parser.add_argument('--revision', required=True, help='full source commit used to build the deb')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--seed-cli', type=Path, help='seed private tasks before launching the measured workspace (required on physical seat)')
     parser.add_argument('--diagnostic-no-compositing', action='store_true',
-                        help='one calibration launch only; never a change to production or authoritative measurement')
+                        help='diagnostic-only comparison; not a production setting')
     args = parser.parse_args()
     args.artifact = args.artifact.resolve(strict=True)
     args.binary = args.binary.resolve(strict=True)
+    if args.seed_cli:
+        args.seed_cli = args.seed_cli.resolve(strict=True)
+        require(not any(os.environ.get(k) for k in ('JUNBAN_CREDENTIAL_FILE', 'JUNBAN_SERVER', 'JUNBAN_DATA_DIR')),
+                'refusing inherited CLI authority or data directory')
     require(re.fullmatch('[0-9a-f]{40}', args.revision), 'expected exact source SHA')
     require(os.environ.get('JUNBAN_QA_HOME') == str(Path.home()) and (Path.home() / 'tray-ready').is_file(),
-            'run inside x11-session.sh, never against a personal session/profile')
+            'use the private seat-session.sh or x11-session.sh wrapper')
     require(not any(k.startswith(('WEBKIT_DISABLE_', 'WEBKIT_INSPECTOR', 'WEBKIT_FORCE_SANDBOX')) for k in os.environ),
             'refusing altered WebKit sandbox, acceleration, or inspector settings')
     seat_mode = bool(os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'))
     require(not seat_mode or args.mode in ('calibrate', 'measure'), 'real seat supports targeted measurement only')
+    require(not seat_mode or args.seed_cli, 'physical seat requires --seed-cli; never send keyboard input')
     if args.diagnostic_no_compositing:
-        require(args.mode == 'calibrate', 'compositing contrast is diagnostic only')
+        require(args.mode in ('measure', 'calibrate'), 'compositing contrast only applies to memory probes')
         os.environ['WEBKIT_DISABLE_COMPOSITING_MODE'] = '1'
     report = dict(schema=1, mode=args.mode, platform='x86_64-unknown-linux-gnu', verdict='failed',
                   environment=dict(kernel=platform.release(), os=platform.freedesktop_os_release().get('PRETTY_NAME'),
@@ -198,6 +219,8 @@ def main():
                                    load_average_at_start=os.getloadavg(), display_class='stand-in (X11 CI desktop)',
                                    tray='private StatusNotifierWatcher client of actual installed menu'))
     report['environment']['requested_webkit_disable_compositing_mode'] = args.diagnostic_no_compositing
+    if args.diagnostic_no_compositing:
+        report['mode'] = 'diagnostic'
     if seat_mode:
         import seat
         report['environment'].update(compositor=seat.compositor('version').splitlines()[0],

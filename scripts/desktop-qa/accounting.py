@@ -57,8 +57,10 @@ def snapshot(root, owner):
                 rollup = (path / 'smaps_rollup').read_text()
                 components = {k: int(v) * 1024 for k, v in re.findall(
                     r'^Pss_(Anon|File|Shmem):\s+(\d+) kB$', rollup, re.MULTILINE)}
+                swap = re.search(r'^SwapPss:\s+(\d+) kB$', rollup, re.MULTILINE)
                 rows.append(dict(pid=pid, ppid=ppid, start_ticks=ticks, comm=comm, executable=exe,
-                                 pss_bytes=pss_bytes(rollup), pss_components_bytes=components))
+                                 pss_bytes=pss_bytes(rollup), pss_components_bytes=components,
+                                 swap_pss_bytes=int(swap[1]) * 1024 if swap else None))
         except (ProcessLookupError, FileNotFoundError):
             continue
         if before != inventory(root):
@@ -66,8 +68,10 @@ def snapshot(root, owner):
         names = {row['executable'] for row in rows}
         if owner not in before or not {'WebKitWebProcess', 'WebKitNetworkProcess'} <= names:
             raise ValueError(f'incomplete webview tree: {sorted(names)}')
+        meminfo = {k: int(v) * 1024 for k, v in re.findall(
+            r'^(MemAvailable|SwapFree):\s+(\d+) kB$', (PROC / 'meminfo').read_text(), re.MULTILINE)}
         return dict(start_ns=started, end_ns=time.monotonic_ns(), processes=rows,
-                    bytes=sum(r['pss_bytes'] for r in rows))
+                    host_bytes=meminfo, bytes=sum(r['pss_bytes'] for r in rows))
     raise RuntimeError('unstable process inventory; refusing a partial sum')
 
 

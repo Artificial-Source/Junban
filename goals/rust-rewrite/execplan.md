@@ -541,6 +541,7 @@ Acceptance:
 
 Work:
 
+- Before wiring the shell, extract one hosted start/shutdown handle for the server executable, `LocalApiOwner` and Tauri. Keep the existing credential, worker and shutdown ordering; exercise the same lifecycle through each caller.
 - Tauri v2 shell with in-process server composition;
 - AppData paths, owner admission and renderer readiness;
 - tray, close-to-tray, Quit, autostart and hidden startup;
@@ -556,6 +557,7 @@ Acceptance:
 - abrupt parent death and relaunch recover without orphan authority;
 - hidden login launch and Quick Capture work target-natively;
 - package scan proves no Node executable, Node backend, sql.js or legacy sidecar;
+- build `dist/` from the packaged revision and run `pnpm check:release-graph` before bundling it; do not reuse an unverified frontend build;
 - desktop process-tree cold/warm memory and launch-to-interactive time are recorded;
 - target-native package, install and launch smoke evidence passes for Linux x64, macOS Intel, macOS ARM64, Windows x64 and Windows ARM64;
 - each supported installed package verifies that the server and `junban-plugin-host` sibling directory is writable only by the same OS principal that owns the installation or by administrator/elevated authority, using target-native owner/mode/ACL evidence; a less-privileged writer is an unsupported insecure installation with fail/stop guidance, not a supported lower-privilege boundary;

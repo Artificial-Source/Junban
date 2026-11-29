@@ -78,6 +78,12 @@ Package D ran 172 focused Vitest cases and exercised the following flows with Ch
 - **W2-048 — accessibility:** the phone nudge did not cover navigation, the drawer reached five previously inaccessible views, warning/error text met 4.5:1 on the three tested themes, and Escape cancelled a timeline preview without moving its saved block.
 - **W2-027/035/036/064 — cross-surface consumers:** exercised actual provenance instead of signer prefixes, stale credential destinations without blind retries, exact replan arguments and stale terminal results, and the split between CLI and custom hostnames. Rejected host changes kept the editable draft.
 
+## Hosted memory retention
+
+**W2-065 — no production memory change.** The [staged release measurements and independent heap profiles](wave-2-hosted-retention.json) separate RSS from the frozen cgroup budget. After two browser/CRUD cycles and disconnect, the server retained 39,907,328 bytes RSS: 26,537,984 file-backed and 13,369,344 anonymous. No plugin child or established socket remained. Of the 530,331-byte second-cycle increase in live heap in the instrumented run, 529,496 bytes were attributable to SQLite pager/B-tree stacks. That cycle added durable history. Four backups without intervening writes did not accumulate payloads; a diagnostic-only allocator trim released 4,628,480 bytes of anonymous memory. Neither a per-request trim nor disabling SQLite caching is justified by these data.
+
+Separately, the five fresh pre-cutover cgroups recorded 9.79 MiB median warm, 10.82 MiB maximum warm, and 11.03 MiB maximum peak against the unchanged 24/32 MiB ceilings. The seeded RSS figure is not a budget failure, and two cycles do not establish a universal bound.
+
 ## Carry-forward decisions
 
 - **W2-056 — Wave 4, plugin authoring.** History and local-day semantics are new capabilities, not a repair to the current WIT contract. Specify their semantics and validate two independently authored plugins before advertising support.

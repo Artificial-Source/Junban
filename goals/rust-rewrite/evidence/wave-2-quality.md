@@ -93,6 +93,14 @@ Package D ran 172 focused Vitest cases and exercised the following flows with Ch
 
 Separately, the five fresh pre-cutover cgroups recorded 9.79 MiB median warm, 10.82 MiB maximum warm, and 11.03 MiB maximum peak against the unchanged 24/32 MiB ceilings. The seeded RSS figure is not a budget failure, and two cycles do not establish a universal bound.
 
+## Review corrections
+
+- **Upgrades and imports:** failed schema v1 conversions now retain a bounded set of verified originals. `failed_schema_v1_upgrades_keep_bounded_verified_snapshots` repeats the failure. End-of-Day no longer orders the unbounded SQL prefilter; the domain still orders exact eligible rows. `todoist_import_bounds_catalog_expansion_and_deduplicates_labels` checks the shared work limit in preview and atomic apply.
+- **Native data tools:** `data_commands_reject_non_utf8_wire_paths_before_opening_a_profile` checks that export, backup, restore and generic tool output reject an unrepresentable filename without touching the competing file. `native_markdown_uses_the_headers_line_ending` checks CRLF editor round trips without discarding a literal carriage return from an LF export. Quick entry rejects unsupported recurrence suffixes such as “every two weeks on Friday” instead of scheduling once.
+- **AI and speech:** `provider_terminal_ends_text_delivery` covers the terminal fragment boundary; `operator_rotation_ends_ai_setup_and_buffered_response` covers setup and buffered responses. Voice browser tests hold the response body open after headers to exercise user cancellation and timeout.
+
+The hosted runtime composition work stays at the [Phase 8 entry gate](../execplan.md#phase-8--thin-tauri-desktop-and-native-lifecycle), before adding the third caller. Tightening validation of malformed custom DNS labels remains a low-priority input-quality issue; exact Host matching is unchanged.
+
 ## Carry-forward decisions
 
 - **W2-056 — Wave 4, plugin authoring.** History and local-day semantics are new capabilities, not a repair to the current WIT contract. Specify their semantics and validate two independently authored plugins before advertising support.

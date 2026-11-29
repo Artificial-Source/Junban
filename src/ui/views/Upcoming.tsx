@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 import { Clock } from "lucide-react";
 import { TaskInput } from "../components/TaskInput";
-import { TaskList, TaskPagination } from "../components/TaskList";
+import { TaskList, TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
 import { EmptyState } from "../components/EmptyState";
 import { useViewTasks } from "../hooks/useViewTasks";
@@ -81,7 +81,7 @@ export function Upcoming({
   const { catalog } = useWorkspace();
   const { patchTask } = useTaskMutations();
   const query = useViewTasks({ view: "upcoming", status: "pending", limit: 100 });
-  const { tasks, loading, error, reload, asOfDate, nextCursor } = query;
+  const { tasks, loading, error, asOfDate, nextCursor } = query;
   // Prefer the server list as_of_date so overdue/future buckets match query membership.
   const effectiveToday = asOfDate ?? today;
 
@@ -141,44 +141,18 @@ export function Upcoming({
     return projectMap.get(task.project_id)?.color ?? null;
   };
 
-  if (loading) {
-    return (
-      <div>
-        <div className="flex items-center gap-3 mb-1">
-          <Clock size={24} className="text-accent-foreground" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
-        </div>
-        <p className="text-sm text-on-surface-muted mb-4 md:mb-6" role="status">
-          Loading…
-        </p>
-      </div>
-    );
-  }
-
-  if (error && !nextCursor) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load upcoming tasks: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div>
       <div className="flex items-center gap-3 mb-1">
         <Clock size={24} className="text-accent-foreground" />
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
       </div>
-      <p className="text-sm text-on-surface-muted mb-4 md:mb-6">
-        {totalCount} {totalCount === 1 ? "task" : "tasks"}
-        {nextCursor && " loaded"}
-      </p>
+      {!loading && (!error || nextCursor) && (
+        <p className="text-sm text-on-surface-muted mb-4 md:mb-6">
+          {totalCount} {totalCount === 1 ? "task" : "tasks"}
+          {nextCursor && " loaded"}
+        </p>
+      )}
 
       <TaskInput
         origin={{ name: "upcoming" }}
@@ -186,51 +160,50 @@ export function Upcoming({
         autoFocusTrigger={autoFocusTrigger}
       />
 
-      <OverdueSection
-        tasks={overdueTasks}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        onReschedule={handleReschedule}
-        selectedTaskId={selectedTaskId}
-      />
-
-      <h2 className="text-lg font-semibold text-on-surface mb-4">
-        {formatMonthHeader(effectiveToday)}
-      </h2>
-
-      {dateGroups.length === 0 ? (
-        !nextCursor && !error && (
-          <EmptyState
-            icon={<Clock size={40} strokeWidth={1.25} />}
-            title="No upcoming tasks."
-            description="Add a future date to a task to see it here."
-          />
-        )
-      ) : (
-        <div className="space-y-6">
-          {dateGroups.map((group) => (
-            <div key={group.date}>
-              <h3 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2 px-1">
-                {formatDateGroupHeader(group.date, effectiveToday)}
-              </h3>
-              <TaskList
-                tasks={group.tasks}
-                onToggle={onToggleTask}
-                onSelect={onSelectTask}
-                selectedTaskId={selectedTaskId}
-                selectedTaskIds={selectedTaskIds}
-                onMultiSelect={onMultiSelect}
-                emptyMessage="No tasks"
-                todayKey={effectiveToday}
-                tagMap={tagMap}
-                projectName={projectName}
-                projectColor={projectColor}
-              />
-            </div>
-          ))}
-        </div>
-      )}
-      <TaskPagination query={query} />
+      <TaskViewResults query={query}>
+        <OverdueSection
+          tasks={overdueTasks}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          onReschedule={handleReschedule}
+          selectedTaskId={selectedTaskId}
+        />
+        <h2 className="text-lg font-semibold text-on-surface mb-4">
+          {formatMonthHeader(effectiveToday)}
+        </h2>
+        {dateGroups.length === 0 ? (
+          !nextCursor && !error && (
+            <EmptyState
+              icon={<Clock size={40} strokeWidth={1.25} />}
+              title="No upcoming tasks."
+              description="Add a future date to a task to see it here."
+            />
+          )
+        ) : (
+          <div className="space-y-6">
+            {dateGroups.map((group) => (
+              <div key={group.date}>
+                <h3 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2 px-1">
+                  {formatDateGroupHeader(group.date, effectiveToday)}
+                </h3>
+                <TaskList
+                  tasks={group.tasks}
+                  onToggle={onToggleTask}
+                  onSelect={onSelectTask}
+                  selectedTaskId={selectedTaskId}
+                  selectedTaskIds={selectedTaskIds}
+                  onMultiSelect={onMultiSelect}
+                  emptyMessage="No tasks"
+                  todayKey={effectiveToday}
+                  tagMap={tagMap}
+                  projectName={projectName}
+                  projectColor={projectColor}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </TaskViewResults>
     </div>
   );
 }

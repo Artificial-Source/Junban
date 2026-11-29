@@ -178,7 +178,8 @@ class Owner:
             if len(content) > 2 * 1024**2:
                 raise RuntimeError(f"oversized response: {method} {path}")
             result = json.loads(content) if "json" in response.headers.get("Content-Type", "") else content
-        if response.status != status:
+        expected = status if isinstance(status, tuple) else (status,)
+        if response.status not in expected:
             code = result.get("error", {}).get("code") if isinstance(result, dict) else None
             raise RuntimeError(f"{method} {path}: HTTP {response.status} ({code}), expected {status}")
         return result
@@ -234,7 +235,12 @@ def handshake(owner):
         plugin = owner.request("GET", PLUGIN_API)
         if plugin.get("desired_enabled") is not True or plugin.get("runtime_state") != "active":
             return None
-        return next((item for item in owner.request("GET", "/api/v1/plugins/contributions")["contributions"]
+        # The activation can be published while its bounded startup read still
+        # holds the runtime. Poll only this API's explicit retryable response.
+        current = owner.request("GET", "/api/v1/plugins/contributions", status=(200, 429))
+        if current.get("error", {}).get("code") == "plugin_busy":
+            return None
+        return next((item for item in current["contributions"]
                      if (item["plugin_id"], item["local_id"]) == (PLUGIN, "timer")), None)
     contribution = wait_for("real activated Pomodoro contribution", surface)
     fence = {key: contribution[key] for key in ("package_generation", "activation_epoch", "host_session_id")}
@@ -279,6 +285,39 @@ def linux_shared_workspace(owner, hosted_title):
         raise RuntimeError("native input did not commit exactly one task to the hosted API's owner")
     return {"hosted_operator_http_task_visible_in_webkit": True, "native_input_read_back_by_operator_http": True,
             "revision_before_native_input": revision, "revision_after_native_input": page["revision"]}
+
+
+def run_hosted_browser(owner):
+    sys.path.insert(0, str(QA))
+    import access
+
+    hosted_title = "Task entered in the hosted Chromium workspace"
+    native_title = "Task entered in the native GTK workspace"
+    args = {"origin": owner.origin, "token": owner._token,
+            "hostedTitle": hosted_title, "nativeTitle": native_title}
+    env = {name: value for name, value in os.environ.items() if name not in ("DEBUG", "PWDEBUG")}
+    with subprocess.Popen(["node", ROOT / "scripts/desktop-package/hosted-browser.mjs"], cwd=owner.cwd,
+                          env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as browser:
+        try:
+            browser.stdin.write(json.dumps(args) + "\n")
+            browser.stdin.close()
+            if browser.stdout.readline().strip() != "hosted-write-committed":
+                raise RuntimeError("real hosted browser did not commit its task")
+            access.observe("Complete task: " + hosted_title)
+            previous = owner.request("GET", "/api/v1/sync-state")["revision"]
+            access.task(native_title)
+            if browser.stdout.readline().strip() != "native-write-visible-in-hosted-browser" or browser.wait(timeout=10) != 0:
+                raise RuntimeError("real hosted browser did not read the native workspace write")
+            after = owner.request("GET", "/api/v1/tasks")
+            if after["revision"] <= previous or any(sum(t["title"] == title for t in after["tasks"]) != 1
+                                                     for title in (hosted_title, native_title)):
+                raise RuntimeError("browser and desktop did not mutate one shared committed stream")
+            return {"hosted_chromium_to_webkit": True, "native_x11_to_hosted_chromium": True,
+                    "revision_before_native_input": previous, "revision_after_native_input": after["revision"]}
+        finally:
+            if browser.poll() is None:
+                browser.kill()
+                browser.wait(timeout=10)
 
 
 def witness(owner, artifact, revision, title, output):
@@ -381,6 +420,8 @@ def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output):
                                                   output.with_name("native-workspace.json"))
         if platform.system() == "Linux" and os.environ.get("JUNBAN_QA_HOME"):
             checks["shared_workspace"] = linux_shared_workspace(owner, title)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                checks["hosted_browser_workspace"] = run_hosted_browser(owner)
             checks["clean"] = capture_tree(owner.pid, owner.host, 0)
         checks["activation"] = activate(owner)
         checks["active"] = capture_tree(owner.pid, owner.host, 1)
@@ -395,6 +436,13 @@ def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output):
         task_preserved(owner, task, title)
         checks["after_parent_death"] = {"data_preserved": True, "activation": handshake(owner),
                                         "process": capture_tree(owner.pid, owner.host, 1)}
+        if os.environ.get("GITHUB_ACTIONS") == "true" and artifact:
+            from native_ui import HostedUiUnavailable, NativeUi
+            try:
+                NativeUi(temp).about(owner.pid, configured=False)
+                checks["production_updates"] = {"classification": "real", "configured": False}
+            except HostedUiUnavailable as unavailable:
+                checks["production_updates"] = {"classification": "absent", "reason": str(unavailable)}
     if artifact and platform.system() in ("Darwin", "Windows"):
         checks["weak_installation"] = test_sibling_denial(binary, profile, launch_dir, temp)
 

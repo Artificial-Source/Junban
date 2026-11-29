@@ -9,8 +9,9 @@ from linux import launch, quit_app, require, runtime
 
 
 def action(name):
-    button = ui.observe(name, role='push button', onscreen=False)
-    require(button.do_action(0), 'accessibility action rejected: ' + name)
+    frame = ui.observe('Junban', role='frame', onscreen=False)
+    button = ui.observe(name, role='push button', onscreen=False, root=frame)
+    require(button.do_action(0), 'Junban accessibility action rejected: ' + name)
 
 
 def run(args, report):
@@ -36,6 +37,8 @@ def run(args, report):
                 ui.until('hidden Wayland owner', lambda: runtime(Path(env['XDG_DATA_HOME']), receipt['pid']))
                 subprocess.run([args.binary, '--quick-capture'], cwd=Path.home(), check=True, timeout=8)
                 ui.observe('Task', role='entry', onscreen=False)
+                e['wayland_command_capture'] = dict(classification='real', main_previously_unopened=True,
+                                                    detail='native Wayland only; installed --quick-capture produced accessible Task entry')
                 # Activate installed controls, never inject DOM/commands.
                 tray.menu('Show Junban')
                 action('Settings')

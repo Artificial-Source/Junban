@@ -24,6 +24,7 @@ def picture(args, label, window='Junban'):
     dest = folder / (label + '.png')
     handles = ui.until(window, lambda: ui.windows(window))
     require(len(handles) == 1, 'expected one visible product window')
+    time.sleep(.25)  # AT-SPI can see the new layout before GTK presents the frame.
     ui.out('import', '-silent', '-window', handles[0], str(dest))
     return dict(file=folder.name + '/' + dest.name, sha256=digest(dest))
 
@@ -97,14 +98,15 @@ def enable_autostart(args):
     settings('Hosted')
     ui.observe('Local server running')
     shot = picture(args, 'hosted')
-    switch = ui.observe('Launch at login', role='switch', onscreen=False)
-    ui.click_node(switch)
+    switch = ui.observe('Launch at login', role='check box', onscreen=False)
+    require(switch.grab_focus(), 'cannot focus login checkbox')
+    ui.key('space')
     entry = Path(os.environ['XDG_CONFIG_HOME'], 'autostart/org.artificialsource.junban.desktop')
     ui.until('OS login entry', entry.is_file)
     k = GLib.KeyFile()
     k.load_from_file(str(entry), GLib.KeyFileFlags.NONE)
     ok, command = GLib.shell_parse_argv(k.get_string('Desktop Entry', 'Exec'))
-    require(ok and command == [str(args.binary), '--hidden'], 'OS launch entry does not match installed hidden command')
+    require(ok and command == [str(args.binary), '--hidden'], f'OS entry {command!r} differs from expected {[str(args.binary), "--hidden"]!r}')
     require(k.get_string('Desktop Entry', 'Type') == 'Application', 'not a login application')
     return command, shot
 
@@ -149,7 +151,16 @@ def backup_restore(args, evidence, guard, owner, *, hidden=False):
     ui.task('After backup pomelo')
     settings('Data')
     ui.click('Restore backup…', role='push button')
-    ui.until('native file picker', lambda: ui.find(role='file chooser') or ui.windows('Open File'))
+    def native_picker():
+        active = ui.out('xdotool', 'getactivewindow')
+        title = ui.out('xdotool', 'getwindowname', active)
+        if title in ('Open', 'Open File', 'Select a File', 'Choose File', 'Choose Files', 'File Upload'):
+            return title
+        return ui.find(role='file chooser')
+    try:
+        ui.until('native file picker', native_picker)
+    except TimeoutError as exc:
+        raise RuntimeError('No native chooser; active title: ' + ui.out('xdotool', 'getactivewindow', 'getwindowname')) from exc
     ui.key('ctrl+l')
     ui.type_text(str(path))
     ui.key('Return')

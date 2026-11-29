@@ -52,6 +52,9 @@ jobs:
       - name: Verify platform install-trust rules
         run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
       - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Install the separate hosted-browser test peer
+        if: runner.os == 'Linux'
+        run: pnpm exec playwright install chromium --with-deps
       - name: Inspect and install the native package
         id: install
         shell: bash
@@ -64,6 +67,7 @@ jobs:
         shell: bash
         run: |
           prefix=(python3)
+          export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
           if [ "$RUNNER_OS" = Linux ]; then
             prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
           fi

@@ -48,10 +48,11 @@ class NativeUi:
         wait_for(f"working native control {text!r} (PID {pid})",
                  lambda: self.query(pid, text, press=True, prefix=prefix), seconds)
 
-    def about(self, pid):
+    def about(self, pid, *, configured=True):
         self.click(pid, "Settings")
         self.click(pid, "About")
-        self.observe(pid, "Check for updates")
+        self.observe(pid, "Check for updates" if configured
+                     else "Updates are not configured for this installation.")
 
 
 def linux(pid, text, press, prefix):

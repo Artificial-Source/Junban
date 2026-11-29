@@ -113,6 +113,10 @@ const TOKEN_INVALIDATED = "junban:token-invalidated";
 let tokenGeneration = 0;
 let desktopToken: string | null = null;
 
+export function getCredentialGeneration(): number {
+  return tokenGeneration;
+}
+
 /** Set the native launch bearer for this document only. */
 export function setDesktopToken(token: string): void {
   if (!isDesktop() || !token) throw new Error("Could not connect to the Junban desktop session.");
@@ -548,24 +552,28 @@ async function sendMutation<T>(
     operationId: string;
     body?: unknown;
     json?: boolean;
+    expectedEventEpoch?: string;
   },
 ): Promise<T> {
   const headers =
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
-  return withNetworkRetry(async () => {
-    return rawFetch(
+  const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+  const send = () =>
+    rawFetch(
       path,
       {
         method: options.method,
         headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        body,
       },
       undefined,
       parseResponse<T>,
     );
-  });
+  if (options.expectedEventEpoch === undefined) return withNetworkRetry(send);
+  headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
+  return send();
 }
 
 // ---------------------------------------------------------------------------
@@ -725,16 +733,23 @@ export async function getTask(
 export async function createTask(
   body: CreateTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTask(
   taskId: string,
   body: PatchTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation(`/api/v1/tasks/${taskId}`, { method: "PATCH", operationId, body });
+  return sendMutation(`/api/v1/tasks/${taskId}`, {
+    method: "PATCH",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function deleteTask(taskId: string, operationId: string): Promise<MutationResponse> {
@@ -837,8 +852,9 @@ export async function deleteSection(
 export async function createTag(
   body: CreateTagRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tags", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tags", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTag(
@@ -970,10 +986,14 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // Parsers (read-only; no idempotency key)
 // ---------------------------------------------------------------------------
 
-export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
+export async function parseQuickEntry(
+  body: ParseQuickEntryRequest,
+  signal?: AbortSignal,
+): Promise<QuickEntryDto> {
   return authenticatedJson("/api/v1/parse/quick-entry", {
     method: "POST",
     body,
+    signal,
     retryNetwork: false,
   });
 }
@@ -1193,21 +1213,25 @@ export async function rescheduleReminder(
   taskId: string,
   body: RescheduleReminderRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/reschedule`, {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
 export async function dismissReminder(
   taskId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/dismiss`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1404,10 +1428,12 @@ export async function clearDiagnostics(): Promise<void> {
 export async function undoOperation(
   sourceOperationId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/operations/${sourceOperationId}/undo`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 

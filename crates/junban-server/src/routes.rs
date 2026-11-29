@@ -1805,7 +1805,7 @@ pub async fn events(
     Ok(response)
 }
 
-fn event_reset_required(request_id: &RequestId) -> ApiError {
+pub(crate) fn event_reset_required(request_id: &RequestId) -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "event_reset_required",

@@ -1946,6 +1946,19 @@ async fn maintenance_guard(
         return next.run(request).await;
     }
     if !restore && let Some(_admission) = gate.try_admit() {
+        if !matches!(*request.method(), Method::GET | Method::HEAD)
+            && path.starts_with("/api/v1/")
+            && let Some(expected) = request.headers().get("x-junban-event-epoch")
+        {
+            // Admission holds cutover off until the handler finishes. A prior
+            // sync-state GET alone cannot fence a replay across restore and restart.
+            let id = request.extensions().get::<RequestId>().expect("security guard");
+            match state.service.get_sync_state().await {
+                Ok(sync) if expected.as_bytes() == sync.event_epoch.as_bytes() => {}
+                Ok(_) => return routes::event_reset_required(id).into_response(),
+                Err(error) => return ApiError::from_app(error, id).into_response(),
+            }
+        }
         return next.run(request).await;
     }
 

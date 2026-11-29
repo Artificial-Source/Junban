@@ -503,6 +503,29 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
 }
 
 #[tokio::test]
+async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
+    let context = TestContext::new();
+    let sync = get_json(&context, "/api/v1/sync-state").await.1;
+    let epoch = sync["event_epoch"].as_str().unwrap();
+    let operation = Uuid::new_v4().to_string();
+    let submit = |epoch: &str| {
+        operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-junban-event-epoch", epoch)
+            .body(Body::from(r#"{"title":"Check saved task"}"#))
+            .unwrap()
+    };
+    let stale = context.request(submit("previous-workspace")).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "event_reset_required");
+    let accepted = context.request(submit(epoch)).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let replay = context.request(submit(epoch)).await;
+    assert_eq!(json(accepted).await, json(replay).await);
+    assert_eq!(list_titles(&context, "search=Check").await, ["Check saved task"]);
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context

@@ -178,7 +178,8 @@ class Owner:
             if len(content) > 2 * 1024**2:
                 raise RuntimeError(f"oversized response: {method} {path}")
             result = json.loads(content) if "json" in response.headers.get("Content-Type", "") else content
-        if response.status != status:
+        expected = status if isinstance(status, tuple) else (status,)
+        if response.status not in expected:
             code = result.get("error", {}).get("code") if isinstance(result, dict) else None
             raise RuntimeError(f"{method} {path}: HTTP {response.status} ({code}), expected {status}")
         return result
@@ -234,7 +235,12 @@ def handshake(owner):
         plugin = owner.request("GET", PLUGIN_API)
         if plugin.get("desired_enabled") is not True or plugin.get("runtime_state") != "active":
             return None
-        return next((item for item in owner.request("GET", "/api/v1/plugins/contributions")["contributions"]
+        # The activation can be published while its bounded startup read still
+        # holds the runtime. Poll only this API's explicit retryable response.
+        current = owner.request("GET", "/api/v1/plugins/contributions", status=(200, 429))
+        if current.get("error", {}).get("code") == "plugin_busy":
+            return None
+        return next((item for item in current["contributions"]
                      if (item["plugin_id"], item["local_id"]) == (PLUGIN, "timer")), None)
     contribution = wait_for("real activated Pomodoro contribution", surface)
     fence = {key: contribution[key] for key in ("package_generation", "activation_epoch", "host_session_id")}
@@ -395,6 +401,13 @@ def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output):
         task_preserved(owner, task, title)
         checks["after_parent_death"] = {"data_preserved": True, "activation": handshake(owner),
                                         "process": capture_tree(owner.pid, owner.host, 1)}
+        if os.environ.get("GITHUB_ACTIONS") == "true" and artifact:
+            from native_ui import HostedUiUnavailable, NativeUi
+            try:
+                NativeUi(temp).about(owner.pid, configured=False)
+                checks["production_updates"] = {"classification": "real", "configured": False}
+            except HostedUiUnavailable as unavailable:
+                checks["production_updates"] = {"classification": "absent", "reason": str(unavailable)}
     if artifact and platform.system() in ("Darwin", "Windows"):
         checks["weak_installation"] = test_sibling_denial(binary, profile, launch_dir, temp)
 

@@ -488,9 +488,10 @@ fn every_host_request_success_allowed_error_and_cancel_has_a_golden() {
                 from: "2026-11-23".into(),
                 before: "2026-11-30".into(),
                 count: 42,
+                daily: vec![0, 0, 10, 0, 12, 0, 20],
             })),
-            r#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":42}}}"#,
-            "b205b56ecf341b05175a2bf2eb3bca4048275c2ce2ebbcd2d3333d81034429a6",
+            r#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":42,"daily":[0,0,10,0,12,0,20]}}}"#,
+            "3b5fb0e24a1976fff45b20d30c7e7720fa4fafdc4cad0c3ff5021008d3a734d6",
         ),
         (
             HostCallReply::QueryProjects(WitResult::Ok(ProjectPage {
@@ -898,11 +899,19 @@ fn completion_callback_requires_exact_option_kind_record_and_branch() {
             validate_parent_body(&host_reply_frame(kind, branch, error_body), error_body).is_err()
         );
     }
-    let overflow = br#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":4294967296}}}"#;
+    let overflow = br#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-23","before":"2026-11-30","count":4294967296,"daily":[0,0,0,0,0,0,0]}}}"#;
     assert!(
         validate_parent_body(
             &host_reply_frame(kind, CapabilityReplyKind::Success, overflow),
             overflow,
+        )
+        .is_err()
+    );
+    let inconsistent = br#"{"tag":"count-completed","val":{"tag":"ok","val":{"as-of-date":"2026-11-29","from":"2026-11-28","before":"2026-11-30","count":3,"daily":[1,1]}}}"#;
+    assert!(
+        validate_parent_body(
+            &host_reply_frame(kind, CapabilityReplyKind::Success, inconsistent),
+            inconsistent
         )
         .is_err()
     );

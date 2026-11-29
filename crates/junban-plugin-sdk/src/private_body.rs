@@ -407,9 +407,27 @@ impl HostCallReply {
         }
     }
 
+    fn validate_counts(&self) -> Result<()> {
+        if let Self::CountCompleted(WitResult::Ok(summary)) = self
+            && (!(1..=31).contains(&summary.daily.len())
+                || summary
+                    .daily
+                    .iter()
+                    .copied()
+                    .try_fold(0u32, u32::checked_add)
+                    != Some(summary.count))
+        {
+            return Err(SdkError::Protocol {
+                field: "daily completion counts",
+            });
+        }
+        Ok(())
+    }
+
     /// Build one kind/branch-derived callback reply. Cancellation is the sole
     /// callback reply with an empty body and binds the SHA-256 of empty bytes.
     pub fn into_parent_message(self, callback: CallbackFence) -> Result<TypedParentMessage> {
+        self.validate_counts()?;
         let kind = self.kind();
         let result = self.branch();
         let body = if result == CapabilityReplyKind::Cancelled {
@@ -527,6 +545,7 @@ pub fn decode_host_call_reply(
             field: "body branch",
         });
     }
+    reply.validate_counts()?;
     Ok(reply)
 }
 

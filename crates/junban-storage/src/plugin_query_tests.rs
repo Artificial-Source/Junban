@@ -1232,6 +1232,14 @@ async fn completion_count_uses_owner_week_and_civil_midnights_across_dst_and_yea
         ),
         ("2026-03-15", "2026-03-08", "2026-03-09", 2),
     );
+    assert_eq!(
+        summary(
+            completion_window("2026-03-06", "2026-03-11"),
+            "2026-03-16T03:30:00Z"
+        )
+        .daily,
+        [0, 1, 2, 1, 0]
+    );
     assert_completion_summary(
         summary(
             completion_window("2026-11-01", "2026-11-02"),

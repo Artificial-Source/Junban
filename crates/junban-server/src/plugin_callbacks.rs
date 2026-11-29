@@ -3289,6 +3289,7 @@ mod tests {
                     from: window.from,
                     before: window.before,
                     count: 7,
+                    daily: vec![1; 7],
                 })
             })
         }

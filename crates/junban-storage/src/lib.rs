@@ -1808,6 +1808,7 @@ impl Repository for SqliteRepository {
         operation_id: OperationId,
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
+        expected_order: Option<Vec<TaskId>>,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         mut_cmd!(
@@ -1816,6 +1817,7 @@ impl Repository for SqliteRepository {
                 operation_id,
                 scope,
                 ordered_ids,
+                expected_order,
                 now
             }
         )
@@ -3204,6 +3206,7 @@ enum Command {
         operation_id: OperationId,
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
+        expected_order: Option<Vec<TaskId>>,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
@@ -3962,6 +3965,7 @@ fn run_worker(
                 operation_id,
                 scope,
                 ordered_ids,
+                expected_order,
                 now,
                 reply,
             } => {
@@ -3970,6 +3974,7 @@ fn run_worker(
                     operation_id,
                     scope,
                     ordered_ids,
+                    expected_order,
                     now,
                 ));
             }

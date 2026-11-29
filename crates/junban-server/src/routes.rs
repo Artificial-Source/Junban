@@ -911,10 +911,10 @@ pub async fn reorder_tasks(
 ) -> Result<Json<MutationResponse>, ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json(payload, &request_id)?;
-    let (scope, ordered_ids) = payload.into_parts(&request_id)?;
+    let (scope, ordered_ids, expected_order) = payload.into_parts(&request_id)?;
     let mutation = state
         .service
-        .reorder_tasks(operation_id, scope, ordered_ids)
+        .reorder_tasks(operation_id, scope, ordered_ids, expected_order)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(mutation.into()))

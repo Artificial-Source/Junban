@@ -18343,6 +18343,14 @@
         "type": "object",
         "required": ["ordered_ids"],
         "properties": {
+          "expected_order": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current relative order of the pending siblings to reorder. If present, ordered_ids\nmust permute these IDs only; unlisted siblings keep their slots."
+          },
           "ordered_ids": {
             "type": "array",
             "items": {

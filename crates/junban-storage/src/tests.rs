@@ -1440,6 +1440,7 @@ async fn reorder_requires_permutation_and_bulk_cap() {
                 parent_id: Some(None),
             },
             vec![ids[2], ids[0], ids[1]],
+            None,
             now(),
         )
         .await
@@ -1454,6 +1455,7 @@ async fn reorder_requires_permutation_and_bulk_cap() {
                     parent_id: Some(None),
                 },
                 vec![ids[0], ids[0]],
+                None,
                 now(),
             )
             .await,
@@ -1474,6 +1476,81 @@ async fn reorder_requires_permutation_and_bulk_cap() {
             .await,
         Err(RepositoryError::Validation(_))
     ));
+}
+
+#[tokio::test]
+async fn subset_reorder_uses_current_slots_and_rejects_stale_visible_tasks() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut ids = Vec::new();
+    for title in ["a", "b", "hidden a", "hidden b"] {
+        ids.push(create_simple(&repository, title).await.task().unwrap().id);
+    }
+    let [a, b, hidden_a, hidden_b]: [TaskId; 4] = ids.try_into().unwrap();
+    let scope = ReorderScope {
+        project_id: Some(None),
+        section_id: Some(None),
+        parent_id: Some(None),
+    };
+    for hidden in [[hidden_a, hidden_b], [hidden_b, hidden_a]] {
+        repository
+            .reorder_tasks(
+                operation(),
+                scope.clone(),
+                vec![a, hidden[0], b, hidden[1]],
+                None,
+                now(),
+            )
+            .await
+            .unwrap();
+    }
+
+    repository
+        .reorder_tasks(
+            operation(),
+            scope.clone(),
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let page = repository
+        .list_tasks(query, list_as_of_str("2026-07-28"))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.tasks
+            .into_iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        vec![b, hidden_b, a, hidden_a],
+    );
+    assert_eq!(
+        repository
+            .reorder_tasks(
+                operation(),
+                scope.clone(),
+                vec![b, a],
+                Some(vec![a, b]),
+                now(),
+            )
+            .await,
+        Err(RepositoryError::Conflict),
+    );
+    repository
+        .complete_task(operation(), a, now(), temporal())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .reorder_tasks(operation(), scope, vec![a, b], Some(vec![b, a]), now())
+            .await,
+        Err(RepositoryError::Conflict),
+    );
 }
 
 #[tokio::test]
@@ -2194,6 +2271,7 @@ async fn db_p2_003_move_order_anchors_restore_sibling_order_on_undo() {
                 parent_id: Some(None),
             },
             ids.clone(),
+            None,
             now(),
         )
         .await

@@ -110,6 +110,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         operation_id: OperationId,
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
+        expected_order: Option<Vec<TaskId>>,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 

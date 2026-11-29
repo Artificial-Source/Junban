@@ -345,6 +345,7 @@ async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile(
         .await;
     assert_eq!(restored.status(), StatusCode::OK);
     assert_eq!(json(restored).await, json!({ "restart_required": true }));
+    assert_eq!(staged_file_count(&target.directory.join("profile")), 0);
     assert_eq!(
         target.request(get(&original_path)).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -1043,7 +1044,7 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
 
     let mut candidates = vec![Vec::new(), bad_magic, truncated, bad_version, bad_hash];
     candidates.extend(hostile_rows);
-    for candidate in candidates.into_iter().map(Bytes::from) {
+    for (case, candidate) in candidates.into_iter().map(Bytes::from).enumerate() {
         for path in [VALIDATE, "/api/v1/backup/restore"] {
             let response = context
                 .request(
@@ -1056,9 +1057,13 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
             assert_eq!(
                 response.status(),
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "{path}"
+                "{path} rejected fixture {case}"
             );
-            assert_eq!(staged_file_count(&context.directory.join("profile")), 0);
+            assert_eq!(
+                staged_file_count(&context.directory.join("profile")),
+                0,
+                "{path} left staging files for rejected fixture {case}"
+            );
             assert!(context.state.maintenance().is_normal());
             assert_eq!(
                 context.state.service.get_sync_state().await.unwrap(),

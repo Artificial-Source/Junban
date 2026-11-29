@@ -74,3 +74,16 @@ Leave independent historical PNGs and manifests immutable. Approve a new targete
 for a named intended change after inspection; retain the previous authority and do not mask or relax
 unexpected pixels. Neither the QA screenshot driver nor the comparison substitutes for production
 behavior journeys or physical keyboard/touch/zoom testing.
+
+## Source detector preflight
+
+The Impeccable changed-TSX scan on the composed UI returned four warnings (exit 2, design feedback,
+not a browser-test failure). Each flagged style was already present at `3b4e1d2`:
+
+- `ai-color-palette`, `src/ui/plugins/components/PluginCard.tsx:64,69`: violet and indigo preset
+  gradients. A future restyling could use an incumbent solid accent instead.
+- `side-tab`, `src/ui/views/calendar/CalendarTaskCard.tsx:94`: existing 2px/3px side borders. A
+  future redesign could use a subtler accent; preserve project identification if changed.
+
+No restyling is proposed by the evidence package. The source scan does not establish rendered
+contrast, focus, or touch behavior.

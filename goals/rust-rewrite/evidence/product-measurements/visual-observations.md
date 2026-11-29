@@ -30,12 +30,15 @@ mask, pixel threshold, or tolerance was changed.
   differences are concentrated in changed navigation and the darkened composer. The desktop board
   still has its lanes and cards; the composer above it moves their positions. Quick Add changes are
   concentrated in the modal composer and template shell.
-- **Desktop task detail:** 20,757 differing pixels in both the editor and underlying planner. The
-  larger editor difference needs separate review, not automatic acceptance as shared chrome.
-- **Calendar Month mobile:** 6,670 differing pixels. The bottom nav and removed floating button are
-  expected; the diff also reaches the header and date positions. Leave this unexplained until a
-  matched desktop-base comparison. Calendar Day, Calendar Week desktop, and the historical
-  reminder/recurrence comparator passed on the candidate as written.
+- **Desktop task detail:** 20,757 differing pixels in both the editor and underlying planner.
+  The backdrop moved down with the taller composer, but the description box starts at the same
+  position and contains less top padding in the composed editor. The controls below it move up.
+  That interior difference needs a matched clean-base run, not acceptance as shared chrome.
+- **Calendar Month mobile:** 6,670 differing pixels. Beside expected phone-nav changes, the
+  calendar grid moves down with the new 44-pixel mobile period controls. In four interior bands,
+  the lead's check matched all 901 salient pixels after a 6-pixel vertical translation. Verify
+  the header and bottom regions against the matched desktop base. Calendar Day, Calendar Week
+  desktop, and the historical reminder/recurrence comparator passed as written.
 - **Review and Settings journeys:** three historical review selectors matched both More and Today
   buttons; the desktop Settings locator looked for a button rather than the new link. These
   were journey failures before screenshot, not pixel deviations. The lead owns the corrected

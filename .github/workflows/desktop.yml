@@ -62,13 +62,7 @@ jobs:
             delayed_cross_process_paste_after_copy_returns -- --ignored
       - name: Test native singleton, login and file permissions
         if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            # The ACL test spawns Windows PowerShell through Cargo.
-            unset PSModulePath
-          fi
-          cargo test --locked --release -p junban-desktop --all-features
+        run: cargo test --locked --release -p junban-desktop --all-features
       - name: Install the separate hosted-browser test peer
         if: runner.os == 'Linux'
         run: pnpm exec playwright install chromium --with-deps

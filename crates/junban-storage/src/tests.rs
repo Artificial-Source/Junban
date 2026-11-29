@@ -4420,6 +4420,63 @@ async fn reminder_snooze_dismiss_idempotent_restart_and_undo() {
 }
 
 #[tokio::test]
+async fn undo_dismissal_restores_reminder_intent_but_not_the_revoked_claim() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let id = create_with_remind_at(&repo, "due", "2026-07-28T11:00:00Z").await;
+    let t0: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+    let lease = repo
+        .acquire_reminder_lease(t0, DEFAULT_REMINDER_LEASE_SECS)
+        .await
+        .unwrap();
+    let claim = || repo.claim_due_reminders(lease.fence_term.clone(), t0, 1, 90);
+    let first = claim().await.unwrap().pop().unwrap();
+    let settle = |attempt| {
+        repo.settle_reminder_delivered(
+            lease.fence_term.clone(),
+            id,
+            first.remind_at,
+            attempt,
+            ReminderChannel::InApp,
+            t0,
+        )
+    };
+
+    let dismissal = operation();
+    repo.dismiss_reminder(dismissal, id, t0).await.unwrap();
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+    repo.undo(dismissal, operation(), t0).await.unwrap();
+
+    assert_eq!(
+        repo.get_task(id).await.unwrap().remind_at,
+        Some(first.remind_at)
+    );
+    let rows = repo.list_task_reminders(id).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, ReminderOccurrenceState::Pending);
+    assert_eq!(rows[0].claim_term, None);
+    assert_eq!(rows[0].claim_expires_at, None);
+    assert_eq!(rows[0].attempts, first.claim_attempt);
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+
+    let fresh = claim().await.unwrap().pop().unwrap();
+    assert_eq!(fresh.task_id, id);
+    assert_eq!(fresh.claim_attempt, first.claim_attempt + 1);
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+    settle(fresh.claim_attempt).await.unwrap();
+}
+
+#[tokio::test]
 async fn reminder_control_plane_does_not_bump_task_revision() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

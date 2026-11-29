@@ -37,7 +37,9 @@ class NativeUi:
             raise HostedUiUnavailable(result.stderr.strip() or result.stdout.strip())
         if result.returncode == 3:
             return False
-        result.check_returncode()
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip()
+            raise RuntimeError(f"{self.system} native UI probe exited {result.returncode}: {detail}")
         return True
 
     def observe(self, pid, text, *, prefix=False, seconds=40):

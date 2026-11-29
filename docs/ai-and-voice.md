@@ -54,6 +54,7 @@ All provider base URLs reject URL userinfo, query strings, and fragments. Model 
 - Raw provider and speech secrets live only in the profile-private file `ai-secrets.json` (owner-only on Unix). Settings store a random **credential id**, never the secret.
 - A credential write names the exact destination last confirmed by the server. For chat this is the provider and stored `base_url` (which may be null); for speech it is the STT or TTS provider. A mismatch returns `409 credential_destination_changed` without replacing the existing binding. Reload the settings and review the destination before entering the key again.
 - Config and chat APIs return presence metadata only (`present: true/false`). Secrets are never logged, returned in errors, written into SQLite events/receipts, or included in complete backups.
+- Rotating the Junban operator token closes AI response streams opened with the old token, including history replays. An active provider run is cancelled as on disconnect.
 - Restore clears AI enablement and credential bindings from settings and does not read or write `ai-secrets.json`. Re-enter keys after restore if you still need cloud AI or cloud speech.
 - At most 32 private AI secrets per profile; each value is capped at 8 KiB.
 - Cloud providers send prompts and assembled task context to that provider’s endpoint. Loopback providers keep traffic on the machine when the endpoint is local. Custom HTTPS is operator-authored — review the URL before saving.

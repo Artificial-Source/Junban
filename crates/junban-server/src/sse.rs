@@ -159,9 +159,21 @@ impl StreamAuthority {
             output = work => Some(output),
         }
     }
+
+    pub(crate) fn bind(
+        self,
+        receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
+        permit: SseConnectionPermit,
+    ) -> ChannelStream {
+        ChannelStream {
+            receiver,
+            authority: self,
+            _permit: permit,
+        }
+    }
 }
 
-struct ChannelStream {
+pub(crate) struct ChannelStream {
     receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
     authority: StreamAuthority,
     _permit: SseConnectionPermit,
@@ -230,12 +242,7 @@ pub(crate) fn authorized_sse<F: Future<Output = ()> + Send + 'static>(
         }
     });
 
-    Sse::new(ChannelStream {
-        receiver: stream_receiver,
-        authority,
-        _permit: permit,
-    })
-    .keep_alive(
+    Sse::new(authority.bind(stream_receiver, permit)).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
             .text("keepalive"),

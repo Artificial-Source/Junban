@@ -2100,10 +2100,13 @@ fn resolve_principal(
     let presented = presented?;
     let path = request.uri().path();
     let rotation = request.method() == Method::POST && path == "/api/v1/auth/rotate";
-    let session = matches!(
-        path,
-        "/api/v1/events" | "/api/v1/reminders/events" | "/api/v1/plugins/contributions/events"
-    )
+    let ai_session_post =
+        request.method() == Method::POST && path.starts_with("/api/v1/ai/sessions/");
+    let session = (ai_session_post
+        || matches!(
+            path,
+            "/api/v1/events" | "/api/v1/reminders/events" | "/api/v1/plugins/contributions/events"
+        ))
     .then(|| {
         state
             .session_cancel

@@ -43,7 +43,7 @@ use crate::{
     ai_tool_transcript::bound_chat_read_result,
     error::{ApiError, validation_error},
     routes_ai::CreateAiResponseRequest,
-    sse::SseConnectionPermit,
+    sse::{ChannelStream, SseConnectionPermit, StreamAuthority},
 };
 
 pub const AI_RESPONSE_CHANNEL_CAPACITY: usize = 64;
@@ -87,9 +87,62 @@ pub enum AiRunEventType {
 
 pub type AiSse = Sse<KeepAliveStream<AiResponseStream>>;
 
+pub(crate) struct AiStreamPermit {
+    connection: SseConnectionPermit,
+    authority: StreamAuthority,
+}
+
+impl AiStreamPermit {
+    pub(crate) async fn acquire(
+        state: &ServerState,
+        request_id: &RequestId,
+        authority: StreamAuthority,
+    ) -> Result<(Self, tokio::sync::OwnedMutexGuard<()>), ApiError> {
+        let connection = crate::routes::stream_permit(state, request_id)?;
+        let serial = authority
+            .until_cancelled(Arc::clone(&state.ai_reconfigure).lock_owned())
+            .await
+            .ok_or_else(|| crate::routes::stream_ended(request_id))?;
+        Ok((
+            Self {
+                connection,
+                authority,
+            },
+            serial,
+        ))
+    }
+
+    fn channel(&self) -> (AiOutput, mpsc::Receiver<Result<SseEvent, Infallible>>) {
+        let (queue, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+        (
+            AiOutput {
+                queue,
+                authority: self.authority.clone(),
+            },
+            receiver,
+        )
+    }
+
+    fn response(
+        self,
+        receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
+        cancel: Option<(Arc<AiRuntimeSupervisor>, AiRunId)>,
+    ) -> AiSse {
+        Sse::new(AiResponseStream {
+            events: self.authority.bind(receiver, self.connection),
+            cancel,
+        })
+        .keep_alive(chat_keep_alive())
+    }
+}
+
+struct AiOutput {
+    queue: mpsc::Sender<Result<SseEvent, Infallible>>,
+    authority: StreamAuthority,
+}
+
 pub struct AiResponseStream {
-    receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
-    _permit: SseConnectionPermit,
+    events: ChannelStream,
     cancel: Option<(Arc<AiRuntimeSupervisor>, AiRunId)>,
 }
 
@@ -97,7 +150,7 @@ impl Stream for AiResponseStream {
     type Item = Result<SseEvent, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.receiver.poll_recv(context)
+        Pin::new(&mut self.events).poll_next(context)
     }
 }
 
@@ -252,7 +305,7 @@ pub(crate) async fn start_prepared_response<F>(
     state: ServerState,
     request_id: RequestId,
     identity: AiResponseIdentity,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     prepared_provider: PreparedProviderResponse,
     prepare: F,
@@ -260,7 +313,7 @@ pub(crate) async fn start_prepared_response<F>(
 where
     F: std::future::Future<Output = Result<PreparedAiResponse, AppError>> + Send + 'static,
 {
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     let (ready_sender, ready_receiver) = tokio::sync::oneshot::channel();
     let setup_state = state.clone();
     let setup_request_id = request_id.clone();
@@ -352,9 +405,8 @@ where
                 running,
             },
             guard,
-            prepared_provider.endpoint,
-            prepared_provider.request,
-            prepared_provider.metadata,
+            prepared_provider,
+            Arc::clone(setup_state.ai_runtime()),
             sender,
         )
         .await;
@@ -369,20 +421,19 @@ where
             &request_id,
         )
     })??;
-    Ok(sse(AiResponseStream {
+    Ok(permit.response(
         receiver,
-        _permit: permit,
-        cancel: Some((Arc::clone(state.ai_runtime()), identity.run_id)),
-    }))
+        Some((Arc::clone(state.ai_runtime()), identity.run_id)),
+    ))
 }
 
-pub async fn start_response(
+pub(crate) async fn start_response(
     state: ServerState,
     request_id: &RequestId,
     session_id: AiSessionId,
     operation_id: OperationId,
     body: CreateAiResponseRequest,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<AiSse, ApiError> {
     validate_user_message(&body.message, request_id)?;
@@ -507,9 +558,9 @@ pub async fn start_response(
             return replay_response(&state, identity, run, permit, serial, request_id).await;
         }
     };
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     let runtime = Arc::clone(state.ai_runtime());
-    let cancel = Some((runtime, identity.run_id));
+    let cancel = Some((Arc::clone(&runtime), identity.run_id));
     let durable = DurableRun {
         service: state.service.clone(),
         identity,
@@ -518,20 +569,9 @@ pub async fn start_response(
     // Generation cannot start until the full preflight/persistence/admission
     // sequence releases the same permit used by AI reconfiguration.
     drop(serial);
-    tokio::spawn(orchestrate(
-        durable,
-        guard,
-        provider.endpoint,
-        provider.request,
-        provider.metadata,
-        sender,
-    ));
+    tokio::spawn(orchestrate(durable, guard, provider, runtime, sender));
 
-    Ok(sse(AiResponseStream {
-        receiver,
-        _permit: permit,
-        cancel,
-    }))
+    Ok(permit.response(receiver, cancel))
 }
 
 async fn verify_user_receipt(
@@ -677,7 +717,7 @@ pub(crate) async fn resume_prepared_response(
     state: &ServerState,
     identity: AiResponseIdentity,
     mut run: AiRunState,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
 ) -> Result<Sse<KeepAliveStream<AiResponseStream>>, ApiError> {
@@ -699,7 +739,7 @@ async fn replay_response(
     state: &ServerState,
     identity: AiResponseIdentity,
     run: AiRunState,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
 ) -> Result<Sse<KeepAliveStream<AiResponseStream>>, ApiError> {
@@ -716,7 +756,7 @@ async fn replay_response(
         .await
         .map_err(|_| replay_unavailable(request_id))?;
     validate_replay_message(&assistant, &run, identity, request_id)?;
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     drop(serial);
     tokio::spawn(async move {
         let mut sequence = 1;
@@ -792,11 +832,7 @@ async fn replay_response(
         )
         .await;
     });
-    Ok(sse(AiResponseStream {
-        receiver,
-        _permit: permit,
-        cancel: None,
-    }))
+    Ok(permit.response(receiver, None))
 }
 
 fn validate_replay_message(
@@ -856,10 +892,36 @@ struct RoundSnapshot {
 async fn orchestrate(
     durable: DurableRun,
     guard: AiRunGuard,
+    provider: PreparedProviderResponse,
+    runtime: Arc<AiRuntimeSupervisor>,
+    sender: AiOutput,
+) {
+    let run_id = guard.run_id();
+    let authority = sender.authority.clone();
+    let work = run_provider(
+        durable,
+        guard,
+        provider.endpoint,
+        provider.request,
+        provider.metadata,
+        sender,
+    );
+    tokio::pin!(work);
+    if authority.until_cancelled(&mut work).await.is_none() {
+        // Don't drop the run future: cancellation still has to terminalize its
+        // durable message and any pending approval, just as on disconnect.
+        let _ = runtime.cancel_run(run_id);
+        work.await;
+    }
+}
+
+async fn run_provider(
+    durable: DurableRun,
+    guard: AiRunGuard,
     endpoint: ProviderEndpoint,
     mut request: ProviderChatRequest,
     metadata: AiContextMetadata,
-    sender: mpsc::Sender<Result<SseEvent, Infallible>>,
+    sender: AiOutput,
 ) {
     let started = envelope(
         durable.identity.run_id,
@@ -893,13 +955,13 @@ async fn orchestrate(
 
         let result = guard
             .chat_stream(&endpoint, &request, |event| {
-                let sender = sender.clone();
+                let queue = &sender.queue;
                 let guard = &guard;
                 let accumulator = &accumulator;
                 async move {
                     let permit = tokio::select! {
                         () = guard.wait_cancelled() => return Err(ProviderError::Cancelled),
-                        permit = sender.reserve_owned() => permit.map_err(|_| ProviderError::Cancelled)?,
+                        permit = queue.reserve() => permit.map_err(|_| ProviderError::Cancelled)?,
                     };
                     guard
                         .commit_provider_output(|| {
@@ -1133,7 +1195,7 @@ async fn orchestrate(
                 terminal = Some(AiTerminalOutcome::Cancelled);
                 break;
             }
-            permit = sender.clone().reserve_owned() => match permit {
+            permit = sender.queue.reserve() => match permit {
                 Ok(permit) => permit,
                 Err(_) => {
                     guard.cancel();
@@ -1583,14 +1645,14 @@ fn next_envelope(
 
 async fn send_guarded_event(
     guard: &AiRunGuard,
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
+    sender: &AiOutput,
     accumulator: &Mutex<StreamAccumulator<'_>>,
     event_type: AiRunEventType,
     payload: Value,
 ) -> bool {
     let permit = tokio::select! {
         () = guard.wait_cancelled() => return false,
-        permit = sender.clone().reserve_owned() => match permit {
+        permit = sender.queue.reserve() => match permit {
             Ok(permit) => permit,
             Err(_) => {
                 guard.cancel();
@@ -1727,7 +1789,7 @@ fn terminal_event(
 }
 
 async fn send_static_failed(
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
+    sender: &AiOutput,
     run_id: AiRunId,
     sequence: &mut u64,
     assistant_message_id: Option<junban_domain::AiMessageId>,
@@ -2010,24 +2072,23 @@ fn encode_envelope(envelope: AiRunSseEnvelope) -> Option<SseEvent> {
         .map(|data| SseEvent::default().data(data))
 }
 
-async fn send_envelope(
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
-    envelope: AiRunSseEnvelope,
-) -> bool {
+async fn send_envelope(sender: &AiOutput, envelope: AiRunSseEnvelope) -> bool {
     let Some(event) = encode_envelope(envelope) else {
         return false;
     };
-    sender.send(Ok(event)).await.is_ok()
+    matches!(
+        sender
+            .authority
+            .until_cancelled(sender.queue.send(Ok(event)))
+            .await,
+        Some(Ok(()))
+    )
 }
 
 fn chat_keep_alive() -> KeepAlive {
     KeepAlive::new()
         .interval(Duration::from_secs(15))
         .text("keepalive")
-}
-
-fn sse(stream: AiResponseStream) -> Sse<KeepAliveStream<AiResponseStream>> {
-    Sse::new(stream).keep_alive(chat_keep_alive())
 }
 
 fn validate_user_message(message: &str, request_id: &RequestId) -> Result<(), ApiError> {
@@ -2146,7 +2207,11 @@ pub(crate) async fn run_provider_fixture(
         .ai_runtime()
         .admit_run(identity.run_id, RUN_GENERATION)
         .unwrap();
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let permit = AiStreamPermit {
+        connection: state.try_acquire_sse().unwrap(),
+        authority: StreamAuthority::new(Default::default(), Default::default(), None),
+    };
+    let (sender, receiver) = permit.channel();
     tokio::spawn(orchestrate(
         DurableRun {
             service: state.service.clone(),
@@ -2154,16 +2219,17 @@ pub(crate) async fn run_provider_fixture(
             running,
         },
         guard,
-        endpoint,
-        prepared.request,
-        prepared.metadata,
+        PreparedProviderResponse {
+            endpoint,
+            ..prepared
+        },
+        Arc::clone(state.ai_runtime()),
         sender,
     ));
-    sse(AiResponseStream {
+    permit.response(
         receiver,
-        _permit: state.try_acquire_sse().unwrap(),
-        cancel: Some((Arc::clone(state.ai_runtime()), identity.run_id)),
-    })
+        Some((Arc::clone(state.ai_runtime()), identity.run_id)),
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -2345,7 +2411,7 @@ mod tests {
             production_chat.contains("pub type AiSse = Sse<KeepAliveStream<AiResponseStream>>;")
         );
         assert!(!production_chat.contains("routes_ai_turns"));
-        assert!(actions.contains("AiSse, PreparedPrompt"));
+        assert!(actions.contains("Result<AiSse, ApiError>"));
         assert!(!actions.contains("crate::routes_ai_turns::AiSse"));
         assert!(!routes.contains("pub type AiSse"));
     }

@@ -74,6 +74,8 @@ pub enum PluginHostProcessError {
     ExecutableNotRegular,
     #[error("the plugin host executable is not executable")]
     ExecutableNotExecutable,
+    #[error("plugins cannot run from this installation; reinstall in a trusted location")]
+    InstallationUntrusted,
     #[error("the plugin host process could not be started")]
     SpawnFailed,
     #[error("the plugin host handshake exceeded its control deadline")]

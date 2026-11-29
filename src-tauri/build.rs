@@ -5,6 +5,7 @@ fn main() {
         "desktop_bootstrap",
         "desktop_status",
         "desktop_window_action",
+        "desktop_quit",
         "desktop_set_autostart",
         "desktop_set_shortcut",
         "desktop_copy_token",

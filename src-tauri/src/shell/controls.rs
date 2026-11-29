@@ -219,6 +219,18 @@ pub(super) async fn desktop_hide_capture(
     Ok(())
 }
 #[tauri::command]
+pub(super) async fn desktop_quit(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<(), String> {
+    let _s = desktop.admit(&window, window.label()).await?;
+    if !window.is_focused().map_err(err)? {
+        return Err("Quit requires the focused Junban window".into());
+    }
+    quit(window.app_handle());
+    Ok(())
+}
+#[tauri::command]
 pub(super) async fn desktop_recovered_capture_draft(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,

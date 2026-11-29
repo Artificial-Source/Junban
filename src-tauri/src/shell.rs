@@ -470,6 +470,7 @@ pub fn run() {
             controls::desktop_bootstrap,
             controls::desktop_status,
             controls::desktop_window_action,
+            controls::desktop_quit,
             controls::desktop_set_autostart,
             controls::desktop_set_shortcut,
             controls::desktop_copy_token,

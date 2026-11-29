@@ -19,8 +19,8 @@ import {
   FIXTURE_PTT_LISTENING,
   FIXTURE_PTT_TRANSCRIBING,
   FIXTURE_VAD_GRACE,
-  type VoiceFixture,
-} from "../../voice";
+} from "../../voice/fixtures";
+import type { VoiceFixture } from "../../voice/types";
 
 const CLOCK_MS = Date.parse(PHASE6_FIXED_CLOCK);
 

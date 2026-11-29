@@ -227,7 +227,7 @@ export function BlockEditorDialog({
           </h2>
           {values.seriesEdit && (
             <p className="mt-1 text-xs text-warning" data-testid="series-edit-notice">
-              Editing the recurring series owner. Phase 3 has no single-occurrence exceptions.
+              Changes apply to the whole recurring series, not just this occurrence.
             </p>
           )}
         </div>

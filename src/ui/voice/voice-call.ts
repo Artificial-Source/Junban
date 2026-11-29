@@ -21,7 +21,7 @@ export type StartCallOptions = {
 };
 
 export function startCall(rt: VoiceRuntime, options: StartCallOptions): void {
-  if (options.fixture) return;
+  if (__JUNBAN_QA__ && options.fixture) return;
   if (!rt.enabled || rt.callActive.current) return;
   if (!options.sttReady || !options.ttsAvailable) return;
 
@@ -112,7 +112,7 @@ export function beginBrowserCallListenLoop(
   rt: VoiceRuntime,
   options: BrowserCallLoopOptions,
 ): (() => void) | null {
-  if (options.fixture) return null;
+  if (__JUNBAN_QA__ && options.fixture) return null;
   if (!options.isCallActive) return null;
   if (options.phase !== "listening") return null;
   const conf = rt.settings.current;

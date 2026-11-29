@@ -1,5 +1,5 @@
 /**
- * Wave 3 local AI tool names and badge presentation metadata.
+ * AI tool names and badge presentation metadata.
  * Display only — does not invent authority beyond the server registry.
  */
 
@@ -30,7 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** Canonical Wave 3f.1 tool names (server registry). */
+/** Canonical tool names from the server registry. */
 export const AI_TOOL_NAMES = [
   "create_task",
   "update_task",

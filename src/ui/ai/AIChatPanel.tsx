@@ -99,11 +99,12 @@ export function AIChatPanel({
   localStt = null,
   localTts = null,
   conversationOptions,
-  fixture,
+  fixture: qaFixture,
 }: AIChatPanelProps) {
+  const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
   // Any fixture view-model disables conversation + local-voice side effects,
   // not only fixtures that inject messages (prevents partial fixture leaks).
-  const fixtureActive = Boolean(fixture);
+  const fixtureActive = __JUNBAN_QA__ && Boolean(fixture);
   const conversation = useAiConversation({
     ...conversationOptions,
     focusedTaskId,

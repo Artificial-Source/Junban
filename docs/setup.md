@@ -37,6 +37,7 @@ The frontend uses:
 ```bash
 pnpm dev                 # Vite dev server
 pnpm build               # production frontend build to dist/
+pnpm build:qa            # separate browser harness build to target/qa-web/
 pnpm format:check        # Prettier check
 pnpm format:write        # Prettier write
 pnpm lint                # Oxlint
@@ -54,6 +55,8 @@ pnpm bench:scale:quick           # non-authoritative Phase 2 scale smoke (500 ta
 pnpm bench:scale                 # Phase 2 10_000-task scale protocol
 pnpm bench:self-check            # protocol constant / argument checks
 ```
+
+Build both artifacts before running the full browser suite. Its functional, accessibility, and network tests use `dist/` for real product routes; fixture-based scenes use `target/qa-web/`. The opt-in local voice acceptance driver prints the temporary directory containing the current run's report and never overwrites historical evidence.
 
 Hosted-server evidence requires a release binary, production `dist/`, and Linux cgroup v2 with `systemd --user`. Scale mode also needs the dev-only seeder:
 
@@ -110,7 +113,7 @@ cargo run --locked -p junban-server -- \
 
 The default listener is `127.0.0.1:4219`. `--bind` changes the listener and repeatable `--host` values add exact raw Host header values (include the port when clients send one). The default private profile directory is OS-appropriate: `$XDG_DATA_HOME/junban` or `$HOME/.local/share/junban` on Linux/BSD, `$HOME/Library/Application Support/Junban` on macOS, and `%LOCALAPPDATA%/Junban` on Windows. When the required environment data is unavailable the server falls back to `./data`. `--data-dir` overrides the default. The server creates a private bearer token at `<profile>/access-token`. Its versioned `<profile>/runtime.json` contains the loopback discovery address, process and instance IDs, and the owner’s per-start TLS key pin, never a bearer. Do not paste the token into query strings or logs. To open the browser shell, use one nonempty `#access_token=<token>` fragment; the client stores it in `sessionStorage` and immediately removes it from the URL. API clients can send `Authorization: Bearer <token>` directly. Graceful shutdown accepts Ctrl-C on every platform and also SIGTERM on Unix, then removes runtime metadata and releases the profile lock.
 
-### CLI and MCP (Phase 5)
+### CLI and MCP
 
 Release binaries `junban` and `junban-mcp` share the server profile path defaults. Full CLI usage is documented in [`cli.md`](cli.md).
 
@@ -135,7 +138,7 @@ junban auth revoke <credential-id> --confirm revoke
 
 `auth create` generates the credential id and high-entropy token locally, writes the token to the private `--write-token` path first (never overwrites), then registers the hash with the server. Success output includes metadata and the file path but never the raw token. Destructive operator commands require an explicit `--confirm` value. Automatic local discovery may use the profile operator token; explicit `--server` always uses the credential-file contract.
 
-`junban-mcp` is a persistent stdio server over the same session/catalog; Wave 3 completes MCP tools/resources/prompts. Stdout is MCP frames only.
+`junban-mcp` is a persistent stdio server that exposes tools, resources, and prompts over the same session and automation catalog. Stdout is MCP frames only.
 
 Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
 

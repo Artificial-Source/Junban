@@ -7,19 +7,18 @@ use junban_domain::{
     AiApprovalId, AiCredentialId, AiMemory, AiMemoryId, AiMessage, AiMessageId, AiRunId,
     AiRunState, AiSecretMetadata, AiSession, AiSessionId, AiToolApproval, AppSettings,
     ClaimedReminder, Comment, CommentBody, CommentId, DEFAULT_REMINDER_CLAIM_LIMIT,
-    DEFAULT_REMINDER_CLAIM_SECS, DEFAULT_REMINDER_LEASE_SECS, DailyCapacityMinutes, EntityName,
-    FilterQuery, HexColor, MAX_BULK_IDS, MAX_CALENDAR_TASKS, MAX_QUERY_PAGE_LIMIT,
-    MAX_TIMEBLOCK_RANGE_ITEMS, MarkdownText, NudgeRuleKind, OperationId, ProjectId, RelationKind,
-    ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
-    ReminderOccurrence, SavedFilterId, SectionId, SettingsPatch, TagId, TagName, Task,
-    TaskActivity, TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle,
-    TemplateId, TimeBlock, TimeBlockDraft, TimeBlockId, TimeSlot, TimeSlotDraft, TimeSlotId,
-    TransferApply, TransferError, TransferFormat, TransferPreview, ValidationError, WeekStart,
-    civil_occurrences_in_range, daily_plan_summary, dopamine_menu_task_ids, end_of_day_summary,
-    evaluate_nudges, preview_transfer, select_eat_the_frog, stats_summary, task_jar_candidates,
-    validate_calendar_date_range, validate_owner_lost_mark_limit, validate_preview_matches_apply,
-    validate_reminder_claim_limit, validate_reminder_lease_secs, validate_stats_date_range,
-    validate_timeblock_date_range, weekly_review_summary,
+    DEFAULT_REMINDER_CLAIM_SECS, DEFAULT_REMINDER_LEASE_SECS, DailyCapacityMinutes, MAX_BULK_IDS,
+    MAX_CALENDAR_TASKS, MAX_QUERY_PAGE_LIMIT, MAX_TIMEBLOCK_RANGE_ITEMS, NudgeRuleKind,
+    OperationId, ProjectId, RelationKind, ReminderChannel, ReminderDeliveryLease,
+    ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence, SavedFilterId, SectionId,
+    SettingsPatch, TagId, Task, TaskActivity, TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort,
+    TaskStatus, TemplateId, TimeBlock, TimeBlockDraft, TimeBlockId, TimeSlot, TimeSlotDraft,
+    TimeSlotId, TransferApply, TransferError, TransferFormat, TransferPreview, ValidationError,
+    WeekStart, civil_occurrences_in_range, daily_plan_summary, dopamine_menu_task_ids,
+    end_of_day_summary, evaluate_nudges, preview_transfer, select_eat_the_frog, stats_summary,
+    task_jar_candidates, validate_calendar_date_range, validate_owner_lost_mark_limit,
+    validate_preview_matches_apply, validate_reminder_claim_limit, validate_reminder_lease_secs,
+    validate_stats_date_range, validate_timeblock_date_range, weekly_review_summary,
 };
 
 use crate::requests::project_tasks;
@@ -191,18 +190,6 @@ where
             .map_err(AppError::from)
     }
 
-    /// Phase 1-compatible create used by the existing hosted routes.
-    pub async fn create_task_simple(
-        &self,
-        operation_id: OperationId,
-        title: String,
-        due_date: Option<Date>,
-    ) -> Result<CommittedMutation, AppError> {
-        let mut draft = TaskDraft::new(TaskTitle::new(title)?);
-        draft.due_date = due_date;
-        self.create_task(operation_id, draft).await
-    }
-
     pub async fn get_task(&self, task_id: TaskId) -> Result<Task, AppError> {
         self.repository.get_task(task_id).await.map_err(Into::into)
     }
@@ -217,23 +204,6 @@ where
             .patch_task(operation_id, task_id, patch, Timestamp::now())
             .await
             .map_err(AppError::from)
-    }
-
-    /// Phase 1-compatible title/due replace.
-    pub async fn replace_task(
-        &self,
-        operation_id: OperationId,
-        task_id: TaskId,
-        title: String,
-        due_date: Option<Date>,
-    ) -> Result<CommittedMutation, AppError> {
-        let patch = TaskPatch {
-            title: Some(TaskTitle::new(title)?),
-            due_date: Some(due_date),
-            due_time: Some(None),
-            ..TaskPatch::default()
-        };
-        self.patch_task(operation_id, task_id, patch).await
     }
 
     pub async fn complete_task(
@@ -376,13 +346,6 @@ where
             .list_tasks(query, as_of)
             .await
             .map_err(Into::into)
-    }
-
-    /// Phase 1-compatible unfiltered list.
-    pub async fn list_tasks_simple(&self) -> Result<TaskListPage, AppError> {
-        let as_of = TaskListAsOf::from_zoned(&ZonedDateTime::now())?;
-        self.list_tasks(TaskQuery::new().with_limit(100)?, as_of)
-            .await
     }
 
     pub async fn query_plugin_tasks(
@@ -1796,7 +1759,7 @@ where
             .map_err(AppError::from)
     }
 
-    /// Compatibility projection of persisted settings for Phase 3 temporal callers.
+    /// Projects persisted settings for the planning and timeblocking views.
     ///
     /// Samples the current system IANA zone on each read; zone is not persisted.
     pub async fn temporal_settings_from_store(&self) -> Result<TemporalSettings, AppError> {
@@ -2016,12 +1979,6 @@ where
             tasks,
             revision: collected.revision,
         })
-    }
-
-    /// Static Phase 3-compatible defaults derived from [`AppSettings`].
-    #[must_use]
-    pub fn temporal_settings(zone: &TimeZone) -> TemporalSettings {
-        default_temporal_settings(zone)
     }
 
     pub async fn eat_the_frog(
@@ -2611,62 +2568,13 @@ fn map_transfer_error(error: TransferError) -> AppError {
     }
 }
 
-/// Phase 3-compatible temporal defaults derived from [`AppSettings`].
-///
-/// Uses the caller-supplied zone name for the response projection only.
-#[must_use]
-pub fn default_temporal_settings(zone: &TimeZone) -> TemporalSettings {
-    TemporalSettings::from_app_settings(
-        &AppSettings::default_settings(),
-        zone.iana_name().unwrap_or("UTC"),
-    )
-}
-
-// Re-export constructors used by tests without forcing callers to import domain pieces.
-#[allow(dead_code)]
-pub fn project_draft(name: &str, color: &str) -> Result<ProjectDraft, ValidationError> {
-    Ok(ProjectDraft {
-        name: EntityName::new(name)?,
-        color: HexColor::new(color)?,
-        icon: None,
-        parent_id: None,
-        favorite: false,
-        archived: false,
-        view: Default::default(),
-        sort_order: Default::default(),
-    })
-}
-
-#[allow(dead_code)]
-pub fn tag_draft(name: &str, color: &str) -> Result<TagDraft, ValidationError> {
-    Ok(TagDraft {
-        name: TagName::new(name)?,
-        color: HexColor::new(color)?,
-    })
-}
-
-#[allow(dead_code)]
-pub fn filter_draft(name: &str, query: &str) -> Result<SavedFilterDraft, ValidationError> {
-    Ok(SavedFilterDraft {
-        name: EntityName::new(name)?,
-        query: FilterQuery::new(query)?,
-        color: None,
-        sort_order: Default::default(),
-    })
-}
-
-#[allow(dead_code)]
-pub fn empty_markdown() -> MarkdownText {
-    MarkdownText::empty()
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
     use super::*;
     use crate::{AffectedIds, EventCatchUp, EventType, ResourceRef, ResourceSnapshot, ResyncScope};
-    use junban_domain::{CivilTimeRange, TaskStatus};
+    use junban_domain::{CivilTimeRange, EntityName, HexColor, TaskStatus, TaskTitle};
     use uuid::Uuid;
 
     struct FakeRepository {
@@ -3867,7 +3775,10 @@ mod tests {
         let service = JunbanService::new(Arc::clone(&repository), Arc::clone(&sink));
 
         let actual = service
-            .create_task_simple(operation_id(), "Task".to_owned(), None)
+            .create_task(
+                operation_id(),
+                TaskDraft::new(TaskTitle::new("Task").unwrap()),
+            )
             .await
             .unwrap();
 
@@ -3882,10 +3793,16 @@ mod tests {
         let sink = Arc::new(RecordingSink::default());
         let service = JunbanService::new(Arc::clone(&repository), Arc::clone(&sink));
 
+        let result = match TaskTitle::new("  ") {
+            Ok(title) => {
+                service
+                    .create_task(operation_id(), TaskDraft::new(title))
+                    .await
+            }
+            Err(error) => Err(error.into()),
+        };
         assert_eq!(
-            service
-                .create_task_simple(operation_id(), "  ".to_owned(), None)
-                .await,
+            result,
             Err(AppError::Validation(ValidationError::EmptyTitle))
         );
         assert!(repository.calls.lock().unwrap().is_empty());
@@ -3900,7 +3817,16 @@ mod tests {
         let id = TaskId::new();
 
         service
-            .replace_task(operation_id(), id, "Changed".to_owned(), None)
+            .patch_task(
+                operation_id(),
+                id,
+                TaskPatch {
+                    title: Some(TaskTitle::new("Changed").unwrap()),
+                    due_date: Some(None),
+                    due_time: Some(None),
+                    ..TaskPatch::default()
+                },
+            )
             .await
             .unwrap();
         service.complete_task(operation_id(), id).await.unwrap();
@@ -4107,7 +4033,9 @@ mod tests {
         let sink = Arc::new(RecordingSink::default());
         let service = JunbanService::new(Arc::clone(&repository), Arc::clone(&sink));
 
-        assert_eq!(service.list_tasks_simple().await.unwrap().revision, 0);
+        let as_of = TaskListAsOf::from_zoned(&ZonedDateTime::now()).unwrap();
+        let query = TaskQuery::new().with_limit(100).unwrap();
+        assert_eq!(service.list_tasks(query, as_of).await.unwrap().revision, 0);
         assert_eq!(
             service.list_events(12).await.unwrap(),
             EventCatchUp::Page {
@@ -4128,7 +4056,10 @@ mod tests {
         let service = JunbanService::new(repository, Arc::clone(&sink));
 
         let actual = service
-            .create_task_simple(operation_id(), "Task".to_owned(), None)
+            .create_task(
+                operation_id(),
+                TaskDraft::new(TaskTitle::new("Task").unwrap()),
+            )
             .await
             .unwrap();
 

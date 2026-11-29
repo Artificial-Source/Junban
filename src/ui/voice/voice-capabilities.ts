@@ -57,7 +57,7 @@ export function resolveTtsAvailable(
     return localTts!.status === "ready";
   }
   if (settings.tts_provider === "browser") {
-    return fixture ? true : isBrowserTtsAvailable();
+    return (__JUNBAN_QA__ && fixture) || isBrowserTtsAvailable();
   }
   return false;
 }
@@ -73,7 +73,7 @@ export function resolveSttReady(
     return localStt!.status === "ready";
   }
   if (settings.stt_provider === "browser") {
-    return fixture ? true : isBrowserSttAvailable();
+    return (__JUNBAN_QA__ && fixture) || isBrowserSttAvailable();
   }
   return false;
 }

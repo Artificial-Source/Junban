@@ -169,7 +169,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const generationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const fixtureMode = useRef(resolveFixtureConfig() !== null).current;
+  const fixtureMode = useRef(__JUNBAN_QA__ && resolveFixtureConfig() !== null).current;
 
   const applyConfirmed = useCallback((response: AiConfigResponse) => {
     setConfirmed(response);
@@ -179,8 +179,8 @@ export function useAiConfigController(): UseAiConfigControllerResult {
   }, []);
 
   const refresh = useCallback(async () => {
-    const fixture = resolveFixtureConfig();
-    if (fixture) {
+    const fixture = __JUNBAN_QA__ ? resolveFixtureConfig() : null;
+    if (__JUNBAN_QA__ && fixture) {
       applyConfirmed(fixture);
       setProviders(fixtureAiProviders());
       setLoading(false);
@@ -281,7 +281,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
   }, [aiDraft, voiceDraft]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatusMessage("Fixture mode — changes are not saved.");
       return false;
     }
@@ -321,7 +321,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const deleteCredentialThenSave = useCallback(
     async (target: AiCredentialTargetDto = "ai_provider"): Promise<boolean> => {
-      if (fixtureMode) {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — changes are not saved.");
         return false;
       }
@@ -373,7 +373,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const submitCredential = useCallback(
     async (target: AiCredentialTargetDto, body: CredentialInput): Promise<boolean> => {
-      if (fixtureMode) {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — credentials are not stored.");
         return false;
       }
@@ -430,7 +430,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const removeCredential = useCallback(
     async (target: AiCredentialTargetDto): Promise<boolean> => {
-      if (fixtureMode) {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — credentials are not modified.");
         return false;
       }
@@ -456,7 +456,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
   );
 
   const discoverModels = useCallback(async () => {
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setDiscoveredModels([
         {
           id: "gpt-4.1",

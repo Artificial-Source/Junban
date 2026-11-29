@@ -157,7 +157,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setSettings(next);
     // Immutable visual fixtures own their explicit theme/appearance presentation.
     // Normal runtime still applies only the server-confirmed payload.
-    if (!new URLSearchParams(window.location.search).has("visual-fixture")) {
+    if (!__JUNBAN_QA__ || !new URLSearchParams(window.location.search).has("visual-fixture")) {
       applyAppearance(next.appearance);
     }
     setConfirmedDateTimePreferences({

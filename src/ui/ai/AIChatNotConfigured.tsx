@@ -13,7 +13,7 @@ export interface AIChatNotConfiguredProps {
 
 export function AIChatNotConfigured({ onClose, onOpenSettings, isView }: AIChatNotConfiguredProps) {
   // Immutable Phase 6 captures rendered the CTA without a filled accent chip.
-  const phase6Fixture = isPhase6VisualFixture();
+  const phase6Fixture = __JUNBAN_QA__ && isPhase6VisualFixture();
   const ctaClass = phase6Fixture
     ? `${isView ? "px-5 py-2.5" : "px-4 py-2"} text-sm text-on-surface flex items-center gap-2`
     : `${isView ? "px-5 py-2.5" : "px-4 py-2"} text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors flex items-center gap-2`;

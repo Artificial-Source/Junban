@@ -85,18 +85,21 @@ export function AppLayout() {
   // Route-backed overlays replace the pathname and query. Pin explicit fixture
   // identity for this app mount so a visual scene cannot start background work
   // after opening Settings.
-  const visualFixtureSearch = useRef(window.location.search).current;
-  const phase2VisualFixture = isVisualFixture(visualFixtureSearch, "phase-2");
-  const phase3VisualFixture = isVisualFixture(visualFixtureSearch, "phase-3");
-  const phase4VisualFixture = isVisualFixture(visualFixtureSearch, "phase-4");
-  const anyVisualFixture = new URLSearchParams(visualFixtureSearch).has("visual-fixture");
-  const visualFixtureParams = new URLSearchParams(visualFixtureSearch);
+  const [visualFixtureSearch] = useState(() => (__JUNBAN_QA__ ? window.location.search : ""));
+  const phase2VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-2");
+  const phase3VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-3");
+  const phase4VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-4");
+  const visualFixtureParams = __JUNBAN_QA__ ? new URLSearchParams(visualFixtureSearch) : null;
+  const anyVisualFixture = __JUNBAN_QA__ && visualFixtureParams?.has("visual-fixture") === true;
   const phase2TaskDetailVisualFixture =
-    phase2VisualFixture && visualFixtureParams.get("phase2-detail-fixture") === "1";
+    __JUNBAN_QA__ &&
+    phase2VisualFixture &&
+    visualFixtureParams?.get("phase2-detail-fixture") === "1";
   const phase2DetailVisualFixture =
+    __JUNBAN_QA__ &&
     phase2VisualFixture &&
     (phase2TaskDetailVisualFixture ||
-      visualFixtureParams.get("phase2-legacy-today-fixture") === "1");
+      visualFixtureParams?.get("phase2-legacy-today-fixture") === "1");
   const {
     route,
     view,
@@ -1041,7 +1044,7 @@ export function AppLayout() {
         {selectedTaskId &&
           detailTask &&
           detailTask.id === selectedTaskId &&
-          (phase2TaskDetailVisualFixture ? (
+          (__JUNBAN_QA__ && phase2TaskDetailVisualFixture ? (
             <Phase2TaskDetailVisualFixture
               task={detailTask}
               onClose={() => setSelectedTaskId(null)}

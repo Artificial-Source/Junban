@@ -1,4 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * Opt-in Phase 6 Wave 5 local-voice acceptance config.
@@ -8,6 +11,8 @@ import { defineConfig, devices } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "./tests/e2e",
+  // The driver supplies its own run directory via --output. Direct runs stay off-tree too.
+  outputDir: join(tmpdir(), `junban-local-voice-playwright-${randomUUID()}`),
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,

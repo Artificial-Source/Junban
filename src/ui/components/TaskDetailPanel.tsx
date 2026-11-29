@@ -109,8 +109,9 @@ export function TaskDetailPanel({
   page = false,
   onEnterFocusMode,
   onAskAi,
-  phase3VisualFixture = false,
+  phase3VisualFixture: qaPhase3 = false,
 }: TaskDetailPanelProps) {
+  const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
   const { catalog, mutationPhase, mutationError, revision, settings, runMutation } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
@@ -204,7 +205,7 @@ export function TaskDetailPanel({
     setParentResults([]);
     setShowParentSearch(false);
     setSubtaskTitle("");
-    setFixtureAddingSubtask(false);
+    if (__JUNBAN_QA__) setFixtureAddingSubtask(false);
     setRelSearch("");
     setRelResults([]);
     setShowRelSearch(false);

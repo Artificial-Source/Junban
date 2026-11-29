@@ -37,7 +37,8 @@ export function FiltersLabels({
 }: FiltersLabelsProps) {
   const { catalog } = useWorkspace();
   const { createTag, deleteTag, createSavedFilter } = useCatalogMutations();
-  const preservePhase2TemplateScene = isVisualFixture(window.location.search, "phase-2");
+  const preservePhase2TemplateScene =
+    __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-2");
 
   const [query, setQuery] = useState("");
   const [parsedFilter, setParsedFilter] = useState<ParsedFilterResponse | null>(null);

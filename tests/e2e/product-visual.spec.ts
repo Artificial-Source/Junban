@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import type { MutationResponse } from "../../src/ui/api/types";
+import type { CreateTaskRequest, MutationResponse } from "../../src/ui/api/types";
+import type { components } from "../../src/ui/api/generated";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 const DESKTOP = { width: 1440, height: 900 };
@@ -16,7 +17,17 @@ type Theme = "light" | "dark" | "nord";
 let workspace: ServerContext;
 let projectId: string;
 
-async function create(path: string, body: Record<string, unknown>) {
+type SeedBodies = {
+  "/projects": components["schemas"]["CreateProjectRequest"];
+  "/sections": components["schemas"]["CreateSectionRequest"];
+  "/tasks": CreateTaskRequest;
+} & {
+  [
+    path: `/tasks/${string}/reminders/reschedule`
+  ]: components["schemas"]["RescheduleReminderRequest"];
+};
+
+async function create<Path extends keyof SeedBodies>(path: Path, body: SeedBodies[Path]) {
   const response = await fetch(`${workspace.baseUrl}/api/v1${path}`, {
     method: "POST",
     headers: {
@@ -27,7 +38,10 @@ async function create(path: string, body: Record<string, unknown>) {
     },
     body: JSON.stringify(body),
   });
-  expect(response.ok, `Seed ${path}: HTTP ${response.status}`).toBe(true);
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Seed ${path}: HTTP ${response.status}: ${detail.slice(0, 512)}`);
+  }
   return ((await response.json()) as MutationResponse).event.snapshot;
 }
 
@@ -48,10 +62,13 @@ test.beforeAll(async () => {
     project_id: projectId,
     section_id: section.section.id,
   });
-  await create("/tasks", {
+  const recurring = await create("/tasks", {
     title: REPEATING_TASK,
     due_date: "2091-01-31",
     recurrence_rule: "monthly",
+  });
+  if (recurring?.resource_type !== "task") throw new Error("Task seed omitted its snapshot");
+  await create(`/tasks/${recurring.task.id}/reminders/reschedule`, {
     remind_at: "2091-01-30T10:00:00Z",
   });
   await create("/tasks", { title: "Bring reusable bags" });

@@ -3,8 +3,8 @@
  * Control-plane paths never send Idempotency-Key (covered by client tests too).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
-import { renderHook } from "./test-utils";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 
 const acquireReminderLease = vi.fn();
 const renewReminderLease = vi.fn();
@@ -29,6 +29,19 @@ vi.mock("../api/client", () => ({
 }));
 
 import { presentReminderChannels, useReminderDelivery } from "./useReminderDelivery";
+
+let root: Root | undefined;
+
+function renderHook(hook: () => void) {
+  function Harness() {
+    hook();
+    return null;
+  }
+
+  const mounted = createRoot(document.createElement("div"));
+  root = mounted;
+  act(() => mounted.render(createElement(Harness)));
+}
 
 describe("presentReminderChannels", () => {
   it("only attempts web notification when allowed", async () => {
@@ -152,6 +165,7 @@ function deferred<T>() {
 
 describe("useReminderDelivery", () => {
   beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers();
     acquireReminderLease.mockReset();
     renewReminderLease.mockReset();
@@ -187,11 +201,13 @@ describe("useReminderDelivery", () => {
     subscribeReminderWakes.mockImplementation(() => () => undefined);
 
     // No Notification API → toast fallback path.
-    // @ts-expect-error test override
-    delete globalThis.Notification;
+    vi.stubGlobal("Notification", undefined);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => root?.unmount());
+    root = undefined;
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -351,7 +367,7 @@ describe("useReminderDelivery", () => {
   it("acquires, claims, presents via toast fallback, and settles delivered", async () => {
     const onInApp = vi.fn().mockResolvedValue(undefined);
 
-    const { result: _result } = renderHook(() =>
+    renderHook(() =>
       useReminderDelivery({
         enabled: true,
         onInApp,

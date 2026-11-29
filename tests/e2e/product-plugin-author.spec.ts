@@ -224,7 +224,7 @@ test.describe("external signed plugins", () => {
       ) as { pluginId: string; countText: string };
       expect(pluginId).toMatch(/^[a-z0-9-]+$/);
       expect(countText).toContain("{count}");
-      await seedWeeklyFixture();
+      const { from, before } = await seedWeeklyFixture();
       const { bytes, query, keyId, key } = await inspect(stem, pluginId);
       const path = `${PLUGINS}/${pluginId}`;
       await openExtensions(page);
@@ -248,6 +248,8 @@ test.describe("external signed plugins", () => {
       await expect(
         panel.getByText(countText.replace("{count}", "9"), { exact: true }),
       ).toBeVisible();
+      await expect(panel).toContainText(from);
+      await expect(panel).toContainText(before);
       await test.info().attach(`${stem}-visible.png`, {
         body: await panel.screenshot(),
         contentType: "image/png",
@@ -282,7 +284,10 @@ async function seedWeeklyFixture() {
     .formatToParts(monday)
     .find((part) => part.type === "timeZoneName")!
     .value.slice(3);
-  const midnight = Date.parse(`${monday.toISOString().slice(0, 10)}T00:00:00${offset}`);
+  const from = monday.toISOString().slice(0, 10);
+  const midnight = Date.parse(`${from}T00:00:00${offset}`);
+  monday.setUTCDate(monday.getUTCDate() + 7);
+  const before = monday.toISOString().slice(0, 10);
   const finish = (taskId: string) => api<MutationResponse>(`/tasks/${taskId}/complete`, "POST");
 
   await finish(await seedTask({ title: "Completed before installing the plugin" }));
@@ -327,4 +332,5 @@ async function seedWeeklyFixture() {
     "Repeating task",
   ]);
   expect(tasks.filter(({ completed_at }) => Date.parse(completed_at!) >= midnight)).toHaveLength(9);
+  return { from, before };
 }

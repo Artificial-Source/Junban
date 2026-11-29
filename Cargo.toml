@@ -51,7 +51,12 @@ strip = "symbols"
 [workspace.lints.rust]
 # Unsafe code needs an explicit, reviewed exception rather than an irreversible workspace ban.
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 # Default Clippy set as warnings; CI denies warnings. Avoid pedantic/nursery noise.
 all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+cloned_instead_of_copied = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"

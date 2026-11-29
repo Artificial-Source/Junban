@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(first.claim_expires_at, expiry);
         assert_eq!(
             claim(expiry.checked_sub(1.nanoseconds()).unwrap()),
-            [first.clone()]
+            std::slice::from_ref(&first)
         );
         assert_eq!(
             ack(&mut connection, &first, expiry),

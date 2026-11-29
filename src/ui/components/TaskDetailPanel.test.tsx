@@ -24,7 +24,7 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
 }
 
 const patchTask =
-  vi.fn<(taskId: string, body: unknown, operationId: string) => Promise<MutationResponse>>();
+  vi.fn<(taskId: string, body: unknown, operationId: string, epoch: string) => Promise<MutationResponse>>();
 const deleteTask = vi.fn<(taskId: string) => Promise<MutationResponse | null>>();
 const completeTask = vi.fn();
 const uncompleteTask = vi.fn();
@@ -45,6 +45,7 @@ const deleteComment = vi.fn();
 const rescheduleReminder = vi.fn();
 const dismissReminder = vi.fn();
 const listTaskReminders = vi.fn();
+let mutationAttempt: number;
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
@@ -57,8 +58,6 @@ vi.mock("../hooks/useTaskMutations", () => ({
     moveTask: (...args: unknown[]) => moveTask(...args),
     addRelation: (...args: unknown[]) => addRelation(...args),
     removeRelation: (...args: unknown[]) => removeRelation(...args),
-    rescheduleReminder: (...args: unknown[]) => rescheduleReminder(...args),
-    dismissReminder: (...args: unknown[]) => dismissReminder(...args),
   }),
 }));
 
@@ -72,8 +71,16 @@ vi.mock("../context/WorkspaceContext", () => ({
       saved_filters: [],
       revision: 1,
     },
-    mutationPhase: "idle",
-    mutationError: null,
+    getMutationScope: () => "same-workspace",
+    mutationOperations: {},
+    submitMutation: async (mutate: (op: string, epoch: string) => Promise<MutationResponse>) => {
+      const operationId = ++mutationAttempt === 1 ? "op-test" : "op-retry";
+      try {
+        return { status: "confirmed", operationId, receipt: await mutate(operationId, "epoch-1") };
+      } catch (error) {
+        return { status: "rejected", operationId, error };
+      }
+    },
     undo: vi.fn(),
     canUndo: false,
     undoStack: [],
@@ -115,12 +122,15 @@ vi.mock("../api/client", async () => {
   return {
     ...actual,
     getTask: (...args: unknown[]) => getTask(...args),
-    patchTask: (...args: [string, unknown, string]) => patchTask(...args),
+    patchTask: (...args: [string, unknown, string, string]) => patchTask(...args),
     listTasks: (...args: unknown[]) => listTasks(...args),
     createComment: (...args: unknown[]) => createComment(...args),
     patchComment: (...args: unknown[]) => patchComment(...args),
     deleteComment: (...args: unknown[]) => deleteComment(...args),
     listTaskReminders: (...args: unknown[]) => listTaskReminders(...args),
+    rescheduleReminder: (...args: unknown[]) => rescheduleReminder(...args),
+    dismissReminder: (...args: unknown[]) => dismissReminder(...args),
+    previewTaskRecurrence: vi.fn().mockResolvedValue({ base_revision: 1, as_of_date: "2026-07-23", occurrences: [] }),
     generateOperationId: () => "op-retry",
   };
 });
@@ -151,6 +161,7 @@ function mutationOk(): MutationResponse {
       occurred_at: "2026-07-23T10:01:00Z",
       affected: { task_ids: [] },
       resync: { tasks: false, catalog: false, settings: false },
+      snapshot: { resource_type: "task", task: makeTask({ revision: 2 }) },
     },
   };
 }
@@ -198,6 +209,7 @@ beforeEach(() => {
   root = createRoot(container);
   mockBlocks = [];
   mockBlockedBy = [];
+  mutationAttempt = 0;
   patchTask.mockReset().mockResolvedValue(mutationOk());
   deleteTask.mockReset().mockResolvedValue(mutationOk());
   completeTask.mockReset();
@@ -440,8 +452,8 @@ describe("TaskDetailPanel", () => {
     getTask.mockResolvedValue({ ...remote, description: "Another edit", revision: 3 });
     await act(async () => button("Save changes").click());
     expect(patchTask.mock.calls).toEqual([
-      [initial.id, { priority: 1, expected_revision: 2 }, "op-test"],
-      [initial.id, { priority: 1, expected_revision: 3 }, "op-retry"],
+      [initial.id, { priority: 1, expected_revision: 2 }, "op-test", "epoch-1"],
+      [initial.id, { priority: 1, expected_revision: 3 }, "op-retry", "epoch-1"],
     ]);
   });
 
@@ -519,6 +531,7 @@ describe("TaskDetailPanel", () => {
         expected_revision: 1,
       },
       "op-test",
+      "epoch-1",
     );
   });
 
@@ -557,6 +570,7 @@ describe("TaskDetailPanel", () => {
         expected_revision: 1,
       },
       "op-test",
+      "epoch-1",
     );
   });
 
@@ -570,8 +584,8 @@ describe("TaskDetailPanel", () => {
     );
     await act(async () => button("Save changes").click());
     expect(patchTask.mock.calls).toEqual([
-      [task.id, { title: "Local title", expected_revision: 1 }, "op-test"],
-      [task.id, { title: "Local title", expected_revision: 2 }, "op-retry"],
+      [task.id, { title: "Local title", expected_revision: 1 }, "op-test", "epoch-1"],
+      [task.id, { title: "Local title", expected_revision: 2 }, "op-retry", "epoch-1"],
     ]);
   });
 
@@ -598,8 +612,8 @@ describe("TaskDetailPanel", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Edit reminder"]')!.click(),
     );
     const start = Date.now();
-    await act(async () => button("Snooze 1h").click());
-    const snoozed = Date.parse(rescheduleReminder.mock.calls[0]?.[1] as string);
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Snooze reminder"] > button')!.click());
+    const snoozed = Date.parse(rescheduleReminder.mock.calls[0]?.[1]?.remind_at);
     expect(snoozed).toBeGreaterThanOrEqual(start + 3_600_000);
     expect(snoozed).toBeLessThanOrEqual(Date.now() + 3_600_000);
   });
@@ -665,7 +679,9 @@ describe("TaskDetailPanel", () => {
 
       expect(rescheduleReminder).toHaveBeenCalledWith(
         "11111111-1111-4111-8111-111111111111",
-        "2026-07-15T18:45:00.000Z",
+        { remind_at: "2026-07-15T18:45:00.000Z" },
+        "op-test",
+        "epoch-1",
       );
     } finally {
       if (originalTimeZone === undefined) delete testEnvironment.TZ;
@@ -701,7 +717,9 @@ describe("TaskDetailPanel", () => {
 
       expect(rescheduleReminder).toHaveBeenCalledWith(
         "11111111-1111-4111-8111-111111111111",
-        "2026-11-01T09:30:00.000Z",
+        { remind_at: "2026-11-01T09:30:00.000Z" },
+        "op-test",
+        "epoch-1",
       );
     } finally {
       if (originalTimeZone === undefined) delete testEnvironment.TZ;

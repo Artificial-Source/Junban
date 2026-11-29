@@ -269,7 +269,7 @@ function BoardCard({
   const closeMenu = (restoreFocus = true) => {
     setMenuOpen(false);
     if (restoreFocus) {
-      requestAnimationFrame(() => triggerRef.current?.focus());
+      requestAnimationFrame(() => document.getElementById(`board-move-${task.id}`)?.focus());
     }
   };
 
@@ -303,6 +303,7 @@ function BoardCard({
       <div className="flex items-start gap-2">
         <div className="relative flex-shrink-0">
           <button
+            id={`board-move-${task.id}`}
             ref={triggerRef}
             type="button"
             aria-label={`Move task ${task.title}`}
@@ -334,62 +335,6 @@ function BoardCard({
           >
             <GripVertical size={14} aria-hidden="true" />
           </button>
-          {menuOpen && (
-            <div
-              ref={menuRef}
-              id={menuId}
-              role="menu"
-              aria-label={`Move ${task.title} to section`}
-              className="absolute left-0 top-full z-20 mt-1 min-w-[10rem] rounded-md border border-border bg-surface py-1 shadow-lg"
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeMenu();
-                  return;
-                }
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActiveIndex((index) => (index + 1) % destinations.length);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActiveIndex(
-                    (index) => (index - 1 + destinations.length) % destinations.length,
-                  );
-                } else if (e.key === "Home") {
-                  e.preventDefault();
-                  setActiveIndex(0);
-                } else if (e.key === "End") {
-                  e.preventDefault();
-                  setActiveIndex(destinations.length - 1);
-                }
-              }}
-            >
-              {destinations.map((column, index) => (
-                <button
-                  key={column.id ?? "none"}
-                  type="button"
-                  role="menuitem"
-                  data-board-move-index={index}
-                  tabIndex={index === activeIndex ? 0 : -1}
-                  disabled={pending}
-                  className={`flex min-h-[44px] w-full items-center px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 md:min-h-0 ${
-                    index === activeIndex ? "bg-surface-secondary" : ""
-                  }`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => void commitMove(column.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      void commitMove(column.id);
-                    }
-                  }}
-                >
-                  {column.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
         <button
           type="button"
@@ -438,6 +383,60 @@ function BoardCard({
           {task.title}
         </button>
       </div>
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label={`Move ${task.title} to section`}
+          className="mt-2 max-h-56 overflow-y-auto rounded-md border border-border bg-surface py-1"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeMenu();
+              return;
+            }
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIndex((index) => (index + 1) % destinations.length);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIndex((index) => (index - 1 + destinations.length) % destinations.length);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              setActiveIndex(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              setActiveIndex(destinations.length - 1);
+            }
+          }}
+        >
+          {destinations.map((column, index) => (
+            <button
+              key={column.id ?? "none"}
+              type="button"
+              role="menuitem"
+              data-board-move-index={index}
+              tabIndex={index === activeIndex ? 0 : -1}
+              disabled={pending}
+              className={`flex min-h-11 w-full items-center px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 md:min-h-0 ${
+                index === activeIndex ? "bg-surface-secondary" : ""
+              }`}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => void commitMove(column.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void commitMove(column.id);
+                }
+              }}
+            >
+              {column.label}
+            </button>
+          ))}
+        </div>
+      )}
       {(task.tag_ids.length > 0 || task.due_date) && (
         <div className="ml-8 mt-2 flex flex-wrap items-center gap-1.5">
           {task.tag_ids.length > 0 &&

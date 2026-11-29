@@ -2,11 +2,12 @@
  * Compact recurrence picker matching the legacy control.
  * Values use the Phase 2/3 canonical grammar only.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { everyNRule, formatRecurrenceLabel, RECURRENCE_PRESETS } from "../lib/recurrence";
 
 interface RecurrencePickerProps {
   value: string | null;
+  trigger: RefObject<HTMLButtonElement | null>;
   onChange: (recurrence: string | null) => void | Promise<void>;
   onClose: (restoreFocus: boolean) => void;
   pending?: boolean;
@@ -14,6 +15,7 @@ interface RecurrencePickerProps {
 
 export function RecurrencePicker({
   value,
+  trigger,
   onChange,
   onClose,
   pending = false,
@@ -36,11 +38,12 @@ export function RecurrencePicker({
 
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) requestClose(false);
+      if (!(event.target instanceof Node)) return;
+      if (!ref.current?.contains(event.target) && !trigger.current?.contains(event.target)) requestClose(false);
     };
     document.addEventListener("mousedown", onPointer);
     return () => document.removeEventListener("mousedown", onPointer);
-  }, [requestClose]);
+  }, [requestClose, trigger]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

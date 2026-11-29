@@ -93,57 +93,65 @@ export function CalendarWeekView({
             key={key}
             ref={key === selectedKey ? selectedLane : undefined}
             aria-label={fullDate}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragOverKey(key);
-                }}
-                onDragLeave={() => setDragOverKey((current) => (current === key ? null : current))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragOverKey(null);
-                  const taskId =
-                    e.dataTransfer.getData("text/junban-task-id") ||
-                    e.dataTransfer.getData("text/plain");
-                  if (!taskId) return;
-                  void onDropTaskOnDay(taskId, key);
-                }}
-                className={`min-w-0 w-[calc(100%-3rem)] shrink-0 snap-start border-e border-border last:border-e-0 last:snap-end md:w-auto ${
-                  isToday ? "bg-accent-action/[0.03]" : ""
-                } ${dragOverKey === key ? "ring-2 ring-inset ring-accent-action/40" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverKey(key);
+            }}
+            onDragLeave={() => setDragOverKey((current) => (current === key ? null : current))}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOverKey(null);
+              const taskId =
+                e.dataTransfer.getData("text/junban-task-id") ||
+                e.dataTransfer.getData("text/plain");
+              if (!taskId) return;
+              void onDropTaskOnDay(taskId, key);
+            }}
+            className={`min-w-0 w-[calc(100%-3rem)] shrink-0 snap-start border-e border-border last:border-e-0 last:snap-end md:w-auto ${
+              isToday ? "bg-accent-action/[0.03]" : ""
+            } ${dragOverKey === key ? "ring-2 ring-inset ring-accent-action/40" : ""}`}
+          >
+            <button
+              type="button"
+              onClick={() => onDayClick(day)}
+              aria-current={isToday ? "date" : undefined}
+              className={`sticky top-0 z-10 flex min-h-[56px] w-full flex-col items-center border-b border-border bg-surface py-3 transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus md:min-h-0 md:py-2.5 ${
+                isToday ? "before:pointer-events-none before:absolute before:inset-0 before:bg-accent-action/5" : ""
+              }`}
+            >
+              <span
+                className={`text-xs font-medium uppercase tracking-wider md:text-[10px] ${
+                  isToday ? "text-accent-foreground" : "text-on-surface-muted"
+                }`}
               >
-                <button
-                  type="button"
-                  onClick={() => onDayClick(day)}
-                  aria-current={isToday ? "date" : undefined}
-                  className={`sticky top-0 z-10 flex min-h-[56px] w-full flex-col items-center border-b border-border bg-surface py-3 transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus md:min-h-0 md:py-2.5 ${
-                    isToday ? "before:pointer-events-none before:absolute before:inset-0 before:bg-accent-action/5" : ""
-                  }`}
-                >
-                  <span className={`text-xs font-medium uppercase tracking-wider md:text-[10px] ${isToday ? "text-accent-foreground" : "text-on-surface-muted"}`}>
-                    {SHORT_WEEKDAY_FORMATTER.format(day)}
-                  </span>{" "}
-                  <span className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold ${isToday ? "bg-accent-action text-on-accent-action" : "text-on-surface"}`}>
-                    {day.getDate()}
-                  </span>
-                  <span className="sr-only">{MONTH_YEAR_FORMATTER.format(day)}</span>
-                </button>
-                <div className="space-y-1.5 p-2 md:space-y-1 md:p-1.5">
-                  {dayTasks.map((task) => (
-                    <CalendarTaskCard
-                      key={task.id}
-                      task={task}
-                      project={task.project_id ? (projectMap.get(task.project_id) ?? null) : null}
-                      onSelectTask={onSelectTask}
-                      onToggleTask={onToggleTask}
-                      onDragStart={onDragStart}
-                      size="week"
-                      draggable
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
+                {SHORT_WEEKDAY_FORMATTER.format(day)}
+              </span>{" "}
+              <span
+                className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold ${
+                  isToday ? "bg-accent-action text-on-accent-action" : "text-on-surface"
+                }`}
+              >
+                {day.getDate()}
+              </span>
+              <span className="sr-only">{MONTH_YEAR_FORMATTER.format(day)}</span>
+            </button>
+            <div className="space-y-1.5 p-2 md:space-y-1 md:p-1.5">
+              {dayTasks.map((task) => (
+                <CalendarTaskCard
+                  key={task.id}
+                  task={task}
+                  project={task.project_id ? (projectMap.get(task.project_id) ?? null) : null}
+                  onSelectTask={onSelectTask}
+                  onToggleTask={onToggleTask}
+                  onDragStart={onDragStart}
+                  size="week"
+                  draggable
+                />
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

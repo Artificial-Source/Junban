@@ -5,7 +5,7 @@ import type { ProjectDto } from "../api/types";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useQuickEntryPreview } from "../hooks/useQuickEntryPreview";
 import { useTaskMutations, type PreparedCapture } from "../hooks/useTaskMutations";
-import { UNCONFIRMED_SAVE } from "../hooks/useMutations";
+import { formatMutationError, UNCONFIRMED_SAVE } from "../hooks/useMutations";
 import type { AppRoute } from "../hooks/useRouting";
 import { GettingStarted } from "./GettingStarted";
 import { keepQuickEntryWords, QuickEntryPreview, quickEntryCatalogError } from "./QuickEntryPreview";
@@ -22,15 +22,16 @@ interface TaskInputProps {
   firstRun?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onAdded?: () => void;
+  onCheckList?: () => void;
 }
 
 const examples = ["Return library books tomorrow p2", "Water herbs every:weekly"];
 
 export function TaskInput({
   origin = null, projectDefault = null, ownerDate = null, todayDefault = false, autoFocusTrigger,
-  active = true, disabled = false, showExamples = false, firstRun = false, onBusyChange, onAdded,
+  active = true, disabled = false, showExamples = false, firstRun = false, onBusyChange, onAdded, onCheckList,
 }: TaskInputProps) {
-  const { catalog, mutationOperations, showGettingStarted, dismissGettingStarted } = useWorkspace();
+  const { catalog, mutationOperations, showGettingStarted, dismissGettingStarted, refreshTaskViews } = useWorkspace();
   const { prepareCapture } = useTaskMutations();
   const [value, setValue] = useState("");
   const [composing, setComposing] = useState(false);
@@ -59,9 +60,18 @@ export function TaskInput({
     if (active && (autoFocusTrigger ?? 0) > 0) inputRef.current?.focus();
   }, [active, autoFocusTrigger]);
   useLayoutEffect(() => {
-    if (!active) version.current++;
-  }, [active]);
+    if (!active) {
+      version.current++;
+      invalidate();
+    }
+  }, [active, invalidate]);
   useEffect(() => () => prepared.current?.forget(), []);
+  useEffect(() => {
+    if (unconfirmed && !canRetry && !adding && mutationOperations[unconfirmed]?.status !== "pending") {
+      prepared.current?.forget();
+      prepared.current = null;
+    }
+  }, [adding, canRetry, mutationOperations, unconfirmed]);
 
   function update(text: string) {
     if (textRef.current === text) return;
@@ -98,7 +108,7 @@ export function TaskInput({
         const parsed = result.parsed;
         const asOf = ownerDate ?? parsed.as_of_date ?? null;
         const effectiveDue = todayDefault ? asOf : null;
-        if (!current && (parsed.tokens?.length || effectiveDue || projectDefault)) {
+        if (!current && parsed.tokens?.length) {
           // The first gesture may fetch a preview, but must not save unreviewed metadata.
           return;
         }
@@ -123,7 +133,7 @@ export function TaskInput({
       if (result.status === "unconfirmed") {
         setUnconfirmed(result.operationId);
       } else if (result.status === "rejected") {
-        setError("Task not added. Review the task and try again.");
+        setError(formatMutationError(result.error));
         prepared.current = null;
         setUnconfirmed(null);
       } else {
@@ -220,6 +230,14 @@ export function TaskInput({
           />
         )}
         {message && <p id={`${id}-message`} role={error || unconfirmed ? "alert" : undefined} className="mt-2 text-xs text-error">{message}</p>}
+        {unconfirmed && (
+          <button type="button" className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8" disabled={adding} onClick={() => {
+            void refreshTaskViews().catch(() => setError("Couldn’t refresh the list. The save is still unconfirmed."));
+            onCheckList?.();
+          }}>
+            Check the list
+          </button>
+        )}
         {showExamples && (
           <div className="mt-2 flex flex-wrap gap-2">
             {examples.map((example) => (

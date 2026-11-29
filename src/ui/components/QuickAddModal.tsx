@@ -211,6 +211,7 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
             active={open}
             disabled={submitting}
             onAdded={onClose}
+            onCheckList={onClose}
             onBusyChange={setCaptureBusy}
             showExamples={showExamples}
           />

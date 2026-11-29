@@ -5,10 +5,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { ApiError, listCalendarTasks, type ProjectDto, type TaskDto } from "../api/client";
-import { taskFromCommittedEvent } from "../api/events";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
-import { RefreshCoalescer } from "../hooks/liveQuery";
 import { isVisualFixture } from "../lib/visualFixture";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { ViewSkeleton } from "../components/Skeleton";
@@ -34,7 +32,7 @@ interface CalendarProps {
 }
 
 export function Calendar({ onSelectTask, onToggleTask, projectId = null }: CalendarProps) {
-  const { catalog, settings, registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
+  const { catalog, settings } = useWorkspace();
   const { patchTask } = useTaskMutations();
   const preservePhase3Calendar =
     __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
@@ -107,23 +105,6 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
     return () => { requestSeq.current++; };
   }, [load]);
 
-  useEffect(() => {
-    const refresh = new RefreshCoalescer();
-    let active = true;
-    const reload = () => refresh.run(() => active ? load(true) : Promise.resolve());
-    const unregister = registerTaskEventHandler((event) => {
-      const task = taskFromCommittedEvent(event);
-      // Changes to a scheduled task can move it out of the current range.
-      if (task || event.resync.tasks || event.affected.task_ids?.length) return reload();
-    });
-    const unregisterResync = registerTaskResyncHandler(reload);
-    return () => {
-      active = false;
-      unregister();
-      unregisterResync();
-    };
-  }, [load, registerTaskEventHandler, registerTaskResyncHandler]);
-
   const taskCount = useMemo(() => {
     if (nav.mode === "day") {
       const key = toCivilDateKey(nav.selectedDate);
@@ -162,7 +143,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         setLiveMessage(
           dueDate ? `Moved ${task.title} to ${dueDate}.` : `Cleared due date for ${task.title}.`,
         );
-        // The committed event also refreshes the range.
+        void load(true);
         return true;
       } catch {
         setMutationError("The task could not be rescheduled.");
@@ -172,7 +153,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         setMutationPending(false);
       }
     },
-    [tasks, patchTask],
+    [tasks, patchTask, load],
   );
 
   const handleDropTaskOnDay = useCallback(
@@ -267,7 +248,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         >
           {mutationError ?? error}
           {error && (
-            <button type="button" onClick={() => void load()} className="ml-2 underline">
+            <button type="button" onClick={() => void load(hasLoaded)} className="ml-2 underline">
               Retry
             </button>
           )}

@@ -19,7 +19,7 @@ const VIEWPORT = { width: 1440, height: 900 };
 const SCOPES = ["read", "write"];
 const PROTOCOL = "2025-11-25";
 const VOICE_FILE =
-  /(?:whisper|kokoro|piper|silero|ort-wasm|ort\.bundle|transformers\.web|\bvad[.-]|\.onnx\b|\.wasm$)/i;
+  /(?:whisper|kokoro|piper|silero|ort[.-]wasm|configure-transformers|transformers\.web|\bvad[.-]|\.onnx\b|\.wasm$)/i;
 const OPTIONAL_UI_FILE = /(?:AIChatRoute|AiTab-|VoiceTab-|local-adapters|voices_static)/i;
 const EAGER_API =
   /^\/api\/v1\/(?:ai(?:\/|$)|voice(?:\/|$)|plugins\/[^/]+\/(?:invoke|panel|surfaces)\b)/;
@@ -507,25 +507,30 @@ function summary(base, candidate) {
 }
 
 async function main() {
-  const [baseRoot, candidateRoot, output] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const smoke = args[0] === "--smoke";
+  const [baseRoot, candidateRoot, output] = smoke ? args.slice(1) : args;
   assert(
-    baseRoot && candidateRoot && output && process.argv.length === 5,
-    "Usage: node scripts/measure-product-costs.mjs <base-checkout> <candidate-checkout> <output.json>",
+    baseRoot && candidateRoot && output && args.length === (smoke ? 4 : 3),
+    "Usage: node scripts/measure-product-costs.mjs [--smoke] <base-checkout> <candidate-checkout> <output.json>",
   );
   assert.equal(process.platform, "linux", "MCP PID RSS measurement uses Linux /proc");
   const base = await setup(resolve(baseRoot));
   const candidate = await setup(resolve(candidateRoot));
-  assert.notEqual(
-    base.provenance.revision,
-    candidate.provenance.revision,
-    "Expected distinct revisions",
-  );
+  if (!smoke) {
+    assert.notEqual(
+      base.provenance.revision,
+      candidate.provenance.revision,
+      "Expected distinct revisions",
+    );
+  }
   assert.equal(base.provenance.rustc, candidate.provenance.rustc, "Use the same Rust toolchain");
   const id = randomUUID();
   const credential = { id, token: `jba_${id}_${randomBytes(32).toString("hex")}` };
   const browser = await chromium.launch();
   try {
-    for (let i = 0; i < SAMPLES; i++) {
+    const samples = smoke ? 1 : SAMPLES;
+    for (let i = 0; i < samples; i++) {
       for (const version of i % 2 === 0 ? [base, candidate] : [candidate, base]) {
         version.samples.push(await sample(version, browser, credential));
       }
@@ -537,6 +542,7 @@ async function main() {
     const sanitized = ({ provenance, graph, samples }) => ({ provenance, graph, samples });
     const report = {
       date_utc: new Date().toISOString(),
+      evidence_status: smoke ? "non_authoritative_smoke" : "matched_observation",
       host: {
         os: "Linux",
         kernel: release(),
@@ -550,7 +556,7 @@ async function main() {
         chromium: browser.version(),
       },
       config: {
-        samples_per_revision: SAMPLES,
+        samples_per_revision: samples,
         viewport: VIEWPORT,
         locale: "en-US",
         timezone: "UTC",

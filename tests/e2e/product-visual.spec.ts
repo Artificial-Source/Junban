@@ -263,7 +263,11 @@ test.describe("phone", () => {
     const draft = "Buy a bicycle light";
     await field.fill(draft);
     await main(page).getByRole("button", { name: "Add task", exact: true }).tap();
-    await expect(main(page).getByText(/couldn.t confirm the save/i)).toBeVisible();
+    await expect(
+      main(page)
+        .getByRole("alert")
+        .filter({ hasText: /couldn.t confirm/i }),
+    ).toBeVisible();
     await expect(field).toHaveValue(draft);
     const nav = page.getByRole("navigation", { name: "Mobile navigation" });
     await expect(nav.getByRole("link").or(nav.getByRole("button"))).toHaveCount(5);

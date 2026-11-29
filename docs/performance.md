@@ -373,6 +373,9 @@ installed. Pass the base and candidate source directories; their release artifac
 node scripts/measure-product-costs.mjs "$base" "$candidate" "$evidence/product-costs.json"
 ```
 
+Use `--smoke` before the checkout arguments for one sample per side to exercise collector plumbing.
+A same-checkout smoke is allowed; it never substitutes for the matched observation.
+
 The collector alternates revisions across three fresh loopback owners each. It distinguishes:
 
 - **Build graph:** Vite's `index.html` static import closure (HTML, scripts, CSS and manifest

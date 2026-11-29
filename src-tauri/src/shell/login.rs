@@ -59,9 +59,10 @@ mod xdg {
         }
         let args =
             glib::shell_parse_argv(k.string(GROUP, "Exec").map_err(err)?.as_str()).map_err(err)?;
-        Ok(args.len() == 2
-            && args[0] == std::ffi::OsStr::new(&binary.replace('%', "%%"))
-            && args[1] == "--hidden")
+        Ok(args.len() == 3
+            && args[0] == "/usr/bin/env"
+            && args[1] == std::ffi::OsStr::new(&binary.replace('%', "%%"))
+            && args[2] == "--hidden")
     }
     pub(super) fn registration(
         path: &Path,
@@ -83,7 +84,9 @@ mod xdg {
             if wanted {
                 // Desktop Entry's Exec field is not a shell command. Quote the
                 // full path, escape reserved characters, and double literal %.
-                let mut exec = String::from("\"");
+                // GLib checks argv[0] for existence *before* expanding %%.
+                // A fixed executable keeps installations with literal '%' valid.
+                let mut exec = String::from("/usr/bin/env \"");
                 for c in binary.chars() {
                     if matches!(c, '\"' | '\\' | '$' | '`') {
                         exec.push('\\');

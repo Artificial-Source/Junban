@@ -1,0 +1,74 @@
+// Test renderer staged only in a disposable installation by linux-webview.py.
+(async () => {
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  const token = await invoke("desktop_bootstrap");
+  const headers = { Authorization: "Bearer " + token };
+  const mark = async (title) => {
+    const response = await fetch("/api/v1/tasks", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ title }),
+    });
+    if (!response.ok) throw Error("task create: " + response.status);
+  };
+  if (location.pathname === "/capture.html") {
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") void invoke("desktop_hide_capture");
+    });
+    try {
+      await invoke("desktop_status");
+    } catch {
+      await mark("capture refused main status");
+      return;
+    }
+    throw Error("capture inherited main controls");
+  }
+  const status = await invoke("desktop_status");
+  if (status.port !== Number(location.port)) throw Error("incorrect listener");
+  if (!status.plugin_warning) throw Error("untrusted temporary install did not warn");
+  const micDenied = () =>
+    invoke("desktop_admit_microphone").then(
+      () => false,
+      () => true,
+    );
+  if (!(await micDenied())) throw Error("microphone admitted without active input");
+  document.querySelector("#voice").onclick = async () => {
+    await invoke("desktop_voice_session", { active: true });
+    await invoke("desktop_admit_microphone");
+    await invoke("desktop_voice_session", { active: false });
+    if (await micDenied()) await mark("voice gate closed after active input");
+  };
+  if (!(await invoke("desktop_set_autostart", { enabled: true })))
+    throw Error("login registration failed");
+  await invoke("desktop_set_shortcut", { enabled: true, accelerator: "Ctrl+Alt+J" });
+  const filename = "junban.junban-backup";
+  document.querySelector("#backup").onclick = async () => {
+    try {
+      await invoke("desktop_prepare_download", { filename });
+      const response = await fetch("/api/v1/backup", { headers });
+      if (!response.ok) throw Error("backup: " + response.status);
+      const url = URL.createObjectURL(await response.blob());
+      try {
+        await invoke("desktop_bind_download", { filename, url });
+        const a = document.createElement("a");
+        a.download = filename;
+        a.href = url;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        const name = await invoke("desktop_finish_download", { url });
+        await mark("published: " + name);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      await mark("export error: " + String(e));
+    }
+  };
+  document.querySelector("#restart").onclick = () => invoke("desktop_restart");
+  await mark("main ready");
+})();

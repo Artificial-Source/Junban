@@ -6334,6 +6334,114 @@ async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn rejected_installation_fences_only_runtime_and_preserves_plugin_intent() {
+    let profile_dir = unique_root("installation-trust-loss");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let service = sqlite_app_service(&owner);
+    install_reopenable_plugin(&service, &profile_dir).await;
+
+    let fixture = HostFixture::new("installation-trust-loss", json!({"loads":1}));
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let mut policy = fixture.policy(
+        vec![session(193), session(194), session(195)],
+        Arc::clone(&pids),
+    );
+    let LaunchMode::Explicit {
+        trust_lost,
+        sessions,
+        ..
+    } = &mut policy.mode
+    else {
+        unreachable!()
+    };
+    let lost = Arc::new(AtomicBool::new(false));
+    *trust_lost = Some(Arc::clone(&lost));
+    let sessions = Arc::clone(sessions);
+    let supervisor = PluginRuntimeSupervisor::new(service.clone(), policy);
+    assert_eq!(
+        supervisor
+            .reconcile()
+            .await
+            .unwrap()
+            .admitting_plugins
+            .len(),
+        1
+    );
+    supervisor.stop_for_reconfigure().await.unwrap();
+    let trusted_pid = pids.lock().unwrap()[0];
+    assert!(process_is_absent(trusted_pid));
+    let before = service.get_installed_plugin_profile().await.unwrap();
+    assert!(before.plugins[0].desired_enabled);
+    let revision = service.get_sync_state().await.unwrap().revision;
+
+    lost.store(true, Ordering::Release);
+    assert_eq!(
+        supervisor.reconcile().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    let snapshot = supervisor.snapshot().await.unwrap();
+    assert_eq!(snapshot.lifecycle, PluginRuntimeLifecycle::Fenced);
+    assert!(snapshot.host_session_id.is_none() && snapshot.admitting_plugins.is_empty());
+    lost.store(false, Ordering::Release);
+    assert_eq!(
+        supervisor.restore_dormant().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_eq!(
+        supervisor.reconcile().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_eq!(
+        sessions.lock().unwrap().len(),
+        1,
+        "must not try another launch"
+    );
+    assert_eq!(*pids.lock().unwrap(), [trusted_pid]);
+    assert_eq!(read_pids(&fixture.pid_file), [trusted_pid]);
+    assert_eq!(
+        service.get_installed_plugin_profile().await.unwrap(),
+        before
+    );
+    assert_eq!(service.get_sync_state().await.unwrap().revision, revision);
+
+    service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("still available").unwrap()),
+        )
+        .await
+        .unwrap();
+    let export = service
+        .export_tasks(junban_app::ExportFormat::Json)
+        .await
+        .unwrap();
+    assert!(
+        fs::read_to_string(export.path())
+            .unwrap()
+            .contains("still available")
+    );
+    drop(export);
+    drop((supervisor, service, owner));
+    let reopened = ProfileOwner::open(&profile_dir).unwrap();
+    let profile = sqlite_app_service(&reopened)
+        .get_installed_plugin_profile()
+        .await
+        .unwrap();
+    assert!(profile.plugins[0].desired_enabled);
+    assert_eq!(
+        profile.plugins[0].package_sha256,
+        before.plugins[0].package_sha256
+    );
+    assert_eq!(
+        profile.plugins[0].granted_capabilities,
+        before.plugins[0].granted_capabilities
+    );
+    drop(reopened);
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
     use axum::{
         body::Body,

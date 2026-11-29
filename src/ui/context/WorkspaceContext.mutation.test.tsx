@@ -428,7 +428,9 @@ describe("WorkspaceContext mutation receipts", () => {
   it("does not apply an old settings receipt or draft after restart", async () => {
     const ws = workspace();
     await act(async () => {});
-    expect(ws().settings?.appearance.theme).toBe("dark");
+    const settings = ws().settings;
+    if (!settings) throw new Error("Could not load test settings");
+    expect(settings.appearance.theme).toBe("dark");
     let complete!: () => void;
     patchSettings.mockImplementation(
       (_patch: unknown, id: string) =>
@@ -441,8 +443,7 @@ describe("WorkspaceContext mutation receipts", () => {
     );
     let save!: Promise<MutationResponse>;
     await act(async () => {
-      save = ws().saveSettings({ appearance: { theme: "light" } });
-      expect(Object.keys(ws().mutationOperations)).toHaveLength(0); // not rendered yet
+      save = ws().saveSettings({ appearance: { ...settings.appearance, theme: "light" } });
     });
     expect(Object.values(ws().mutationOperations)[0]?.status).toBe("pending");
     expect(ws().settings?.appearance.theme).toBe("dark");

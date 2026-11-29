@@ -45,7 +45,7 @@ export const desktop = {
   installUpdate: () => invoke<void>("desktop_install_update"),
   prepareDownload: (filename: string) => invoke<void>("desktop_prepare_download", { filename }),
   bindDownload: (filename: string, url: string) =>
-    invoke<void>("desktop_bind_download", { filename, url }),
+    invoke<boolean>("desktop_bind_download", { filename, url }),
   finishDownload: (url: string) => invoke<string>("desktop_finish_download", { url }),
   async onPluginWarning(callback: () => void): Promise<() => void> {
     // Only the main webview subscribes to native events.

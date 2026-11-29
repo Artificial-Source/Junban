@@ -11,7 +11,8 @@ test.afterEach(async () => {
   await server?.cleanup();
 });
 
-const taskComposer = (page: Page) => page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
+const taskComposer = (page: Page) =>
+  page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
 const mobileNav = (page: Page) => page.getByRole("navigation", { name: "Mobile navigation" });
 const drawer = (page: Page) => page.getByRole("dialog", { name: "Navigation drawer" });
 
@@ -32,14 +33,16 @@ async function owner(path: string, method = "GET", body?: object) {
   });
 }
 
-test("a lost reply stays with its draft across two tabs; same-change retry creates exactly one Undo", async ({ page, context }) => {
+test("a lost reply stays with its draft across two tabs; same-change retry creates exactly one Undo", async ({
+  page,
+  context,
+}) => {
   const other = await context.newPage();
   const title = "Return library books";
   const otherTitle = "Replace lamp battery";
   const stream = /\/api\/v1\/events\?/;
   const taskRequests: Array<{ key: string | undefined; body: string | null }> = [];
-  let firstReceipt: MutationResponse | undefined;
-  let retryReceipt: MutationResponse | undefined;
+  const receipts: MutationResponse[] = [];
   await page.route(stream, (route) => route.abort());
   await page.route("**/api/v1/tasks", async (route) => {
     const request = route.request();
@@ -47,11 +50,8 @@ test("a lost reply stays with its draft across two tabs; same-change retry creat
     taskRequests.push({ key: request.headers()["idempotency-key"], body: request.postData() });
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
-    if (!firstReceipt) {
-      firstReceipt = await response.json();
-      return route.abort("failed");
-    }
-    retryReceipt = await response.json();
+    receipts.push(await response.json());
+    if (receipts.length === 1) return route.abort("failed");
     await route.fulfill({ response });
   });
   await connect(other, "/inbox");
@@ -64,8 +64,8 @@ test("a lost reply stays with its draft across two tabs; same-change retry creat
   await expect(page.getByText(/Couldn’t confirm the save/)).toBeVisible();
   await expect(draft).toHaveValue(title);
   await expect(other.getByRole("main").getByText(title, { exact: true })).toBeVisible();
-  expect(firstReceipt?.event.event_type).toBe("task.created");
-  expect(taskRequests[0]?.key).toBe(firstReceipt?.event.operation_id);
+  expect(receipts[0]?.event.event_type).toBe("task.created");
+  expect(taskRequests[0]?.key).toBe(receipts[0]?.event.operation_id);
 
   await taskComposer(other).fill(otherTitle);
   await taskComposer(other).press("Enter");
@@ -83,7 +83,7 @@ test("a lost reply stays with its draft across two tabs; same-change retry creat
   await expect(page.getByText("Task added", { exact: true })).toHaveCount(1);
   expect(taskRequests).toHaveLength(2);
   expect(taskRequests[1]).toEqual(taskRequests[0]);
-  expect(retryReceipt?.event.operation_id).toBe(firstReceipt?.event.operation_id);
+  expect(receipts[1]?.event.operation_id).toBe(receipts[0]?.event.operation_id);
   const list = await owner("/tasks");
   expect(list.ok).toBe(true);
   const { tasks }: TaskListResponse = await list.json();
@@ -94,15 +94,56 @@ test("a lost reply stays with its draft across two tabs; same-change retry creat
   await expect(other.getByRole("main").getByText(otherTitle, { exact: true })).toBeVisible();
 });
 
-test("connection details, first capture and palette have keyboard focus without taking Select All", async ({ page }) => {
+test("a denied write is not a sign-out, and an interruption before commit preserves the draft", async ({
+  page,
+}) => {
+  await connect(page, "/inbox");
+  const draft = taskComposer(page);
+  const title = "Water the fern";
+  await draft.fill(title);
+  let attempts = 0;
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (++attempts > 1) return route.abort("connectionrefused");
+    await route.fulfill({
+      status: 403,
+      json: {
+        request_id: "denied",
+        error: { code: "forbidden", message: "Scope denied", retryable: false },
+      },
+    });
+  });
+  await draft.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(draft).toHaveValue(title);
+  await expect(page.getByRole("button", { name: "Retry same change" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+
+  await draft.press("Enter");
+  await expect(page.getByText(/Couldn’t confirm the save/)).toBeVisible();
+  await expect(draft).toHaveValue(title);
+  const list = await owner("/tasks");
+  expect(list.ok).toBe(true);
+  const { tasks }: TaskListResponse = await list.json();
+  expect(tasks).toEqual([]);
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+});
+
+test("connection details, first capture and palette have keyboard focus without taking Select All", async ({
+  page,
+}) => {
   await page.goto(`${server.baseUrl}/today`);
   const summary = page.getByText("Running Junban yourself?", { exact: true });
   await page.keyboard.press("Tab");
   await expect(summary).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true }),
+  ).toBeVisible();
   await page.keyboard.press("Space");
-  await expect(page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true })).toBeHidden();
+  await expect(
+    page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true }),
+  ).toBeHidden();
   await connect(page);
   const card = page
     .getByRole("main")
@@ -128,7 +169,7 @@ test("connection details, first capture and palette have keyboard focus without 
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue(example);
   const beforeAdd = await owner("/tasks");
-  expect((await beforeAdd.json() as TaskListResponse).tasks).toEqual([]);
+  expect(((await beforeAdd.json()) as TaskListResponse).tasks).toEqual([]);
   await card.getByRole("button", { name: "Not now", exact: true }).press("Enter");
   await expect(card).toBeHidden();
   await expect(draft).toBeFocused();
@@ -145,9 +186,16 @@ test("connection details, first capture and palette have keyboard focus without 
 });
 
 test.describe("phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+  test.use({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: "dark",
+  });
 
-  test("all five targets respond to touch while a toast is present; More opens the enabled reviews", async ({ page }) => {
+  test("all five targets respond to touch while a toast is present; More opens the enabled reviews", async ({
+    page,
+  }) => {
     const setFeatures = await owner("/settings", "PATCH", {
       features: { daily_planning_enabled: true, weekly_review_enabled: true },
     });
@@ -174,7 +222,11 @@ test.describe("phone", () => {
     ]) {
       const visible = await control.evaluate((el) => {
         const rect = el.getBoundingClientRect();
-        return rect.width >= 44 && rect.height >= 44 && el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        return (
+          rect.width >= 44 &&
+          rect.height >= 44 &&
+          el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        );
       });
       expect(visible).toBe(true);
     }
@@ -191,7 +243,7 @@ test.describe("phone", () => {
     await menu.tap();
     await expect(drawer(page)).toBeVisible();
     const more = drawer(page).getByRole("button", { name: "More views" });
-    if (await more.getAttribute("aria-expanded") === "false") await more.tap();
+    if ((await more.getAttribute("aria-expanded")) === "false") await more.tap();
     await expect(drawer(page).getByRole("link", { name: "AI Assistant" })).toBeVisible();
     for (const [label, name] of [
       ["Plan My Day", /Review Overdue|Today’s Focus|Today's Focus/i],
@@ -209,5 +261,15 @@ test.describe("phone", () => {
     await page.keyboard.press("Escape");
     await expect(drawer(page)).toBeHidden();
     await expect(menu).toBeFocused();
+
+    await menu.tap();
+    await drawer(page).getByRole("link", { name: "Completed", exact: true }).tap();
+    await expect(page).toHaveURL(/\/completed$/);
+    await add.tap();
+    const quickAdd = page.getByRole("dialog", { name: "Quick Add", exact: true });
+    await expect(quickAdd.getByRole("textbox", { name: "Task", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(quickAdd).toBeHidden();
+    await expect(add).toBeFocused();
   });
 });

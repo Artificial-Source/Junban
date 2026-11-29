@@ -77,21 +77,15 @@ export function KeyboardTab() {
       }
 
       stopRecording();
-      void savePatch(`keyboard:${action}`, { keyboard_shortcuts: result.next }).then((ok) => {
-        if (!ok) {
-          setRowError({
-            action,
-            message: "Could not save shortcut.",
-          });
-        }
-      });
+      void savePatch(`keyboard:${action}`, { keyboard_shortcuts: result.next });
     };
 
     const handler = (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const recorded = recordShortcutKeydown(event, pendingFirstRef.current);
       if (recorded.kind === "ignore") return;
+      event.preventDefault();
+      event.stopPropagation();
       if (recorded.kind === "cancel") {
         stopRecording();
         return;
@@ -159,8 +153,8 @@ export function KeyboardTab() {
     <section className="mb-8">
       <h2 className="mb-3 text-lg font-semibold text-on-surface">Keyboard Shortcuts</h2>
       <p className="mb-3 max-w-lg text-sm text-on-surface-muted">
-        Edit one-stroke modifier bindings or two-key chords. Changes apply only after the server
-        confirms them.
+        Change a key combination or set two keys to press in order. The shortcut changes only after
+        your settings are saved.
       </p>
       {isDesktop() && (
         <DesktopCaptureShortcut

@@ -97,7 +97,11 @@ export function ToastContainer({ toasts, onDismiss, onUndo, onFollowHref }: Toas
   }
   return (
     <div className="pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+.5rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16">
-      <div className="flex w-full flex-col items-center gap-2" aria-live="polite" aria-relevant="additions text">
+      <div
+        className="flex w-full flex-col items-center gap-2"
+        aria-live="polite"
+        aria-relevant="additions text"
+      >
         {toasts.filter((toast) => !toast.action).map(renderToast)}
       </div>
       {toasts.filter((toast) => toast.action).map(renderToast)}
@@ -157,7 +161,9 @@ function ToastItem({
       }
     >
       {!inverted && <Icon size={16} className={`flex-shrink-0 ${iconColor}`} aria-hidden="true" />}
-      <span className={`min-w-0 flex-1 wrap-break-word text-sm ${inverted ? "text-surface" : "text-on-surface"}`}>
+      <span
+        className={`min-w-0 flex-1 wrap-break-word text-sm ${inverted ? "text-surface" : "text-on-surface"}`}
+      >
         {toast.message}
       </span>
       {toast.href && (
@@ -165,9 +171,16 @@ function ToastItem({
           href={toast.href}
           onClick={(event) => {
             if (
-              !onFollowHref || !toast.href || event.defaultPrevented || event.button !== 0 ||
-              event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
-            ) return;
+              !onFollowHref ||
+              !toast.href ||
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
             event.preventDefault();
             onFollowHref(toast.href);
           }}

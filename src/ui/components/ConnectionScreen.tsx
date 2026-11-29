@@ -37,8 +37,9 @@ export function ConnectionScreen({ rejected = false }: { rejected?: boolean }) {
               contents.
             </li>
             <li>
-              In your browser’s address bar, replace <code translate="no">TOKEN</code> in the example
-              with the file’s contents, then open the link. Don’t put it in chat or a screenshot.
+              In your browser’s address bar, replace <code translate="no">TOKEN</code> in the
+              example with the file’s contents, then open the link. Don’t put it in chat or a
+              screenshot.
               <p className="mt-2">Default on the computer running Junban:</p>
               <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-surface-secondary p-2 font-mono text-xs">
                 <code translate="no">http://127.0.0.1:4219/#access_token=TOKEN</code>

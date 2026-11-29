@@ -1,5 +1,5 @@
 /** Shared desktop rail and mobile drawer navigation. */
-import { useId, useState, useMemo, type ComponentType, type MouseEvent } from "react";
+import { useEffect, useId, useState, useMemo, type ComponentType, type MouseEvent } from "react";
 import {
   Inbox,
   CalendarDays,
@@ -23,7 +23,13 @@ import {
   Puzzle,
   Keyboard,
 } from "lucide-react";
-import { routeToPath, settingsToPath, type View, type AppRoute, type NavigateTarget } from "../hooks/useRouting";
+import {
+  routeToPath,
+  settingsToPath,
+  type View,
+  type AppRoute,
+  type NavigateTarget,
+} from "../hooks/useRouting";
 import { formatShortcutBinding } from "../hooks/useChord";
 import { appHref } from "../lib/routeLocation";
 import type { CatalogResponse, ProjectDto, SavedFilterDto } from "../api/client";
@@ -148,6 +154,9 @@ export function Sidebar({
   const projectsId = useId();
   const filtersId = useId();
   const currentPath = routeToPath(currentRoute);
+  useEffect(() => {
+    setClosedOnRoute(null);
+  }, [currentPath]);
   const moreActive =
     currentView === "plugin-view" ||
     currentView === "ai-chat" ||
@@ -404,7 +413,11 @@ export function Sidebar({
           type="button"
           onClick={onAddTask}
           aria-label="Add task"
-          title={!mobile && !phase2VisualFixture && !phase3VisualFixture ? `Add task (${formatShortcutBinding(addBinding)})` : undefined}
+          title={
+            !mobile && !phase2VisualFixture && !phase3VisualFixture
+              ? `Add task (${formatShortcutBinding(addBinding)})`
+              : undefined
+          }
           className={`mt-3 flex w-full items-center rounded-lg bg-accent-action text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
             collapsed ? "justify-center p-2" : "gap-2 px-3 py-2"
           } ${mobile ? "min-h-11" : ""}`}
@@ -487,7 +500,9 @@ export function Sidebar({
               </div>
               {projectsExpanded && (
                 <ul id={projectsId} className="space-y-0.5">
-                  {rootProjects.length ? rootProjects.map((project) => renderProjectNode(project, 0)) : catalog ? (
+                  {rootProjects.length ? (
+                    rootProjects.map((project) => renderProjectNode(project, 0))
+                  ) : catalog ? (
                     <li className="px-3 py-1 text-xs text-on-surface-muted">No projects yet</li>
                   ) : null}
                 </ul>
@@ -507,7 +522,11 @@ export function Sidebar({
                   title={collapsed ? "More views" : undefined}
                   className={`flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm font-medium text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${mobile ? "min-h-11" : ""} ${collapsed ? "justify-center" : "gap-2"}`}
                 >
-                  {moreOpen ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                  {moreOpen ? (
+                    <ChevronDown size={16} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={16} aria-hidden="true" />
+                  )}
                   {!collapsed && "More views"}
                 </button>
               )}
@@ -515,37 +534,39 @@ export function Sidebar({
                 {TOOL_NAV_ITEMS.map((item) => renderNavItem(item))}
                 {!phase3VisualFixture && MORE_NAV_ITEMS.map((item) => renderNavItem(item))}
                 {!phase3VisualFixture && renderNavItem(AI_NAV_ITEM)}
-              {pluginTools.map((item) => {
-                const route: AppRoute = {
-                  name: "plugin-view",
-                  pluginId: item.pluginId,
-                  surfaceId: item.surfaceId,
-                };
-                const isActive =
-                  currentRoute.name === "plugin-view" &&
-                  currentRoute.pluginId === item.pluginId &&
-                  currentRoute.surfaceId === item.surfaceId;
-                return (
-                  <a
-                    key={item.id}
-                    href={appHref(routeToPath(route))}
-                    onClick={(event) => followRoute(event, route)}
-                    aria-label={collapsed ? item.label : undefined}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`group relative flex items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
-                      phase3VisualFixture && !collapsed ? "ml-[26px] w-[calc(100%-26px)]" : "w-full"
-                    } ${mobile ? "min-h-11" : ""} ${collapsed ? "justify-center" : "gap-3"} ${
-                      isActive
-                        ? "bg-accent-action/10 text-accent-foreground font-medium"
-                        : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                    }`}
-                    title={collapsed ? item.label : undefined}
-                  >
-                    <Puzzle size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />
-                    {!collapsed && <span className="flex-1">{item.label}</span>}
-                  </a>
-                );
-              })}
+                {pluginTools.map((item) => {
+                  const route: AppRoute = {
+                    name: "plugin-view",
+                    pluginId: item.pluginId,
+                    surfaceId: item.surfaceId,
+                  };
+                  const isActive =
+                    currentRoute.name === "plugin-view" &&
+                    currentRoute.pluginId === item.pluginId &&
+                    currentRoute.surfaceId === item.surfaceId;
+                  return (
+                    <a
+                      key={item.id}
+                      href={appHref(routeToPath(route))}
+                      onClick={(event) => followRoute(event, route)}
+                      aria-label={collapsed ? item.label : undefined}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`group relative flex items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                        phase3VisualFixture && !collapsed
+                          ? "ml-[26px] w-[calc(100%-26px)]"
+                          : "w-full"
+                      } ${mobile ? "min-h-11" : ""} ${collapsed ? "justify-center" : "gap-3"} ${
+                        isActive
+                          ? "bg-accent-action/10 text-accent-foreground font-medium"
+                          : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
+                      }`}
+                      title={collapsed ? item.label : undefined}
+                    >
+                      <Puzzle size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />
+                      {!collapsed && <span className="flex-1">{item.label}</span>}
+                    </a>
+                  );
+                })}
                 {reviewActions.map(({ label, onClick }) => (
                   <button
                     key={label}
@@ -629,37 +650,37 @@ export function Sidebar({
             )}
             <ul className="space-y-0.5">
               {phase3VisualFixture && (
-              <li>
-                <a
-                  href={appHref(routeToPath({ name: "ai-chat" }))}
-                  aria-label={collapsed ? "AI Chat" : undefined}
-                  title={collapsed ? "AI Chat" : undefined}
-                  onClick={(event) => followRoute(event, "ai-chat")}
-                  aria-current={currentView === "ai-chat" ? "page" : undefined}
-                  className={`group relative flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
-                    collapsed ? "justify-center" : "gap-3"
-                  } ${
-                    currentView === "ai-chat"
-                      ? "bg-accent-action/10 text-accent-foreground font-medium"
-                      : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                  }`}
-                >
-                  <MessageSquare
-                    size={18}
-                    strokeWidth={currentView === "ai-chat" ? 2.25 : 1.75}
-                    aria-hidden="true"
-                  />
-                  {!collapsed && <span>AI Chat</span>}
-                  {collapsed && (
-                    <span
+                <li>
+                  <a
+                    href={appHref(routeToPath({ name: "ai-chat" }))}
+                    aria-label={collapsed ? "AI Chat" : undefined}
+                    title={collapsed ? "AI Chat" : undefined}
+                    onClick={(event) => followRoute(event, "ai-chat")}
+                    aria-current={currentView === "ai-chat" ? "page" : undefined}
+                    className={`group relative flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                      collapsed ? "justify-center" : "gap-3"
+                    } ${
+                      currentView === "ai-chat"
+                        ? "bg-accent-action/10 text-accent-foreground font-medium"
+                        : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
+                    }`}
+                  >
+                    <MessageSquare
+                      size={18}
+                      strokeWidth={currentView === "ai-chat" ? 2.25 : 1.75}
                       aria-hidden="true"
-                      className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
-                    >
-                      AI Chat
-                    </span>
-                  )}
-                </a>
-              </li>
+                    />
+                    {!collapsed && <span>AI Chat</span>}
+                    {collapsed && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+                      >
+                        AI Chat
+                      </span>
+                    )}
+                  </a>
+                </li>
               )}
               <li>
                 <a

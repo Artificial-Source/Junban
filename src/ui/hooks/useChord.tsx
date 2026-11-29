@@ -61,11 +61,13 @@ export function formatShortcutBinding(
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement &&
+  return (
+    target instanceof HTMLElement &&
     (target.isContentEditable ||
       !!target.closest(
         'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="spinbutton"]',
-      ));
+      ))
+  );
 }
 
 /** Normalize keydown input to the persisted platform-independent spelling. */

@@ -223,6 +223,68 @@
           "warning",
           "wayland_fallback"
         ]
+      },
+      {
+        "artifact_sha256": "885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3",
+        "revision": "4066eca3d865219ea5d600ebf05d89944c41884b",
+        "real": {
+          "workspace": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "titlebar_double_click": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "close_restore": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "no_replace_export": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "theme_screens": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "capture_geometry": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "os_registration": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "quit": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "capture": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "backup_download": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-4066eca3-lifecycle.json"
+          }
+        },
+        "stand_in": {
+          "hidden_login_launch": {
+            "source": "linux-4066eca3-lifecycle.json"
+          }
+        },
+        "sources": [
+          {
+            "file": "linux-4066eca3-lifecycle.json",
+            "verdict": "passed"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "desktop_pss",
+          "gnome_banner_lifetime",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "wayland_fallback"
+        ]
       }
     ],
     "x86_64-apple-darwin": [

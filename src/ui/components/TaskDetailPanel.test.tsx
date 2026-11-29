@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type MutationResponse, type TaskDto } from "../api/client";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import { buildTaskPatch, draftFromTask } from "./taskDraft";
+import { buildTaskPatch, draftFromTask, localDateTimeInputFromInstant } from "./taskDraft";
 
 // React 19 act() requires this flag outside @testing-library.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -249,6 +249,7 @@ describe("buildTaskPatch", () => {
       description: "new body",
       priority: 2,
       due_date: "",
+      due_time: null,
       deadline: "",
       someday: false,
       estimated_minutes: "",
@@ -272,11 +273,11 @@ describe("buildTaskPatch", () => {
     try {
       const task = makeTask({ deadline: "2026-07-23T14:23:12.345Z" });
       const draft = draftFromTask(task);
-      expect(draft.deadline).toBe("2026-07-23T10:23");
+      expect(localDateTimeInputFromInstant(draft.deadline)).toBe("2026-07-23T10:23");
       expect(buildTaskPatch(task, { ...draft, title: "Changed title" })).toEqual({
         title: "Changed title",
       });
-      expect(buildTaskPatch(task, { ...draft, deadline: "2026-07-23T11:00" })).toEqual({
+      expect(buildTaskPatch(task, { ...draft, deadline: "2026-07-23T15:00:00.000Z" })).toEqual({
         deadline: "2026-07-23T15:00:00.000Z",
       });
     } finally {
@@ -292,6 +293,7 @@ describe("buildTaskPatch", () => {
       description: task.description,
       priority: task.priority ?? null,
       due_date: task.due_date ?? "",
+      due_time: null,
       deadline: "",
       someday: task.someday,
       estimated_minutes: "",
@@ -417,6 +419,70 @@ describe("TaskDetailPanel", () => {
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
     ).toBe("Server wins");
     expect(container.textContent).not.toContain("This task changed elsewhere");
+  });
+
+  it("keeps the remote title after reverting a conflict and saving another field", async () => {
+    const initial = makeTask({ title: "Original" });
+    const remote = { ...initial, title: "Server wins", revision: 2 };
+    render(createElement(Host, { task: initial }));
+    const title = container.querySelector<HTMLInputElement>('input[aria-label="Task title"]')!;
+    await act(async () => {
+      setInputValue(title, "My local edit");
+      container.querySelector<HTMLButtonElement>('button[aria-label="Priority P1"]')!.click();
+    });
+    render(createElement(Host, { task: remote }));
+    expect(button("Save changes").disabled).toBe(true);
+
+    await act(async () => setInputValue(title, initial.title));
+    expect(title.value).toBe(remote.title);
+    expect(button("Save changes").disabled).toBe(false);
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue({ ...remote, description: "Another edit", revision: 3 });
+    await act(async () => button("Save changes").click());
+    expect(patchTask.mock.calls).toEqual([
+      [initial.id, { priority: 1, expected_revision: 2 }, "op-test"],
+      [initial.id, { priority: 1, expected_revision: 3 }, "op-retry"],
+    ]);
+  });
+
+  it("does not clear a concurrently edited due time without resolving the date conflict", async () => {
+    const initial = makeTask({ due_time: { time: "08:00:00", time_zone: "UTC" } });
+    const remote = {
+      ...initial,
+      due_time: { time: "11:30:00", time_zone: "UTC" },
+      revision: 2,
+    };
+    render(createElement(Host, { task: initial }));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Clear due date"]')!.click(),
+    );
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue(remote);
+    await act(async () => button("Save changes").click());
+    expect(button("Save changes").disabled).toBe(true);
+    expect(patchTask).toHaveBeenCalledTimes(1);
+
+    await act(async () => button("Use latest values").click());
+    expect(container.querySelector<HTMLInputElement>("#task-due-date")!.value).toBe(
+      initial.due_date,
+    );
+    expect(container.textContent).not.toContain("This task changed elsewhere");
+  });
+
+  it("detects a remote deadline edit within the same displayed minute", async () => {
+    const initial = makeTask({ deadline: "2026-07-23T14:23:12.345Z" });
+    render(createElement(Host, { task: initial }));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Clear deadline"]')!.click(),
+    );
+    render(
+      createElement(Host, {
+        task: { ...initial, deadline: "2026-07-23T14:23:53.678Z", revision: 2 },
+      }),
+    );
+    expect(button("Save changes").disabled).toBe(true);
+    expect(container.textContent).toContain("Review your edits to deadline");
+    expect(patchTask).not.toHaveBeenCalled();
   });
 
   it("saves all draft field changes in one PATCH when Save is pressed", async () => {

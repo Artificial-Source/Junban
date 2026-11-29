@@ -5,6 +5,7 @@ export interface TaskDraft {
   description: string;
   priority: number | null;
   due_date: string;
+  due_time: TaskDto["due_time"];
   deadline: string;
   someday: boolean;
   estimated_minutes: string;
@@ -31,7 +32,8 @@ export function draftFromTask(task: TaskDto): TaskDraft {
     description: task.description,
     priority: task.priority ?? null,
     due_date: task.due_date ?? "",
-    deadline: localDateTimeInputFromInstant(task.deadline),
+    due_time: task.due_time ?? null,
+    deadline: task.deadline ?? "",
     someday: task.someday,
     estimated_minutes:
       task.estimated_minutes !== null && task.estimated_minutes !== undefined
@@ -74,10 +76,7 @@ export function buildTaskPatch(task: TaskDto, draft: TaskDraft): PatchTaskReques
     if (!nextDue && task.due_time) patch.due_time = null;
   }
 
-  const nextDeadline = draft.deadline.trim();
-  if (nextDeadline !== localDateTimeInputFromInstant(task.deadline)) {
-    patch.deadline = nextDeadline ? new Date(nextDeadline).toISOString() : null;
-  }
+  if (draft.deadline !== (task.deadline ?? "")) patch.deadline = draft.deadline || null;
 
   if (draft.someday !== task.someday) patch.someday = draft.someday;
 
@@ -120,13 +119,26 @@ function sameField(left: TaskDraft[keyof TaskDraft], right: TaskDraft[keyof Task
 export function mergeTaskDraft(base: TaskDraft, local: TaskDraft, latest: TaskDraft) {
   const nextDraft = { ...latest };
   const nextBase = { ...latest };
-  const conflicts: (keyof TaskDraft)[] = [];
-  const merge = <K extends keyof TaskDraft>(key: K) => {
+  type EditableField = Exclude<keyof TaskDraft, "due_time">;
+  const conflicts: EditableField[] = [];
+  const merge = <K extends EditableField>(key: K) => {
     if (sameField(base[key], local[key]) || sameField(local[key], latest[key])) return;
     nextDraft[key] = local[key];
     nextBase[key] = base[key];
-    if (!sameField(base[key], latest[key])) conflicts.push(key);
+
+    // Clearing the date also clears its time, which the panel does not edit directly.
+    let clearsChangedTime = false;
+    if (key === "due_date") {
+      nextBase.due_time = base.due_time;
+      clearsChangedTime =
+        !local.due_date &&
+        (base.due_time?.time !== latest.due_time?.time ||
+          base.due_time?.time_zone !== latest.due_time?.time_zone);
+    }
+    if (!sameField(base[key], latest[key]) || clearsChangedTime) conflicts.push(key);
   };
-  for (const key of Object.keys(base) as (keyof TaskDraft)[]) merge(key);
+  for (const key of Object.keys(base) as (keyof TaskDraft)[]) {
+    if (key !== "due_time") merge(key);
+  }
   return { draft: nextDraft, base: nextBase, conflicts };
 }

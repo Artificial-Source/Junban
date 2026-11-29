@@ -120,7 +120,7 @@ export const ChatInput = forwardRef<
               disabled={!input.trim()}
               aria-label="Send message"
               className={
-                isPhase6VisualFixture()
+                __JUNBAN_QA__ && isPhase6VisualFixture()
                   ? "shrink-0 p-2 text-sm text-on-surface-muted rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
                   : "shrink-0 p-2 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               }
@@ -133,7 +133,7 @@ export const ChatInput = forwardRef<
     );
   }
 
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <form

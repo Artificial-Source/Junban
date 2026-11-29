@@ -1,9 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { once } from "node:events";
+import { constants } from "node:fs";
+import { access, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 
 export interface ServerContext {
   baseUrl: string;
@@ -38,7 +38,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 }
 
 async function stopServer(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
 
   child.kill("SIGINT");
   if (await waitForExit(child, SHUTDOWN_TIMEOUT_MS)) return;
@@ -53,20 +53,27 @@ async function stopServer(child: ChildProcess | undefined): Promise<void> {
  * Start the optimized Rust server with a private temp profile and deterministic token.
  * Seeds the five documented tasks via the real API before returning.
  */
-export async function startServer(options: { seed?: boolean } = {}): Promise<ServerContext> {
-  const dataDir = await mkdtemp(join(tmpdir(), `junban-e2e-${randomUUID()}-`));
-  const distDir = join(process.cwd(), "dist");
-
-  if (!existsSync(join(distDir, "index.html"))) {
-    throw new Error("dist/index.html not found — run `pnpm build` first");
+export async function startServer(
+  options: { artifact?: "production" | "qa"; seed?: boolean } = {},
+): Promise<ServerContext> {
+  const qa = options.artifact === "qa";
+  const artifactDir = qa ? "target/qa-web" : "dist";
+  const buildCommand = qa ? "pnpm build:qa" : "pnpm build";
+  const webDir = join(process.cwd(), artifactDir);
+  const index = await stat(join(webDir, "index.html")).catch(() => null);
+  if (!index?.isFile()) {
+    throw new Error(`${artifactDir}/index.html not found — run ${buildCommand} first`);
   }
 
-  const binaryPath = join(process.cwd(), "target", "release", "junban-server");
-  if (!existsSync(binaryPath)) {
+  const bin = process.platform === "win32" ? "junban-server.exe" : "junban-server";
+  const binaryPath = join(process.cwd(), "target", "release", bin);
+  const binary = await stat(binaryPath).catch(() => null);
+  if (!binary?.isFile()) {
     throw new Error("junban-server release binary not found — run `cargo build --release` first");
   }
+  await access(binaryPath, constants.X_OK);
 
-  await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
+  const dataDir = await mkdtemp(join(tmpdir(), "junban-e2e-"));
 
   const baseUrl = `http://${HOST}:${PORT}`;
   let child: ChildProcess | undefined;
@@ -74,12 +81,13 @@ export async function startServer(options: { seed?: boolean } = {}): Promise<Ser
   const launch = async () => {
     child = spawn(
       binaryPath,
-      ["--bind", `${HOST}:${PORT}`, "--data-dir", dataDir, "--web-dir", distDir],
+      ["--bind", `${HOST}:${PORT}`, "--data-dir", dataDir, "--web-dir", webDir],
       {
         stdio: ["pipe", "pipe", "pipe"],
         env: { ...process.env, RUST_LOG: "warn" },
       },
     );
+    await once(child, "spawn");
 
     let stderr = "";
     child.stderr?.on("data", (data: Buffer) => {
@@ -101,6 +109,7 @@ export async function startServer(options: { seed?: boolean } = {}): Promise<Ser
   };
 
   try {
+    await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
     await launch();
     if (options.seed !== false) {
       await seedTasks(baseUrl, TOKEN);

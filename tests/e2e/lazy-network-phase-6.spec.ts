@@ -12,10 +12,9 @@
  * (Vite import map). That is not a fetch. This suite asserts request URLs and
  * model origins, not the absence of lazy-name strings inside index.js.
  */
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
-
-let server: ServerContext;
 
 const MODEL_HOST_RE = /(^|\.)huggingface\.co$|(^|\.)hf\.co$/i;
 
@@ -101,156 +100,275 @@ function collectRequests(page: Page) {
   };
 }
 
-test.beforeAll(async () => {
-  server = await startServer({ seed: false });
-});
+async function expectNoQaUi(page: Page) {
+  await expect(
+    page.getByTestId(/^(?:phase[67]-scene-root|local-voice-acceptance-root)$/),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(() => ({
+      runner: "__junbanLocalVoiceAcceptanceRun" in window,
+      result: "__junbanLocalVoiceAcceptanceResult" in window,
+      input: "__junbanLocalVoiceAcceptanceInput" in window,
+      flag: document.documentElement.dataset.localVoiceAcceptance,
+    })),
+  ).toEqual({ runner: false, result: false, input: false, flag: undefined });
+}
 
-test.afterAll(async () => {
-  await server.cleanup();
-});
+test.describe("Production artifact", () => {
+  let server: ServerContext;
 
-test("ordinary / initial load fetches no AI/voice/local-model chunks or model origins", async ({
-  page,
-}) => {
-  const origin = server.baseUrl;
-  const probe = collectRequests(page);
+  test.beforeAll(async () => {
+    server = await startServer({ artifact: "production", seed: false });
+  });
 
-  await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
-  await page.waitForSelector("h1", { timeout: 30_000 });
-  // SSE stays open — do not wait for networkidle.
-  await page.waitForTimeout(1_000);
-  probe.stop();
+  test.afterAll(async () => {
+    await server?.cleanup();
+  });
 
-  const modelHits = probe.urls().filter((url) => isModelOrigin(url));
-  expect(modelHits, `model origins on boot: ${modelHits.join(", ")}`).toEqual([]);
+  test("ordinary / initial load fetches no AI/voice/local-model chunks or model origins", async ({
+    page,
+  }) => {
+    const origin = server.baseUrl;
+    const probe = collectRequests(page);
 
-  for (const url of probe.urls()) {
-    if (url.startsWith("data:") || url.startsWith("blob:")) continue;
-    expect(url.startsWith(origin), `external boot request: ${url}`).toBe(true);
-    expect(assetName(url), `forbidden boot fetch: ${url}`).not.toMatch(BOOT_FORBIDDEN_FETCH_RE);
-  }
+    await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
+    await page.waitForSelector("h1", { timeout: 30_000 });
+    // SSE stays open — do not wait for networkidle.
+    await page.waitForTimeout(1_000);
+    probe.stop();
 
-  const scripts = await readSameOriginScriptTexts(page, origin, probe.urls());
-  expect(scripts.length).toBeGreaterThan(0);
+    const modelHits = probe.urls().filter((url) => isModelOrigin(url));
+    expect(modelHits, `model origins on boot: ${modelHits.join(", ")}`).toEqual([]);
 
-  // Only inspect fetched scripts other than the main index for engine markers.
-  // Index may hold lazy chunk *names* without loading those modules.
-  for (const script of scripts) {
-    const path = assetName(script.url);
-    if (/\/assets\/index-/.test(path)) continue;
-    for (const marker of BOOT_SCRIPT_FORBIDDEN) {
-      expect(script.text, `${script.url} contains ${marker}`).not.toContain(marker);
+    for (const url of probe.urls()) {
+      if (url.startsWith("data:") || url.startsWith("blob:")) continue;
+      expect(url.startsWith(origin), `external boot request: ${url}`).toBe(true);
+      expect(assetName(url), `forbidden boot fetch: ${url}`).not.toMatch(BOOT_FORBIDDEN_FETCH_RE);
     }
+
+    const scripts = await readSameOriginScriptTexts(page, origin, probe.urls());
+    expect(scripts.length).toBeGreaterThan(0);
+
+    // Only inspect fetched scripts other than the main index for engine markers.
+    // Index may hold lazy chunk *names* without loading those modules.
+    for (const script of scripts) {
+      const path = assetName(script.url);
+      if (/\/assets\/index-/.test(path)) continue;
+      for (const marker of BOOT_SCRIPT_FORBIDDEN) {
+        expect(script.text, `${script.url} contains ${marker}`).not.toContain(marker);
+      }
+    }
+
+    expect(await page.getByTestId("local-voice-acceptance-root").count()).toBe(0);
+    expect(
+      await page.evaluate(() => document.documentElement.dataset.localVoiceAcceptance ?? ""),
+    ).toBe("");
+  });
+
+  test("AI and Voice settings chunks appear only after opening those surfaces", async ({ page }) => {
+    const origin = server.baseUrl;
+
+    const boot = collectRequests(page);
+    await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
+    await page.waitForSelector("h1", { timeout: 30_000 });
+    await page.waitForTimeout(1_000);
+    boot.stop();
+    const bootSet = new Set(boot.urls());
+
+    // Open Settings → AI
+    const ai = collectRequests(page);
+    await page.goto(appUrlWithToken(origin, server.token, "/settings/ai"), { waitUntil: "load" });
+    await expect(page.getByTestId("ai-settings-tab")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1_000);
+    ai.stop();
+
+    expect(ai.urls().filter((u) => isModelOrigin(u))).toEqual([]);
+    const aiNew = ai.urls().filter((u) => !bootSet.has(u));
+    expect(
+      aiNew.some((u) => /AiTab-|useAiConfigController|AIChatRoute/i.test(assetName(u))),
+      `expected AI settings chunk among: ${aiNew.map(assetName).join(", ")}`,
+    ).toBe(true);
+    expect(
+      aiNew.some(
+        (u) =>
+          BOOT_FORBIDDEN_FETCH_RE.test(assetName(u)) &&
+          /load-whisper|transformers|kokoro-|piper/i.test(u),
+      ),
+    ).toBe(false);
+
+    // Open Settings → Voice
+    const voice = collectRequests(page);
+    await page.goto(appUrlWithToken(origin, server.token, "/settings/voice"), {
+      waitUntil: "load",
+    });
+    await expect(page.getByTestId("voice-settings-tab")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1_000);
+    voice.stop();
+
+    expect(voice.urls().filter((u) => isModelOrigin(u))).toEqual([]);
+    const voiceNew = voice.urls().filter((u) => !bootSet.has(u) && !ai.urls().includes(u));
+    expect(
+      voiceNew.some((u) => /VoiceTab-|local-|manifest-/i.test(assetName(u))),
+      `expected Voice settings chunk among: ${voiceNew.map(assetName).join(", ")}`,
+    ).toBe(true);
+
+    await expect(page.getByTestId("local-model-card-whisper-tiny.en-q4")).toBeVisible();
+    await expect(page.getByTestId("local-model-card-kokoro-82m-v1-q8")).toBeVisible();
+    await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toBeVisible();
+
+    // No worker construction / engine package fetch until consent Load.
+    const workerFetches = voice.requests.filter(
+      (r) =>
+        r.resourceType === "worker" || /whisper\.worker|kokoro\.worker|piper\.worker/i.test(r.url),
+    );
+    expect(workerFetches, JSON.stringify(workerFetches)).toEqual([]);
+    expect(
+      voice
+        .urls()
+        .some((u) =>
+          /transformers\.web|\/kokoro-|piper-tts-web|load-whisper|load-kokoro|load-piper/i.test(u),
+        ),
+    ).toBe(false);
+  });
+
+  test("acceptance query is inert without exact allowlist value and does not load engines", async ({
+    page,
+  }) => {
+    const origin = server.baseUrl;
+    const probe = collectRequests(page);
+
+    await page.goto(appUrlWithToken(origin, server.token, "/today?acceptance=1"), {
+      waitUntil: "load",
+    });
+    await page.waitForSelector("h1", { timeout: 30_000 });
+    await page.waitForTimeout(500);
+    probe.stop();
+
+    expect(await page.getByTestId("local-voice-acceptance-root").count()).toBe(0);
+    expect(probe.urls().filter((u) => isModelOrigin(u))).toEqual([]);
+    expect(probe.urls().some((u) => /LocalVoiceAcceptance|runLocalVoiceAcceptance/i.test(u))).toBe(
+      false,
+    );
+  });
+
+  const oldFixtureUrls = [
+    { path: "/today?visual-fixture=phase-2&phase2-detail-fixture=1", heading: "Today" },
+    { path: "/today?visual-fixture=phase-2&phase2-legacy-today-fixture=1", heading: "Today" },
+    { path: "/calendar?visual-fixture=phase-3", group: "Calendar view" },
+    { path: "/timeblocking?visual-fixture=phase-3", tab: "auto-schedule-btn" },
+    { path: "/inbox?visual-fixture=phase-4", heading: "Inbox" },
+    {
+      path: "/?visual-fixture=phase-6&scene=ai-conversation-tools-desktop-light",
+      heading: "Today",
+    },
+    {
+      path: "/?visual-fixture=phase-7&scene=settings-extensions-main-desktop-light",
+      heading: "Today",
+    },
+    { path: "/settings/ai?visual-fixture=phase-6&settings-ai=configured", tab: "ai-settings-tab" },
+    {
+      path: "/settings/ai?visual-fixture=phase-6&settings-ai=unconfigured",
+      tab: "ai-settings-tab",
+    },
+    {
+      path: "/settings/voice?visual-fixture=phase-6&settings-voice=cloud",
+      tab: "voice-settings-tab",
+    },
+    {
+      path: "/settings/voice?visual-fixture=phase-6&settings-voice=browser",
+      tab: "voice-settings-tab",
+    },
+    { path: "/?acceptance=phase-6-local-voice", heading: "Today" },
+  ];
+
+  for (const { path, heading, tab, group } of oldFixtureUrls) {
+    test(`old fixture URL uses normal release auth and UI: ${path}`, async ({ page }) => {
+      const { baseUrl, token } = server;
+      const probe = collectRequests(page);
+      await page.goto(baseUrl + path);
+      await expect(page.getByText(/No access token found/)).toBeVisible();
+      expect(probe.urls().some((url) => assetName(url).startsWith("/api/v1/"))).toBe(false);
+      await expectNoQaUi(page);
+
+      const resource = tab?.endsWith("-settings-tab") ? "/api/v1/ai/config" : "/api/v1/settings";
+      // Authenticate from the fragment on the same URL, without changing the old selector.
+      const [realResponse] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            assetName(response.url()) === resource && response.request().method() === "GET",
+        ),
+        page.goto(appUrlWithToken(baseUrl, token, path)),
+      ]);
+      expect(realResponse.ok()).toBe(true);
+      await expect(page.locator("#main-content")).toBeVisible();
+      if (heading) {
+        await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      }
+      if (group) await expect(page.getByRole("group", { name: group })).toBeVisible();
+      if (tab) await expect(page.getByTestId(tab)).toBeVisible();
+      if (tab === "auto-schedule-btn") {
+        await expect(page.getByTestId(tab)).toHaveAccessibleName("Add block");
+      }
+      await expectNoQaUi(page);
+      probe.stop();
+
+      expect(probe.urls().filter(isModelOrigin)).toEqual([]);
+      const qaFetch =
+        /Phase2TaskDetailVisualFixture|Phase[67]VisualRoot|LocalVoiceAcceptance|FixtureData/i;
+      expect(probe.urls().some((url) => qaFetch.test(assetName(url)))).toBe(false);
+    });
   }
 
-  expect(await page.getByTestId("local-voice-acceptance-root").count()).toBe(0);
-  expect(
-    await page.evaluate(() => document.documentElement.dataset.localVoiceAcceptance ?? ""),
-  ).toBe("");
+  test("old visual selector does not suppress persisted startup view or theme", async ({ page }) => {
+    const url = server.baseUrl + "/api/v1/settings";
+    const headers = { Authorization: `Bearer ${server.token}` };
+    const response = await page.request.get(url, { headers });
+    expect(response.ok()).toBe(true);
+    const settings = await response.json();
+    const saved = await page.request.patch(url, {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: {
+        appearance: { ...settings.appearance, theme: "nord" },
+        task_defaults: { ...settings.task_defaults, default_view: "inbox" },
+      },
+    });
+    expect(saved.ok()).toBe(true);
+
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/?visual-fixture=phase-4"));
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/\bnord\b/);
+  });
 });
 
-test("AI and Voice settings chunks appear only after opening those surfaces", async ({ page }) => {
-  const origin = server.baseUrl;
+test.describe("QA artifact", () => {
+  let server: ServerContext;
 
-  const boot = collectRequests(page);
-  await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
-  await page.waitForSelector("h1", { timeout: 30_000 });
-  await page.waitForTimeout(1_000);
-  boot.stop();
-  const bootSet = new Set(boot.urls());
-
-  // Open Settings → AI
-  const ai = collectRequests(page);
-  await page.goto(appUrlWithToken(origin, server.token, "/settings/ai"), { waitUntil: "load" });
-  await expect(page.getByTestId("ai-settings-tab")).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(1_000);
-  ai.stop();
-
-  expect(ai.urls().filter((u) => isModelOrigin(u))).toEqual([]);
-  const aiNew = ai.urls().filter((u) => !bootSet.has(u));
-  expect(
-    aiNew.some((u) => /AiTab-|useAiConfigController|AIChatRoute/i.test(assetName(u))),
-    `expected AI settings chunk among: ${aiNew.map(assetName).join(", ")}`,
-  ).toBe(true);
-  expect(
-    aiNew.some(
-      (u) =>
-        BOOT_FORBIDDEN_FETCH_RE.test(assetName(u)) &&
-        /load-whisper|transformers|kokoro-|piper/i.test(u),
-    ),
-  ).toBe(false);
-
-  // Open Settings → Voice
-  const voice = collectRequests(page);
-  await page.goto(appUrlWithToken(origin, server.token, "/settings/voice"), {
-    waitUntil: "load",
+  test.beforeAll(async () => {
+    server = await startServer({ artifact: "qa", seed: false });
   });
-  await expect(page.getByTestId("voice-settings-tab")).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(1_000);
-  voice.stop();
 
-  expect(voice.urls().filter((u) => isModelOrigin(u))).toEqual([]);
-  const voiceNew = voice.urls().filter((u) => !bootSet.has(u) && !ai.urls().includes(u));
-  expect(
-    voiceNew.some((u) => /VoiceTab-|local-|manifest-/i.test(assetName(u))),
-    `expected Voice settings chunk among: ${voiceNew.map(assetName).join(", ")}`,
-  ).toBe(true);
-
-  await expect(page.getByTestId("local-model-card-whisper-tiny.en-q4")).toBeVisible();
-  await expect(page.getByTestId("local-model-card-kokoro-82m-v1-q8")).toBeVisible();
-  await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toBeVisible();
-
-  // No worker construction / engine package fetch until consent Load.
-  const workerFetches = voice.requests.filter(
-    (r) =>
-      r.resourceType === "worker" || /whisper\.worker|kokoro\.worker|piper\.worker/i.test(r.url),
-  );
-  expect(workerFetches, JSON.stringify(workerFetches)).toEqual([]);
-  expect(
-    voice
-      .urls()
-      .some((u) =>
-        /transformers\.web|\/kokoro-|piper-tts-web|load-whisper|load-kokoro|load-piper/i.test(u),
-      ),
-  ).toBe(false);
-});
-
-test("acceptance query is inert without exact allowlist value and does not load engines", async ({
-  page,
-}) => {
-  const origin = server.baseUrl;
-  const probe = collectRequests(page);
-
-  await page.goto(appUrlWithToken(origin, server.token, "/today?acceptance=1"), {
-    waitUntil: "load",
+  test.afterAll(async () => {
+    await server?.cleanup();
   });
-  await page.waitForSelector("h1", { timeout: 30_000 });
-  await page.waitForTimeout(500);
-  probe.stop();
 
-  expect(await page.getByTestId("local-voice-acceptance-root").count()).toBe(0);
-  expect(probe.urls().filter((u) => isModelOrigin(u))).toEqual([]);
-  expect(probe.urls().some((u) => /LocalVoiceAcceptance|runLocalVoiceAcceptance/i.test(u))).toBe(
-    false,
-  );
-});
+  test("exact acceptance query mounts only the allowlisted lazy seam", async ({ page }) => {
+    const origin = server.baseUrl;
+    const probe = collectRequests(page);
 
-test("exact acceptance query mounts only the allowlisted lazy seam", async ({ page }) => {
-  const origin = server.baseUrl;
-  const probe = collectRequests(page);
+    await page.goto(appUrlWithToken(origin, server.token, "/?acceptance=phase-6-local-voice"), {
+      waitUntil: "load",
+    });
+    await expect(page.getByTestId("local-voice-acceptance-root")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    probe.stop();
 
-  await page.goto(appUrlWithToken(origin, server.token, "/?acceptance=phase-6-local-voice"), {
-    waitUntil: "load",
+    // Seam chunk is allowed; models and engine packages are not until Run.
+    expect(probe.urls().some((u) => /LocalVoiceAcceptanceRoot/i.test(u))).toBe(true);
+    expect(probe.urls().filter((u) => isModelOrigin(u))).toEqual([]);
+    expect(
+      probe.urls().some((u) => /transformers\.web|\/kokoro-|piper-tts-web|load-whisper/i.test(u)),
+    ).toBe(false);
+    await expect(page.getByTestId("local-voice-acceptance-run")).toBeVisible();
   });
-  await expect(page.getByTestId("local-voice-acceptance-root")).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(500);
-  probe.stop();
-
-  // Seam chunk is allowed; models and engine packages are not until Run.
-  expect(probe.urls().some((u) => /LocalVoiceAcceptanceRoot/i.test(u))).toBe(true);
-  expect(probe.urls().filter((u) => isModelOrigin(u))).toEqual([]);
-  expect(
-    probe.urls().some((u) => /transformers\.web|\/kokoro-|piper-tts-web|load-whisper/i.test(u)),
-  ).toBe(false);
-  await expect(page.getByTestId("local-voice-acceptance-run")).toBeVisible();
 });

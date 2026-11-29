@@ -6,16 +6,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
-let server: ServerContext;
-
-test.beforeAll(async () => {
-  server = await startServer({ seed: false });
-});
-
-test.afterAll(async () => {
-  await server.cleanup();
-});
-
 async function installVoiceFakes(
   page: Page,
   options: {
@@ -216,6 +206,7 @@ async function installVoiceFakes(
 }
 
 async function openFixture(
+  server: ServerContext,
   page: Page,
   sceneId: string,
   viewport: { width: number; height: number },
@@ -227,61 +218,85 @@ async function openFixture(
   await expect(page.getByTestId("phase6-scene-root")).toBeVisible({ timeout: 30_000 });
 }
 
-test("phase-6 fixture scenes never initialize physical mic or provider network", async ({
-  page,
-}) => {
-  await installVoiceFakes(page, { speech: "unavailable", mic: "denied" });
-  await openFixture(page, "ptt-listening-desktop-light", { width: 480, height: 320 });
-  await expect(page.getByTestId("voice-button")).toBeVisible();
-  const probe = await page.evaluate(() => {
-    const p = (
-      window as unknown as { __junbanVoiceProbe: { fetchCalls: string[]; stoppedTracks: string[] } }
-    ).__junbanVoiceProbe;
-    return { fetches: p.fetchCalls.length, stops: p.stoppedTracks.length };
+test.describe("QA voice fixtures", () => {
+  let server: ServerContext;
+
+  test.beforeAll(async () => {
+    server = await startServer({ artifact: "qa", seed: false });
   });
-  // Fixture presentation must not call getUserMedia or external fetch.
-  expect(probe.stops).toBe(0);
-});
 
-test("phase-6 browser SpeechRecognition unavailable surfaces idle control", async ({ page }) => {
-  await installVoiceFakes(page, { speech: "unavailable" });
-  await openFixture(page, "ptt-listening-desktop-light", { width: 480, height: 320 });
-  await expect(page.getByTestId("voice-button")).toBeVisible();
-});
-
-test("phase-6 PTT permission denied shows guidance without logging secrets", async ({ page }) => {
-  await installVoiceFakes(page, { speech: "error", mic: "denied" });
-  await openFixture(page, "ptt-error-desktop-light", { width: 480, height: 320 });
-  await expect(page.getByRole("alert")).toContainText(/Microphone access was denied/i);
-  await expect(page.getByRole("button", { name: /Retry microphone access/i })).toBeVisible();
-});
-
-test("phase-6 call End control cleans up without automatic retry", async ({ page }) => {
-  await installVoiceFakes(page, { speech: "final", mic: "granted" });
-  await openFixture(page, "vad-grace-desktop-light", { width: 480, height: 420 });
-  await page.getByRole("button", { name: "End call" }).click();
-  // Overlay remains fixture-driven; ensure End is operable and no cloud retry fired.
-  const cloud = await page.evaluate(() => {
-    return (window as unknown as { __junbanVoiceProbe: { cloudRequests: unknown[] } })
-      .__junbanVoiceProbe.cloudRequests.length;
+  test.afterAll(async () => {
+    await server?.cleanup();
   });
-  expect(cloud).toBe(0);
+
+  test("phase-6 fixture scenes never initialize physical mic or provider network", async ({
+    page,
+  }) => {
+    await installVoiceFakes(page, { speech: "unavailable", mic: "denied" });
+    await openFixture(server, page, "ptt-listening-desktop-light", { width: 480, height: 320 });
+    await expect(page.getByTestId("voice-button")).toBeVisible();
+    const probe = await page.evaluate(() => {
+      const p = (
+        window as unknown as { __junbanVoiceProbe: { fetchCalls: string[]; stoppedTracks: string[] } }
+      ).__junbanVoiceProbe;
+      return { fetches: p.fetchCalls.length, stops: p.stoppedTracks.length };
+    });
+    // Fixture presentation must not call getUserMedia or external fetch.
+    expect(probe.stops).toBe(0);
+  });
+
+  test("phase-6 browser SpeechRecognition unavailable surfaces idle control", async ({ page }) => {
+    await installVoiceFakes(page, { speech: "unavailable" });
+    await openFixture(server, page, "ptt-listening-desktop-light", { width: 480, height: 320 });
+    await expect(page.getByTestId("voice-button")).toBeVisible();
+  });
+
+  test("phase-6 PTT permission denied shows guidance without logging secrets", async ({ page }) => {
+    await installVoiceFakes(page, { speech: "error", mic: "denied" });
+    await openFixture(server, page, "ptt-error-desktop-light", { width: 480, height: 320 });
+    await expect(page.getByRole("alert")).toContainText(/Microphone access was denied/i);
+    await expect(page.getByRole("button", { name: /Retry microphone access/i })).toBeVisible();
+  });
+
+  test("phase-6 call End control cleans up without automatic retry", async ({ page }) => {
+    await installVoiceFakes(page, { speech: "final", mic: "granted" });
+    await openFixture(server, page, "vad-grace-desktop-light", { width: 480, height: 420 });
+    await page.getByRole("button", { name: "End call" }).click();
+    // Overlay remains fixture-driven; ensure End is operable and no cloud retry fired.
+    const cloud = await page.evaluate(() => {
+      return (window as unknown as { __junbanVoiceProbe: { cloudRequests: unknown[] } })
+        .__junbanVoiceProbe.cloudRequests.length;
+    });
+    expect(cloud).toBe(0);
+  });
 });
 
-test("phase-6 /ai is not an alias and /ai-chat remains canonical", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/ai"));
-  // /ai must not resolve as the AI chat route alias.
-  await expect(page).not.toHaveURL(/\/ai-chat/);
-  // Direct /ai-chat is the canonical route (authenticated shell).
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/ai-chat"));
-  await expect(page).toHaveURL(/\/ai-chat/);
-});
+test.describe("Production routes", () => {
+  let server: ServerContext;
 
-test("phase-6 settings AI and Voice routes remain reachable", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/ai"));
-  await expect(page).toHaveURL(/\/settings\/ai/);
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/voice"));
-  await expect(page).toHaveURL(/\/settings\/voice/);
+  test.beforeAll(async () => {
+    server = await startServer({ artifact: "production", seed: false });
+  });
+
+  test.afterAll(async () => {
+    await server?.cleanup();
+  });
+
+  test("phase-6 /ai is not an alias and /ai-chat remains canonical", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/ai"));
+    // /ai must not resolve as the AI chat route alias.
+    await expect(page).not.toHaveURL(/\/ai-chat/);
+    // Direct /ai-chat is the canonical route (authenticated shell).
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/ai-chat"));
+    await expect(page).toHaveURL(/\/ai-chat/);
+  });
+
+  test("phase-6 settings AI and Voice routes remain reachable", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/ai"));
+    await expect(page).toHaveURL(/\/settings\/ai/);
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/voice"));
+    await expect(page).toHaveURL(/\/settings\/voice/);
+  });
 });

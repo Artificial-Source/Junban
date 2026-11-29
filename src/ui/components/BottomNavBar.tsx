@@ -42,7 +42,7 @@ export function BottomNavBar({
     today: todayCount,
   };
   // Immutable Phase 6 mobile capture froze a flat icon row (no raised orb / badge chips).
-  const phase6Fixture = isPhase6VisualFixture();
+  const phase6Fixture = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   const followRoute = (event: MouseEvent<HTMLAnchorElement>, view: View) => {
     if (

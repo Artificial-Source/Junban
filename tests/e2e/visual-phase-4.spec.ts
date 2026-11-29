@@ -33,11 +33,11 @@ const TAB_LABEL: Record<Tab, string> = {
 };
 
 test.beforeAll(async () => {
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 test.beforeEach(async ({ page }) => {

@@ -44,10 +44,10 @@ export function useVoiceController(options: UseVoiceControllerOptions): UseVoice
     sendMessage,
     stopConversation,
     enabled = true,
-    fixture = null,
     localStt = null,
     localTts = null,
   } = options;
+  const fixture = __JUNBAN_QA__ ? (options.fixture ?? null) : null;
 
   const microphoneId = options.microphoneId ?? (fixture ? "" : readMicPreferences().deviceId);
 

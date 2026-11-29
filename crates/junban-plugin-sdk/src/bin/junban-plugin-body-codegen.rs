@@ -11,6 +11,8 @@ use wit_parser::{Function, InterfaceId, Resolve, Type, TypeDefKind};
 
 const EXPECTED_WIT_SHA256: &str =
     "5705801973219a0e6981693653f2caefdf1090345b65494750c8d8a9bf4b15f4";
+const EXPECTED_HISTORY_SHA256: &str =
+    "a76bf13cdb9b1c109bc64b40bdf6b09fa33bc4fc32c2c8542025ccb453f20383";
 const GENERATED_PATH: &str = "src/private_body_types.rs";
 const HOST_ADAPTERS_PATH: &str = "../junban-plugin-host/src/generated_body_adapters.rs";
 const WIT_PATH: &str = "wit/plugin.wit";
@@ -58,13 +60,18 @@ fn run() -> Result<()> {
     let wit_path = root.join(WIT_PATH);
     let generated_path = root.join(GENERATED_PATH);
     let host_adapters_path = root.join(HOST_ADAPTERS_PATH);
-    let wit = fs::read_to_string(&wit_path)?;
+    let mut wit = fs::read_to_string(&wit_path)?;
     let wit_sha256 = hex(Sha256::digest(wit.as_bytes()).as_slice());
     if wit_sha256 != EXPECTED_WIT_SHA256 {
         return Err(CodegenError(format!(
             "WIT SHA-256 drifted: expected {EXPECTED_WIT_SHA256}, got {wit_sha256}"
         )));
     }
+    let history = fs::read_to_string(root.join("wit/history.wit"))?;
+    if hex(Sha256::digest(history.as_bytes()).as_slice()) != EXPECTED_HISTORY_SHA256 {
+        return Err(CodegenError("completion WIT SHA-256 drifted".into()));
+    }
+    wit.push_str(&history);
 
     let generated = generate_private_types(&wit, &wit_sha256)?;
     let host_adapters = generate_host_adapters(&wit, &wit_sha256)?;
@@ -134,6 +141,7 @@ fn generate_private_types(wit: &str, wit_sha256: &str) -> Result<String> {
     };
     generator.header(wit_sha256);
     generator.named_types(types_id)?;
+    generator.named_types(package.interfaces["completion-types"])?;
     generator.result_type();
     for (interface_name, interface_id) in &package.interfaces {
         if interface_name != "types" {
@@ -163,6 +171,13 @@ fn generate_host_adapters(wit: &str, wit_sha256: &str) -> Result<String> {
     };
     generator.adapter_header(wit_sha256);
     generator.named_type_adapters(types_id)?;
+    generator.line(format_args!("mod completions {{"));
+    generator.line(format_args!("use super::{{neutral, AdapterResult, SdkError}};"));
+    generator.line(format_args!(
+        "use crate::bindings::junban::plugin::completion_types as binding;"
+    ));
+    generator.named_type_adapters(package.interfaces["completion-types"])?;
+    generator.line(format_args!("}}"));
     generator.line(format_args!("}}"));
     while generator.output.ends_with("\n\n") {
         generator.output.pop();

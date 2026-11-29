@@ -129,6 +129,27 @@ pub enum OpenError {
     Database(String),
 }
 
+struct ProfileLock(File);
+
+impl ProfileLock {
+    fn acquire(profile_dir: &Path) -> Result<Self, OpenError> {
+        let file = open_private_file(&profile_dir.join(LOCK_FILE))?;
+        FileExt::try_lock(&file).map_err(|error| match error {
+            fs4::TryLockError::WouldBlock => OpenError::AlreadyOwned,
+            fs4::TryLockError::Error(error) => OpenError::Io(error),
+        })?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        // A concurrently forked child may still hold this file description until
+        // exec. Release ownership at shutdown, not when its last descriptor closes.
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
 /// Keeps a profile's lock and SQLite worker alive together.
 pub struct ProfileOwner {
     repository: SqliteRepository,
@@ -140,19 +161,14 @@ pub struct ProfileOwner {
 /// preflight a complete backup and replace the unavailable database for next restart.
 pub struct RecoveryOwner {
     profile_dir: PathBuf,
-    _lock: File,
+    _lock: ProfileLock,
 }
 
 impl RecoveryOwner {
     pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
         let profile_dir = profile_dir.as_ref().to_path_buf();
         ensure_private_dir(&profile_dir)?;
-        let lock_path = profile_dir.join(LOCK_FILE);
-        let lock = open_private_file(&lock_path)?;
-        FileExt::try_lock(&lock).map_err(|error| match error {
-            fs4::TryLockError::WouldBlock => OpenError::AlreadyOwned,
-            fs4::TryLockError::Error(error) => OpenError::Io(error),
-        })?;
+        let lock = ProfileLock::acquire(&profile_dir)?;
         reconcile_recovery_cutover(&profile_dir)
             .map_err(|error| OpenError::Database(error.to_string()))?;
         Ok(Self {
@@ -242,12 +258,7 @@ impl ProfileOwner {
         let profile_dir = profile_dir.as_ref();
         ensure_private_dir(profile_dir)?;
 
-        let lock_path = profile_dir.join(LOCK_FILE);
-        let lock = open_private_file(&lock_path)?;
-        FileExt::try_lock(&lock).map_err(|error| match error {
-            fs4::TryLockError::WouldBlock => OpenError::AlreadyOwned,
-            fs4::TryLockError::Error(error) => OpenError::Io(error),
-        })?;
+        let lock = ProfileLock::acquire(profile_dir)?;
         if profile_recovery_required(profile_dir)? {
             return Err(OpenError::RecoveryRequired);
         }
@@ -1061,7 +1072,7 @@ pub struct SqliteRepository {
 }
 
 struct Worker {
-    _lock: File,
+    _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
     sender: Mutex<Option<mpsc::SyncSender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
@@ -1079,7 +1090,7 @@ impl Drop for Worker {
 impl SqliteRepository {
     fn start(
         database_path: PathBuf,
-        lock: File,
+        lock: ProfileLock,
         desktop: bool,
         plugins: PluginAccess,
     ) -> Result<Self, OpenError> {

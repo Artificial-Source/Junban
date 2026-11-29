@@ -767,7 +767,7 @@ mod tests {
         let pause = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         hint.address = pause.local_addr().unwrap();
         owner.shutdown().await;
-        std::fs::write(&path, serde_json::to_vec(&hint).unwrap()).unwrap();
+        junban_storage::write_private_file(&path, &serde_json::to_vec(&hint).unwrap()).unwrap();
 
         let cancel = CancellationToken::new();
         let request = tokio::spawn({

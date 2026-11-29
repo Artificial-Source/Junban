@@ -40,7 +40,7 @@ async function authenticate(
       async () => {
         if (
           await page
-            .locator("h1")
+            .locator("#main-content h1")
             .first()
             .isVisible()
             .catch(() => false)
@@ -278,6 +278,7 @@ test("a11y: command palette combobox is labelled without nested option buttons (
 test("a11y: Add Project closes on Escape (P2-A11Y-004)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
+  await expect(page.locator("#main-content")).toBeFocused();
 
   await page.keyboard.press("g");
   await page.keyboard.press("n");

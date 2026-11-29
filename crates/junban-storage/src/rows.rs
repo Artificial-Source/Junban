@@ -202,6 +202,76 @@ pub(crate) fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(task)
 }
 
+pub(crate) fn task_scope_changed(before: &Task, after: &Task) -> bool {
+    (before.project_id, before.section_id, before.parent_id)
+        != (after.project_id, after.section_id, after.parent_id)
+}
+
+/// Keep the requested rank when free; otherwise append in the destination scope.
+pub(crate) fn reserve_task_sort_order(
+    tx: &Connection,
+    task: &mut Task,
+) -> Result<(), RepositoryError> {
+    let parent = task.parent_id.map(|id| id.to_string());
+    let project = task.project_id.map(|id| id.to_string());
+    let section = task.section_id.map(|id| id.to_string());
+    let occupied: bool = tx
+        .prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM tasks WHERE parent_id IS ?1 AND project_id IS ?2
+                AND section_id IS ?3 AND sort_order = ?4 AND id != ?5
+             )",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_row(
+                params![
+                    parent,
+                    project,
+                    section,
+                    task.sort_order.get(),
+                    task.id.to_string()
+                ],
+                |row| row.get(0),
+            )
+        })
+        .map_err(storage_error)?;
+    if !occupied {
+        return Ok(());
+    }
+    let highest: i64 = tx
+        .prepare_cached(
+            "SELECT MAX(sort_order) FROM tasks
+             WHERE parent_id IS ?1 AND project_id IS ?2 AND section_id IS ?3",
+        )
+        .and_then(|mut stmt| stmt.query_row(params![parent, project, section], |row| row.get(0)))
+        .map_err(storage_error)?;
+    let available = if let Some(next) = highest.checked_add(1) {
+        next
+    } else {
+        tx.query_row(
+            "WITH ranks AS (
+                SELECT sort_order FROM tasks WHERE parent_id IS ?1 AND project_id IS ?2
+                AND section_id IS ?3 AND sort_order >= 0
+             ), candidates(rank) AS (
+                SELECT 0 UNION ALL
+                SELECT sort_order + 1 FROM ranks WHERE sort_order < 9223372036854775807
+             )
+             SELECT MIN(rank) FROM candidates
+             WHERE NOT EXISTS (SELECT 1 FROM ranks WHERE sort_order = rank)",
+            params![parent, project, section],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?
+    };
+    task.sort_order = SortOrder::new(available);
+    Ok(())
+}
+
+pub(crate) fn insert_new_task(tx: &Connection, task: &mut Task) -> Result<(), RepositoryError> {
+    reserve_task_sort_order(tx, task)?;
+    insert_task(tx, task)
+}
+
 pub(crate) fn insert_task(tx: &Connection, task: &Task) -> Result<(), RepositoryError> {
     tx.execute(
         "INSERT INTO tasks(

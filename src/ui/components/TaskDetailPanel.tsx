@@ -10,7 +10,7 @@
  * Comments / activity / relations stay as separate resource actions.
  * Phase 3 adds recurrence (draft Save) and reminder controls (dedicated API).
  */
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from "react";
 import {
   X,
   Trash2,
@@ -225,12 +225,19 @@ export function TaskDetailPanel({
   }, [adoptSnapshot, authorityEpoch, task]);
 
   // Keep keyboard focus within the modal and return it to the control that opened it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (page) return;
     openerRef.current =
       returnFocusTo ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }, []); // Capture the original opener before moving focus.
+
+  useLayoutEffect(() => {
     titleRef.current?.focus();
+  }, [task.id]);
+
+  useEffect(() => {
+    if (page) return;
     return () => {
       const opener = openerRef.current;
       // The shell releases `inert` in the same commit; restore afterward so
@@ -243,11 +250,7 @@ export function TaskDetailPanel({
         }
       });
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- opener is captured exactly once at mount
-
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, [task.id]);
+  }, []); // Restore only when the panel unmounts.
 
   // Focused hierarchy context — parent via getTask, children via parent_id query.
   useEffect(() => {

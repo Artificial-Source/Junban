@@ -195,9 +195,10 @@ def test_preinstall(owner, ui, feed, offer, old, task, matrix, result):
 
 def run_successor(owner, ui, before, previous_pid, expected, task, expected_assets):
     pid = owner.attach(not_pid=previous_pid)
-    if owner.instance == before:
-        raise RuntimeError("package application did not create a new installed owner")
+    old = owner.process
     try:
+        if owner.instance == before or old.wait(timeout=15) != 0:
+            raise RuntimeError("previous owner did not exit after admitting a distinct replacement")
         ui.observe(pid, "Settings")
         same_version(owner, expected, task)
         if asset_manifest(expected_assets) != expected["assets_sha256"]:
@@ -274,12 +275,18 @@ def run_cases(directory, target, bundles, production, result):
                 ui.click(old_pid, "Retry")
                 tests["elevation_failure_retry"] = run_successor(owner, ui, instance, old_pid, old, task, dist)
                 verify_downloads(feed, "/update", "/artifact")
-        with Owner(binary, profile, cwd, path=restricted_path) as owner:
+        with Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner:
             old_pid, instance = owner.pid, owner.instance
+            if ui.query(old_pid, "Settings"):
+                raise RuntimeError("hidden updater fixture already had a visible workspace")
+            opened = owner.launch()
             ui.about(old_pid)
+            if opened.wait(timeout=15) != 0:
+                raise RuntimeError("native second invocation did not open the existing hidden owner")
             feed.set(offer)
             start_download(ui, old_pid, B)
             tests["valid_upgrade"] = run_successor(owner, ui, instance, old_pid, new, task, dist)
+            tests["valid_upgrade"]["hidden_owner_opened_before_consent"] = True
             verify_downloads(feed, "/update", "/artifact")
         if linux:
             # A second A→B on this disposable VM isolates successful installation

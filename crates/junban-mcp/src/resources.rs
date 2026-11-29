@@ -13,10 +13,10 @@ pub const STATIC_RESOURCES: &[(&str, &str)] = &[
     ("junban://sync", "Sync epoch and revision snapshot"),
     (
         "junban://today",
-        "Today dashboard: pending tasks due today or overdue; use list_tasks with due_on for an exact day",
+        "Today: a page of pending tasks due on or before the owner's current civil date (as_of_date). Use list_tasks with due_on for an exact day; follow next_cursor via list_tasks for more.",
     ),
-    ("junban://projects", "Projects list"),
-    ("junban://tags", "Tags list"),
+    ("junban://projects", "Projects and their exact UUIDs"),
+    ("junban://tags", "Tags and their exact UUIDs"),
     ("junban://settings", "Typed application settings"),
 ];
 

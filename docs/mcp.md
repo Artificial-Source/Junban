@@ -2,6 +2,8 @@
 
 Native `junban-mcp` stdio server over the shared CLI session, HTTP executor, and versioned automation catalog. Stdout is MCP JSON-RPC frames only. Diagnostics stay on stderr. There is no second database path and no detached daemon.
 
+During connection, clients see the product name `junban-mcp` and its Junban package version.
+
 ## Install and build
 
 ```bash
@@ -87,9 +89,9 @@ Listed only when the live principal has `read`:
 | ------------------- | ------------------------ |
 | `junban://profile`  | Profile revision summary |
 | `junban://sync`     | Sync epoch/revision      |
-| `junban://today`    | Today task list          |
-| `junban://projects` | Projects list            |
-| `junban://tags`     | Tags list                |
+| `junban://today`    | First page of pending tasks due today or overdue, with the owner's current civil date in `as_of_date` |
+| `junban://projects` | Projects and exact UUIDs |
+| `junban://tags`     | Tags and exact UUIDs     |
 | `junban://settings` | Typed settings           |
 
 Templates (also require `read`):
@@ -116,6 +118,15 @@ Prompts return bounded instructions plus live JSON context gathered through shar
 MCP exposes every shared catalog tool the live principal may use, excluding operator-only entries. Input/output JSON Schemas match the catalog exactly. Safety annotations set `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false`.
 
 `tools/call` limits arguments after JSON decode and the complete serialized `CallToolResult` to 2 MiB each. An oversized success becomes a small `result_too_large` tool error. Local planning validates arguments once, preserving the operation ID. Destructive variants such as deleting unfinished time blocks require `confirm:"delete"`; preview and ordinary moves do not.
+
+### Read before writing
+
+- For tasks due exactly today, read `as_of_date` from `junban://today` and call `list_tasks` with `due_on` set to that date and `status:"pending"`. For pending overdue tasks, query with `overdue:true`. `status` also accepts `completed`, `cancelled`, or a comma-separated combination; omitting it adds no status filter beyond the view.
+- Follow `next_cursor` with the same filters and sort until it is absent or null. Gather the exact task UUIDs before mutating any of them. To resolve a named task, search and check the returned titles; resolve destination project and tag UUIDs with resources or `get_catalog`.
+- `bulk_tasks` schedules due dates for up to 500 unique IDs per call. In the catalog example replace `task_ids` with the matching IDs and change `action.schedule.due_date` to the requested date. `reschedule_reminder` instead sets a task's first reminder or replaces an existing one, without moving its due date. Supply `remind_at` as an RFC 3339 instant with an offset or `Z`. Read back the affected IDs after either write.
+- `create_task` can set the first `due_date` and a Junban `recurrence_rule` such as `every 2 weeks`, `weekly`, or `weekdays`. Dates and colors in schema examples are ordinary input values: choose a real `YYYY-MM-DD` for the request and use `#RRGGBB` for a project or tag color.
+- `list_time_slots` takes one optional `date`. `replace_time_slot_tasks` reorders the entire existing membership: pass each current ID exactly once. Use `append_time_slot_task` and `remove_time_slot_task` to change the members.
+- `preview_import` does not write. Review its drafts and warnings, then pass its `content_fingerprint` as `fingerprint` to `apply_import` with exactly the same `content` and `format`. If the file changed, preview again.
 
 **Choose a download directory on the host.** To allow `export_tasks` and `create_backup`, start `junban-mcp` with `--export-dir /absolute/path/to/private-exports`, pointing to an existing, dedicated owner-private directory. Tool input supplies a bare filename such as `tasks.json`, not a path or an authority to choose another directory. Without a configured root, a `data` grant alone does not authorize writing a local file. Interactive CLI output paths are not subject to this MCP-only rule.
 

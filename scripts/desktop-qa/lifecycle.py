@@ -86,6 +86,42 @@ def appearance_pairs(args, evidence):
     require(positions == [expected]*2, f'capture open/reopen bounds {positions}, expected {expected}')
 
 
+def titlebar_double_click(evidence, owner):
+    """XTest mouse pairs on the empty client-drawn header; observe OS state."""
+    window = ui.until('owned main', lambda: ui.main_window(owner['pid']))
+    ui.observe('Maximize window', role='push button')
+    ui.out('xdotool', 'windowactivate', '--sync', window)
+
+    def maximized():
+        atoms = ui.out('xprop', '-id', window, '_NET_WM_STATE')
+        return tuple(f'_NET_WM_STATE_MAXIMIZED_{axis}' in atoms for axis in ('HORZ', 'VERT'))
+
+    def size():
+        g = dict(line.split('=', 1) for line in ui.geometry(window).splitlines())
+        return [int(g['WIDTH']), int(g['HEIGHT'])]
+
+    def pair():
+        # The named controls are at the far right, the resize grip occupies the
+        # first 4px and the app's 32px titlebar spans the client. No DOM events.
+        ui.out('xdotool', 'mousemove', '--window', window, str(size()[0] // 2), '16',
+               'click', '--repeat', '2', '--delay', '90', '1')
+
+    require(maximized() == (False, False), 'main unexpectedly maximized before input')
+    sample = evidence['titlebar_double_click'] = dict(classification='real', method='two XTest Button1 clicks 90ms apart',
+                                                       before=size(), maximized=False, restored=False)
+    pair()
+    ui.until('titlebar double-click must set both WM maximized atoms', lambda: all(maximized()), timeout=3)
+    ui.observe('Restore window', role='push button')
+    sample.update(maximized=True, maximized_size=size())
+    # Separate user gestures beyond the compositor's multi-click interval.
+    time.sleep(.7)
+    pair()
+    ui.until('titlebar double-click must clear both WM maximized atoms', lambda: maximized() == (False, False), timeout=3)
+    ui.observe('Maximize window', role='push button')
+    ui.until('restored geometry', lambda: size() == sample['before'], timeout=3)
+    sample.update(restored=True, restored_size=size())
+
+
 def close_restore(args, evidence, guard, owner):
     address, port = owner['address'].rsplit(':', 1)
     main = ui.windows('Junban')[0]
@@ -215,6 +251,7 @@ def run(args, report):
             e['warning'] = dict(classification='real', workspace=True, extensions_dialog=True,
                                 host_mode=oct(host.stat().st_mode & 0o777), screenshot=picture(args, 'extensions-warning'))
         else:
+            case('titlebar_double_click', lambda: titlebar_double_click(e, owner))
             case('close_restore', lambda: close_restore(args, e, guard, owner))
         exported = case('no_replace_export', lambda: export(TITLE))
         if exported:

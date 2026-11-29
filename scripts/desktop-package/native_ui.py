@@ -6,6 +6,7 @@ import platform
 import subprocess
 from pathlib import Path
 
+from install import windows_powershell
 from smoke import wait_for
 
 HERE = Path(__file__).resolve().parent
@@ -26,12 +27,14 @@ class NativeUi:
         if self.system == "Linux":
             return linux(pid, text, press, prefix)
         flags = ("press" if press else "observe", "prefix" if prefix else "exact")
+        env = os.environ.copy()
         if self.system == "Darwin":
             args = [self.driver, str(pid), text, *flags]
         else:
-            args = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", HERE / "native-uia.ps1"]
-        env = {**os.environ, "JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
-               "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]}
+            windows_args, env = windows_powershell(env)
+            args = [*windows_args, "-File", HERE / "native-uia.ps1"]
+        env.update({"JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
+                    "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]})
         result = subprocess.run(args, capture_output=True, text=True, env=env, timeout=15)
         if result.returncode == 77:
             raise HostedUiUnavailable(result.stderr.strip() or result.stdout.strip())

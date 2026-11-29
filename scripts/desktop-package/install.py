@@ -36,9 +36,18 @@ def artifact_in(bundles, kind):
     return one(bundles.glob(pattern), f"{kind} installer")
 
 
+def windows_powershell(env=None):
+    # Windows PowerShell grandchildren of pwsh must not inherit its module
+    # directories; they precede the matching built-in Windows modules.
+    env = {name: value for name, value in (os.environ if env is None else env).items()
+           if name.upper() != "PSMODULEPATH"}
+    executable = Path(env["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return (executable, "-NoLogo", "-NoProfile", "-NonInteractive"), env
+
+
 def powershell(script, env=None):
-    return command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                   "$ErrorActionPreference='Stop'; " + script, env=env)
+    args, env = windows_powershell(env)
+    return command(*args, "-Command", "$ErrorActionPreference='Stop'; " + script, env=env)
 
 
 def webview():

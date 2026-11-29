@@ -1,8 +1,8 @@
 """Exercise one release deb under a private dpkg root; never chmod a system install.
 
-Run under junban-heavy, a private D-Bus session and Xvfb. The launch, activation
-and data assertions use the installed desktop and its public API, not UI input.
-Use desktop-qa's weak-placement probe separately for the visible warning.
+Run under junban-heavy and desktop-qa/x11-session.sh; pass --private-parent
+"$HOME" from outside that wrapper for an install with protected ancestors.
+The installed desktop's public API checks activation and data, not UI input.
 """
 import argparse
 import contextlib
@@ -136,14 +136,17 @@ def main():
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--private-parent", type=Path, required=True, help="trusted parent of new private dpkg fixture, outside the checkout")
     parser.add_argument("--package-scripts", type=Path, default=Path(__file__).resolve().parents[5] / "scripts/desktop-package")
     args = parser.parse_args()
+    if os.environ.get("JUNBAN_QA_HOME") != str(Path.home()) or not (Path.home() / "tray-ready").is_file():
+        parser.error("launch with desktop-qa/x11-session.sh, never the user's live profile or bus")
     sys.path.insert(0, str(args.package_scripts.resolve(strict=True)))
     import smoke
     args.artifact = args.artifact.resolve(strict=True)
     # Mode is part of the test. Don't inherit the developer's permissive umask.
     os.umask(0o022)
-    with tempfile.TemporaryDirectory(prefix=".junban-trust-", dir=Path.home()) as work:
+    with tempfile.TemporaryDirectory(prefix=".junban-trust-", dir=args.private_parent.resolve(strict=True)) as work:
         exercise(args, smoke, Path(work))
 
 

@@ -4,6 +4,8 @@ use std::io;
 pub(super) struct Reminders {
     #[cfg(target_os = "linux")]
     retained: Option<linux::Retained>,
+    #[cfg(target_os = "linux")]
+    session: Option<zbus::Connection>,
 }
 impl junban_server::NativeReminderPresenter for Reminders {
     fn present(&mut self, title: &str) -> io::Result<()> {
@@ -15,7 +17,7 @@ impl junban_server::NativeReminderPresenter for Reminders {
             self.retained
                 .as_ref()
                 .expect("initialized presenter")
-                .submit(|| linux::send(title))
+                .submit(|| linux::send(&mut self.session, title))
         }
         #[cfg(windows)]
         {
@@ -49,12 +51,23 @@ impl junban_server::NativeReminderPresenter for Reminders {
 }
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::{future::Future, io, pin::Pin, sync::Arc, thread, time::Duration};
+    use futures_core::Stream;
+    use std::{
+        collections::HashMap,
+        future::{Future, poll_fn},
+        io,
+        pin::Pin,
+        sync::Arc,
+        thread,
+        time::Duration,
+    };
     use tokio::{
         sync::{Semaphore, mpsc},
         task::JoinSet,
     };
     const LIFETIME: Duration = Duration::from_secs(12);
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
     type Live = Pin<Box<dyn Future<Output = ()> + Send>>;
     pub(super) struct Retained {
         capacity: Arc<Semaphore>,
@@ -132,52 +145,147 @@ mod linux {
             () = &mut expiry => {}
         }
     }
-    pub fn send(title: &str) -> io::Result<impl Future<Output = ()> + Send + 'static> {
-        let mut notification = notify_rust::Notification::new();
-        notification
-            .appname("Junban")
-            .hint(notify_rust::Hint::DesktopEntry("Junban".into()))
-            .icon("junban-desktop")
-            .summary("Junban reminder")
-            .body(&webkit2gtk::glib::markup_escape_text(title))
-            .timeout(LIFETIME);
-        let handle = tauri::async_runtime::block_on(async {
-            tokio::time::timeout(Duration::from_secs(5), notification.show_async())
+    pub fn send(
+        session: &mut Option<zbus::Connection>,
+        title: &str,
+    ) -> io::Result<impl Future<Output = ()> + Send + 'static> {
+        let (id, close) = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), notify(session, title, SERVICE))
                 .await
                 .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
                 .map_err(io::Error::other)
         })?;
         let expires = tokio::time::Instant::now() + LIFETIME;
-        Ok(async move {
-            let handle = Arc::new(handle);
-            let watching = handle.clone();
-            // The pinned zbus watcher can panic if the notification daemon goes
-            // away. A failed subscription is not a close signal: retain to expiry.
-            let mut watcher = JoinSet::new();
-            watcher.spawn(async move {
-                let mut closed = false;
-                watching
-                    .wait_for_action_async(|response| {
-                        closed = matches!(response, notify_rust::NotificationResponse::Closed(_))
-                    })
-                    .await;
-                closed
-            });
-            wait_for_close_or_expiry(
-                async { matches!(watcher.join_next().await, Some(Ok(true))) },
-                tokio::time::sleep_until(expires),
+        Ok(wait_for_close_or_expiry(
+            wait_for_notification_closed(close, id),
+            async move { tokio::time::sleep_until(expires).await },
+        ))
+    }
+
+    async fn notify(
+        session: &mut Option<zbus::Connection>,
+        title: &str,
+        destination: &str,
+    ) -> zbus::Result<(u32, Option<zbus::proxy::SignalStream<'static>>)> {
+        // GNOME removes an installed app's notification history when its D-Bus
+        // sender disconnects. The presenter, not an individual live slot,
+        // must own this connection until quit.
+        if session.as_ref().is_none_or(zbus::Connection::is_closed) {
+            *session = Some(zbus::Connection::session().await?);
+        }
+        let connection = session.as_ref().expect("session connected");
+        let proxy = zbus::Proxy::new(connection, destination, PATH, SERVICE).await?;
+        let close = proxy.receive_signal("NotificationClosed").await.ok();
+        let escaped = webkit2gtk::glib::markup_escape_text(title);
+        let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from("Junban"))]);
+        let actions: [&str; 0] = [];
+        let id = proxy
+            .call(
+                "Notify",
+                &(
+                    "Junban",
+                    0_u32,
+                    "junban-desktop",
+                    "Junban reminder",
+                    escaped.as_str(),
+                    actions.as_slice(),
+                    hints,
+                    LIFETIME.as_millis() as i32,
+                ),
             )
-            .await;
-            watcher.shutdown().await;
-            // Dropping Junban's handle must not dismiss the daemon's notification.
-            // GNOME may still list it after the banner disappears.
-            drop(handle);
-        })
+            .await?;
+        Ok((id, close))
+    }
+
+    async fn wait_for_notification_closed(
+        close: Option<zbus::proxy::SignalStream<'static>>,
+        id: u32,
+    ) -> bool {
+        let Some(mut close) = close else { return false };
+        while let Some(message) = poll_fn(|cx| Pin::new(&mut close).poll_next(cx)).await {
+            if message
+                .body()
+                .deserialize::<(u32, u32)>()
+                .is_ok_and(|(closed_id, _)| closed_id == id)
+            {
+                return true;
+            }
+        }
+        false
     }
     #[cfg(test)]
     mod tests {
         use super::*;
         use std::sync::mpsc as sync;
+
+        #[tokio::test]
+        async fn notification_sender_survives_local_slot_expiry_until_presenter_drops() {
+            struct TestNotifications(sync::Sender<String>);
+            #[zbus::interface(name = "org.freedesktop.Notifications")]
+            impl TestNotifications {
+                #[allow(clippy::too_many_arguments)]
+                fn notify(
+                    &self,
+                    _app: &str,
+                    _replaces: u32,
+                    _icon: &str,
+                    _summary: &str,
+                    body: &str,
+                    _actions: Vec<String>,
+                    _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+                    _timeout_ms: i32,
+                    #[zbus(header)] header: zbus::message::Header<'_>,
+                ) -> u32 {
+                    assert_eq!(body, "test &lt;body&gt;");
+                    self.0.send(header.sender().unwrap().to_string()).unwrap();
+                    1
+                }
+            }
+
+            tokio::time::timeout(Duration::from_secs(4), async {
+                let (record, sent) = sync::channel();
+                let server = zbus::connection::Builder::session()
+                    .unwrap()
+                    .serve_at(PATH, TestNotifications(record))
+                    .unwrap()
+                    .build()
+                    .await
+                    .unwrap();
+                let observer = zbus::fdo::DBusProxy::new(&server).await.unwrap();
+                let mut presenter = super::super::Reminders::default();
+                let destination = server.unique_name().unwrap().as_str();
+                let (id, close) = notify(&mut presenter.session, "test <body>", destination)
+                    .await
+                    .unwrap();
+                let sender = sent.try_recv().unwrap();
+                wait_for_close_or_expiry(
+                    wait_for_notification_closed(close, id),
+                    std::future::ready(()),
+                )
+                .await;
+                assert!(
+                    observer
+                        .name_has_owner(sender.as_str().try_into().unwrap())
+                        .await
+                        .unwrap()
+                );
+                let second = notify(&mut presenter.session, "test <body>", destination)
+                    .await
+                    .unwrap();
+                assert_eq!(sent.try_recv().unwrap(), sender);
+                drop(second);
+                drop(presenter);
+                while observer
+                    .name_has_owner(sender.as_str().try_into().unwrap())
+                    .await
+                    .unwrap()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
         struct Handle(sync::Sender<()>);
         impl Drop for Handle {
             fn drop(&mut self) {

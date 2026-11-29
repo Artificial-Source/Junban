@@ -12,6 +12,17 @@ def compositor(*args):
     return subprocess.check_output(['hyprctl', *args], env=env, text=True, timeout=4).strip()
 
 
+def powered_monitor(monitor_id=None):
+    monitors = json.loads(compositor('-j', 'monitors'))
+    configured = os.environ.get('JUNBAN_QA_MONITOR')
+    if monitor_id is None and configured is not None:
+        monitor_id = int(configured)
+    for m in monitors:
+        if (m['id'] == monitor_id if monitor_id is not None else m.get('focused')) and m.get('dpmsStatus') is True:
+            return m
+    raise RuntimeError('pending owner session: measurement output is off or unavailable; will not wake it')
+
+
 def own_windows(pid):
     # Discard unrelated clients immediately; never emit their attributes.
     return [w for w in json.loads(compositor('-j', 'clients')) if w['pid'] == pid and w['mapped'] and not w['hidden']]
@@ -43,9 +54,11 @@ def fixed_viewport(window):
 
 
 def geometry(window):
-    monitor = next(m for m in json.loads(compositor('-j', 'monitors')) if m['id'] == window['monitor'])
+    monitor = powered_monitor(window['monitor'])
+    if window['workspace']['id'] != monitor['activeWorkspace']['id']:
+        raise RuntimeError('pending owner session: measured window is not on the visible workspace')
     return dict(client_pixels_logical=window['size'], screen_pixels=[monitor['width'], monitor['height']],
-                output_scale=monitor['scale'], native_wayland=True)
+                output_scale=monitor['scale'], native_wayland=True, dpms_on=True)
 
 
 def visible_row(title):

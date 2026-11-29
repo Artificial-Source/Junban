@@ -54,8 +54,11 @@ def snapshot(root, owner):
             for pid, (ppid, ticks, comm) in before.items():
                 path = PROC / str(pid)
                 exe = (path / 'exe').readlink().name
+                rollup = (path / 'smaps_rollup').read_text()
+                components = {k: int(v) * 1024 for k, v in re.findall(
+                    r'^Pss_(Anon|File|Shmem):\s+(\d+) kB$', rollup, re.MULTILINE)}
                 rows.append(dict(pid=pid, ppid=ppid, start_ticks=ticks, comm=comm, executable=exe,
-                                 pss_bytes=pss_bytes((path / 'smaps_rollup').read_text())))
+                                 pss_bytes=pss_bytes(rollup), pss_components_bytes=components))
         except (ProcessLookupError, FileNotFoundError):
             continue
         if before != inventory(root):

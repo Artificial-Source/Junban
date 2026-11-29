@@ -106,7 +106,8 @@ def enable_autostart(args):
     k = GLib.KeyFile()
     k.load_from_file(str(entry), GLib.KeyFileFlags.NONE)
     ok, command = GLib.shell_parse_argv(k.get_string('Desktop Entry', 'Exec'))
-    require(ok and command == [str(args.binary), '--hidden'], f'OS entry {command!r} differs from expected {[str(args.binary), "--hidden"]!r}')
+    expected = ['/usr/bin/env', str(args.binary), '--hidden']
+    require(ok and command == expected, f'OS entry {command!r} differs from expected {expected!r}')
     require(k.get_string('Desktop Entry', 'Type') == 'Application', 'not a login application')
     return command, shot
 
@@ -150,7 +151,9 @@ def backup_restore(args, evidence, guard, owner, *, hidden=False):
     ui.click('Close settings', role='push button')
     ui.task('After backup pomelo')
     settings('Data')
-    ui.click('Restore backup…', role='push button')
+    picker_button = ui.observe('Restore backup…', role='push button', onscreen=False)
+    require(picker_button.grab_focus(), 'could not focus native file-picker trigger')
+    ui.key('Return')
     def native_picker():
         active = ui.out('xdotool', 'getactivewindow')
         title = ui.out('xdotool', 'getwindowname', active)

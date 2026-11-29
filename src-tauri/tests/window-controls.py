@@ -31,6 +31,12 @@ def main(binary, package, dest):
         not os.environ.get("JUNBAN_QA_COMPOSITOR_RUNTIME") or os.environ.get("DISPLAY")
     ):
         raise RuntimeError("Expected isolated native Wayland session")
+    if wayland and not any(
+        m["dpmsStatus"] for m in json.loads(seat.compositor("-j", "monitors"))
+    ):
+        raise RuntimeError(
+            "Physical displays are off; refusing to wake the owner's seat"
+        )
     if not wayland and os.environ.get("XDG_CURRENT_DESKTOP") != "OPENBOX":
         raise RuntimeError("Expected private Xvfb/Openbox session")
     dest = dest / ("hyprland" if wayland else "x11")
@@ -86,17 +92,18 @@ def main(binary, package, dest):
         ).stdout.splitlines()
         return matches[0] if len(matches) == 1 else None
 
-    def key(k):
-        w = window("Junban")
-        if not w or k not in ("Tab", "Return", "space", "Escape"):
+    def key(k, title="Junban"):
+        w = window(title)
+        if not w or k not in ("Tab", "Return", "space", "Escape", "ctrl+q"):
             raise RuntimeError("Refusing unowned input")
         if wayland:
             address = w["address"]
+            symbol, mods = ("q", "CTRL") if k == "ctrl+q" else (k, "")
             for state in ("down", "up"):
                 if (
                     seat.compositor(
                         "eval",
-                        f'hl.dispatch(hl.dsp.send_key_state({{key="{k}",mods="",state="{state}",window="address:{address}"}}))',
+                        f'hl.dispatch(hl.dsp.send_key_state({{key="{symbol}",mods="{mods}",state="{state}",window="address:{address}"}}))',
                     )
                     != "ok"
                 ):
@@ -136,13 +143,8 @@ def main(binary, package, dest):
         with tempfile.TemporaryDirectory(dir=home) as tmp:
             image = Path(tmp) / "window.png"
             if wayland:
-                # On Hyprland the foreign-toplevel protocol Identifier and JSON
-                # stableId are the same hex string, not the compositor address.
                 command("grim", "-T", w["stableId"], str(image))
-                if (
-                    window(title) != w
-                    and (window(title) or {}).get("stableId") != w["stableId"]
-                ):
+                if (window(title) or {}).get("stableId") != w["stableId"]:
                     raise RuntimeError("Window changed during capture")
                 geometry = seat.geometry(w)
                 geometry["compositor"] = json.loads(seat.compositor("-j", "version"))[
@@ -228,6 +230,29 @@ def main(binary, package, dest):
         sp.run([binary, "--quick-capture"], env=env, cwd=home, check=True, timeout=8)
         observe("Close", "button")
         screenshot("quick-capture", "Junban Quick Capture")
+        runtime = Path(env["XDG_DATA_HOME"]) / "junban/runtime.json"
+        for title in ("Junban Quick Capture", "Junban"):
+            if title == "Junban":
+                p = sp.Popen([binary], cwd=home, env=env, stdin=sp.DEVNULL)
+                observe("Close window", "button")
+            if not runtime.is_file():
+                raise RuntimeError("Missing synthetic owner discovery before Ctrl+Q")
+            key("ctrl+q", title)
+            if p.wait(timeout=8) != 0 or runtime.exists():
+                raise RuntimeError(
+                    f"Focused {title} Ctrl+Q did not cleanly release owner"
+                )
+        (dest / "quit.json").write_text(
+            json.dumps(
+                {
+                    **artifact,
+                    "focused_main_ctrl_q": "clean exit, discovery removed",
+                    "focused_capture_ctrl_q": "clean exit, discovery removed",
+                },
+                indent=2,
+            )
+            + "\n"
+        )
     finally:
         p.terminate()
         try:

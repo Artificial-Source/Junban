@@ -177,7 +177,7 @@ mod linux {
         let proxy = zbus::Proxy::new(connection, destination, PATH, SERVICE).await?;
         let close = proxy.receive_signal("NotificationClosed").await.ok();
         let escaped = webkit2gtk::glib::markup_escape_text(title);
-        let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from("Junban"))]);
+        let hints = HashMap::from([("desktop-entry", zbus::Variant::from("Junban"))]);
         let actions: [&str; 0] = [];
         let id = proxy
             .call(
@@ -232,7 +232,7 @@ mod linux {
                     _summary: &str,
                     body: &str,
                     _actions: Vec<String>,
-                    _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+                    _hints: HashMap<String, zbus::OwnedVariant>,
                     _timeout_ms: i32,
                     #[zbus(header)] header: zbus::message::Header<'_>,
                 ) -> u32 {
@@ -245,7 +245,6 @@ mod linux {
             tokio::time::timeout(Duration::from_secs(4), async {
                 let (record, sent) = sync::channel();
                 let server = zbus::connection::Builder::session()
-                    .unwrap()
                     .serve_at(PATH, TestNotifications(record))
                     .build()
                     .await

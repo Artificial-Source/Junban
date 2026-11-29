@@ -1,5 +1,6 @@
 use crate::junban::plugin::types::{
-    FinalKvChoice, FinalizedResync, FlushAck, FlushState, ResyncPage, ResyncPageOutcome, SnapshotAck,
+    FinalKvChoice, FinalizedResync, FlushAck, FlushState, ResyncPage, ResyncPageOutcome,
+    SnapshotAck,
 };
 
 /// Acknowledge resync without replacing KV. Use only when no state is derived from snapshots.

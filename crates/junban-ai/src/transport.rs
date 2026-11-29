@@ -61,8 +61,8 @@ pub async fn consume_provider_sse(
 ///
 /// Sink errors should be stable [`ProviderError`] values (typically
 /// [`ProviderError::Cancelled`] or [`ProviderError::stream_failed`]) and must
-/// not embed vendor bodies or secrets. Callbacks never run after the generation
-/// fence is revoked.
+/// not embed vendor bodies or secrets. The first terminal event ends the round;
+/// callbacks never run after it or after the generation fence is revoked.
 pub async fn stream_provider_sse<F, Fut>(
     response: Response,
     run: &RunCancel,
@@ -88,7 +88,6 @@ where
 
     let mut decoder = SseDecoder::new();
     let mut normalizer = FrameNormalizer::new(kind);
-    let mut saw_terminal = false;
     let mut response = response;
     let cancel = run.token();
     loop {
@@ -111,38 +110,20 @@ where
         }
 
         let sse_events = decoder.push(&chunk)?;
-        emit_normalized(
-            &mut normalizer,
-            sse_events,
-            run,
-            &mut on_event,
-            &mut saw_terminal,
-        )
-        .await?;
+        if emit_normalized(&mut normalizer, sse_events, run, &mut on_event).await? {
+            return Ok(());
+        }
         // Effect boundary: generation fence must still be live after accepting frames.
         run.check_live()?;
     }
 
     run.check_live()?;
     let trailing = decoder.finish()?;
-    emit_normalized(
-        &mut normalizer,
-        trailing,
-        run,
-        &mut on_event,
-        &mut saw_terminal,
-    )
-    .await?;
+    let saw_terminal = emit_normalized(&mut normalizer, trailing, run, &mut on_event).await?;
 
     // Gemini SSE often ends without an explicit terminal event.
     if kind == ProviderKind::GeminiGenerateContent && !saw_terminal {
-        deliver_event(
-            NormalizedStreamEvent::Completed,
-            run,
-            &mut on_event,
-            &mut saw_terminal,
-        )
-        .await?;
+        deliver_event(NormalizedStreamEvent::Completed, run, &mut on_event).await?;
     }
 
     Ok(())
@@ -193,11 +174,10 @@ where
     let body = read_bounded_success_body(response, run).await?;
     run.check_live()?;
     let mut normalizer = FrameNormalizer::new(kind);
-    let mut saw_terminal = false;
     match normalizer.push_json_body(&body)? {
         NormalizedProviderFrame::Events(events) => {
             for event in events {
-                deliver_event(event, run, &mut on_event, &mut saw_terminal).await?;
+                deliver_event(event, run, &mut on_event).await?;
             }
             Ok(())
         }
@@ -212,8 +192,7 @@ async fn emit_normalized<F, Fut>(
     sse_events: Vec<crate::sse::SseEvent>,
     run: &RunCancel,
     on_event: &mut F,
-    saw_terminal: &mut bool,
-) -> Result<(), ProviderError>
+) -> Result<bool, ProviderError>
 where
     F: FnMut(NormalizedStreamEvent) -> Fut,
     Fut: Future<Output = Result<(), ProviderError>>,
@@ -223,20 +202,23 @@ where
         match normalizer.push_data(&event.data)? {
             NormalizedProviderFrame::Events(items) => {
                 for item in items {
-                    deliver_event(item, run, on_event, saw_terminal).await?;
+                    let terminal = item.is_terminal();
+                    deliver_event(item, run, on_event).await?;
+                    if terminal {
+                        return Ok(true);
+                    }
                 }
             }
             NormalizedProviderFrame::Ignored => {}
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 async fn deliver_event<F, Fut>(
     event: NormalizedStreamEvent,
     run: &RunCancel,
     on_event: &mut F,
-    saw_terminal: &mut bool,
 ) -> Result<(), ProviderError>
 where
     F: FnMut(NormalizedStreamEvent) -> Fut,
@@ -244,9 +226,6 @@ where
 {
     // Fence before delivery: revocation forbids the callback entirely.
     run.check_live()?;
-    if event.is_terminal() {
-        *saw_terminal = true;
-    }
     let sink_result = on_event(event).await;
     // Fence after delivery: cancel during the sink await is terminal and
     // forbids treating a successful sink result as authorization to continue.

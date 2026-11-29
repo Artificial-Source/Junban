@@ -496,6 +496,9 @@ fn a_second_profile_owner_is_rejected_until_all_clones_drop() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repository = owner.repository();
+    // A fork duplicates this description, not the application's worker handle.
+    #[cfg(unix)]
+    let _inherited_fd = repository.worker._lock.0.try_clone().unwrap();
     assert!(matches!(
         ProfileOwner::open(&directory.0),
         Err(OpenError::AlreadyOwned)

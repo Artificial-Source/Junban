@@ -14874,8 +14874,7 @@
               "format": "uuid"
             },
             "description": "Supply each selected task UUID exactly once; at most 500 tasks per request.",
-            "maxItems": 500,
-            "minItems": 1
+            "maxItems": 500
           }
         },
         "additionalProperties": false

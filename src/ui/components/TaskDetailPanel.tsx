@@ -141,7 +141,9 @@ export function TaskDetailPanel({
     const initial = draftFromTask(task);
     return { committed: task, base: initial, draft: initial };
   });
-  const { committed, base, draft } = edit;
+  const { committed, base, draft: localDraft } = edit;
+  const latestDraft = draftFromTask(committed);
+  const { draft, conflicts } = mergeTaskDraft(base, localDraft, latestDraft);
   const [editingDescription, setEditingDescription] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -419,26 +421,35 @@ export function TaskDetailPanel({
     [publishEdit],
   );
 
-  const conflicts = mergeTaskDraft(base, draft, draftFromTask(committed)).conflicts;
+  const updateDeadline = (input: string) => {
+    const original = editRef.current.base.deadline;
+    updateDraft(
+      "deadline",
+      input === localDateTimeInputFromInstant(original)
+        ? original
+        : input
+          ? new Date(input).toISOString()
+          : "",
+    );
+  };
+
   const resolveConflicts = (keepMine: boolean) => {
-    const latest = draftFromTask(committed);
     const resolved = { ...draft };
     const accept = <K extends keyof TaskDraft>(key: K) => {
-      resolved[key] = latest[key];
+      resolved[key] = latestDraft[key];
     };
     if (!keepMine) for (const key of conflicts) accept(key);
-    publishEdit({ committed, base: latest, draft: resolved });
+    publishEdit({ committed, base: latestDraft, draft: resolved });
     setError(null);
   };
 
   const handleSave = async () => {
     if (pending || conflicts.length) return;
-    const trimmedTitle = draft.title.trim();
-    if (!trimmedTitle) {
+    if (!draft.title.trim()) {
       setError("Title must not be empty.");
       return;
     }
-    const patch = buildTaskPatch(committed, { ...draft, title: trimmedTitle });
+    const patch = buildTaskPatch(committed, draft);
     if (!patch) {
       setError(null);
       return;
@@ -463,10 +474,13 @@ export function TaskDetailPanel({
             if (latest.revision === committed.revision) throw caught;
             adoptSnapshot(latest);
             const current = editRef.current;
-            needsResolution =
-              mergeTaskDraft(current.base, current.draft, draftFromTask(current.committed))
-                .conflicts.length > 0;
-            const retry = needsResolution ? null : buildTaskPatch(current.committed, current.draft);
+            const merged = mergeTaskDraft(
+              current.base,
+              current.draft,
+              draftFromTask(current.committed),
+            );
+            needsResolution = merged.conflicts.length > 0;
+            const retry = needsResolution ? null : buildTaskPatch(current.committed, merged.draft);
             if (!retry) throw caught;
             const guarded: PatchTaskRequest = {
               ...retry,
@@ -1611,8 +1625,8 @@ export function TaskDetailPanel({
                         <input
                           id="task-deadline"
                           type="datetime-local"
-                          value={draft.deadline}
-                          onChange={(e) => updateDraft("deadline", e.target.value)}
+                          value={localDateTimeInputFromInstant(draft.deadline)}
+                          onChange={(e) => updateDeadline(e.target.value)}
                           disabled={pending}
                           aria-label="Deadline"
                           className={
@@ -1624,7 +1638,7 @@ export function TaskDetailPanel({
                         {draft.deadline && (
                           <button
                             type="button"
-                            onClick={() => updateDraft("deadline", "")}
+                            onClick={() => updateDeadline("")}
                             disabled={pending}
                             aria-label="Clear deadline"
                             className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"

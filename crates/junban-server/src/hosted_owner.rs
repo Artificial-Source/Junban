@@ -49,6 +49,16 @@ enum Stack {
 
 impl HostedOwner {
     pub async fn start(config: HostedConfig) -> Result<Self, LocalApiOwnerError> {
+        Self::start_inner(config, true).await
+    }
+
+    /// Start core services without reconciling or modifying any installed plugins.
+    /// The desktop shell uses this when it cannot establish installation trust.
+    pub async fn start_without_plugins(config: HostedConfig) -> Result<Self, LocalApiOwnerError> {
+        Self::start_inner(config, false).await
+    }
+
+    async fn start_inner(config: HostedConfig, plugins_allowed: bool) -> Result<Self, LocalApiOwnerError> {
         let HostedConfig {
             profile_dir,
             bind,
@@ -115,7 +125,10 @@ impl HostedOwner {
         }
         let desktop_session = desktop.then(|| crate::DesktopSession::new(address));
         match &mut stack {
-            Stack::Normal(state, _) => state.desktop_session = desktop_session.clone(),
+            Stack::Normal(state, _) => {
+                state.desktop_session = desktop_session.clone();
+                state.plugins_allowed = plugins_allowed;
+            }
             Stack::Recovery(state) => state.desktop_session = desktop_session.clone(),
         }
         let hosted = web_dir.is_some();
@@ -170,7 +183,7 @@ impl HostedOwner {
                 crate::native_reminders::start(state.clone(), presenter, stop.child_token())
             });
             #[cfg(feature = "plugin-sdk")]
-            if hosted {
+            if hosted && plugins_allowed {
                 plugins = Some(state.spawn_plugin_startup());
             }
             state.log_diagnostic(

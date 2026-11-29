@@ -80,6 +80,21 @@ async fn bootstrap_is_ephemeral_and_exactly_scoped() {
     next.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn untrusted_installation_keeps_core_available_without_plugin_admission() {
+    let root = Profile::new();
+    let owner = HostedOwner::start_without_plugins(root.config()).await.unwrap();
+    let addr = owner.address;
+    let host = addr.to_string();
+    let token = owner.bootstrap("main", &format!("http://{addr}")).unwrap();
+    for path in ["/api/v1/plugins", "/api/v1/plugins/example/retry"] {
+        assert_eq!(status(addr, &host, "POST", path, token).await, 503);
+    }
+    assert_eq!(status(addr, &host, "GET", "/api/v1/profile", token).await, 200);
+    assert_eq!(status(addr, &host, "GET", "/api/v1/backup", token).await, 200);
+    owner.shutdown().await.unwrap();
+}
+
 struct Presenter {
     entered: Option<tokio::sync::oneshot::Sender<()>>,
     resume: mpsc::Receiver<()>,

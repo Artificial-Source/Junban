@@ -512,6 +512,7 @@ impl HostAuthorities {
 #[derive(Clone)]
 pub struct ServerState {
     desktop_session: Option<DesktopSession>,
+    plugins_allowed: bool,
     operator: Arc<RwLock<OperatorAuthority>>,
     admin_writer: Arc<AsyncMutex<()>>,
     pub(crate) service: AppService,
@@ -654,6 +655,7 @@ impl ServerState {
                 token_sync_pending: false,
             })),
             desktop_session: None,
+            plugins_allowed: true,
             admin_writer: Arc::new(AsyncMutex::new(())),
             hosts: Arc::new(RwLock::new(HostAuthorities {
                 cli: cli_hosts,
@@ -1145,6 +1147,9 @@ impl ServerState {
     /// repeated/concurrent calls are supported, and worker ownership is still singular.
     #[cfg(feature = "plugin-sdk")]
     pub async fn start_plugin_runtime(&self) -> Result<(), plugin_runtime::PluginRuntimeError> {
+        if !self.plugins_allowed {
+            return Err(plugin_runtime::PluginRuntimeError::NotAdmitting);
+        }
         let snapshot = self.plugin_runtime.reconcile().await;
         let retry = self.plugin_runtime.next_reconcile_retry_at().await?;
         if retry.is_some()
@@ -2113,6 +2118,22 @@ async fn security_guard(
         }
     }
 
+    if !state.plugins_allowed
+        && (request.uri().path() == "/api/v1/plugins"
+            || request.uri().path().starts_with("/api/v1/plugins/"))
+    {
+        return secure_response(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "plugin_installation_untrusted",
+                "Plugins cannot run from this installation. Reinstall Junban in a trusted location.",
+                false,
+                &request_id,
+            )
+            .into_response(),
+            &request_id,
+        );
+    }
     let api_request = request.uri().path().starts_with("/api");
     let response = next.run(request).await;
     let response = if api_request {

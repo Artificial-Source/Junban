@@ -1,43 +1,50 @@
 # Junban
 
-Junban is a local-first task manager for web/Tailnet access, desktop, command-line workflows, and AI-agent integrations.
+Junban is a local-first task planner. Capture a task in a sentence, plan your day, and keep the data in a SQLite profile you control.
 
-This repository contains a ground-up implementation with:
+[Try it locally](#try-it-locally) · [Connect an AI assistant](#connect-an-ai-assistant) · [Build a plugin](#build-a-plugin)
 
-- a shared React workspace for web and desktop;
-- a shared Rust application core;
-- one SQLite source of truth;
-- native Rust web, desktop, CLI, and MCP surfaces;
-- optional AI, voice, and portable sandboxed plugins;
-- explicit memory, startup, correctness, accessibility, and cross-platform validation.
+## Try it locally
 
-## Status
+No account is required. The hosted app runs on your own computer. Building it requires Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**; running it does not require Node.
 
-The hosted server, CLI, and MCP stdio server share one Rust application core. The Tauri desktop app runs that same owner in-process, with a tray, Quick Capture, and native reminders. AI and voice stay disabled by default; signed, capability-limited plugins run in an on-demand sibling process. Desktop packages are development builds, not a published or publisher-signed release. See [desktop builds and operation](docs/setup.md#desktop-package-builds).
-
-Operator docs: [`docs/ai-and-voice.md`](docs/ai-and-voice.md), [`docs/plugins.md`](docs/plugins.md), [`docs/cli.md`](docs/cli.md), [`docs/mcp.md`](docs/mcp.md). Phase 7 acceptance is recorded in the [plugin outcome](goals/rust-rewrite/evidence/phase-7-outcome.md).
-
-The optimized Phase 2 server measured 6.89 MiB median / 7.17 MiB maximum warm cgroup memory in the frozen five-sample workload, versus 179.25 MiB for the retired implementation on the same host. The 10,000-task scale run remained below the 24 MiB warm / 32 MiB peak budget. See the [performance evidence](docs/performance.md) and follow the [live ExecPlan](goals/rust-rewrite/execplan.md) for exact scope and progress.
-
-The retired implementation is private and archived. It is not a supported download or compatibility target.
-
-## Development
-
-Requirements:
-
-- Rust **1.100.0** (see `rust-toolchain.toml`)
-- Node.js **26.13.1** and pnpm **12.23.0** for frontend build/test only
-
-```bash
-pnpm install
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
-pnpm check
+```sh
+git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.git
+cd Junban
+pnpm install --frozen-lockfile
+pnpm build
+cargo run --locked -p junban-server -- --data-dir ./data --web-dir ./dist
 ```
 
-Node is not a shipped runtime. Details: [`docs/setup.md`](docs/setup.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`CLAUDE.md`](CLAUDE.md).
+The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access and desktop development builds. Those builds aren't publisher-signed releases.
 
-## License
+### Try one task and one backup
 
-[MIT](LICENSE)
+1. In **Today**, type `Return library books tomorrow p2`. Check the due date and **P2** in the preview, then add the task.
+2. Find it in **Upcoming**: a task due tomorrow isn't due today. Complete it, then choose **Undo** to put it back. Projects, boards, time blocks and weekly reviews are there when you need them.
+3. Open **Settings → Data → Create backup**. Choose **Check a backup…** and select the downloaded file. Checking it does not replace any data. Restoring is a separate action that replaces your tasks and settings and requires a restart.
+
+## Connect an AI assistant
+
+Start with a read-only request: **“Show me what's due today, including anything overdue. Don't change any tasks.”** Configure your assistant with the [MCP server and a scoped read credential](docs/mcp.md#explicit-server--scoped-credential), not the browser's connection link. The `junban://today` resource includes pending tasks due today **or earlier**. The [CLI](docs/cli.md) talks to the same core.
+
+## Build a plugin
+
+Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
+
+## What stays on my computer?
+
+| When you use…         | What happens                                                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tasks and settings    | The local Rust server writes one SQLite profile. Remote access is optional and connects to that server; it doesn't create offline replicas. [Architecture](docs/architecture.md)   |
+| An external assistant | Its [MCP credential](docs/mcp.md) limits what it can read or change. Data the assistant reads may go to its provider.                                                              |
+| Built-in AI or voice  | Cloud features send data to the provider you configure. Browser speech may use a vendor service; local voice needs an initial model download. [AI and voice](docs/ai-and-voice.md) |
+| A plugin              | A separate sandbox runs its component on demand. It gets only the [permissions you grant](docs/plugins.md). You don't need the plugin host to add your first task.                 |
+
+## Resource use
+
+Junban measures the optimized hosted server in its own Linux cgroup, excluding the browser. Its **budgets**, not measurements, are 24 MiB warm and 32 MiB peak. These are not desktop-app memory figures. See [workloads, measurements and limitations](docs/performance.md).
+
+## Join the project
+
+Junban is [MIT licensed](LICENSE). Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.

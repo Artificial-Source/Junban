@@ -23,18 +23,21 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "=2.12.7", features = ["tray-icon", "dynamic-acl"] }
 tauri-runtime = "=2.12.4"
-tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-global-shortcut = "=2.4.1"
 tauri-plugin-updater = "=2.14.1"
 tempfile = "=3.27.0"
 tokio.workspace = true
 uuid.workspace = true
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "=2.5.5"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.18.2"
 webkit2gtk = "2.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 mac-notification-sys = "=0.6.15"
 tauri-plugin-autostart = "=2.7.0"
 

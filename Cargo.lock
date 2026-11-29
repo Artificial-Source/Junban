@@ -2951,6 +2951,7 @@ dependencies = [
  "gtk",
  "junban-server",
  "junban-storage",
+ "libc",
  "mac-notification-sys",
  "notify-rust",
  "reqwest",

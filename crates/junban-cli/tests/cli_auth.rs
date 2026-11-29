@@ -352,6 +352,47 @@ fn local_rotation_publishes_the_owners_exact_token_to_a_basename() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn data_commands_reject_non_utf8_wire_paths_before_opening_a_profile() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let root = unique_temp("wire-path");
+    fs::create_dir(&root).unwrap();
+    let profile = root.join("profile");
+    let destination = root.join(OsStr::from_bytes(b"file-\xff"));
+    let control = root.join("file-\u{fffd}");
+    fs::write(&control, b"unrelated file").unwrap();
+    for args in [
+        &[
+            "data",
+            "export",
+            "--format",
+            "json",
+            "--overwrite",
+            "--output",
+        ][..],
+        &["data", "backup", "--overwrite", "--output"],
+        &["data", "restore", "--confirm", "restore", "--input"],
+        &["tool", "call", "export_tasks", "--input", "{}", "--output"],
+    ] {
+        let output = junban()
+            .args(["--json", "--data-dir"])
+            .arg(&profile)
+            .args(args)
+            .arg(&destination)
+            .output()
+            .unwrap();
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
+        assert_eq!(error["error"]["code"], "argument_parse_failed");
+        assert_eq!(fs::read(&control).unwrap(), b"unrelated file");
+        assert!(!profile.exists());
+        assert!(!destination.exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn backup_publishes_and_overwrites_relative_output_without_changing_parent() {
     #[cfg(unix)]

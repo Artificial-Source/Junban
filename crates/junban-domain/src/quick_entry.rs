@@ -368,9 +368,11 @@ fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
     let recurrence_context = match prefix {
         [interval @ .., unit, on]
             if on.eq_ignore_ascii_case("on")
-                && ["day", "days", "week", "weeks", "month", "months", "year", "years"]
-                    .iter()
-                    .any(|value| unit.eq_ignore_ascii_case(value)) =>
+                && [
+                    "day", "days", "week", "weeks", "month", "months", "year", "years",
+                ]
+                .iter()
+                .any(|value| unit.eq_ignore_ascii_case(value)) =>
         {
             interval
         }

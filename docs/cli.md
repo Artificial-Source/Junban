@@ -47,7 +47,7 @@ Each tool has a stable OpenAPI operation-id name, description, self-contained in
 
 Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 
-Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or semicolon in a name round-trips. Older `tags` columns retain their delimiter rules. Native Markdown exports start with `<!-- junban_tasks: markdown v2 -->` to distinguish indented multiline descriptions from ordinary unmarked Markdown. Keep the header when reimporting an export. Neither format is a complete profile backup.
+Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or semicolon in a name round-trips. Older `tags` columns retain their delimiter rules. Native Markdown exports start with `<!-- junban_tasks: markdown v2 -->` to distinguish indented multiline descriptions from ordinary unmarked Markdown. Keep the header when reimporting an export. Both LF and CRLF documents are supported; the header's line ending determines the separator for description blocks. Neither format is a complete profile backup.
 
 ## Ergonomic commands
 
@@ -95,7 +95,7 @@ Human mutations print one compact receipt with the event, exact resource ID, rev
 - Error fields may include `request_id`, `retryable`, and `details` when the server provided them.
 - Exit codes: `0` success, `1` runtime, `2` usage, `3` busy, `4` auth.
 
-Raw backup/export bytes never mix with JSON stdout. Download tools require an `output_path` (or `--output`) and refuse overwrite unless `overwrite=true` / `--overwrite`.
+Raw backup/export bytes never mix with JSON stdout. Download tools require an `output_path` (or `--output`) and refuse overwrite unless `overwrite=true` / `--overwrite`. Export, backup and restore paths passed through the JSON tool interface must be valid UTF-8. The CLI rejects an unrepresentable path before opening a session; it never substitutes a different filename.
 
 If publication succeeds but the directory cannot be synced, `output_durability_uncertain` means the new file may already be visible. Inspect the destination rather than blindly repeating the command with `--overwrite`.
 

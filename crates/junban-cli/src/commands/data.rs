@@ -14,7 +14,7 @@ pub async fn export(
     session: &mut Session,
     mode: OutputMode,
     format: String,
-    output: PathBuf,
+    output: String,
     overwrite: bool,
 ) -> Result<(), CliError> {
     match format.as_str() {
@@ -32,7 +32,7 @@ pub async fn export(
         "export_tasks",
         json!({
             "format": format,
-            "output_path": output.display().to_string(),
+            "output_path": output,
             "overwrite": overwrite,
         }),
     )
@@ -82,7 +82,7 @@ pub async fn import_apply(
 pub async fn backup(
     session: &mut Session,
     mode: OutputMode,
-    output: PathBuf,
+    output: String,
     overwrite: bool,
 ) -> Result<(), CliError> {
     call_and_emit(
@@ -90,7 +90,7 @@ pub async fn backup(
         mode,
         "create_backup",
         json!({
-            "output_path": output.display().to_string(),
+            "output_path": output,
             "overwrite": overwrite,
         }),
     )
@@ -100,7 +100,7 @@ pub async fn backup(
 pub async fn restore(
     session: &mut Session,
     mode: OutputMode,
-    input: PathBuf,
+    input: String,
     confirm: bool,
 ) -> Result<(), CliError> {
     require_confirm(confirm, "restore")?;
@@ -108,7 +108,7 @@ pub async fn restore(
         .call_tool(
             "restore_backup",
             json!({
-                "input_path": input.display().to_string(),
+                "input_path": input,
                 "confirm": "restore",
             }),
         )

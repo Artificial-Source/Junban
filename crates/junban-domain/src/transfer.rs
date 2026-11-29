@@ -606,8 +606,15 @@ pub fn parse_markdown_transfer(input: &str) -> Result<TransferPreview, TransferE
     ensure_content_bounds(input)?;
     let mut drafts = Vec::new();
     let mut warnings = Vec::new();
-    if let Some(body) = input.strip_prefix(MARKDOWN_TRANSFER_HEADER) {
-        let mut lines = body.split_terminator('\n').enumerate().peekable();
+    let (header, body) = input.split_once('\n').unwrap_or((input, ""));
+    // Only strip the separator selected by the header. In native LF exports,
+    // a CR at the end of a description line is part of the user's text.
+    let (header, newline) = match header.strip_suffix('\r') {
+        Some(header) => (header, "\r\n"),
+        None => (header, "\n"),
+    };
+    if header == MARKDOWN_TRANSFER_HEADER.trim_end_matches('\n') {
+        let mut lines = body.split_terminator(newline).enumerate().peekable();
         while let Some((index, raw)) = lines.next() {
             let line = index + 2;
             let (completed, title) = raw
@@ -1897,6 +1904,24 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|warning| warning.message.contains("checked checkbox"))
+        );
+    }
+
+    #[test]
+    fn native_markdown_uses_the_headers_line_ending() {
+        let native = format!("{MARKDOWN_TRANSFER_HEADER}- [ ] One task\n  Line 1\r\n  Line 2\n");
+        for input in [native.replace('\n', "\r\n"), native] {
+            let preview = parse_markdown_transfer(&input).unwrap();
+            assert_eq!(preview.drafts.len(), 1);
+            assert_eq!(preview.drafts[0].title, "One task");
+            assert_eq!(
+                preview.drafts[0].description.as_deref(),
+                Some("Line 1\r\nLine 2")
+            );
+        }
+        assert!(
+            parse_markdown_transfer("<!-- junban_tasks: markdown v2 -->\r\nnot a task\r\n")
+                .is_err()
         );
     }
 

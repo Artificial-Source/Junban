@@ -20,6 +20,12 @@
       if (e.key === "Escape") void invoke("desktop_hide_capture");
     });
     try {
+      await invoke("desktop_window_action", { action: "state" });
+      throw Error("capture inherited window controls");
+    } catch (e) {
+      if (e instanceof Error && e.message === "capture inherited window controls") throw e;
+    }
+    try {
       await invoke("desktop_status");
     } catch {
       await mark("capture refused main status");
@@ -42,9 +48,23 @@
     await invoke("desktop_voice_session", { active: false });
     if (await micDenied()) await mark("voice gate closed after active input");
   };
-  if (!(await invoke("desktop_set_autostart", { enabled: true })))
+  if (status.autostart === null && status.autostart_error) {
+    await mark("only login control unavailable");
+  } else if (!(await invoke("desktop_set_autostart", { enabled: true }))) {
     throw Error("login registration failed");
-  await invoke("desktop_set_shortcut", { enabled: true, accelerator: "Ctrl+Alt+J" });
+  }
+  if (!status.shortcut_registered && status.shortcut_available && status.shortcut_reason) {
+    await mark("shortcut registration conflict visible");
+  } else {
+    await invoke("desktop_set_shortcut", { enabled: true, accelerator: "Ctrl+Alt+J" });
+  }
+  const action = (action) => invoke("desktop_window_action", { action });
+  for (const name of ["close", "quit", "toggleMaximize", "minimize"]) {
+    document.getElementById(name).onclick = () => action(name);
+  }
+  document.getElementById("drag").onmousedown = (event) =>
+    action(event.detail === 2 ? "toggleMaximize" : "drag");
+  document.getElementById("resize").onmousedown = () => action("resizeSouthEast");
   const filename = "junban.junban-backup";
   document.querySelector("#backup").onclick = async () => {
     try {

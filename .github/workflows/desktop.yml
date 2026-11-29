@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'current' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   package:
@@ -30,6 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.0"
+          components: clippy
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26.13.1"
@@ -40,7 +41,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             acl binutils p7zip-full xvfb xauth dbus-x11 openbox xdotool at-spi2-core \
-            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick dunst x11-utils
+            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick dunst x11-utils xsel
       - name: Require native toolchain
         shell: bash
         run: |
@@ -52,6 +53,16 @@ jobs:
       - name: Verify platform install-trust rules
         run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
       - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Lint and test the native desktop shell
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked --release -p junban-desktop --all-targets --all-features -- -D warnings
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop \
+            delayed_cross_process_paste_after_copy_returns -- --ignored
+      - name: Test native singleton, login and file permissions
+        if: runner.os != 'Linux'
+        run: cargo test --locked --release -p junban-desktop --all-features
       - name: Install the separate hosted-browser test peer
         if: runner.os == 'Linux'
         run: pnpm exec playwright install chromium --with-deps

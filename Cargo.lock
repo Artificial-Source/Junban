@@ -2948,8 +2948,10 @@ name = "junban-desktop"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "gtk",
  "junban-server",
  "junban-storage",
+ "libc",
  "mac-notification-sys",
  "notify-rust",
  "reqwest",
@@ -2961,11 +2963,13 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-runtime",
  "tempfile",
  "tokio",
  "uuid",
  "webkit2gtk",
  "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

@@ -4,7 +4,17 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 base=$(mktemp -d)
-trap 'rm -rf -- "$base"' EXIT
+cleanup() {
+    local result=$? doc="$base/run/doc"
+    # The document portal can outlive its private session bus for a moment.
+    # Never descend into its exported files, nor unmount the user's real portal.
+    if mountpoint -q -- "$doc"; then
+        fusermount3 -uz -- "$doc" || ! mountpoint -q -- "$doc" || return 1
+    fi
+    rm -rf --one-file-system -- "$base" || return 1
+    return "$result"
+}
+trap cleanup EXIT
 export HOME="$base/home" XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" XDG_STATE_HOME="$base/state"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$HOME/Downloads"
 printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$XDG_CONFIG_HOME/user-dirs.dirs"

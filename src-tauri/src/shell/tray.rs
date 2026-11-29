@@ -39,6 +39,7 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .text("quit", "Quit Junban")
         .build()?;
+
     let mut tray = TrayIconBuilder::with_id("junban")
         .menu(&menu)
         .tooltip("Junban")
@@ -51,7 +52,9 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         "show" => activate(app, Launch::Main),
         "capture" => activate(app, Launch::Capture),
         "hide" => {
-            if let Some(w) = app.get_webview_window("main") {
+            if app.state::<Desktop>().has_tray.load(Ordering::Acquire)
+                && let Some(w) = app.get_webview_window("main")
+            {
                 app.state::<Desktop>().clear_interaction();
                 let _ = w.hide();
             }
@@ -74,3 +77,6 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
     .build(app)?;
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+pub(super) mod host;

@@ -46,6 +46,8 @@ pub(super) enum Action {
     Rotate,
     Install,
 }
+// This pairs an action with a recent physical click in our own UI. It is not
+// an authority boundary against compromised same-document renderer code.
 #[derive(Default)]
 pub(super) struct Gestures {
     slots: [(Mutex<Option<Instant>>, Notify); 5],
@@ -85,6 +87,7 @@ impl Gestures {
 pub(super) const MAIN_PERMISSIONS: &[&str] = &[
     "allow-desktop-bootstrap",
     "allow-desktop-status",
+    "allow-desktop-window-action",
     "allow-desktop-set-autostart",
     "allow-desktop-set-shortcut",
     "allow-desktop-copy-token",
@@ -150,11 +153,27 @@ pub(super) fn show(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.set_focus()
 }
+pub(super) fn show_restored(app: &AppHandle, session: &Session) -> tauri::Result<()> {
+    if let Some(capture) = app.get_webview_window("capture") {
+        capture.destroy()?;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        // Reload even when the path has not changed: after external restore
+        // the owner serves only the restart document at the current URL.
+        main.reload()?;
+        show(&main)
+    } else {
+        open(app, session, Launch::Main)
+    }
+}
 pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri::Result<()> {
     let (label, path) = match launch {
         Launch::Hidden => return Ok(()),
         Launch::Main => ("main", "/"),
-        Launch::Capture if session.owner.mode == junban_server::OwnerMode::Recovery => {
+        Launch::Capture
+            if *session.restored.borrow()
+                || session.owner.mode == junban_server::OwnerMode::Recovery =>
+        {
             ("main", "/")
         }
         Launch::Capture => ("capture", "/capture.html"),
@@ -174,17 +193,33 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             if allowed && label == "main" {
                 let d = app_nav.state::<Desktop>();
                 d.clear_interaction();
-                *d.downloads.lock().expect("download lock") = Default::default();
+                d.downloads.lock().expect("download lock").cancel_pending();
             }
             allowed
         })
         .on_new_window(|_, _| NewWindowResponse::Deny);
     // GTK attaches download policies to a WebContext, not to an individual view.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(target_os = "linux")]
     {
         builder = builder.data_directory(app.path().app_cache_dir()?.join("webviews").join(label));
     }
+    #[cfg(windows)]
+    {
+        // WebView2 policies belong to each webview. Share its browser process
+        // pool across the two workspace documents, but not with the boot page.
+        builder = builder.data_directory(app.path().app_cache_dir()?.join("webviews/app"));
+    }
     if label == "main" {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            builder = builder.decorations(false);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+        }
         let js = include_str!("gestures.js")
             .replace("__ORIGIN__", &serde_json::to_string(&origin).unwrap())
             .replace("__PROOF__", &serde_json::to_string(&session.proof).unwrap());

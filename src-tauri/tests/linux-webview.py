@@ -4,6 +4,7 @@ Run with a built junban-desktop under junban-heavy; the driver creates its own
 Xvfb, D-Bus, home, resources and AppData. Never run against the login session.
 """
 
+import ctypes as ct
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 
 
-def retry_button():
+def button(name, activate=True):
     # The native window is visible before WebKit has loaded and enabled Retry.
     # Activate the actual accessible control, not a blind Return during loading.
     queue = [Atspi.get_desktop(0)]
@@ -32,11 +33,12 @@ def retry_button():
         item = queue.pop()
         try:
             if (
-                item.get_name() == "Retry"
+                item.get_name() == name
+                and item.get_role() == Atspi.Role.PUSH_BUTTON
                 and item.get_state_set().contains(Atspi.StateType.ENABLED)
                 and item.get_action_iface()
             ):
-                return item.do_action(0)
+                return item.do_action(0) if activate else True
             queue.extend(
                 item.get_child_at_index(i) for i in range(item.get_child_count())
             )
@@ -109,6 +111,90 @@ def tray_action(pid, label):
     raise RuntimeError("Junban did not export its native tray menu")
 
 
+def reserve_capture_key():
+    # Keep a real competing X11 client alive for the next Junban startup.
+    lib = ct.CDLL("libX11.so.6")
+
+    def api(name, result, *types):
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = result, types
+        return fn
+
+    ptr, word, num = ct.c_void_p, ct.c_ulong, ct.c_int
+    display = api("XOpenDisplay", ptr, ct.c_char_p)(None)
+    assert display
+    root = api("XDefaultRootWindow", word, ptr)(display)
+    key = api("XKeysymToKeycode", ct.c_ubyte, ptr, word)(display, ord("j"))
+    api("XGrabKey", num, ptr, num, ct.c_uint, word, num, num, num)(
+        display, key, 4 | 8, root, 0, 1, 1
+    )
+    api("XSync", num, ptr, num)(display, 0)
+    return lambda: api("XCloseDisplay", num, ptr)(display)
+
+
+def tray_watcher():
+    ready = Path.home() / "tray-ready"
+    ready.unlink(missing_ok=True)
+    script = Path(__file__).resolve().parents[2] / "scripts/desktop-qa/tray.py"
+    watcher = sp.Popen([sys.executable, script])
+    eventually(ready.exists, "private StatusNotifierWatcher host")
+    return watcher
+
+
+def window_controls(w, click, is_visible, restore):
+    def xdo(*args):
+        return sp.check_output(["xdotool", *map(str, args)], text=True)
+
+    def geom():
+        result = xdo("getwindowgeometry", "--shell", w)
+        props = dict(line.split("=", 1) for line in result.splitlines())
+        return tuple(int(props[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+
+    def maximized():
+        return "MAXIMIZED_HORZ" in sp.check_output(
+            ["xprop", "-id", w, "_NET_WM_STATE"], text=True
+        )
+
+    def drag(x, y, h, v):
+        xdo(
+            "mousemove",
+            "--window",
+            w,
+            x,
+            y,
+            "mousedown",
+            1,
+            "sleep",
+            0.15,
+            "mousemove_relative",
+            "--",
+            h,
+            v,
+            "sleep",
+            0.1,
+            "mouseup",
+            1,
+        )
+
+    # These regions call Junban IPC from real mouse events, not a WM hotkey.
+    before = geom()
+    drag(200, 110, 24, 18)
+    eventually(
+        lambda: geom()[:2] != before[:2], "title surface moves the native window"
+    )
+    before = geom()
+    drag(200, 150, -80, -60)
+    eventually(lambda: geom()[2:] != before[2:], "grip resizes the native window")
+    xdo("mousemove", "--window", w, 200, 110, "click", "--repeat", 2, "--delay", 90, 1)
+    eventually(maximized, "double-click title maximizes")
+    click(w, 825, 42)
+    eventually(lambda: not maximized(), "maximize button restores previous geometry")
+    click(w, 975, 42)
+    eventually(lambda: not is_visible(), "minimize button unmaps window")
+    restore()
+    eventually(is_visible, "normal activation unminimizes")
+
+
 def check(binary):
     home = Path.home()
     downloads = home / "Downloads"
@@ -120,6 +206,19 @@ def check(binary):
     (config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
     previous = downloads / "junban.junban-backup"
     previous.write_bytes(b"preserve existing")
+    wm = None
+    if command := shutil.which("openbox"):
+        wm = sp.Popen([command, "--sm-disable"])
+        eventually(
+            lambda: (
+                "window id #"
+                in sp.check_output(
+                    ["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], text=True
+                )
+            ),
+            "private window manager ready",
+        )
+    watcher = tray_watcher()
     proc = sp.Popen([binary, "--hidden"], start_new_session=True)
     metadata = lambda: json.loads(runtime.read_text()) if runtime.exists() else None
 
@@ -200,8 +299,22 @@ def check(binary):
         )
         sp.run([binary], check=True, timeout=8)
         eventually(lambda: "main ready" in tasks(), "main ready")
-        tray_action(initial["pid"], "Hide Junban")
+        if wm is not None:
+            window_controls(
+                windows("Junban")[0],
+                click,
+                lambda: windows("Junban"),
+                lambda: sp.run([binary], check=True, timeout=8),
+            )
+        click(windows("Junban")[0], 525, 42)
         eventually(lambda: not windows("Junban"), "tray hides but retains workspace")
+        watcher.terminate()
+        watcher.wait(timeout=3)
+        eventually(lambda: windows("Junban"), "lost tray reveals hidden workspace")
+        assert metadata()["pid"] == initial["pid"]
+        watcher = tray_watcher()
+        tray_action(initial["pid"], "Hide Junban")
+        eventually(lambda: not windows("Junban"), "returning tray can hide workspace")
         registration = config / "autostart/org.artificialsource.junban.desktop"
         argv = shlex.split(
             next(
@@ -245,15 +358,25 @@ def check(binary):
             )
         )
         assert restored["restart_required"]
+        eventually(
+            lambda: not windows("Junban Quick Capture"),
+            "external restore destroys capture",
+        )
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        eventually(
+            lambda: button("Restart Junban", False),
+            "external restore exposes restart-only main",
+        )
+        assert not windows("Junban Quick Capture")
         # Simulate the package manager removing the running image. Retry must
         # launch the original installed PATH, not Linux's now-renamed image.
         old_binary = binary.with_suffix(".replaced")
         binary.rename(old_binary)
-        click(window, 220, 42)
+        eventually(lambda: button("Restart Junban"), "restart from server cutover page")
         eventually(lambda: not runtime.exists(), "old owner drained before relaunch")
         eventually(lambda: windows("Junban"), "embedded retry after failed spawn")
         shutil.copy2(old_binary, binary)
-        eventually(retry_button, "enabled Retry after failed spawn")
+        eventually(lambda: button("Retry"), "enabled Retry after failed spawn")
         successor = eventually(
             lambda: m if (m := metadata()) and m["pid"] != initial["pid"] else None,
             "visible successor owns listener",
@@ -267,13 +390,36 @@ def check(binary):
             t.startswith("published:") for t in tasks()
         )
         assert proc.wait(timeout=5) == 0
-        tray_action(successor["pid"], "Quit Junban")
+        click(windows("Junban")[0], 675, 42)
         eventually(lambda: not runtime.exists(), "Quit removes owner discovery")
         singleton = "org.artificialsource.junban.SingleInstance"
         eventually(
             lambda: not dbus.SessionBus().name_has_owner(singleton),
             "Quit releases singleton",
         )
+        watcher.terminate()
+        watcher.wait(timeout=3)
+        registration.write_text("[Desktop Entry]\nType=Application\nName=Foreign\n")
+        release_key = reserve_capture_key()
+        without_tray = sp.Popen([binary, "--hidden"])
+        try:
+            eventually(lambda: windows("Junban"), "no tray host makes login visible")
+            eventually(
+                lambda: (
+                    metadata()
+                    and "only login control unavailable" in tasks()
+                    and "shortcut registration conflict visible" in tasks()
+                ),
+                "unrelated status and plugin warning survive login and shortcut errors",
+            )
+            click(windows("Junban")[0], 525, 42)
+            assert without_tray.wait(timeout=8) == 0
+            assert not runtime.exists() and "Foreign" in registration.read_text()
+        finally:
+            release_key()
+            if without_tray.poll() is None:
+                without_tray.kill()
+                without_tray.wait()
         bad_data = home / "blocked-appdata"
         bad_data.touch()
         broken = sp.Popen(
@@ -285,12 +431,12 @@ def check(binary):
             bad_data.unlink()
             bad_data.mkdir()
 
-            eventually(retry_button, "enabled Retry after repairing appdata")
+            eventually(lambda: button("Retry"), "enabled Retry after repairing appdata")
             eventually(
                 lambda: (bad_data / "junban/runtime.json").exists(),
                 "Retry opens workspace",
             )
-            tray_action(broken.pid, "Quit Junban")
+            eventually(lambda: button("Quit"), "independent main Quit")
             assert broken.wait(timeout=5) == 0
         finally:
             if broken.poll() is None:
@@ -301,6 +447,12 @@ def check(binary):
             flush=True,
         )
     finally:
+        if watcher.poll() is None:
+            watcher.terminate()
+            watcher.wait(timeout=3)
+        if wm is not None:
+            wm.terminate()
+            wm.wait(timeout=3)
         # Only the process group we created. The explicit successor inherits it.
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -327,10 +479,10 @@ if __name__ == "__main__":
             dist.mkdir()
             for name in ["index.html", "capture.html"]:
                 (dist / name).write_text(
-                    '<!doctype html><link rel="stylesheet" href="/test.css"><button id="backup" data-desktop-download>Backup</button><button id="restart">Restart</button><button id="voice" data-desktop-voice>Voice</button><script defer src="/test.js"></script>'
+                    '<!doctype html><link rel="stylesheet" href="/test.css"><button id="backup" data-desktop-download>Backup</button><button id="restart">Restart</button><button id="voice" data-desktop-voice>Voice</button><button id="close">Close</button><button id="quit">Quit</button><button id="toggleMaximize">Maximize</button><button id="minimize">Minimize</button><div id="drag">Title</div><div id="resize">Resize</div><script defer src="/test.js"></script>'
                 )
             (dist / "test.css").write_text(
-                "html,body {margin:0} button {width:150px;height:85px}"
+                "html,body {margin:0} button {width:150px;height:85px} #drag,#resize {height:40px}"
             )
             shutil.copyfile(
                 Path(__file__).with_name("webview-probe.js"), dist / "test.js"
@@ -348,10 +500,13 @@ if __name__ == "__main__":
                 "XDG_RUNTIME_DIR": str(runtime),
                 "XDG_SESSION_TYPE": "x11",
                 "GDK_BACKEND": "x11",
+                "APPIMAGE": "/usr/bin/false",
                 "GTK_MODULES": "atk-bridge",
                 "LIBGL_ALWAYS_SOFTWARE": "1",
                 "LC_ALL": "C.UTF-8",
             }
+            if "JUNBAN_TEST_WM_LIB_DIR" in os.environ:
+                env["LD_LIBRARY_PATH"] = os.environ["JUNBAN_TEST_WM_LIB_DIR"]
             sp.run(
                 [
                     "xvfb-run",
@@ -365,5 +520,5 @@ if __name__ == "__main__":
                 ],
                 env=env,
                 check=True,
-                timeout=100,
+                timeout=180,
             )

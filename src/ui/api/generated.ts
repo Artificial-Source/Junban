@@ -404,6 +404,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/backup/validate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["validate_backup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/calendar/tasks": {
     parameters: {
       query?: never;
@@ -1588,6 +1604,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/{task_id}/recurrence-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["preview_task_recurrence"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/{task_id}/relations": {
     parameters: {
       query?: never;
@@ -2369,6 +2401,7 @@ export interface components {
     };
     BulkTasksRequest: {
       action: components["schemas"]["BulkActionDto"];
+      /** @description Supply each selected task UUID exactly once; at most 500 tasks per request. */
       task_ids: string[];
     };
     /** @enum {string} */
@@ -2510,6 +2543,7 @@ export interface components {
     };
     CreateProjectRequest: {
       archived?: boolean;
+      /** @description Six-digit RGB color, for example `#2D6A4F`. */
       color: string;
       favorite?: boolean;
       icon?: string | null;
@@ -2536,6 +2570,7 @@ export interface components {
       sort_order?: number | null;
     };
     CreateTagRequest: {
+      /** @description Six-digit RGB color, for example `#2D6A4F`. */
       color: string;
       name: string;
     };
@@ -2547,7 +2582,10 @@ export interface components {
       description?: string | null;
       /** Format: int32 */
       dread?: number | null;
-      /** Format: date */
+      /**
+       * Format: date
+       * @description First due date for a recurring task; use an owner civil date (YYYY-MM-DD).
+       */
       due_date?: string | null;
       due_time?: components["schemas"]["LocalDueTimeDto"] | null;
       /** Format: int32 */
@@ -2558,6 +2596,7 @@ export interface components {
       priority?: number | null;
       /** Format: uuid */
       project_id?: string | null;
+      /** @description Use Junban recurrence syntax, such as `weekly`, `weekdays`, or `every 2 weeks`. */
       recurrence_rule?: string | null;
       /** Format: uuid */
       section_id?: string | null;
@@ -2761,6 +2800,7 @@ export interface components {
     };
     ImportApplyRequest: {
       content: string;
+      /** @description The preview's `content_fingerprint`; send the same bytes and format. */
       fingerprint: string;
       format: components["schemas"]["TransferFormatDto"];
       project_name_mapping?: components["schemas"]["NameMappingDto"][];
@@ -2939,6 +2979,8 @@ export interface components {
       input: string;
     };
     ParseQuickEntryRequest: {
+      /** @description Include exact source spans for interactive editing. Omit for plain parsing. */
+      include_tokens?: boolean;
       input: string;
     };
     ParseTextImportRequest: {
@@ -2961,6 +3003,7 @@ export interface components {
     };
     PatchProjectRequest: {
       archived?: boolean | null;
+      /** @description Six-digit RGB color, for example `#2D6A4F`. */
       color?: string | null;
       favorite?: boolean | null;
       icon?: string | null;
@@ -2995,6 +3038,7 @@ export interface components {
       task_defaults?: components["schemas"]["TaskDefaultsDto"] | null;
     };
     PatchTagRequest: {
+      /** @description Six-digit RGB color, for example `#2D6A4F`. */
       color?: string | null;
       name?: string | null;
     };
@@ -3031,6 +3075,7 @@ export interface components {
       someday?: boolean | null;
       /** Format: int64 */
       sort_order?: number | null;
+      /** @description Replace the entire tag list with these exact IDs. Omit to keep existing tags. */
       tag_ids?: string[] | null;
       title?: string | null;
     };
@@ -3499,6 +3544,11 @@ export interface components {
       secret: string;
     };
     QuickEntryDto: {
+      /**
+       * Format: date
+       * @description Owner civil date used for this preview's relative dates.
+       */
+      as_of_date?: string | null;
       /** Format: date-time */
       deadline?: string | null;
       /** Format: int32 */
@@ -3514,11 +3564,58 @@ export interface components {
       someday: boolean;
       tag_names: string[];
       title: string;
+      tokens?: components["schemas"]["QuickEntryTokenDto"][] | null;
+    };
+    /** @enum {string} */
+    QuickEntryFieldDto:
+      | "due_date"
+      | "priority"
+      | "project_name"
+      | "tag_names"
+      | "estimated_minutes"
+      | "dread"
+      | "someday"
+      | "deadline"
+      | "recurrence_rule";
+    QuickEntryTokenDto: {
+      /**
+       * Format: int32
+       * @description Exclusive UTF-16 offset into the original input.
+       */
+      end: number;
+      field: components["schemas"]["QuickEntryFieldDto"];
+      /**
+       * Format: int32
+       * @description Inclusive UTF-16 offset into the original input.
+       */
+      start: number;
     };
     /** @description Narrow recovery-mode status (no auth). */
     RecoveryStatusResponse: {
       mode: string;
       restart_required: boolean;
+    };
+    RecurrencePreviewOccurrence: {
+      /** Format: date */
+      due_date: string;
+      /** Format: date-time */
+      due_instant?: string | null;
+      due_time?: components["schemas"]["LocalDueTimeDto"] | null;
+    };
+    RecurrencePreviewRequest: {
+      /** Format: int64 */
+      base_revision: number;
+      /** Format: date */
+      due_date: string | null;
+      due_time: components["schemas"]["LocalDueTimeDto"] | null;
+      recurrence_rule: string | null;
+    };
+    RecurrencePreviewResponse: {
+      /** Format: date */
+      as_of_date: string;
+      /** Format: int64 */
+      base_revision: number;
+      occurrences: components["schemas"]["RecurrencePreviewOccurrence"][];
     };
     RegistryEntryDto: {
       author: string;
@@ -3643,6 +3740,7 @@ export interface components {
       permissions: components["schemas"]["PluginPermissionDto"][];
     };
     ReplaceTimeSlotTasksRequest: {
+      /** @description All current slot member IDs, exactly once, in their new order. Use append/remove to change membership. */
       task_ids: string[];
     };
     /** @enum {string} */
@@ -3661,7 +3759,10 @@ export interface components {
       expected_candidate_ids: string[];
     };
     RescheduleReminderRequest: {
-      /** Format: date-time */
+      /**
+       * Format: date-time
+       * @description Set or replace the reminder at this RFC 3339 instant with offset or Z. Does not change the due date.
+       */
       remind_at: string;
     };
     ResizeTimeBlockRequest: {
@@ -3958,8 +4059,12 @@ export interface components {
       tasks: components["schemas"]["TaskDto"][];
     };
     TaskListResponse: {
-      /** Format: date */
+      /**
+       * Format: date
+       * @description Current civil date sampled by the owner for this list.
+       */
       as_of_date: string;
+      /** @description Continue with the same filters and sort. Absent when no pages remain. */
       next_cursor?: string | null;
       /** Format: int64 */
       revision: number;
@@ -4097,6 +4202,7 @@ export interface components {
     /** @enum {string} */
     TransferFormatDto: "json" | "csv" | "markdown" | "todoist_json";
     TransferPreviewResponse: {
+      /** @description Pass this value as `fingerprint` with the same content and format when applying. */
       content_fingerprint: string;
       drafts: components["schemas"]["ImportDraftDto"][];
       format: components["schemas"]["TransferFormatDto"];
@@ -6673,6 +6779,100 @@ export interface operations {
         };
       };
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  validate_backup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/octet-stream": unknown;
+      };
+    };
+    responses: {
+      /** @description Backup passed restore preparation without replacing live data */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      408: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      415: {
         headers: {
           [name: string]: unknown;
         };
@@ -11108,9 +11308,11 @@ export interface operations {
   list_tasks: {
     parameters: {
       query?: {
-        /** @description Exact built-in view preset. Structured filters are applied in addition. */
+        /** @description Apply a view preset plus any filters. Today includes pending tasks due today or earlier. */
         view?: components["schemas"]["TaskViewPresetDto"];
+        /** @description Search title and description for text. Check the returned titles and IDs before editing. */
         search?: string;
+        /** @description Comma-separated pending, completed, or cancelled. Omit for no additional status filter. */
         status?: string;
         /** @description Omitted = any; `-` = null; UUID = exact match. */
         project_id?: string;
@@ -11122,15 +11324,17 @@ export interface operations {
         tag_ids?: string;
         /** @description Task priority P1 (highest) through P4 (lowest). */
         priority?: number;
-        /** @description Civil due date filter (`YYYY-MM-DD`). */
+        /** @description Match exactly this civil due date (YYYY-MM-DD), not overdue dates. */
         due_on?: string;
         /** @description Inclusive upper bound on due date (`YYYY-MM-DD`). */
         due_before?: string;
         /** @description Inclusive lower bound on due date (`YYYY-MM-DD`). */
         due_after?: string;
         someday?: boolean;
+        /** @description True matches pending tasks due strictly before the owner's current civil date. */
         overdue?: boolean;
         sort?: components["schemas"]["TaskSortDto"];
+        /** @description Pass the previous page's next_cursor with unchanged filters and sort. */
         cursor?: string;
         /** @description Page size in `1..=100`. Defaults to 100 when omitted. */
         limit?: number;
@@ -11971,6 +12175,95 @@ export interface operations {
         };
       };
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  preview_task_recurrence: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        task_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RecurrencePreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RecurrencePreviewResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -13447,7 +13740,7 @@ export interface operations {
   list_time_slots: {
     parameters: {
       query?: {
-        /** @description Civil date filter (`YYYY-MM-DD`). Defaults to server-local today. */
+        /** @description One civil date (YYYY-MM-DD). Omit to use the owner's current local date. */
         date?: string;
         /** @description Optional project filter. Use `-` for unscoped slots. */
         project_id?: string;

@@ -17,7 +17,6 @@ tauri-build = { version = "=2.7.6", features = [] }
 arboard = { version = "=3.7.0", default-features = false }
 junban-server = { path = "../crates/junban-server" }
 junban-storage = { path = "../crates/junban-storage" }
-notify-rust = "=4.19.0"
 reqwest = { version = "0.13.5", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
@@ -29,6 +28,9 @@ tempfile = "=3.27.0"
 tokio.workspace = true
 uuid.workspace = true
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+notify-rust = "=4.19.0"
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "=2.5.5"
 
@@ -37,6 +39,9 @@ futures-core.workspace = true
 gtk = "=0.18.2"
 webkit2gtk = "2.0"
 zbus = { version = "=6.5.0", default-features = false, features = ["default-rt", "proxy"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "=6.5.0", default-features = false, features = ["service"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true

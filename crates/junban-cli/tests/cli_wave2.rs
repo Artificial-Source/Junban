@@ -221,15 +221,7 @@ fn desktop_hosts_and_revision_are_shared_with_the_discovered_cli() {
         .unwrap();
     let (code, policy, _) = run_json(
         &profile,
-        &[
-            "server",
-            "hosts",
-            "set",
-            "--host",
-            "desk.example",
-            "--enabled",
-            "false",
-        ],
+        &["server", "hosts", "set", "--host", "desk.example"],
     );
     assert_eq!(code, 0, "{policy}");
     assert_eq!(policy["enabled"], false);
@@ -277,6 +269,7 @@ fn desktop_hosts_and_revision_are_shared_with_the_discovered_cli() {
     let (code, cleared, _) = run_json(&profile, &["server", "hosts", "set", "--clear"]);
     assert_eq!(code, 0, "{cleared}");
     assert_eq!(cleared["custom_hosts"], json!([]));
+    assert_eq!(cleared["enabled"], false);
     rt.block_on(owner.shutdown()).unwrap();
     fs::remove_dir_all(root).unwrap();
 }

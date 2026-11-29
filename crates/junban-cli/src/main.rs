@@ -411,7 +411,7 @@ enum HostsCommand {
         /// Explicitly discard all configured hostnames. Listener/CLI hosts are unaffected.
         #[arg(long)]
         clear: bool,
-        /// Enable the listed hosts (defaults to true for a nonempty list).
+        /// Change whether configured names are admitted; omit to preserve the current state.
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: Option<bool>,
     },

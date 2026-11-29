@@ -18,14 +18,11 @@ pub async fn hosts_set(
     hosts: Vec<String>,
     enabled: Option<bool>,
 ) -> Result<(), CliError> {
-    let enabled = enabled.unwrap_or(!hosts.is_empty());
-    call_and_emit(
-        session,
-        mode,
-        "put_allowed_hosts",
-        json!({ "hosts": hosts, "enabled": enabled }),
-    )
-    .await
+    let mut arguments = json!({ "hosts": hosts });
+    if let Some(enabled) = enabled {
+        arguments["enabled"] = json!(enabled);
+    }
+    call_and_emit(session, mode, "put_allowed_hosts", arguments).await
 }
 
 pub async fn rotate_token(

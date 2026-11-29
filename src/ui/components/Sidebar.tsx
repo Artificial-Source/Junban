@@ -1,5 +1,5 @@
 /** Shared desktop rail and mobile drawer navigation. */
-import { useEffect, useId, useState, useMemo, type ComponentType, type MouseEvent } from "react";
+import { useId, useState, useMemo, type ComponentType, type MouseEvent } from "react";
 import {
   Inbox,
   CalendarDays,
@@ -149,14 +149,15 @@ export function Sidebar({
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [morePreference, setMorePreference] = useState(initialMorePreference);
-  const [closedOnRoute, setClosedOnRoute] = useState<string | null>(null);
   const moreId = useId();
   const projectsId = useId();
   const filtersId = useId();
   const currentPath = routeToPath(currentRoute);
-  useEffect(() => {
-    setClosedOnRoute(null);
-  }, [currentPath]);
+  const [routeDisclosure, setRouteDisclosure] = useState({ path: currentPath, closed: false });
+  if (routeDisclosure.path !== currentPath) {
+    setRouteDisclosure({ path: currentPath, closed: false });
+  }
+  const closedHere = routeDisclosure.path === currentPath && routeDisclosure.closed;
   const moreActive =
     currentView === "plugin-view" ||
     currentView === "ai-chat" ||
@@ -164,14 +165,13 @@ export function Sidebar({
     MORE_NAV_ITEMS.some((item) => item.route.name === currentView);
   const moreOpen =
     !collapsed &&
-    ((moreActive && closedOnRoute !== currentPath) ||
-      (morePreference ?? (catalog !== null && !pristine)));
+    ((moreActive && !closedHere) || (morePreference ?? (catalog !== null && !pristine)));
 
   function toggleMore() {
     const next = !moreOpen;
     if (collapsed) onToggleCollapsed?.();
     setMorePreference(next);
-    setClosedOnRoute(next ? null : currentPath);
+    setRouteDisclosure({ path: currentPath, closed: !next });
     try {
       localStorage.setItem(MORE_VIEWS_PREFERENCE, next ? "open" : "closed");
     } catch {

@@ -159,6 +159,7 @@ it("leaves native editing, selection and composition alone and drops a chord on 
     press(window, "g");
     act(() => root.render(<Probe enabled={false} />));
     act(() => root.render(<Probe enabled />));
+    expect(host.textContent).not.toContain("g…");
     expect(press(window, "t")).toBe(false);
     expect(press(window, "g")).toBe(true);
     expect(press(window, "t")).toBe(true);

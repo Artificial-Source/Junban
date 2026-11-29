@@ -82,7 +82,9 @@ vi.mock("../api/client", async () => {
       options: { onCheckpoint?: (epoch: string, revision: number) => void },
     ) => {
       checkpoint = options.onCheckpoint;
-      return () => { checkpoint = undefined; };
+      return () => {
+        checkpoint = undefined;
+      };
     },
   };
 });
@@ -273,113 +275,170 @@ describe("WorkspaceContext mutation receipts", () => {
     return () => captured.current!;
   }
 
-  it.each([true, false])("keeps overlapping receipts independent (first confirmed first: %s)", async (forward) => {
-    const ws = workspace();
-    let releaseA!: () => void;
-    let releaseB!: () => void;
-    let a!: string;
-    let b!: string;
-    await act(async () => {
-      void ws().submitMutation((id) => new Promise((resolve) => {
-        a = id;
-        releaseA = () => resolve(mutationWithTask(makeTask({ title: "A" }), id, 5));
-      }), { successToast: "A saved", undoLabel: "Add A" });
-      void ws().submitMutation((id) => new Promise((resolve) => {
-        b = id;
-        releaseB = () => resolve(mutationWithTask(makeTask({ title: "B" }), id, 6));
-      }), { successToast: "B saved", undoLabel: "Add B" });
-    });
-    expect(ws().mutationOperations).toEqual({
-      [a]: { status: "pending", canRetry: false },
-      [b]: { status: "pending", canRetry: false },
-    });
-    expect(ws().toasts).toHaveLength(0);
-    await act(async () => (forward ? releaseA : releaseB)());
-    expect(Object.keys(ws().mutationOperations)).toEqual([forward ? b : a]);
-    expect(ws().toasts[0]?.undoOperationId).toBe(forward ? a : b);
-    await act(async () => (forward ? releaseB : releaseA)());
-    expect(ws().mutationOperations).toEqual({});
-    expect(ws().undoStack.map((entry) => entry.operationId)).toEqual([b, a]);
-    expect(ws().toasts.map((toast) => toast.message)).toEqual(forward ? ["A saved", "B saved"] : ["B saved", "A saved"]);
-  });
+  it.each([true, false])(
+    "keeps overlapping receipts independent (first confirmed first: %s)",
+    async (forward) => {
+      const ws = workspace();
+      let releaseA!: () => void;
+      let releaseB!: () => void;
+      let a!: string;
+      let b!: string;
+      await act(async () => {
+        void ws().submitMutation(
+          (id) =>
+            new Promise((resolve) => {
+              a = id;
+              releaseA = () => resolve(mutationWithTask(makeTask({ title: "A" }), id, 5));
+            }),
+          { successToast: "A saved", undoLabel: "Add A" },
+        );
+        void ws().submitMutation(
+          (id) =>
+            new Promise((resolve) => {
+              b = id;
+              releaseB = () => resolve(mutationWithTask(makeTask({ title: "B" }), id, 6));
+            }),
+          { successToast: "B saved", undoLabel: "Add B" },
+        );
+      });
+      expect(ws().mutationOperations).toEqual({
+        [a]: { status: "pending", canRetry: false },
+        [b]: { status: "pending", canRetry: false },
+      });
+      expect(ws().toasts).toHaveLength(0);
+      await act(async () => (forward ? releaseA : releaseB)());
+      expect(Object.keys(ws().mutationOperations)).toEqual([forward ? b : a]);
+      expect(ws().toasts[0]?.undoOperationId).toBe(forward ? a : b);
+      await act(async () => (forward ? releaseB : releaseA)());
+      expect(ws().mutationOperations).toEqual({});
+      expect(ws().undoStack.map((entry) => entry.operationId)).toEqual([b, a]);
+      expect(ws().toasts.map((toast) => toast.message)).toEqual(
+        forward ? ["A saved", "B saved"] : ["B saved", "A saved"],
+      );
+    },
+  );
 
   it("keeps an ambiguous draft through other receipts and reuses the exact key and epoch", async () => {
     const ws = workspace();
     await act(async () => checkpoint?.("owner-a", 1));
-    const execute = vi.fn<(id: string, epoch?: string) => Promise<MutationResponse>>()
+    const execute = vi
+      .fn<(id: string, epoch?: string) => Promise<MutationResponse>>()
       .mockRejectedValueOnce(new NetworkError("reply lost"))
-      .mockImplementationOnce(async (id) => mutationWithTask(makeTask({ title: "Library" }), id, 2));
+      .mockImplementationOnce(async (id) =>
+        mutationWithTask(makeTask({ title: "Library" }), id, 2),
+      );
     let ambiguousId = "";
     await act(async () => {
       const outcome = await ws().submitMutation(execute, {
         replay: true,
         scope: ws().getMutationScope()!,
         undoLabel: "Add task",
-        successToast: () => ({ message: "Added to Upcoming", href: "/upcoming", hrefLabel: "Show" }),
+        successToast: () => ({
+          message: "Added to Upcoming",
+          href: "/upcoming",
+          hrefLabel: "Show",
+        }),
       });
       expect(outcome.status).toBe("outcome-unknown");
       ambiguousId = outcome.operationId;
-      await ws().submitMutation(async (id) => mutationWithTask(makeTask(), id, 3), { successToast: "Other task added" });
+      await ws().submitMutation(async (id) => mutationWithTask(makeTask(), id, 3), {
+        successToast: "Other task added",
+      });
       checkpoint?.("owner-a", 3);
     });
-    expect(ws().mutationOperations[ambiguousId]).toEqual({ status: "outcome-unknown", canRetry: true });
+    expect(ws().mutationOperations[ambiguousId]).toEqual({
+      status: "outcome-unknown",
+      canRetry: true,
+    });
     expect(ws().toasts.map((toast) => toast.message)).toEqual(["Other task added"]);
     await act(async () => {
       expect((await ws().retryMutation(ambiguousId)).status).toBe("confirmed");
     });
-    expect(execute.mock.calls).toEqual([[ambiguousId, "owner-a"], [ambiguousId, "owner-a"]]);
+    expect(execute.mock.calls).toEqual([
+      [ambiguousId, "owner-a"],
+      [ambiguousId, "owner-a"],
+    ]);
     expect(ws().mutationOperations[ambiguousId]).toBeUndefined();
     expect(ws().toasts.at(-1)).toMatchObject({
-      message: "Added to Upcoming", href: "/upcoming", hrefLabel: "Show", undoOperationId: ambiguousId,
+      message: "Added to Upcoming",
+      href: "/upcoming",
+      hrefLabel: "Show",
+      undoOperationId: ambiguousId,
     });
-    await act(async () => { await ws().retryMutation(ambiguousId); });
+    await act(async () => {
+      await ws().retryMutation(ambiguousId);
+    });
     expect(execute).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["epoch", "credential", "expiry", "restart"])("blocks replay after %s changes", async (reason) => {
-    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
-    try {
-      const ws = workspace();
-      await act(async () => checkpoint?.("owner-a", 1));
-      const execute = vi.fn(async () => { throw new NetworkError("reply lost"); });
-      let id = "";
-      await act(async () => { id = (await ws().submitMutation(execute, { replay: true })).operationId; });
-      await act(async () => {
-        if (reason === "epoch") checkpoint?.("owner-b", 2);
-        if (reason === "credential") credentialGeneration++;
-        if (reason === "expiry") vi.advanceTimersByTime(5 * 60_000);
-        if (reason === "restart") ws().enterRestartRequired();
-        expect((await ws().retryMutation(id)).status).toBe("outcome-unknown");
-      });
-      expect(execute).toHaveBeenCalledOnce();
-      expect(ws().mutationOperations[id]?.canRetry).not.toBe(true);
-      expect(ws().toasts).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(["epoch", "credential", "expiry", "restart"])(
+    "blocks replay after %s changes",
+    async (reason) => {
+      vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+      try {
+        const ws = workspace();
+        await act(async () => checkpoint?.("owner-a", 1));
+        const execute = vi.fn(async () => {
+          throw new NetworkError("reply lost");
+        });
+        let id = "";
+        await act(async () => {
+          id = (await ws().submitMutation(execute, { replay: true })).operationId;
+        });
+        await act(async () => {
+          if (reason === "epoch") checkpoint?.("owner-b", 2);
+          if (reason === "credential") credentialGeneration++;
+          if (reason === "expiry") vi.advanceTimersByTime(5 * 60_000);
+          if (reason === "restart") ws().enterRestartRequired();
+          expect((await ws().retryMutation(id)).status).toBe("outcome-unknown");
+        });
+        expect(execute).toHaveBeenCalledOnce();
+        expect(ws().mutationOperations[id]?.canRetry).not.toBe(true);
+        expect(ws().toasts).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
-  it.each([401, 403, 409])("returns a definitive %s refusal to its submitting control", async (status) => {
-    const ws = workspace();
-    const refusal = new ApiError("Refused", { status, code: "refused", requestId: "", retryable: false });
-    await act(async () => {
-      const outcome = await ws().submitMutation(async () => { throw refusal; }, { successToast: "Saved" });
-      expect(outcome).toMatchObject({ status: "rejected", error: refusal });
-    });
-    expect(ws().toasts).toHaveLength(0);
-    expect(ws().mutationOperations).toEqual({});
-  });
+  it.each([401, 403, 409])(
+    "returns a definitive %s refusal to its submitting control",
+    async (status) => {
+      const ws = workspace();
+      const refusal = new ApiError("Refused", {
+        status,
+        code: "refused",
+        requestId: "",
+        retryable: false,
+      });
+      await act(async () => {
+        const outcome = await ws().submitMutation(
+          async () => {
+            throw refusal;
+          },
+          { successToast: "Saved" },
+        );
+        expect(outcome).toMatchObject({ status: "rejected", error: refusal });
+      });
+      expect(ws().toasts).toHaveLength(0);
+      expect(ws().mutationOperations).toEqual({});
+    },
+  );
 
   it("does not apply an old settings receipt or draft after restart", async () => {
     const ws = workspace();
     await act(async () => {});
     expect(ws().settings?.appearance.theme).toBe("dark");
     let complete!: () => void;
-    patchSettings.mockImplementation((_patch: unknown, id: string) => new Promise((resolve) => {
-      complete = () => resolve({
-        event: { ...mutationWithTask(makeTask(), id).event, event_type: "settings.updated" },
-      });
-    }));
+    patchSettings.mockImplementation(
+      (_patch: unknown, id: string) =>
+        new Promise((resolve) => {
+          complete = () =>
+            resolve({
+              event: { ...mutationWithTask(makeTask(), id).event, event_type: "settings.updated" },
+            });
+        }),
+    );
     let save!: Promise<MutationResponse>;
     await act(async () => {
       save = ws().saveSettings({ appearance: { theme: "light" } });
@@ -398,14 +457,28 @@ describe("WorkspaceContext mutation receipts", () => {
 
   it("waits for a confirmed zero revision and keeps dismissal when local storage is denied", async () => {
     let release!: (snapshot: CatalogResponse) => void;
-    getCatalog.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    getCatalog.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
     const ws = workspace();
     expect(ws().showGettingStarted).toBe(false);
     await act(async () => {
-      release({ projects: [], sections: [], tags: [], templates: [], saved_filters: [], revision: 0 });
+      release({
+        projects: [],
+        sections: [],
+        tags: [],
+        templates: [],
+        saved_filters: [],
+        revision: 0,
+      });
     });
     expect(ws().showGettingStarted).toBe(true);
-    const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Denied"); });
+    const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Denied");
+    });
     try {
       act(() => ws().dismissGettingStarted());
       expect(ws().showGettingStarted).toBe(false);

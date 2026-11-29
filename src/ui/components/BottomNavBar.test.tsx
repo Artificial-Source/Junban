@@ -38,14 +38,12 @@ describe("BottomNavBar", () => {
       );
     });
 
-    const targets = [...container.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>("a, button")];
-    expect(targets.map((target) => target.getAttribute("aria-label") ?? target.textContent)).toEqual([
-      "Inbox",
-      "Today",
-      "Add task",
-      "Upcoming",
-      "Open navigation menu",
-    ]);
+    const targets = [
+      ...container.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>("a, button"),
+    ];
+    expect(
+      targets.map((target) => target.getAttribute("aria-label") ?? target.textContent),
+    ).toEqual(["Inbox", "Today", "Add task", "Upcoming", "Open navigation menu"]);
     expect(targets[1]?.getAttribute("aria-current")).toBe("page");
     expect(targets[2]?.tagName).toBe("BUTTON");
     expect(targets[2]?.className).toContain("min-h-[44px]");

@@ -125,17 +125,35 @@ describe("Sidebar", () => {
     const onReview = vi.fn();
     const reviewActions = [{ label: "Weekly Review", onClick: onReview }];
     render({ pristine: true, reviewActions });
-    const more = [...container.querySelectorAll("button")].find((button) => button.textContent === "More views")!;
+    const more = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "More views",
+    )!;
     expect(more.getAttribute("aria-expanded")).toBe("false");
-    render({ pristine: true, currentView: "calendar", currentRoute: { name: "calendar" }, reviewActions });
+    render({
+      pristine: true,
+      currentView: "calendar",
+      currentRoute: { name: "calendar" },
+      reviewActions,
+    });
     expect(more.getAttribute("aria-expanded")).toBe("true");
     const calendar = container.querySelector('a[href="/calendar"]');
     expect(calendar?.getAttribute("aria-current")).toBe("page");
-    const review = [...container.querySelectorAll("button")].find((button) => button.textContent === "Weekly Review");
+    const review = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Weekly Review",
+    );
     act(() => review?.click());
     expect(onReview).toHaveBeenCalledOnce();
     act(() => more.click());
     expect(more.getAttribute("aria-expanded")).toBe("false");
+    render({ pristine: true });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    render({
+      pristine: true,
+      currentView: "calendar",
+      currentRoute: { name: "calendar" },
+      reviewActions,
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("lets More expand a collapsed rail by keyboard-accessible button", () => {

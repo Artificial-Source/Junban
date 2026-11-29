@@ -88,7 +88,9 @@ export function BottomNavBar({
         {phase6Fixture && typeof count === "number" && count > 0 ? (
           <span className="text-[10px] font-medium leading-none">{count}</span>
         ) : null}
-        <span className={`text-[10px] ${isActive ? "font-bold" : "font-medium"}`}>{item.label}</span>
+        <span className={`text-[10px] ${isActive ? "font-bold" : "font-medium"}`}>
+          {item.label}
+        </span>
       </a>
     );
   };

@@ -175,22 +175,14 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     await act(async () => {
       await ws.current!.runMutation(
         async (id) =>
-          mutationResponse(
-            id,
-            makeTask("11111111-1111-4111-8111-111111111111", "Older", 2),
-            2,
-          ),
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Older", 2), 2),
         { undoLabel: "Edit older", successToast: "Older saved" },
       );
     });
     await act(async () => {
       await ws.current!.runMutation(
         async (id) =>
-          mutationResponse(
-            id,
-            makeTask("22222222-2222-4222-8222-222222222222", "Newer", 3),
-            3,
-          ),
+          mutationResponse(id, makeTask("22222222-2222-4222-8222-222222222222", "Newer", 3), 3),
         { undoLabel: "Edit newer", successToast: "Newer saved" },
       );
     });
@@ -210,7 +202,9 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     expect(undoOperationApi.mock.calls[0]?.[0]).toBe(older);
     // Newest remains undoable; older is removed exactly.
     expect(ws.current!.undoStack.map((e) => e.operationId)).toEqual([newer]);
-    expect(ws.current!.redoStack.map((e) => e.operationId)).toEqual([undoOperationApi.mock.calls[0]?.[1]]);
+    expect(ws.current!.redoStack.map((e) => e.operationId)).toEqual([
+      undoOperationApi.mock.calls[0]?.[1],
+    ]);
     expect(ws.current!.redoStack[0]?.label).toBe("Edit older");
   });
 
@@ -223,11 +217,7 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     await act(async () => {
       await ws.current!.runMutation(
         async (id) =>
-          mutationResponse(
-            id,
-            makeTask("11111111-1111-4111-8111-111111111111", "Task", 2),
-            2,
-          ),
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Task", 2), 2),
         { undoLabel: "Complete task", successToast: "Completed" },
       );
     });
@@ -281,11 +271,7 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       );
       await ws.current!.runMutation(
         async (id) =>
-          mutationResponse(
-            id,
-            makeTask("11111111-1111-4111-8111-111111111111", "Task", 3),
-            3,
-          ),
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Task", 3), 3),
         { successToast: "Delete time block" },
       );
     });
@@ -349,7 +335,9 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
 
     expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit A"]);
     expect(ws.current!.redoStack).toEqual([]);
-    expect(Object.values(ws.current!.mutationOperations)).toEqual([{ status: "outcome-unknown", canRetry: false }]);
+    expect(Object.values(ws.current!.mutationOperations)).toEqual([
+      { status: "outcome-unknown", canRetry: false },
+    ]);
     expect(ws.current!.toasts.at(-1)?.message).toContain("Couldn’t confirm the save");
     await act(async () => ws.current!.undo());
     expect(undoOperationApi).toHaveBeenCalledOnce();

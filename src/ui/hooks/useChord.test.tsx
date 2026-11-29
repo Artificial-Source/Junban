@@ -107,16 +107,27 @@ it("leaves native editing, selection and composition alone and drops a chord on 
   const undo = vi.fn();
   const go = vi.fn();
   function Probe({ enabled }: { enabled: boolean }) {
-    const { chord } = useChord([
-      { id: "add", description: "Add", binding: "cmd+a", action: add },
-      { id: "undo", description: "Undo", binding: "cmd+z", action: undo },
-      { id: "today", description: "Today", binding: "g t", action: go },
-    ], enabled);
-    return <><input /><p>A task title</p><ChordIndicator chord={chord} /></>;
+    const { chord } = useChord(
+      [
+        { id: "add", description: "Add", binding: "cmd+a", action: add },
+        { id: "undo", description: "Undo", binding: "cmd+z", action: undo },
+        { id: "today", description: "Today", binding: "g t", action: go },
+      ],
+      enabled,
+    );
+    return (
+      <>
+        <input />
+        <p>A task title</p>
+        <ChordIndicator chord={chord} />
+      </>
+    );
   }
   const press = (target: EventTarget, key: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
-    act(() => { target.dispatchEvent(event); });
+    act(() => {
+      target.dispatchEvent(event);
+    });
     return event.defaultPrevented;
   };
   try {

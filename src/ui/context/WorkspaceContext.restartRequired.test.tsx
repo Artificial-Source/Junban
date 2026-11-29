@@ -144,7 +144,9 @@ describe("WorkspaceContext enterRestartRequired", () => {
       terminalErrorHandler?.({ kind: "protocol", message: "Invalid response." });
     });
 
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Live updates paused");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      "Live updates paused",
+    );
     expect(container.querySelector("button")?.textContent).toBe("Reconnect");
   });
 

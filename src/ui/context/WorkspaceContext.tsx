@@ -133,9 +133,13 @@ export interface WorkspaceContextValue {
   // Task event fan-out registration
   registerTaskEventHandler: (handler: TaskEventHandler) => () => void;
   registerTaskResyncHandler: (handler: TaskResyncHandler) => () => void;
+  refreshTaskViews: () => Promise<void>;
 
   submitMutation: (execute: ExecuteMutation, options?: MutationOptions) => Promise<MutationOutcome>;
-  runMutation: (execute: ExecuteMutation, options?: MutationOptions) => Promise<MutationResponse | null>;
+  runMutation: (
+    execute: ExecuteMutation,
+    options?: MutationOptions,
+  ) => Promise<MutationResponse | null>;
 
   // Settings (Phase 4)
   settings: AppSettingsResponse | null;
@@ -183,14 +187,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Ref is the race-safe gate: terminal SSE callbacks can fire before React re-renders.
   const restartRequiredRef = useRef(false);
   const [restartRequired, setRestartRequired] = useState(false);
-  const getMutationAuthority = useCallback(() => ({
-    accepting: hasStoredToken() && !restartRequiredRef.current,
-    credential: getCredentialGeneration(),
-    epoch: streamEpoch.current,
-  }), []);
+  const getMutationAuthority = useCallback(
+    () => ({
+      accepting: hasStoredToken() && !restartRequiredRef.current,
+      credential: getCredentialGeneration(),
+      epoch: streamEpoch.current,
+    }),
+    [],
+  );
   const {
-    operations: mutationOperations, run: runRaw, retry: retryRaw, forget: forgetMutation,
-    invalidateReplay, getScope: getMutationScope,
+    operations: mutationOperations,
+    run: runRaw,
+    retry: retryRaw,
+    forget: forgetMutation,
+    invalidateReplay,
+    getScope: getMutationScope,
   } = useMutations(getMutationAuthority);
   const [revision, setRevision] = useState(0);
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
@@ -301,16 +312,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!restartRequiredRef.current) setLiveUpdates("connected");
   }, []);
 
-  const onCheckpoint = useCallback((epoch: string, nextRevision: number) => {
-    if (streamEpoch.current && streamEpoch.current !== epoch) {
-      invalidateReplay();
-      unknownHistory.current.clear();
-      setUndoStack([]);
-      setRedoStack([]);
-    }
-    streamEpoch.current = epoch;
-    setRevision(nextRevision);
-  }, [invalidateReplay]);
+  const onCheckpoint = useCallback(
+    (epoch: string, nextRevision: number) => {
+      if (streamEpoch.current && streamEpoch.current !== epoch) {
+        invalidateReplay();
+        unknownHistory.current.clear();
+        setUndoStack([]);
+        setRedoStack([]);
+      }
+      streamEpoch.current = epoch;
+      setRevision(nextRevision);
+    },
+    [invalidateReplay],
+  );
 
   const retrySync = useCallback(() => {
     if (restartRequiredRef.current || reconnecting.current) return;
@@ -413,17 +427,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           setRedoStack((prev) => prev.filter((entry) => entry.revision >= event.revision));
           const label = options?.undoLabel;
           if (label) {
-            setUndoStack((prev) => addHistory(prev, {
-              operationId: event.operation_id,
-              revision: event.revision,
-              label,
-            }));
+            setUndoStack((prev) =>
+              addHistory(prev, {
+                operationId: event.operation_id,
+                revision: event.revision,
+                label,
+              }),
+            );
           }
           if (event.event_type === "task.created" && pristineWorkspace) dismissGettingStarted();
 
-          const notice = typeof options?.successToast === "function"
-            ? options.successToast(receipt)
-            : options?.successToast ? { message: options.successToast } : null;
+          const notice =
+            typeof options?.successToast === "function"
+              ? options.successToast(receipt)
+              : options?.successToast
+                ? { message: options.successToast }
+                : null;
           if (notice) {
             showToast("success", notice.message, {
               href: notice.href,
@@ -434,7 +453,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           applyOwnCommittedEvent(event);
         },
       }),
-    [applyOwnCommittedEvent, dismissGettingStarted, pristineWorkspace, resyncAfterOutcomeUnknown, runRaw, showToast],
+    [
+      applyOwnCommittedEvent,
+      dismissGettingStarted,
+      pristineWorkspace,
+      resyncAfterOutcomeUnknown,
+      runRaw,
+      showToast,
+    ],
   );
 
   const retryMutation = useCallback(
@@ -443,69 +469,96 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const runMutation = useCallback(
-    async (execute: ExecuteMutation, options?: MutationOptions): Promise<MutationResponse | null> => {
+    async (
+      execute: ExecuteMutation,
+      options?: MutationOptions,
+    ): Promise<MutationResponse | null> => {
       const outcome = await submitMutation(execute, options);
       if (outcome.status === "confirmed") return outcome.receipt;
       if (!getMutationAuthority().accepting) return null;
       if (options?.undoLabel && !options.onOutcomeUnknown) {
-        showToast("error", `${options.undoLabel}: ${
-          outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
-        }`, { durationMs: outcome.status === "outcome-unknown" ? null : undefined });
+        showToast(
+          "error",
+          `${options.undoLabel}: ${
+            outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
+          }`,
+          { durationMs: outcome.status === "outcome-unknown" ? null : undefined },
+        );
       }
       return null;
     },
     [getMutationAuthority, showToast, submitMutation],
   );
 
-  const changeHistory = useCallback(async (direction: "undo" | "redo", targetId?: string) => {
-    const undoing = direction === "undo";
-    const stack = undoing ? undoStackRef.current : redoStackRef.current;
-    const entry = targetId
-      ? stack.find((item) => item.operationId === targetId)
-      : stack[0];
-    if (!entry || historyInFlight.current.has(entry.operationId)) return;
-    const { operationId: sourceId, label } = entry;
-    const verb = undoing ? "Undo" : "Redo";
-    if (unknownHistory.current.has(sourceId)) {
-      showToast("error", `${verb} ${label}: ${UNCONFIRMED_SAVE}`);
-      return;
-    }
-    historyInFlight.current.add(sourceId);
-    let outcome: MutationOutcome;
-    try {
-      outcome = await runRaw(
-        (operationId, epoch) => undoOperation(sourceId, operationId, epoch),
-        {
-          scope: getMutationScope() ?? undefined,
-          onOutcomeUnknown: resyncAfterOutcomeUnknown,
-        },
-      );
-    } finally {
-      historyInFlight.current.delete(sourceId);
-    }
-    if (outcome.status === "confirmed") {
-      const { event } = outcome.receipt;
-      const from = undoing ? setUndoStack : setRedoStack;
-      const to = undoing ? setRedoStack : setUndoStack;
-      from((prev) => prev.filter((item) => item.operationId !== sourceId));
-      to((prev) => addHistory(prev, { operationId: event.operation_id, revision: event.revision, label }));
-      showToast("info", `${undoing ? "Undone" : "Redone"}: ${label}`);
-      applyOwnCommittedEvent(event);
-    } else if (getMutationAuthority().accepting) {
-      if (outcome.status === "outcome-unknown") {
-        for (const id of unknownHistory.current) {
-          if (!undoStackRef.current.some((item) => item.operationId === id) &&
-              !redoStackRef.current.some((item) => item.operationId === id)) unknownHistory.current.delete(id);
-        }
-        unknownHistory.current.add(sourceId);
+  const changeHistory = useCallback(
+    async (direction: "undo" | "redo", targetId?: string) => {
+      const undoing = direction === "undo";
+      const stack = undoing ? undoStackRef.current : redoStackRef.current;
+      const entry = targetId ? stack.find((item) => item.operationId === targetId) : stack[0];
+      if (!entry || historyInFlight.current.has(entry.operationId)) return;
+      const { operationId: sourceId, label } = entry;
+      const verb = undoing ? "Undo" : "Redo";
+      if (unknownHistory.current.has(sourceId)) {
+        showToast("error", `${verb} ${label}: ${UNCONFIRMED_SAVE}`);
+        return;
       }
-      showToast("error", `${verb} ${label}: ${
-        outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
-      }`, { durationMs: outcome.status === "outcome-unknown" ? null : undefined });
-    }
-  }, [applyOwnCommittedEvent, getMutationAuthority, getMutationScope, resyncAfterOutcomeUnknown, runRaw, showToast]);
+      historyInFlight.current.add(sourceId);
+      let outcome: MutationOutcome;
+      try {
+        outcome = await runRaw(
+          (operationId, epoch) => undoOperation(sourceId, operationId, epoch),
+          {
+            scope: getMutationScope() ?? undefined,
+            onOutcomeUnknown: resyncAfterOutcomeUnknown,
+          },
+        );
+      } finally {
+        historyInFlight.current.delete(sourceId);
+      }
+      if (outcome.status === "confirmed") {
+        const { event } = outcome.receipt;
+        const from = undoing ? setUndoStack : setRedoStack;
+        const to = undoing ? setRedoStack : setUndoStack;
+        from((prev) => prev.filter((item) => item.operationId !== sourceId));
+        to((prev) =>
+          addHistory(prev, { operationId: event.operation_id, revision: event.revision, label }),
+        );
+        showToast("info", `${undoing ? "Undone" : "Redone"}: ${label}`);
+        applyOwnCommittedEvent(event);
+      } else if (getMutationAuthority().accepting) {
+        if (outcome.status === "outcome-unknown") {
+          for (const id of unknownHistory.current) {
+            if (
+              !undoStackRef.current.some((item) => item.operationId === id) &&
+              !redoStackRef.current.some((item) => item.operationId === id)
+            )
+              unknownHistory.current.delete(id);
+          }
+          unknownHistory.current.add(sourceId);
+        }
+        showToast(
+          "error",
+          `${verb} ${label}: ${
+            outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
+          }`,
+          { durationMs: outcome.status === "outcome-unknown" ? null : undefined },
+        );
+      }
+    },
+    [
+      applyOwnCommittedEvent,
+      getMutationAuthority,
+      getMutationScope,
+      resyncAfterOutcomeUnknown,
+      runRaw,
+      showToast,
+    ],
+  );
 
-  const undo = useCallback((sourceOperationId?: string) => changeHistory("undo", sourceOperationId), [changeHistory]);
+  const undo = useCallback(
+    (sourceOperationId?: string) => changeHistory("undo", sourceOperationId),
+    [changeHistory],
+  );
   const redo = useCallback(() => changeHistory("redo"), [changeHistory]);
 
   const value = useMemo<WorkspaceContextValue>(
@@ -536,6 +589,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       restartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,
+      refreshTaskViews: onTaskResync,
       runMutation,
       submitMutation,
       settings,
@@ -570,6 +624,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       restartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,
+      onTaskResync,
       runMutation,
       submitMutation,
       settings,

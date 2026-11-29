@@ -51,7 +51,8 @@
       const stream = await request.call(this, constraints);
       try {
         await send("desktop_admit_microphone");
-        if (started !== session) throw new DOMException("Voice input has stopped", "NotAllowedError");
+        if (started !== session)
+          throw new DOMException("Voice input has stopped", "NotAllowedError");
       } catch (error) {
         for (const track of stream.getTracks()) track.stop();
         throw error;

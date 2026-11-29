@@ -433,6 +433,41 @@ test("project paging preserves concurrently moved hidden siblings and reaches la
   }
 });
 
+test("project reorder keeps a hidden completion undoable", async ({ page }) => {
+  const projectId = await seedProject({
+    name: "Reorder with a completed sibling",
+    color: "#3366ff",
+    view: "list",
+  });
+  for (const title of ["First pending", "Second pending", "Completed sibling"]) {
+    await seedTask({ title, project_id: projectId });
+  }
+  const scope = `/tasks?project_id=${projectId}&sort=sort_order_asc`;
+  const {
+    tasks: [first, second, hidden],
+  } = await api<TaskListResponse>(scope);
+  expect(new Set([first.sort_order, second.sort_order, hidden.sort_order]).size).toBe(3);
+  const completion = await api<MutationResponse>(`/tasks/${hidden.id}/complete`, "POST");
+  const { tasks: before } = await api<TaskListResponse>(scope);
+
+  await open(page, `/projects/${projectId}`);
+  const reorder = main(page).getByRole("button", { name: `Reorder task: ${first.title}` });
+  const submit = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/tasks/reorder"),
+  );
+  await reorder.press("Alt+ArrowDown");
+  expect((await submit).ok()).toBe(true);
+
+  const { tasks } = await api<TaskListResponse>(scope);
+  expect(tasks.map(({ id }) => id)).toEqual([second.id, first.id, hidden.id]);
+  expect(tasks[2]).toEqual(before[2]);
+  await api(`/operations/${completion.event.operation_id}/undo`, "POST");
+  const { tasks: restored } = await api<TaskListResponse>(scope);
+  expect(restored[2].status).toBe("pending");
+});
+
 test("a project with 100 terminal rows still shows its pending task on the first page", async ({
   page,
 }) => {

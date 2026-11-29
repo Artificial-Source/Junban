@@ -1594,6 +1594,190 @@ async fn full_reorder_keeps_undo_for_an_unchanged_sibling() {
     assert_eq!(repository.get_task(b).await.unwrap().sort_order.get(), 1);
 }
 
+fn set_legacy_task_ranks(directory: &TestDir, ranks: &[(TaskId, i64)]) {
+    let mut connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let tx = connection.transaction().unwrap();
+    for (id, rank) in ranks {
+        tx.execute(
+            "UPDATE tasks SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![rank, id.to_string()],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+#[tokio::test]
+async fn tied_subset_reorder_preserves_completed_sibling_and_its_undo() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let [a, b, hidden] = [1, 2, 3]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    for (id, title) in [(a, "a"), (b, "b"), (hidden, "hidden")] {
+        repository
+            .create_task(operation(), id, draft(title), now())
+            .await
+            .unwrap();
+    }
+    set_legacy_task_ranks(&directory, &[(a, 0), (b, 0), (hidden, 0)]);
+    let complete = operation();
+    repository
+        .complete_task(complete, hidden, now(), temporal())
+        .await
+        .unwrap();
+    let hidden_before = repository.get_task(hidden).await.unwrap();
+    let result = repository
+        .reorder_tasks(
+            operation(),
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    assert!(!result.event.affected.task_ids.contains(&hidden));
+    assert_eq!(repository.get_task(hidden).await.unwrap(), hidden_before);
+
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let page = repository
+        .list_tasks(query, list_as_of_str("2026-07-28"))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.tasks
+            .into_iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        [b, a, hidden],
+    );
+    repository.undo(complete, operation(), now()).await.unwrap();
+    assert_eq!(
+        repository.get_task(hidden).await.unwrap().status,
+        TaskStatus::Pending
+    );
+}
+
+#[tokio::test]
+async fn tied_subset_reorder_relabels_only_the_hidden_anchor_that_blocks_the_order() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let ids = [1, 2, 3, 4, 5, 6]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    let [first, a, hidden_a, b, hidden_b, last] = ids;
+    for id in ids {
+        repository
+            .create_task(operation(), id, draft("sibling"), now())
+            .await
+            .unwrap();
+    }
+    set_legacy_task_ranks(
+        &directory,
+        &[
+            (first, -20),
+            (a, 0),
+            (hidden_a, 0),
+            (b, 0),
+            (hidden_b, 0),
+            (last, 20),
+        ],
+    );
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let list = || repository.list_tasks(query.clone(), list_as_of_str("2026-07-28"));
+    let before = list().await.unwrap().tasks;
+    let result = repository
+        .reorder_tasks(
+            operation(),
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    let after = list().await.unwrap().tasks;
+    assert_eq!(
+        after.iter().map(|task| task.id).collect::<Vec<_>>(),
+        [first, b, hidden_a, a, hidden_b, last],
+    );
+    assert_eq!(before[0], after[0]);
+    assert_eq!(before[5], after[5]);
+    assert_ne!(before[2] == after[2], before[4] == after[4]);
+    for task in after {
+        if result.event.affected.task_ids.contains(&task.id) {
+            assert_eq!(task.revision, result.event.revision);
+        } else {
+            assert_eq!(&task, before.iter().find(|old| old.id == task.id).unwrap());
+        }
+    }
+}
+
+#[tokio::test]
+async fn task_creation_move_and_restore_do_not_share_sibling_ranks() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project = ProjectId::new();
+    repository
+        .create_project(
+            operation(),
+            project,
+            ProjectDraft {
+                name: EntityName::new("Destination").unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: false,
+                archived: false,
+                view: Default::default(),
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut destination = draft("destination sibling");
+    destination.project_id = Some(project);
+    let first = create_draft(&repository, destination.clone()).await;
+    let second = create_draft(&repository, destination.clone()).await;
+    let moved = create_draft(&repository, draft("moved")).await;
+    repository
+        .move_task(
+            operation(),
+            moved,
+            MoveTarget {
+                project_id: Some(Some(project)),
+                parent_id: None,
+                section_id: None,
+                order: OrderAnchor::Keep,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let deleted = operation();
+    repository.delete_task(deleted, moved, now()).await.unwrap();
+    let replacement = create_draft(&repository, destination).await;
+    repository.undo(deleted, operation(), now()).await.unwrap();
+    for (id, rank) in [(first, 0), (second, 1), (replacement, 2), (moved, 3)] {
+        let task = repository.get_task(id).await.unwrap();
+        assert_eq!(task.project_id, Some(project));
+        assert_eq!(task.sort_order.get(), rank);
+    }
+}
+
 #[tokio::test]
 async fn move_rejects_descendant_parenting_and_undo_patch_conflicts() {
     let directory = TestDir::new();

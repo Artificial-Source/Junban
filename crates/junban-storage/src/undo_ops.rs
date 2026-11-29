@@ -25,8 +25,9 @@ use crate::reminder_ops::{
     replace_reminders_for_tasks, restore_reminder_occurrence,
 };
 use crate::rows::{
-    activity_action_str, delete_task_row, field_activity, insert_task, load_comment, load_project,
-    load_tag, load_task, revision_to_i64, storage_error, task_exists, update_task_row,
+    activity_action_str, delete_task_row, field_activity, insert_new_task, load_comment,
+    load_project, load_tag, load_task, reserve_task_sort_order, revision_to_i64, storage_error,
+    task_exists, task_scope_changed, update_task_row,
 };
 use crate::timeblock_ops::{
     detach_planning_links_for_tasks, load_time_block, load_time_slot, restore_planning_links,
@@ -372,7 +373,7 @@ fn restore_closure(
             if task_exists(tx, task.id)? {
                 return Err(RepositoryError::Conflict);
             }
-            insert_task(tx, &task)?;
+            insert_new_task(tx, &mut task)?;
         }
     }
     for comment in &closure.comments {
@@ -670,7 +671,7 @@ pub(crate) fn apply_inverse(
                 restored.revision = revision;
                 restored.updated_at = now;
                 validate_task_refs(tx, &restored).map_err(missing_as_conflict)?;
-                insert_task(tx, &restored)?;
+                insert_new_task(tx, &mut restored)?;
                 activity.push(field_activity(
                     revision,
                     u32::try_from(index).unwrap_or(u32::MAX),
@@ -807,10 +808,13 @@ pub(crate) fn apply_inverse(
                 }
                 restored.revision = revision;
                 restored.updated_at = now;
-                if before.is_some() {
+                if let Some(before) = &before {
+                    if task_scope_changed(before, &restored) {
+                        reserve_task_sort_order(tx, &mut restored)?;
+                    }
                     update_task_row(tx, &restored)?;
                 } else {
-                    insert_task(tx, &restored)?;
+                    insert_new_task(tx, &mut restored)?;
                 }
                 if let Some(before) = before {
                     let diffs =

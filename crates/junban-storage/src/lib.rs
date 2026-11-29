@@ -217,8 +217,22 @@ fn marker_exists_and_valid<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Whether this owner may touch installed packages and reconcile plugin state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PluginAccess {
+    Enabled,
+    Unavailable,
+}
+
 impl ProfileOwner {
     pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
+        Self::open_with_plugin_access(profile_dir, PluginAccess::Enabled)
+    }
+
+    pub fn open_with_plugin_access(
+        profile_dir: impl AsRef<Path>,
+        plugins: PluginAccess,
+    ) -> Result<Self, OpenError> {
         let profile_dir = profile_dir.as_ref();
         ensure_private_dir(profile_dir)?;
 
@@ -235,7 +249,7 @@ impl ProfileOwner {
         let database_path = profile_dir.join(DATABASE_FILE);
         open_private_file(&database_path)
             .map_err(|error| OpenError::Database(error.to_string()))?;
-        let repository = SqliteRepository::start(database_path, lock)?;
+        let repository = SqliteRepository::start(database_path, lock, plugins)?;
         Ok(Self { repository })
     }
 
@@ -789,7 +803,8 @@ pub fn restrict_private_file(path: &Path) -> io::Result<()> {
         use windows_sys::Win32::Storage::FileSystem::{
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL, WRITE_DAC,
         };
-        options.access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
+        options
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path)?;
@@ -797,12 +812,21 @@ pub fn restrict_private_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "staged file is a reparse point"));
+        if metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "staged file is a reparse point",
+            ));
         }
     }
     if !metadata.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular staged file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular staged file",
+        ));
     }
     protect_file_owner_only(&file)
 }
@@ -1041,7 +1065,7 @@ impl Drop for Worker {
 }
 
 impl SqliteRepository {
-    fn start(database_path: PathBuf, lock: File) -> Result<Self, OpenError> {
+    fn start(database_path: PathBuf, lock: File, plugins: PluginAccess) -> Result<Self, OpenError> {
         let profile_dir = database_path
             .parent()
             .ok_or_else(|| {
@@ -1064,16 +1088,20 @@ impl SqliteRepository {
                 });
                 match connection {
                     Ok(mut connection) => {
-                        let startup = PluginPackageStore::open_for_reconciliation(&profile_dir)
-                            .map_err(|error| RepositoryError::Storage(error.to_string()))
-                            .and_then(|store| {
-                                plugin_ops::lifecycle::reconcile_packages(
-                                    &mut connection,
-                                    &store,
-                                    Timestamp::now(),
-                                )?;
-                                Ok(store)
-                            });
+                        let startup = (plugins == PluginAccess::Enabled)
+                            .then(|| {
+                                PluginPackageStore::open_for_reconciliation(&profile_dir)
+                                    .map_err(|error| RepositoryError::Storage(error.to_string()))
+                                    .and_then(|store| {
+                                        plugin_ops::lifecycle::reconcile_packages(
+                                            &mut connection,
+                                            &store,
+                                            Timestamp::now(),
+                                        )?;
+                                        Ok(store)
+                                    })
+                            })
+                            .transpose();
                         match startup {
                             Ok(package_store) => {
                                 let _ = ready_sender.send(Ok(()));
@@ -1173,7 +1201,10 @@ impl SqliteRepository {
             let (reply_sender, reply_receiver) = oneshot::channel();
             match sender.try_send(Command::PluginQuery {
                 job: Box::new(move |connection, profile_dir, keys| {
-                    let _ = reply_sender.send(operation(connection, profile_dir, keys));
+                    let _ = reply_sender.send(
+                        keys.ok_or(PluginQueryError::Unavailable)
+                            .and_then(|keys| operation(connection, profile_dir, keys)),
+                    );
                 }),
             }) {
                 Ok(()) => {}
@@ -1201,7 +1232,13 @@ impl SqliteRepository {
     {
         self.request(move |reply| Command::Plugin {
             job: Box::new(move |connection, store| {
-                let _ = reply.send(operation(connection, store));
+                let _ = reply.send(
+                    store
+                        .ok_or_else(|| {
+                            RepositoryError::Storage("plugin storage unavailable".into())
+                        })
+                        .and_then(|store| operation(connection, store)),
+                );
             }),
         })
     }
@@ -3207,9 +3244,9 @@ impl Repository for SqliteRepository {
     }
 }
 
-type PluginJob = Box<dyn FnOnce(&mut Connection, &PluginPackageStore) + Send>;
+type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + Send>;
 type PluginQueryJob =
-    Box<dyn FnOnce(&Connection, &Path, &mut plugin_query_ops::PluginQueryKeyring) + Send>;
+    Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
 
 #[allow(clippy::large_enum_variant)]
 enum Command {
@@ -3915,15 +3952,17 @@ enum Command {
 fn run_worker(
     connection: &mut Connection,
     profile_dir: PathBuf,
-    package_store: PluginPackageStore,
+    package_store: Option<PluginPackageStore>,
     receiver: mpsc::Receiver<Command>,
 ) {
-    let mut plugin_query_keys = plugin_query_ops::PluginQueryKeyring::default();
+    let mut plugin_query_keys = package_store
+        .as_ref()
+        .map(|_| plugin_query_ops::PluginQueryKeyring::default());
     for command in receiver {
         match command {
-            Command::Plugin { job } => job(connection, &package_store),
+            Command::Plugin { job } => job(connection, package_store.as_ref()),
             Command::PluginQuery { job } => {
-                job(connection, &profile_dir, &mut plugin_query_keys);
+                job(connection, &profile_dir, plugin_query_keys.as_mut());
             }
             Command::CreateTask {
                 operation_id,

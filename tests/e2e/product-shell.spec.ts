@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import type { MutationResponse, TaskListResponse } from "../../src/ui/api/types";
+import type {
+  AppSettingsResponse,
+  MutationResponse,
+  TaskListResponse,
+} from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
@@ -114,7 +118,7 @@ test("a denied write is not a sign-out, and an interruption before commit preser
     });
   });
   await draft.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText(
+  await expect(page.getByRole("form", { name: "Add a task" }).getByRole("alert")).toHaveText(
     "This connection link doesn’t allow that change.",
   );
   await expect(draft).toHaveValue(title);
@@ -208,10 +212,13 @@ test.describe("phone", () => {
   test("all five targets respond to touch while a toast is present; More opens the enabled reviews", async ({
     page,
   }) => {
+    const settings = await owner("/settings");
+    expect(settings.ok).toBe(true);
+    const { features }: AppSettingsResponse = await settings.json();
     const setFeatures = await owner("/settings", "PATCH", {
-      features: { daily_planning_enabled: true, weekly_review_enabled: true },
+      features: { ...features, daily_planning_enabled: true, weekly_review_enabled: true },
     });
-    expect(setFeatures.ok).toBe(true);
+    expect(setFeatures.ok, `${setFeatures.status}: ${await setFeatures.text()}`).toBe(true);
     await connect(page, "/inbox");
     // Positive safe-area fixture; the controls are still activated through actual touch events.
     await page.addStyleTag({ content: ":root { --junban-safe-area-bottom: 20px; }" });

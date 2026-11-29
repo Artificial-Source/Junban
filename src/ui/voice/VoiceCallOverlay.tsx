@@ -105,6 +105,7 @@ export function VoiceCallOverlay({
           {onRetryRecognition && (
             <button
               type="button"
+              data-desktop-voice
               onClick={onRetryRecognition}
               className="mt-2 rounded border border-error/50 px-2 py-1 font-medium hover:bg-error/10"
             >

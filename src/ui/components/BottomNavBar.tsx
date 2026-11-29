@@ -6,6 +6,7 @@
 import type { MouseEvent } from "react";
 import { Inbox, CalendarDays, Clock, Menu, MessageCircle } from "lucide-react";
 import { routeToPath, type View } from "../hooks/useRouting";
+import { appHref } from "../lib/routeLocation";
 import { isPhase6VisualFixture } from "../lib/phase6VisualFixture";
 
 interface BottomNavBarProps {
@@ -71,7 +72,7 @@ export function BottomNavBar({
     return (
       <a
         key={item.id}
-        href={routeToPath({ name: item.id })}
+        href={appHref(routeToPath({ name: item.id }))}
         onClick={(event) => followRoute(event, item.id)}
         aria-current={isActive ? "page" : undefined}
         className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
@@ -111,7 +112,7 @@ export function BottomNavBar({
         {/* Center AI control — raised orb at runtime; flat icon under Phase 6 capture authority. */}
         <div className="flex-1 flex items-center justify-center">
           <a
-            href={routeToPath({ name: "ai-chat" })}
+            href={appHref(routeToPath({ name: "ai-chat" }))}
             onClick={(event) => followRoute(event, "ai-chat")}
             aria-label="AI Assistant"
             aria-current={aiActive ? "page" : undefined}

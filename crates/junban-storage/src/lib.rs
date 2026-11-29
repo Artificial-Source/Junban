@@ -30,7 +30,6 @@ pub use junban_app::AiSecretBytes;
 pub use package_store::{PackageStoreError, PluginPackageStore};
 
 use std::{
-    collections::HashSet,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -691,49 +690,50 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
 /// Private profile file holding operator-added Host allowlist entries (JSON string array).
 pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
 
-/// Load the effective Host allowlist: immutable CLI hosts plus any persisted extras.
-pub fn load_allowed_hosts(
-    profile_dir: &Path,
-    cli_hosts: Vec<String>,
-) -> io::Result<HashSet<String>> {
-    let mut hosts: HashSet<String> = cli_hosts.into_iter().collect();
-    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
-    match fs::read_to_string(&path) {
-        Ok(data) => {
-            let persisted: Vec<String> = serde_json::from_str(&data).map_err(io::Error::other)?;
-            hosts.extend(persisted);
+/// Private host policy. Disabling hosting retains the operator's configured names.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostPolicy {
+    pub enabled: bool,
+    pub custom_hosts: Vec<String>,
+}
+
+impl HostPolicy {
+    pub fn load(profile: &Path) -> io::Result<Self> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Policy(HostPolicy),
+            Legacy(Vec<String>),
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        let bytes = match fs::read(profile.join(ALLOWED_HOSTS_FILE)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        let mut policy = match serde_json::from_slice(&bytes).map_err(io::Error::other)? {
+            Stored::Policy(policy) => policy,
+            Stored::Legacy(hosts) => Self {
+                enabled: !hosts.is_empty(),
+                custom_hosts: hosts,
+            },
+        };
+        policy.custom_hosts.sort_unstable();
+        policy.custom_hosts.dedup();
+        Ok(policy)
     }
-    Ok(hosts)
-}
-
-/// Persist only hosts that were not supplied on the CLI (CLI hosts stay immutable).
-pub fn save_allowed_hosts(
-    profile_dir: &Path,
-    hosts: &HashSet<String>,
-    cli_hosts: &[String],
-) -> io::Result<()> {
-    save_allowed_hosts_with(profile_dir, hosts, cli_hosts, |_| Ok(()))
-}
-
-fn save_allowed_hosts_with(
-    profile_dir: &Path,
-    hosts: &HashSet<String>,
-    cli_hosts: &[String],
-    before_rename: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let cli_set: HashSet<&str> = cli_hosts.iter().map(String::as_str).collect();
-    let mut persisted: Vec<&String> = hosts
-        .iter()
-        .filter(|host| !cli_set.contains(host.as_str()))
-        .collect();
-    persisted.sort();
-    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
-    let mut json = serde_json::to_vec(&persisted).map_err(io::Error::other)?;
-    json.push(b'\n');
-    atomic_replace_private_file_with(&path, &json, before_rename)
+    pub fn save(&self, profile: &Path) -> io::Result<()> {
+        self.save_with(profile, |_| Ok(()))
+    }
+    fn save_with(
+        &self,
+        profile: &Path,
+        before_rename: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        bytes.push(b'\n');
+        atomic_replace_private_file_with(&profile.join(ALLOWED_HOSTS_FILE), &bytes, before_rename)
+    }
 }
 
 fn open_private_file(path: &Path) -> io::Result<File> {

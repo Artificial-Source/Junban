@@ -15,9 +15,11 @@ mod cursor;
 mod diagnostics;
 mod dto;
 mod error;
+mod hosted_owner;
 mod http_listener;
 mod local_transport;
 mod maintenance;
+mod native_reminders;
 mod owner_runtime;
 #[cfg(feature = "plugin-sdk")]
 #[allow(dead_code)]
@@ -35,6 +37,7 @@ mod routes_ai_approvals;
 mod routes_ai_turns;
 #[cfg(feature = "plugin-sdk")]
 mod routes_plugins;
+mod routes_reminders;
 mod routes_voice;
 mod speech_runtime;
 mod sse;
@@ -61,10 +64,7 @@ use axum::{
 };
 use junban_app::{CommittedEvent, EventSink, JunbanService};
 use junban_domain::{OperationId, sha256_hex};
-use junban_storage::{
-    RecoveryOwner, SqliteRepository, atomic_replace_private_file, load_allowed_hosts,
-    save_allowed_hosts,
-};
+use junban_storage::{HostPolicy, RecoveryOwner, SqliteRepository, atomic_replace_private_file};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::sync::atomic::AtomicU8;
@@ -85,27 +85,24 @@ use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
 use crate::routes::recovery;
 use crate::routes::{
-    acquire_reminder_lease, add_relation, api_not_found, append_time_slot_task, apply_import,
-    apply_template, bulk_tasks, calendar_tasks, cancel_task, claim_due_reminders,
-    clear_diagnostics, complete_task, create_automation_credential, create_backup, create_comment,
-    create_project, create_saved_filter, create_section, create_tag, create_task, create_template,
-    create_time_block, create_time_slot, delete_comment, delete_project, delete_saved_filter,
-    delete_section, delete_tag, delete_task, delete_template, delete_time_block, delete_time_slot,
-    dismiss_reminder, events, export_tasks, get_allowed_hosts, get_catalog, get_diagnostics,
-    get_maintenance_status, get_principal, get_profile, get_recovery_status, get_settings,
-    get_sync_state, get_task, get_temporal_settings, health, list_automation_credentials,
-    list_comments, list_relations, list_task_activity, list_task_reminders, list_tasks,
-    list_time_blocks, list_time_slots, mark_owner_lost_reminders, motivation_dopamine_menu,
-    motivation_eat_the_frog, motivation_task_jar, move_task, move_time_block, nudges,
-    parse_filter_route, parse_quick_entry_route, parse_text_import_route, patch_comment,
-    patch_project, patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task,
-    patch_template, patch_time_block, patch_time_slot, planning_daily, planning_end_of_day,
-    planning_weekly, preview_import, preview_replan_time_blocks, put_allowed_hosts,
-    release_reminder_lease, reminder_events, remove_relation, remove_time_slot_task,
-    renew_reminder_lease, reopen_task, reorder_tasks, replace_time_slot_tasks, replan_time_blocks,
-    reschedule_reminder, resize_time_block, restore_backup, revoke_automation_credential,
-    rotate_token, settle_reminder_delivered, settle_reminder_failed, stats, uncomplete_task,
-    undo_operation,
+    add_relation, api_not_found, append_time_slot_task, apply_import, apply_template, bulk_tasks,
+    calendar_tasks, cancel_task, clear_diagnostics, complete_task, create_automation_credential,
+    create_backup, create_comment, create_project, create_saved_filter, create_section, create_tag,
+    create_task, create_template, create_time_block, create_time_slot, delete_comment,
+    delete_project, delete_saved_filter, delete_section, delete_tag, delete_task, delete_template,
+    delete_time_block, delete_time_slot, events, export_tasks, get_allowed_hosts, get_catalog,
+    get_diagnostics, get_maintenance_status, get_principal, get_profile, get_recovery_status,
+    get_settings, get_sync_state, get_task, get_temporal_settings, health,
+    list_automation_credentials, list_comments, list_relations, list_task_activity, list_tasks,
+    list_time_blocks, list_time_slots, motivation_dopamine_menu, motivation_eat_the_frog,
+    motivation_task_jar, move_task, move_time_block, nudges, parse_filter_route,
+    parse_quick_entry_route, parse_text_import_route, patch_comment, patch_project,
+    patch_saved_filter, patch_section, patch_settings, patch_tag, patch_task, patch_template,
+    patch_time_block, patch_time_slot, planning_daily, planning_end_of_day, planning_weekly,
+    preview_import, preview_replan_time_blocks, put_allowed_hosts, remove_relation,
+    remove_time_slot_task, reopen_task, reorder_tasks, replace_time_slot_tasks, replan_time_blocks,
+    resize_time_block, restore_backup, revoke_automation_credential, rotate_token, stats,
+    uncomplete_task, undo_operation,
 };
 use crate::routes_ai::{
     cancel_ai_run, clear_ai_session, create_ai_memory, create_ai_response, create_ai_session,
@@ -120,6 +117,11 @@ use crate::routes_ai_turns::{
 };
 #[cfg(feature = "plugin-sdk")]
 use crate::routes_plugins::*;
+use crate::routes_reminders::{
+    acquire_reminder_lease, claim_due_reminders, dismiss_reminder, list_task_reminders,
+    mark_owner_lost_reminders, release_reminder_lease, reminder_events, renew_reminder_lease,
+    reschedule_reminder, settle_reminder_delivered, settle_reminder_failed,
+};
 use crate::routes_voice::{create_voice_speech, create_voice_transcription};
 use crate::sse::{AppService, SseConnectionPermit};
 
@@ -145,9 +147,11 @@ pub use crate::credentials::{
 };
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
 pub use crate::dto::{PrincipalKindDto, PrincipalResponse};
+pub use crate::hosted_owner::{HostedConfig, HostedOwner, OwnerMode};
 pub use crate::http_listener::serve_http;
 pub use crate::local_transport::{OwnerKeyPin, OwnerTransport};
 pub use crate::maintenance::MaintenanceGate;
+pub use crate::native_reminders::NativeReminderPresenter;
 pub use crate::owner_runtime::{
     DataDirPlatform, LocalApiOwner, LocalApiOwnerError, default_profile_dir,
     resolve_default_profile_dir,
@@ -277,7 +281,33 @@ impl EventSink for BroadcastEventSink {
 }
 
 #[derive(Clone)]
+struct DesktopSession {
+    host: Arc<str>,
+    origin: Arc<str>,
+    bearer: Arc<str>,
+}
+impl DesktopSession {
+    fn new(address: SocketAddr) -> Self {
+        Self {
+            host: address.to_string().into(),
+            origin: format!("http://{address}").into(),
+            bearer: generate_access_token().into(),
+        }
+    }
+    fn accepts(&self, headers: &HeaderMap, presented: &str) -> bool {
+        headers
+            .get(header::HOST)
+            .is_some_and(|h| h.as_bytes() == self.host.as_bytes())
+            && headers
+                .get(header::ORIGIN)
+                .is_none_or(|o| o.as_bytes() == self.origin.as_bytes())
+            && presented.as_bytes() == self.bearer.as_bytes()
+    }
+}
+
+#[derive(Clone)]
 pub struct RecoveryState {
+    desktop_session: Option<DesktopSession>,
     owner: Arc<RecoveryOwner>,
     access_token: Arc<RwLock<String>>,
     allowed_hosts: Arc<RwLock<HashSet<String>>>,
@@ -295,11 +325,16 @@ impl RecoveryState {
         allowed_hosts: impl IntoIterator<Item = String>,
     ) -> io::Result<Self> {
         let cli_hosts: Vec<String> = allowed_hosts.into_iter().collect();
-        let hosts = load_allowed_hosts(owner.profile_dir(), cli_hosts)?;
+        let policy = HostPolicy::load(owner.profile_dir())?;
+        let mut hosts: HashSet<_> = cli_hosts.into_iter().collect();
+        if policy.enabled {
+            hosts.extend(policy.custom_hosts);
+        }
         let maintenance = MaintenanceGate::new();
         maintenance.enter_recovery();
         Ok(Self {
             owner: Arc::new(owner),
+            desktop_session: None,
             access_token: Arc::new(RwLock::new(access_token)),
             allowed_hosts: Arc::new(RwLock::new(hosts)),
             auth_limiter: Arc::new(AuthLimiter::new()),
@@ -328,6 +363,10 @@ impl RecoveryState {
         };
         let expected = self.access_token.read().expect("token lock poisoned");
         presented.as_bytes() == expected.as_bytes()
+            || self
+                .desktop_session
+                .as_ref()
+                .is_some_and(|session| session.accepts(headers, presented))
     }
 
     fn host_allowed(&self, host: &str) -> bool {
@@ -454,8 +493,25 @@ impl AiResponseSetupTestGate {
     }
 }
 
+struct HostAuthorities {
+    cli: Vec<String>,
+    policy: HostPolicy,
+}
+impl HostAuthorities {
+    fn allows(&self, host: &str) -> bool {
+        self.cli.iter().any(|name| name == host)
+            || (self.policy.enabled
+                && self
+                    .policy
+                    .custom_hosts
+                    .binary_search_by(|name| name.as_str().cmp(host))
+                    .is_ok())
+    }
+}
+
 #[derive(Clone)]
 pub struct ServerState {
+    desktop_session: Option<DesktopSession>,
     operator: Arc<RwLock<OperatorAuthority>>,
     admin_writer: Arc<AsyncMutex<()>>,
     pub(crate) service: AppService,
@@ -463,8 +519,7 @@ pub struct ServerState {
     pub(crate) reminder_wakes: Arc<ReminderWakeHub>,
     maintenance: Arc<MaintenanceGate>,
     /// Hosts supplied at process start (CLI / bind address); never removed via API.
-    cli_hosts: Arc<RwLock<Vec<String>>>,
-    allowed_hosts: Arc<RwLock<HashSet<String>>>,
+    hosts: Arc<RwLock<HostAuthorities>>,
     pub(crate) profile_dir: PathBuf,
     auth_limiter: Arc<AuthLimiter>,
     /// Hashed automation credentials loaded fail-closed at startup.
@@ -558,7 +613,7 @@ impl ServerState {
     ) -> io::Result<Self> {
         let profile_dir = profile_dir.into();
         let cli_hosts: Vec<String> = cli_hosts.into_iter().collect();
-        let allowed_hosts = load_allowed_hosts(&profile_dir, cli_hosts.clone())?;
+        let policy = HostPolicy::load(&profile_dir)?;
         let rotation_receipt = load_token_rotation_receipt(&profile_dir)?;
         if rotation_receipt
             .as_ref()
@@ -598,9 +653,12 @@ impl ServerState {
                 receipt: rotation_receipt.map(Arc::new),
                 token_sync_pending: false,
             })),
+            desktop_session: None,
             admin_writer: Arc::new(AsyncMutex::new(())),
-            cli_hosts: Arc::new(RwLock::new(cli_hosts)),
-            allowed_hosts: Arc::new(RwLock::new(allowed_hosts)),
+            hosts: Arc::new(RwLock::new(HostAuthorities {
+                cli: cli_hosts,
+                policy,
+            })),
             profile_dir,
             auth_limiter: Arc::new(AuthLimiter::new()),
             automation_credentials: Arc::new(automation_credentials),
@@ -814,36 +872,36 @@ impl ServerState {
 
     /// Return the effective authorities and distinguish immutable listener hosts.
     pub(crate) fn host_list_response(&self) -> dto::HostListResponse {
-        let cli = self.cli_hosts.read().expect("CLI hosts poisoned");
-        let allowed = self.allowed_hosts.read().expect("allowed hosts poisoned");
-        let mut cli_hosts = cli.clone();
+        let book = self.hosts.read().expect("host policy poisoned");
+        let mut cli_hosts = book.cli.clone();
         cli_hosts.sort_unstable();
         cli_hosts.dedup();
-        let mut hosts: Vec<_> = allowed.iter().cloned().collect();
-        hosts.sort_unstable();
-        let custom_hosts = hosts
+        let custom_hosts: Vec<_> = book
+            .policy
+            .custom_hosts
             .iter()
             .filter(|host| cli_hosts.binary_search(host).is_err())
             .cloned()
             .collect();
+        let mut hosts = cli_hosts.clone();
+        if book.policy.enabled {
+            hosts.extend(custom_hosts.iter().cloned());
+            hosts.sort_unstable();
+        }
         dto::HostListResponse {
             hosts,
             cli_hosts,
             custom_hosts,
+            enabled: book.policy.enabled,
         }
     }
 
-    /// Add listener-derived hosts after startup recovery and listener binding.
     pub async fn add_cli_hosts(&self, hosts: impl IntoIterator<Item = String>) {
         let _writer = self.admin_writer.lock().await;
-        let mut cli_hosts = self.cli_hosts.write().expect("CLI hosts poisoned");
-        let mut allowed_hosts = self.allowed_hosts.write().expect("allowed hosts poisoned");
-        for host in hosts {
-            allowed_hosts.insert(host.clone());
-            if !cli_hosts.contains(&host) {
-                cli_hosts.push(host);
-            }
-        }
+        let mut book = self.hosts.write().expect("host policy poisoned");
+        book.cli.extend(hosts);
+        book.cli.sort_unstable();
+        book.cli.dedup();
     }
 
     async fn admin_write<T, E>(
@@ -869,29 +927,37 @@ impl ServerState {
     pub(crate) async fn set_persisted_hosts(
         &self,
         persisted: Vec<String>,
+        enabled: bool,
     ) -> io::Result<dto::HostListResponse> {
-        self.set_persisted_hosts_with(persisted, save_allowed_hosts)
+        self.set_persisted_hosts_with(persisted, enabled, HostPolicy::save)
             .await
     }
 
     async fn set_persisted_hosts_with(
         &self,
-        persisted: Vec<String>,
-        persist: impl FnOnce(&Path, &HashSet<String>, &[String]) -> io::Result<()> + Send + 'static,
+        mut persisted: Vec<String>,
+        enabled: bool,
+        persist: impl FnOnce(&HostPolicy, &Path) -> io::Result<()> + Send + 'static,
     ) -> io::Result<dto::HostListResponse> {
         self.admin_write(move |state| {
-            let cli_hosts = state.cli_hosts.read().expect("CLI hosts poisoned").clone();
-            let mut effective: HashSet<_> = cli_hosts.iter().cloned().collect();
-            effective.extend(persisted);
-            let result = persist(&state.profile_dir, &effective, &cli_hosts);
+            {
+                let book = state.hosts.read().expect("host policy poisoned");
+                persisted.retain(|host| !book.cli.contains(host));
+            }
+            persisted.sort_unstable();
+            persisted.dedup();
+            let next = HostPolicy {
+                enabled,
+                custom_hosts: persisted,
+            };
+            let result = persist(&next, &state.profile_dir);
             if was_published(&result) {
-                let count = effective.len();
-                *state.allowed_hosts.write().expect("allowed hosts poisoned") = effective;
+                state.hosts.write().expect("host policy poisoned").policy = next;
                 state.diagnostics.log(
                     DiagnosticSeverity::Info,
                     "hosts_updated",
                     None,
-                    &format!("allowed host count is now {count}"),
+                    "updated hosted access policy",
                 );
             }
             result?;
@@ -1875,10 +1941,10 @@ async fn security_guard(
         .and_then(|value| value.to_str().ok());
     let host_allowed = host.is_some_and(|host| {
         state
-            .allowed_hosts
+            .hosts
             .read()
-            .expect("allowed hosts poisoned")
-            .contains(host)
+            .expect("host policy poisoned")
+            .allows(host)
     });
     if !host_allowed {
         state.log_diagnostic(
@@ -1986,7 +2052,14 @@ async fn security_guard(
                 AuthorizationDecision::Allow
             }
             AuthenticatedRequest::Ordinary(principal, stream) => {
-                let decision = authorize(&principal, access);
+                let decision = if matches!(principal, Principal::Desktop)
+                    && request.uri().path().starts_with("/api/v1/auth/")
+                    && request.uri().path() != "/api/v1/auth/principal"
+                {
+                    AuthorizationDecision::DenyOperatorOnly
+                } else {
+                    authorize(&principal, access)
+                };
                 if decision == AuthorizationDecision::Allow {
                     request.extensions_mut().insert(principal);
                     if let Some(stream) = stream {
@@ -2114,6 +2187,15 @@ fn resolve_principal(
             .expect("session cancel poisoned")
             .clone()
     });
+    if state
+        .desktop_session
+        .as_ref()
+        .is_some_and(|s| s.accepts(request.headers(), presented))
+    {
+        let stream =
+            session.map(|session| sse::StreamAuthority::new(session, state.shutdown.clone(), None));
+        return Some(AuthenticatedRequest::Ordinary(Principal::Desktop, stream));
+    }
     {
         let operator = state.operator.read().expect("operator authority poisoned");
         let current = presented.as_bytes() == operator.bearer.as_bytes();
@@ -2403,17 +2485,17 @@ impl Modify for SecurityAddon {
         routes::parse_filter_route,
         routes::parse_text_import_route,
         routes::events,
-        routes::list_task_reminders,
-        routes::reschedule_reminder,
-        routes::dismiss_reminder,
-        routes::acquire_reminder_lease,
-        routes::renew_reminder_lease,
-        routes::release_reminder_lease,
-        routes::claim_due_reminders,
-        routes::settle_reminder_delivered,
-        routes::settle_reminder_failed,
-        routes::mark_owner_lost_reminders,
-        routes::reminder_events,
+        routes_reminders::list_task_reminders,
+        routes_reminders::reschedule_reminder,
+        routes_reminders::dismiss_reminder,
+        routes_reminders::acquire_reminder_lease,
+        routes_reminders::renew_reminder_lease,
+        routes_reminders::release_reminder_lease,
+        routes_reminders::claim_due_reminders,
+        routes_reminders::settle_reminder_delivered,
+        routes_reminders::settle_reminder_failed,
+        routes_reminders::mark_owner_lost_reminders,
+        routes_reminders::reminder_events,
         routes::list_time_blocks,
         routes::create_time_block,
         routes::patch_time_block,

@@ -6644,19 +6644,24 @@ async fn create_task_applies_task_defaults_and_exact_retry_ignores_later_setting
 fn allowed_hosts_atomic_failure_before_rename_preserves_prior_policy() {
     let directory = TestDir::new();
     let profile = &directory.0;
-    let cli = vec!["127.0.0.1:4219".to_owned()];
-    let old = std::collections::HashSet::from([cli[0].clone(), "old.tailnet.ts.net".to_owned()]);
-    crate::save_allowed_hosts(profile, &old, &cli).unwrap();
-    let new = std::collections::HashSet::from([cli[0].clone(), "new.tailnet.ts.net".to_owned()]);
-
-    let error = crate::save_allowed_hosts_with(profile, &new, &cli, |_| {
-        Err(std::io::Error::other("injected before rename"))
-    })
-    .unwrap_err();
+    let old = crate::HostPolicy {
+        enabled: true,
+        custom_hosts: vec!["old.tailnet.ts.net".into()],
+    };
+    old.save(profile).unwrap();
+    let new = crate::HostPolicy {
+        enabled: false,
+        custom_hosts: vec!["new.tailnet.ts.net".into()],
+    };
+    let error = new
+        .save_with(profile, |_| {
+            Err(std::io::Error::other("injected before rename"))
+        })
+        .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Other);
-    let reloaded = crate::load_allowed_hosts(profile, cli).unwrap();
-    assert!(reloaded.contains("old.tailnet.ts.net"));
-    assert!(!reloaded.contains("new.tailnet.ts.net"));
+    let reloaded = crate::HostPolicy::load(profile).unwrap();
+    assert!(reloaded.enabled);
+    assert_eq!(reloaded.custom_hosts, old.custom_hosts);
     let sibling_temps = std::fs::read_dir(profile)
         .unwrap()
         .filter_map(Result::ok)
@@ -6666,26 +6671,19 @@ fn allowed_hosts_atomic_failure_before_rename_preserves_prior_policy() {
 }
 
 #[test]
-fn load_and_save_allowed_hosts_merges_cli_and_persisted() {
+fn legacy_hosts_stay_enabled_and_disabling_retains_the_names() {
     let directory = TestDir::new();
     let profile = &directory.0;
-    let cli = vec!["127.0.0.1:4219".to_owned(), "localhost:4219".to_owned()];
-
-    let initial = crate::load_allowed_hosts(profile, cli.clone()).unwrap();
-    assert_eq!(initial.len(), 2);
-
-    let mut effective = initial;
-    effective.insert("device.tailnet.ts.net".to_owned());
-    crate::save_allowed_hosts(profile, &effective, &cli).unwrap();
-
-    let reloaded = crate::load_allowed_hosts(profile, cli.clone()).unwrap();
-    assert!(reloaded.contains("device.tailnet.ts.net"));
-    assert!(reloaded.contains("127.0.0.1:4219"));
-
+    assert!(!crate::HostPolicy::load(profile).unwrap().enabled);
     let path = profile.join(crate::ALLOWED_HOSTS_FILE);
-    let raw = std::fs::read_to_string(&path).unwrap();
-    assert!(raw.contains("device.tailnet.ts.net"));
-    assert!(!raw.contains("127.0.0.1:4219"));
+    std::fs::write(&path, br#"["device.tailnet.ts.net"]"#).unwrap();
+    let mut migrated = crate::HostPolicy::load(profile).unwrap();
+    assert!(migrated.enabled);
+    migrated.enabled = false;
+    migrated.save(profile).unwrap();
+    let reloaded = crate::HostPolicy::load(profile).unwrap();
+    assert!(!reloaded.enabled);
+    assert_eq!(reloaded.custom_hosts, ["device.tailnet.ts.net"]);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

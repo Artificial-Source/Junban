@@ -56,6 +56,7 @@ impl std::str::FromStr for AutomationScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Principal {
     Operator,
+    Desktop,
     Automation {
         id: String,
         scopes: std::collections::BTreeSet<AutomationScope>,
@@ -65,13 +66,13 @@ pub enum Principal {
 impl Principal {
     #[must_use]
     pub fn is_operator(&self) -> bool {
-        matches!(self, Self::Operator)
+        matches!(self, Self::Operator | Self::Desktop)
     }
 
     #[must_use]
     pub fn has_scope(&self, scope: AutomationScope) -> bool {
         match self {
-            Self::Operator => true,
+            Self::Operator | Self::Desktop => true,
             Self::Automation { scopes, .. } => scopes.contains(&scope),
         }
     }

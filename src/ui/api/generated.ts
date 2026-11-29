@@ -2249,6 +2249,7 @@ export interface components {
     };
     AppSettingsResponse: {
       appearance: components["schemas"]["AppearanceSettingsDto"];
+      capture_shortcut: components["schemas"]["CaptureShortcutDto"];
       date_time: components["schemas"]["DateTimeSettingsDto"];
       features: components["schemas"]["FeatureSettingsDto"];
       keyboard_shortcuts: components["schemas"]["KeyboardShortcutDto"][];
@@ -2381,6 +2382,10 @@ export interface components {
       /** Format: uuid */
       run_id: string;
       status: string;
+    };
+    CaptureShortcutDto: {
+      accelerator: string;
+      enabled: boolean;
     };
     CatalogResponse: {
       projects: components["schemas"]["ProjectDto"][];
@@ -2741,6 +2746,8 @@ export interface components {
     };
     /** @description Replace the persisted Host allowlist (CLI hosts are always retained). */
     HostListRequest: {
+      /** @description When omitted, a non-empty replacement enables hosting. */
+      enabled?: boolean | null;
       hosts: string[];
     };
     /** @description Effective Host allowlist (CLI hosts plus persisted extras). */
@@ -2749,6 +2756,7 @@ export interface components {
       cli_hosts: string[];
       /** @description Persisted hostnames which can be replaced by a PUT. */
       custom_hosts: string[];
+      enabled: boolean;
       hosts: string[];
     };
     ImportApplyRequest: {
@@ -2978,6 +2986,7 @@ export interface components {
     };
     PatchSettingsRequest: {
       appearance?: components["schemas"]["AppearanceSettingsDto"] | null;
+      capture_shortcut?: components["schemas"]["CaptureShortcutDto"] | null;
       date_time?: components["schemas"]["DateTimeSettingsDto"] | null;
       features?: components["schemas"]["FeatureSettingsDto"] | null;
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;
@@ -3426,7 +3435,7 @@ export interface components {
      * @description Authenticated principal kind (never includes ids, tokens, or secrets).
      * @enum {string}
      */
-    PrincipalKindDto: "operator" | "automation";
+    PrincipalKindDto: "operator" | "desktop" | "automation";
     /**
      * @description Capability snapshot for the active bearer.
      *

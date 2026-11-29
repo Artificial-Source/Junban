@@ -274,8 +274,9 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
         state
             .set_persisted_hosts_with(
                 vec!["first.example".to_owned()],
-                move |dir, effective, cli| {
-                    save_allowed_hosts(dir, effective, cli)?;
+                true,
+                move |policy, dir| {
+                    policy.save(dir)?;
                     persisted.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(5)).unwrap();
                     Ok(())
@@ -288,7 +289,7 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
     assert!(first.await.unwrap_err().is_cancelled());
     let second = context
         .state
-        .set_persisted_hosts(vec!["second.example".to_owned()]);
+        .set_persisted_hosts(vec!["second.example".to_owned()], true);
     tokio::pin!(second);
     tokio::select! { biased; _ = &mut second => panic!("writer passed unpublished predecessor"), () = std::future::ready(()) => {} }
     assert_eq!(
@@ -306,8 +307,10 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
     assert_eq!(second.await.unwrap().custom_hosts, ["second.example"]);
     let expected = HashSet::from([HOST.to_owned(), "second.example".to_owned()]);
     assert_eq!(
-        load_allowed_hosts(&context.state.profile_dir, vec![HOST.to_owned()]).unwrap(),
-        expected
+        HostPolicy::load(&context.state.profile_dir)
+            .unwrap()
+            .custom_hosts,
+        ["second.example"]
     );
     assert_eq!(
         context

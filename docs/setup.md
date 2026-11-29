@@ -70,8 +70,8 @@ See [`performance.md`](performance.md), [`../goals/rust-rewrite/evidence/phase-1
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-targets --all-features
+cargo clippy --locked --workspace --exclude junban-desktop --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --exclude junban-desktop --all-targets --all-features
 ```
 
 The current backend crates are `junban-domain`, `junban-app`, `junban-storage`, `junban-server`, `junban-cli`, `junban-mcp`, `junban-ai`, the pure `junban-plugin-sdk`, and the isolated `junban-plugin-host` binary. The SDK has no runtime host, storage, HTTP, or Wasmtime dependency; Wasmtime is confined to the child binary crate. Focused Phase 7 SDK/host checks are:
@@ -181,3 +181,7 @@ Open `https://<TAILNET_HOST>/#access_token=<TOKEN>` once, replacing `<TOKEN>` wi
 - [`architecture.md`](architecture.md)
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 - [`../goals/rust-rewrite/execplan.md`](../goals/rust-rewrite/execplan.md)
+
+## Desktop package builds
+
+Run `pnpm install --frozen-lockfile` and `pnpm desktop build --bundles deb -- --locked` on Linux (use `dmg` on macOS or `nsis` on Windows). Build on the matching architecture. Linux needs WebKitGTK 4.1, librsvg and Ayatana AppIndicator development packages. The build hook rebuilds `dist/`, verifies the release graph, builds the Rust plugin host, then stages it beside the desktop executable. The embedded startup page has no server dependency. Normal configuration has no updater endpoint or key. These development packages have no publisher signature or notarization; they are not a public release.

@@ -1,0 +1,13 @@
+html {
+  color-scheme: light dark;
+  font:
+    1rem system-ui,
+    sans-serif;
+}
+main {
+  margin: 2rem;
+}
+button {
+  font: inherit;
+  padding: 0.4rem 1rem;
+}

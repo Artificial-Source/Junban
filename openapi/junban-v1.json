@@ -7279,7 +7279,7 @@
     },
     "/api/v1/reminders/claim": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "claim_due_reminders",
         "requestBody": {
           "content": {
@@ -7365,7 +7365,7 @@
     },
     "/api/v1/reminders/events": {
       "get": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "reminder_events",
         "responses": {
           "200": {
@@ -7406,7 +7406,7 @@
     },
     "/api/v1/reminders/lease": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "acquire_reminder_lease",
         "requestBody": {
           "content": {
@@ -7492,7 +7492,7 @@
     },
     "/api/v1/reminders/lease/release": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "release_reminder_lease",
         "requestBody": {
           "content": {
@@ -7570,7 +7570,7 @@
     },
     "/api/v1/reminders/lease/renew": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "renew_reminder_lease",
         "requestBody": {
           "content": {
@@ -7656,7 +7656,7 @@
     },
     "/api/v1/reminders/owner-lost": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "mark_owner_lost_reminders",
         "requestBody": {
           "content": {
@@ -7742,7 +7742,7 @@
     },
     "/api/v1/reminders/settle/delivered": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "settle_reminder_delivered",
         "requestBody": {
           "content": {
@@ -7829,7 +7829,7 @@
     },
     "/api/v1/reminders/settle/failed": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "settle_reminder_failed",
         "requestBody": {
           "content": {
@@ -10766,7 +10766,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders": {
       "get": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "list_task_reminders",
         "parameters": [
           {
@@ -10835,7 +10835,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders/dismiss": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "dismiss_reminder",
         "parameters": [
           {
@@ -10931,7 +10931,7 @@
     },
     "/api/v1/tasks/{task_id}/reminders/reschedule": {
       "post": {
-        "tags": ["routes"],
+        "tags": ["routes_reminders"],
         "operationId": "reschedule_reminder",
         "parameters": [
           {
@@ -14280,6 +14280,7 @@
       "AppSettingsResponse": {
         "type": "object",
         "required": [
+          "capture_shortcut",
           "appearance",
           "date_time",
           "task_defaults",
@@ -14291,6 +14292,9 @@
         "properties": {
           "appearance": {
             "$ref": "#/components/schemas/AppearanceSettingsDto"
+          },
+          "capture_shortcut": {
+            "$ref": "#/components/schemas/CaptureShortcutDto"
           },
           "date_time": {
             "$ref": "#/components/schemas/DateTimeSettingsDto"
@@ -14676,6 +14680,19 @@
             "type": "string"
           }
         }
+      },
+      "CaptureShortcutDto": {
+        "type": "object",
+        "required": ["enabled", "accelerator"],
+        "properties": {
+          "accelerator": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "CatalogResponse": {
         "type": "object",
@@ -15731,6 +15748,10 @@
         "description": "Replace the persisted Host allowlist (CLI hosts are always retained).",
         "required": ["hosts"],
         "properties": {
+          "enabled": {
+            "type": ["boolean", "null"],
+            "description": "When omitted, a non-empty replacement enables hosting."
+          },
           "hosts": {
             "type": "array",
             "items": {
@@ -15743,7 +15764,7 @@
       "HostListResponse": {
         "type": "object",
         "description": "Effective Host allowlist (CLI hosts plus persisted extras).",
-        "required": ["hosts", "cli_hosts", "custom_hosts"],
+        "required": ["enabled", "hosts", "cli_hosts", "custom_hosts"],
         "properties": {
           "cli_hosts": {
             "type": "array",
@@ -15758,6 +15779,9 @@
               "type": "string"
             },
             "description": "Persisted hostnames which can be replaced by a PUT."
+          },
+          "enabled": {
+            "type": "boolean"
           },
           "hosts": {
             "type": "array",
@@ -16514,6 +16538,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AppearanceSettingsDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_shortcut": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaptureShortcutDto"
               },
               {
                 "type": "null"
@@ -17820,7 +17854,7 @@
       "PrincipalKindDto": {
         "type": "string",
         "description": "Authenticated principal kind (never includes ids, tokens, or secrets).",
-        "enum": ["operator", "automation"]
+        "enum": ["operator", "desktop", "automation"]
       },
       "PrincipalResponse": {
         "type": "object",

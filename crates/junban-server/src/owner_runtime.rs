@@ -8,18 +8,11 @@ use std::{
     io,
     net::SocketAddr,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use thiserror::Error;
-use tokio::{net::TcpListener, task::JoinHandle};
-use tokio_util::sync::CancellationToken;
 
-use junban_storage::{OpenError, ProfileOwner};
-
-use crate::{
-    DiagnosticSeverity, RuntimeMetadataFile, ServerState, api_only_router, load_or_create_token,
-};
+use junban_storage::OpenError;
 
 /// OS family used to resolve the default private profile directory.
 ///
@@ -131,255 +124,49 @@ impl From<OpenError> for LocalApiOwnerError {
     }
 }
 
-/// In-process API-only owner that holds `ProfileOwner` for exactly its lifetime.
+/// API-only facade for CLI and MCP; all lifecycle authority lives in HostedOwner.
 pub struct LocalApiOwner {
     profile_dir: PathBuf,
-    address: SocketAddr,
-    instance_id: String,
-    owner_key_pin: crate::OwnerKeyPin,
-    state: Option<ServerState>,
-    shutdown: CancellationToken,
-    serve_handle: Option<JoinHandle<io::Result<()>>>,
-    runtime_metadata: Option<RuntimeMetadataFile>,
-    owner: Option<ProfileOwner>,
-}
-
-/// Cancellation-safe owner teardown. If this future is dropped before AI and
-/// reminders drain, its lock-owning values are deliberately retained forever.
-struct LocalOwnerCleanup {
-    state: Option<ServerState>,
-    serve_handle: Option<JoinHandle<io::Result<()>>>,
-    runtime_metadata: Option<RuntimeMetadataFile>,
-    owner: Option<ProfileOwner>,
-    release_allowed: bool,
-}
-
-impl LocalOwnerCleanup {
-    fn new(
-        state: Option<ServerState>,
-        serve_handle: Option<JoinHandle<io::Result<()>>>,
-        runtime_metadata: Option<RuntimeMetadataFile>,
-        owner: Option<ProfileOwner>,
-    ) -> Self {
-        Self {
-            state,
-            serve_handle,
-            runtime_metadata,
-            owner,
-            release_allowed: false,
-        }
-    }
-
-    async fn finish(mut self) {
-        if let Some(handle) = self.serve_handle.take() {
-            let _ = handle.await;
-        }
-        if let Some(state) = self.state.as_ref() {
-            state.wait_for_restore().await;
-            loop {
-                if state
-                    .drain_ai_runtime(crate::AI_SHUTDOWN_DRAIN_DEADLINE)
-                    .await
-                {
-                    break;
-                }
-                tracing::warn!(
-                    "AI runtime remains active during API-only owner shutdown; retaining profile ownership"
-                );
-            }
-            state.stop_reminder_coordinator().await;
-        }
-        self.release_allowed = true;
-    }
-}
-
-impl Drop for LocalOwnerCleanup {
-    fn drop(&mut self) {
-        if self.release_allowed {
-            return;
-        }
-        // Losing the async cleanup future must never unlock a profile while AI
-        // authority may remain. Leaking is exceptional, explicit, and fail-closed.
-        if let Some(state) = self.state.take() {
-            std::mem::forget(state);
-        }
-        if let Some(metadata) = self.runtime_metadata.take() {
-            std::mem::forget(metadata);
-        }
-        if let Some(owner) = self.owner.take() {
-            std::mem::forget(owner);
-        }
-    }
+    inner: crate::HostedOwner,
 }
 
 impl LocalApiOwner {
-    #[must_use]
-    pub fn owner_key_pin(&self) -> crate::OwnerKeyPin {
-        self.owner_key_pin
-    }
-
-    /// Acquire the profile lock, recover dispatches, bind loopback, then publish metadata.
     pub async fn start(profile_dir: impl Into<PathBuf>) -> Result<Self, LocalApiOwnerError> {
         let profile_dir = profile_dir.into();
-        // Lock before any database open — ProfileOwner enforces this ordering.
-        let (profile_dir, owner, state, transport) = tokio::task::spawn_blocking(move || {
-            let owner = ProfileOwner::open(&profile_dir)?;
-            let token = load_or_create_token(&profile_dir)?;
-            let state = ServerState::new(
-                owner.repository(),
-                token,
-                Vec::<String>::new(),
-                &profile_dir,
-            )?;
-            let transport = crate::OwnerTransport::generate()?;
-            Ok::<_, LocalApiOwnerError>((profile_dir, owner, state, transport))
+        let inner = crate::HostedOwner::start(crate::HostedConfig {
+            profile_dir: profile_dir.clone(),
+            bind: ([127, 0, 0, 1], 0).into(),
+            additional_hosts: Vec::new(),
+            web_dir: None,
+            desktop: false,
+            presenter: None,
         })
-        .await
-        .map_err(io::Error::other)??;
-        state.recover_ai_dispatches().await?;
-
-        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
-        let address = listener.local_addr()?;
-        let mut listener_hosts = vec![address.to_string()];
-        if address.ip().is_loopback() {
-            listener_hosts.push(format!("localhost:{}", address.port()));
-        }
-        state.add_cli_hosts(listener_hosts).await;
-        let instance_id = state.instance_id().to_owned();
-        let shutdown = state.shutdown_token();
-        assert!(
-            state.start_reminder_coordinator(),
-            "new API-only owner must start exactly one reminder coordinator"
-        );
-        state.log_diagnostic(
-            DiagnosticSeverity::Info,
-            "api_owner_starting",
-            None,
-            &format!("listening on {address}"),
-        );
-
-        let app = api_only_router(state.clone());
-        let owner_key_pin = transport.pin();
-        let serve_handle = tokio::spawn(transport.serve(listener, app, shutdown.clone()));
-
-        // Transfer the running owner, not just its path, into the blocking
-        // publication. Cancelling start cannot drop the lock mid-publication,
-        // orphan the listener, or remove the next owner's discovery record.
-        let mut runtime = Self {
-            profile_dir,
-            address,
-            instance_id,
-            owner_key_pin,
-            state: Some(state),
-            shutdown,
-            serve_handle: Some(serve_handle),
-            runtime_metadata: None,
-            owner: Some(owner),
-        };
-        let (runtime, published) = tokio::task::spawn_blocking(move || {
-            let published = RuntimeMetadataFile::create(
-                &runtime.profile_dir,
-                runtime.address,
-                &runtime.instance_id,
-                runtime.owner_key_pin,
-            )
-            .map(|metadata| runtime.runtime_metadata = Some(metadata));
-            (runtime, published)
-        })
-        .await
-        .map_err(io::Error::other)?;
-        match published {
-            Ok(()) => Ok(runtime),
-            Err(error) => {
-                runtime.shutdown().await;
-                Err(error.into())
-            }
-        }
+        .await?;
+        Ok(Self { profile_dir, inner })
     }
-
+    #[must_use]
+    pub fn owner_key_pin(&self) -> crate::OwnerKeyPin {
+        self.inner.owner_key_pin
+    }
     #[must_use]
     pub fn profile_dir(&self) -> &Path {
         &self.profile_dir
     }
-
     #[must_use]
     pub fn address(&self) -> SocketAddr {
-        self.address
+        self.inner.address
     }
-
     #[must_use]
     pub fn instance_id(&self) -> &str {
-        &self.instance_id
+        &self.inner.instance_id
     }
-
     #[must_use]
     pub fn base_url(&self) -> String {
-        format!("http://{}", self.address)
+        format!("http://{}", self.inner.address)
     }
-
-    /// Stop admission, listener, reminders, metadata, worker, then release the lock.
-    pub async fn shutdown(mut self) {
-        if let Some(state) = self.state.as_ref() {
-            state.log_diagnostic(
-                DiagnosticSeverity::Info,
-                "api_owner_stopping",
-                None,
-                "graceful API-only owner shutdown",
-            );
-            state.begin_ai_shutdown();
-        }
-        self.shutdown.cancel();
-        if let Some(mut handle) = self.serve_handle.take() {
-            match tokio::time::timeout(Duration::from_secs(5), &mut handle).await {
-                Ok(Ok(Ok(()))) => {}
-                Ok(Ok(Err(error))) => {
-                    tracing::warn!(%error, "API-only owner serve task returned error during shutdown");
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "API-only owner serve task join failed during shutdown");
-                }
-                Err(_) => {
-                    handle.abort();
-                    let _ = handle.await;
-                }
-            }
-        }
-        LocalOwnerCleanup::new(
-            self.state.take(),
-            None,
-            self.runtime_metadata.take(),
-            self.owner.take(),
-        )
-        .finish()
-        .await;
-    }
-}
-
-impl Drop for LocalApiOwner {
-    fn drop(&mut self) {
-        if let Some(state) = self.state.as_ref() {
-            state.begin_ai_shutdown();
-        }
-        self.shutdown.cancel();
-        let serve_handle = self.serve_handle.take();
-        if let Some(handle) = serve_handle.as_ref() {
-            handle.abort();
-        }
-        let cleanup = LocalOwnerCleanup::new(
-            self.state.take(),
-            serve_handle,
-            self.runtime_metadata.take(),
-            self.owner.take(),
-        );
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => {
-                handle.spawn(cleanup.finish());
-            }
-            Err(_) => {
-                // No executor can complete drain/join. Retain the lock-owning
-                // cleanup values rather than releasing ownership unsafely.
-                std::mem::forget(cleanup);
-            }
+    pub async fn shutdown(self) {
+        if let Err(error) = self.inner.shutdown().await {
+            tracing::warn!(%error, "API-only owner shutdown failed");
         }
     }
 }
@@ -490,7 +277,8 @@ mod tests {
         ));
         let owner = LocalApiOwner::start(&profile).await.expect("start owner");
         let guard = owner
-            .state
+            .inner
+            .normal
             .as_ref()
             .expect("state")
             .ai_runtime()
@@ -524,7 +312,8 @@ mod tests {
         ));
         let owner = LocalApiOwner::start(&profile).await.expect("start owner");
         let guard = owner
-            .state
+            .inner
+            .normal
             .as_ref()
             .expect("state")
             .ai_runtime()

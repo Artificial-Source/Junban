@@ -13,7 +13,7 @@ This document records the stable architecture boundaries for the Junban Rust rew
 ```text
 crates/           Rust workspace crates (created when their phase starts)
 src/              React frontend only
-src-tauri/        Thin desktop shell (later phase)
+src-tauri/        Thin Tauri desktop shell and embedded startup page
 tests/            Cross-surface acceptance coverage
 docs/             Canonical documentation
 goals/            Live plans and evidence
@@ -48,7 +48,11 @@ Rules:
 
 At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable. Private `runtime.json` records the owner's loopback address, process and instance IDs, format version, and a pin for its per-start TLS key. A CLI/MCP client must authenticate each automatically discovered connection against that pin before it sends a bearer. The public health ID is not authentication. When no owner is available, an in-process API-only owner (`LocalApiOwner`) must acquire the same exclusive lock for the lifetime of the command or session.
 
-Authenticated requests resolve a principal after Host/origin checks: the operator bearer, or a hashed automation credential with exact scopes `read`, `write`, and/or `data`. Route authorization is centralized and runs before body materialization and maintenance admission. Automation credentials live in private `automation-credentials.json` (not SQLite); operator-only routes cover token rotation, hostname policy, credential admin, restore/recovery mutations, diagnostics, and reminder delivery control-plane.
+`HostedOwner` composes the binary, desktop shell and API-only fallback. It binds the listener, publishes discovery, starts eligible participants, and joins restore, AI/speech, plugin and reminder work before removing discovery and releasing the profile. Recovery owns the lock but starts neither a database worker nor a native reminder participant. Only the desktop supplies a native presenter. `notifications.channels` remains the single native-delivery preference; the system capture binding is stored in the same SQLite settings aggregate.
+
+The private host policy distinguishes immutable listener/CLI authorities from retained custom hostnames and their enabled switch. Legacy hostname arrays keep their previous effect. A new profile starts without custom hosting. The desktop can use an ephemeral loopback port when the preferred port is busy and custom hosting is off.
+
+Authenticated requests resolve a principal after Host/origin checks: the operator bearer, a desktop-only launch bearer restricted to its exact loopback authority (no raw token rotation or credential administration), or a hashed automation credential with exact scopes `read`, `write`, and/or `data`. Route authorization is centralized and runs before body materialization and maintenance admission. Automation credentials live in private `automation-credentials.json` (not SQLite); operator-only routes cover token rotation, hostname policy, credential admin, restore/recovery mutations, diagnostics, and reminder delivery control-plane.
 
 One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) WAL auto-checkpoint bound (below SQLite's 1000-page default) so commit-path checkpoints stay small. There is no pool.
 

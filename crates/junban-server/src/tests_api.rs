@@ -4978,7 +4978,7 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
         .unwrap();
     assert_eq!(
         json(removed).await,
-        json!({"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
+        json!({"enabled":false,"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
     );
 }
 

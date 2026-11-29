@@ -2118,6 +2118,7 @@ pub use crate::authz::AutomationScope as AutomationScopeDto;
 #[schema(rename_all = "snake_case")]
 pub enum PrincipalKindDto {
     Operator,
+    Desktop,
     Automation,
 }
 
@@ -2185,6 +2186,7 @@ pub struct CreateAutomationCredentialRequest {
 /// Effective Host allowlist (CLI hosts plus persisted extras).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostListResponse {
+    pub enabled: bool,
     pub hosts: Vec<String>,
     /// Listener/configuration authorities that cannot be removed via this endpoint.
     pub cli_hosts: Vec<String>,
@@ -2196,6 +2198,9 @@ pub struct HostListResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostListRequest {
+    /// When omitted, a non-empty replacement enables hosting.
+    #[serde(default)]
+    pub enabled: Option<bool>,
     pub hosts: Vec<String>,
 }
 
@@ -3459,8 +3464,16 @@ impl From<PlanningSettings> for PlanningSettingsDto {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureShortcutDto {
+    pub enabled: bool,
+    pub accelerator: String,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AppSettingsResponse {
+    pub capture_shortcut: CaptureShortcutDto,
     pub appearance: AppearanceSettingsDto,
     pub date_time: DateTimeSettingsDto,
     pub task_defaults: TaskDefaultsDto,
@@ -3473,6 +3486,10 @@ pub struct AppSettingsResponse {
 impl From<AppSettings> for AppSettingsResponse {
     fn from(value: AppSettings) -> Self {
         Self {
+            capture_shortcut: CaptureShortcutDto {
+                enabled: value.capture_shortcut.enabled,
+                accelerator: value.capture_shortcut.accelerator,
+            },
             appearance: value.appearance.into(),
             date_time: value.date_time.into(),
             task_defaults: value.task_defaults.into(),
@@ -3491,6 +3508,8 @@ impl From<AppSettings> for AppSettingsResponse {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchSettingsRequest {
+    #[serde(default)]
+    pub capture_shortcut: Option<CaptureShortcutDto>,
     #[serde(default)]
     pub appearance: Option<AppearanceSettingsDto>,
     #[serde(default)]
@@ -3618,6 +3637,12 @@ impl PatchSettingsRequest {
             })
             .transpose()?;
         let patch = SettingsPatch {
+            capture_shortcut: self
+                .capture_shortcut
+                .map(|v| junban_domain::CaptureShortcut {
+                    enabled: v.enabled,
+                    accelerator: v.accelerator,
+                }),
             appearance,
             date_time,
             task_defaults,

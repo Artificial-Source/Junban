@@ -2949,6 +2949,8 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "junban-server",
+ "junban-storage",
+ "mac-notification-sys",
  "notify-rust",
  "serde",
  "serde_json",

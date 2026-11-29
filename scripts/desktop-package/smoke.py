@@ -231,22 +231,31 @@ def activate(owner):
 
 
 def handshake(owner):
+    def invoke(method, path, body=None):
+        # The real renderer and startup reads share the admitted runtime.
+        # Only an explicitly refused busy call is safe to repeat.
+        reply = owner.request(method, path, body, status=(200, 429))
+        code = reply.get("error", {}).get("code")
+        if code == "plugin_busy":
+            return None
+        if code:
+            raise RuntimeError(f"{method} {path}: unexpected response ({code})")
+        return reply
+
     def surface():
         plugin = owner.request("GET", PLUGIN_API)
         if plugin.get("desired_enabled") is not True or plugin.get("runtime_state") != "active":
             return None
-        # The activation can be published while its bounded startup read still
-        # holds the runtime. Poll only this API's explicit retryable response.
-        current = owner.request("GET", "/api/v1/plugins/contributions", status=(200, 429))
-        if current.get("error", {}).get("code") == "plugin_busy":
+        current = invoke("GET", "/api/v1/plugins/contributions")
+        if current is None:
             return None
         return next((item for item in current["contributions"]
                      if (item["plugin_id"], item["local_id"]) == (PLUGIN, "timer")), None)
     contribution = wait_for("real activated Pomodoro contribution", surface)
     fence = {key: contribution[key] for key in ("package_generation", "activation_epoch", "host_session_id")}
     uuid.UUID(fence["host_session_id"])
-    owner.request("POST", f"{PLUGIN_API}/commands/reset", {**fence, "values": []})
-    reply = owner.request("POST", f"{PLUGIN_API}/surfaces/timer/render", fence)
+    wait_for("fenced Pomodoro reset", lambda: invoke("POST", f"{PLUGIN_API}/commands/reset", {**fence, "values": []}))
+    reply = wait_for("fenced Pomodoro render", lambda: invoke("POST", f"{PLUGIN_API}/surfaces/timer/render", fence))
     timer = next(node for node in reply["surface"]["nodes"] if node["id"] == "timer-value")
     if timer["content"]["val"]["value"] != "25:00":
         raise RuntimeError("real signed Pomodoro plugin did not return the expected fenced metric")

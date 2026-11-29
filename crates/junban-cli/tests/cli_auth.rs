@@ -358,6 +358,38 @@ fn local_rotation_publishes_the_owners_exact_token_to_a_basename() {
 
 #[cfg(unix)]
 #[test]
+fn rotation_rejects_non_utf8_destination_before_changing_the_credential() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let root = unique_temp("rotation-wire-path");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let before = fs::read(profile.join(TOKEN_FILE)).unwrap();
+    let destination = root.join(OsStr::from_bytes(b"issued-\xff"));
+    let output = junban()
+        .args(["--json", "--data-dir"])
+        .arg(&profile)
+        .args([
+            "server",
+            "rotate-token",
+            "--confirm",
+            "rotate-token",
+            "--write-token",
+        ])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(error["error"]["code"], "argument_parse_failed");
+    assert!(fs::read(profile.join(TOKEN_FILE)).unwrap() == before);
+    assert!(!destination.exists());
+    assert!(!root.join("issued-\u{fffd}").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn data_commands_reject_non_utf8_wire_paths_before_opening_a_profile() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 

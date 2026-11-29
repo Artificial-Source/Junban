@@ -382,7 +382,7 @@ enum ServerCommand {
     #[command(name = "rotate-token")]
     RotateToken {
         #[arg(long = "write-token")]
-        write_token: PathBuf,
+        write_token: String,
         #[arg(long)]
         confirm: Option<String>,
     },

@@ -136,7 +136,7 @@ junban --server https://junban.example --credential-file ./agent.token --json ta
 
 ## Operator rotation, restore, and restart
 
-`server rotate-token` reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same `--write-token` path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
+`server rotate-token` requires a UTF-8 `--write-token` path. An unrepresentable path is rejected before opening a session or changing the credential. The command reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
 
 - `token_path_durability_uncertain` during `auth create`: the private name may be present; no server registration was attempted.
 - `token_rotation_durability_uncertain`: resume using the same output path.

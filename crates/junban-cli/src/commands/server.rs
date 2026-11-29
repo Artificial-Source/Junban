@@ -1,7 +1,5 @@
 //! Operator server/host/diagnostics/maintenance commands.
 
-use std::path::PathBuf;
-
 use serde_json::json;
 
 use crate::commands::{call_and_emit, emit_value_view, require_confirm};
@@ -31,7 +29,7 @@ pub async fn hosts_set(
 pub async fn rotate_token(
     session: &mut Session,
     mode: OutputMode,
-    write_token: PathBuf,
+    write_token: String,
     confirm: bool,
 ) -> Result<(), CliError> {
     require_confirm(confirm, "rotate-token")?;
@@ -40,7 +38,7 @@ pub async fn rotate_token(
         mode,
         "rotate_token",
         json!({
-            "write_token": write_token.display().to_string(),
+            "write_token": write_token,
             "confirm": "rotate-token",
         }),
     )

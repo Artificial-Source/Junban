@@ -544,7 +544,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         ),
         "get_task" => read("Get one task by exact UUID from a prior task read."),
         "create_task" => mutation(
-            "Create a task, optionally starting on a first due_date (YYYY-MM-DD). For repeats use Junban recurrence_rule strings such as weekly, weekdays, or every 2 weeks, not iCalendar RRULE.",
+            "Create a task, optionally starting on a first due_date (YYYY-MM-DD). For a relative date such as next Monday, use the owner's as_of_date from list_tasks or junban://today to calculate it. For repeats use Junban recurrence_rule strings such as weekly, weekdays, or every 2 weeks, not iCalendar RRULE.",
             false,
             false,
         ),
@@ -715,7 +715,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         // Reminders (user-facing only)
         "list_task_reminders" => read("List reminders for a task"),
         "reschedule_reminder" => mutation(
-            "Set a reminder for a task, including its first reminder, or replace/snooze the existing one. Use an RFC 3339 instant with an offset or Z. Does not change the task's due date.",
+            "Set a reminder for a pending task, including its first reminder, or replace/snooze the existing one. Use an RFC 3339 instant with an offset or Z. Does not change the task's due date.",
             false,
             false,
         ),
@@ -789,7 +789,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         // Settings / sync / profile
         "get_settings" => read("Get typed application settings"),
         "patch_settings" => mutation("Patch typed application settings", false, false),
-        "get_temporal_settings" => read("Get temporal settings used by planning clocks"),
+        "get_temporal_settings" => read(
+            "Get the owner's time zone and other planning settings. For the current civil date use as_of_date from list_tasks or junban://today.",
+        ),
         "get_sync_state" => read("Get sync revision state"),
         "get_profile" => read("Get profile summary metadata"),
 

@@ -492,9 +492,8 @@ fn print_json_parse_result(error: &clap::Error) -> ExitCode {
                 ErrorKind::UnknownArgument => "unknown argument",
                 ErrorKind::InvalidSubcommand => "unknown command",
                 ErrorKind::MissingRequiredArgument => "missing required argument",
-                ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-                    "missing command"
-                }
+                ErrorKind::MissingSubcommand
+                | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => "missing command",
                 ErrorKind::InvalidValue | ErrorKind::ValueValidation => "invalid argument value",
                 ErrorKind::ArgumentConflict => "conflicting arguments",
                 _ => "command-line arguments are invalid",

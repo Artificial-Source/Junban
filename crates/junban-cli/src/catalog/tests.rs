@@ -109,8 +109,14 @@ fn discovery_examples_use_canonical_fields_for_common_task_requests() {
     }
     let slot = catalog.get("replace_time_slot_tasks").unwrap();
     assert!(slot.description.starts_with("Reorder all existing tasks"));
-    assert!(slot.description.contains("every current task UUID exactly once"));
-    assert!(slot.description.contains("append_time_slot_task or remove_time_slot_task"));
+    assert!(
+        slot.description
+            .contains("every current task UUID exactly once")
+    );
+    assert!(
+        slot.description
+            .contains("append_time_slot_task or remove_time_slot_task")
+    );
 }
 
 #[test]

@@ -16,6 +16,18 @@
     if (!response.ok) throw Error("task create: " + response.status);
   };
   if (location.pathname === "/capture.html") {
+    const input = document.createElement("input");
+    input.id = "capture-draft";
+    input.setAttribute("aria-label", "Synthetic pending capture");
+    input.value = (await invoke("desktop_recovered_capture_draft")) ?? "";
+    document.body.replaceChildren(input);
+    input.focus();
+    input.onkeydown = async ({ key }) => {
+      if (key !== "Enter" || !input.value) return;
+      await mark(input.value);
+      await invoke("desktop_clear_recovered_capture_draft");
+      input.value = "";
+    };
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") void invoke("desktop_hide_capture");
     });

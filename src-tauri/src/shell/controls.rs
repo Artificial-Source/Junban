@@ -44,8 +44,8 @@ pub(super) async fn desktop_status(
 ) -> Result<Status, String> {
     let session = desktop.admit(&window, "main").await?;
     let shortcut = desktop.shortcut.lock().await;
-    let (autostart, autostart_error) = match login::registration(&app, &desktop, None) {
-        Ok(enabled) => (Some(enabled), None),
+    let (autostart, autostart_error) = match login::status(&app, &desktop) {
+        Ok((enabled, reason)) => (Some(enabled), reason.map(String::from)),
         Err(reason) => (None, Some(reason)),
     };
     Ok(Status {
@@ -217,6 +217,22 @@ pub(super) async fn desktop_hide_capture(
     window.hide().map_err(err)?;
     show_main_if_unreachable(window.app_handle());
     Ok(())
+}
+#[tauri::command]
+pub(super) async fn desktop_recovered_capture_draft(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<Option<String>, String> {
+    let s = desktop.admit(&window, "capture").await?;
+    draft::read(&s.profile).map_err(err)
+}
+#[tauri::command]
+pub(super) async fn desktop_clear_recovered_capture_draft(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<(), String> {
+    let s = desktop.admit(&window, "capture").await?;
+    draft::clear(&s.profile).map_err(err)
 }
 #[tauri::command]
 pub(super) async fn desktop_trusted_gesture(

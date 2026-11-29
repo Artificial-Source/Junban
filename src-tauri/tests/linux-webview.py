@@ -195,6 +195,16 @@ def window_controls(w, click, is_visible, restore):
     eventually(is_visible, "normal activation unminimizes")
 
 
+def native_titlebar(ids):
+    if len(ids) != 1:
+        return False
+    frame = sp.check_output(["xprop", "-id", ids[0], "_NET_FRAME_EXTENTS"], text=True)
+    if "=" not in frame:
+        return False
+    left, right, top, bottom = map(int, frame.split("=", 1)[1].split(","))
+    return top > max(left, right, bottom)
+
+
 def check(binary):
     home = Path.home()
     downloads = home / "Downloads"
@@ -351,6 +361,13 @@ def check(binary):
 
         eventually(exported, "WKGTK backup callback and receipt")
         assert previous.read_bytes() == b"preserve existing"
+        pending = "Synthetic unsubmitted restore draft"
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        w = eventually(
+            lambda: windows("Junban Quick Capture"), "capture open for draft"
+        )[0]
+        click(w, 75, 12)
+        sp.run(["xdotool", "type", "--", pending], check=True)
         restored = json.loads(
             api(
                 "/api/v1/backup/restore",
@@ -368,6 +385,12 @@ def check(binary):
             "external restore exposes restart-only main",
         )
         assert not windows("Junban Quick Capture")
+        assert button("Quit Junban", False)
+        if wm:
+            eventually(
+                lambda: native_titlebar(windows("Junban")),
+                "external restore re-enables native titlebar before restart",
+            )
         # Simulate the package manager removing the running image. Retry must
         # launch the original installed PATH, not Linux's now-renamed image.
         old_binary = binary.with_suffix(".replaced")
@@ -390,6 +413,18 @@ def check(binary):
             t.startswith("published:") for t in tasks()
         )
         assert proc.wait(timeout=5) == 0
+        assert pending not in tasks(), "a recovered draft must never replay itself"
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        eventually(
+            lambda: tasks().count("capture refused main status") >= 2,
+            "successor capture ready",
+        )
+        new_capture = windows("Junban Quick Capture")[0]
+        sp.run(["xdotool", "windowfocus", new_capture, "key", "Return"], check=True)
+        eventually(
+            lambda: tasks().count(pending) == 1, "explicit Enter saves preserved draft"
+        )
+        sp.run(["xdotool", "windowfocus", new_capture, "key", "Escape"], check=True)
         click(windows("Junban")[0], 675, 42)
         eventually(lambda: not runtime.exists(), "Quit removes owner discovery")
         singleton = "org.artificialsource.junban.SingleInstance"
@@ -420,6 +455,27 @@ def check(binary):
             if without_tray.poll() is None:
                 without_tray.kill()
                 without_tray.wait()
+        (profile / "recovery-required.json").write_text(
+            '{"version":1,"reason":"catastrophic_restore"}'
+        )
+        recovery = sp.Popen([binary, "--quick-capture"])
+        try:
+            eventually(
+                lambda: button("Quit Junban", False),
+                "recovery-only main has a reachable Quit",
+            )
+            assert not windows("Junban Quick Capture")
+            if wm:
+                eventually(
+                    lambda: native_titlebar(windows("Junban")),
+                    "recovery boots with native decorations",
+                )
+            assert button("Quit Junban")
+            assert recovery.wait(timeout=8) == 0
+        finally:
+            if recovery.poll() is None:
+                recovery.kill()
+                recovery.wait()
         bad_data = home / "blocked-appdata"
         bad_data.touch()
         broken = sp.Popen(

@@ -11,6 +11,8 @@ fn main() {
         "desktop_rotate_token",
         "desktop_open_capture",
         "desktop_hide_capture",
+        "desktop_recovered_capture_draft",
+        "desktop_clear_recovered_capture_draft",
         "desktop_voice_session",
         "desktop_admit_microphone",
         "desktop_trusted_gesture",

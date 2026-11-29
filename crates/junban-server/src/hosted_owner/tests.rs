@@ -285,6 +285,28 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
             .0,
         200
     );
+    let native = format!("{headers}User-Agent: JunbanDesktop\r\n");
+    let (code, document) = exchange(addr, "GET", "/", &native, &[]).await;
+    assert_eq!(code, 200);
+    let document = String::from_utf8(document).unwrap();
+    assert!(document.contains("id=\"restart\"") && document.contains("microphone=()"));
+    assert!(!document.contains("id=\"restore-form\""));
+    assert_eq!(exchange(addr, "HEAD", "/", &native, &[]).await.0, 200);
+    let (code, script) = exchange(addr, "GET", "/recovery.js", &native, &[]).await;
+    assert_eq!(code, 200);
+    assert!(
+        String::from_utf8(script)
+            .unwrap()
+            .contains("invoke('desktop_restart')")
+    );
+    for path in ["/capture.html", "/assets/app.js", "/api/v1/profile"] {
+        assert_eq!(exchange(addr, "GET", path, &native, &[]).await.0, 503);
+    }
+    for path in ["/", "/recovery.js"] {
+        assert_eq!(exchange(addr, "GET", path, &headers, &[]).await.0, 503);
+        let hosted = "Host: remote.example\r\nUser-Agent: JunbanDesktop\r\n";
+        assert_eq!(exchange(addr, "GET", path, hosted, &[]).await.0, 503);
+    }
     assert!(donor.capture_shortcut().await.is_err());
     assert!(
         donor

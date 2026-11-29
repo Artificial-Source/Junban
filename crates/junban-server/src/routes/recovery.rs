@@ -69,6 +69,20 @@ pub(crate) async fn recovery_ui(
     )
 }
 
+pub(crate) fn restart_ui() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Restart Junban</title></head>
+<body><main>
+  <h1>Restart Junban</h1>
+  <p>Restart Junban to reopen this workspace after restore.</p>
+  <button id="restart">Restart Junban</button>
+  <p id="result" role="status" aria-live="polite"></p>
+</main><script src="/recovery.js" defer></script></body></html>"#,
+    )
+}
+
 pub(crate) async fn recovery_script() -> Response {
     const SCRIPT: &str = r#"const form=document.getElementById('restore-form');
 const result=document.getElementById('result');
@@ -88,8 +102,8 @@ if(restart) restart.addEventListener('click',async()=>{
   try { await window.__TAURI_INTERNALS__.invoke('desktop_restart'); }
   catch (_) { result.textContent='Could not restart Junban. Quit and open it again.'; }
 });
-checkStatus();
-form.addEventListener('submit',async(event)=>{
+if(form) checkStatus();
+form?.addEventListener('submit',async(event)=>{
   event.preventDefault();
   result.textContent='Validating and restoring backup…';
   const submit=form.querySelector('button');

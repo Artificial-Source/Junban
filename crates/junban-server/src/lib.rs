@@ -1949,6 +1949,29 @@ async fn maintenance_guard(
         return next.run(request).await;
     }
 
+    // A native main window can be recreated after cutover. Expose only its
+    // restart control, not the workspace, capture, staging files or normal API.
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(path, "/" | "/recovery.js")
+        && gate.restart_required()
+        && state
+            .desktop_session
+            .as_ref()
+            .is_some_and(|s| s.native_document(request.headers()))
+    {
+        let mut response = if path == "/" {
+            recovery::restart_ui().into_response()
+        } else {
+            recovery::recovery_script().await
+        };
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if request.method() == Method::HEAD {
+            *response.body_mut() = axum::body::Body::empty();
+        }
+        return response;
+    }
     let (code, message, retryable) = if gate.recovery_mode() {
         (
             "recovery_mode",
@@ -2200,6 +2223,11 @@ async fn security_guard(
             &format!("request failed with status {}", response.status().as_u16()),
         );
     }
+    let document = if document == DocumentPolicy::DesktopMain && !state.maintenance().is_normal() {
+        DocumentPolicy::DesktopRestricted
+    } else {
+        document
+    };
     finish_response(response, &request_id, document)
 }
 

@@ -318,7 +318,7 @@ async function seedWeeklyFixture() {
   await api(`/tasks/${lastWeek}`, "PATCH", { title: "Edited this week but completed last week" });
 
   const { tasks, next_cursor } = await api<TaskListResponse>("/tasks?status=completed&limit=100");
-  expect(next_cursor).toBeNull();
+  expect(next_cursor).toBeUndefined();
   expect(tasks.map(({ title }) => title).sort()).toEqual([
     "Bulk A",
     "Bulk B",

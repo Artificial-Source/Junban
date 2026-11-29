@@ -28,6 +28,9 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
 
+      - name: Install ACL fixture prerequisite
+        run: sudo apt-get update && sudo apt-get install -y acl
+
       - name: Format
         run: cargo fmt --all -- --check
 

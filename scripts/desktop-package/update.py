@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import json
 import os
@@ -64,8 +65,8 @@ def build_version(directory, bundles, kind, version, feed, key):
     pattern = {"deb": f"deb/*_{version}_*.deb", "dmg": f"dmg/*_{version}_*.dmg", "nsis": f"nsis/*_{version}_*-setup.exe"}[kind]
     package = one(bundles.glob(pattern), f"CI {version} {kind}")
     payload = package if kind != "dmg" else one((bundles / "macos").glob("*.app.tar.gz"), "macOS updater tarball")
-    with payload.open("rb") as source:
-        if kind == "dmg":
+    if kind == "dmg":
+        with payload.open("rb") as source:
             Scanner().inspect(source, payload.name, 0, payload)
     result = directory / package.name
     shutil.copy2(package, result)
@@ -74,16 +75,22 @@ def build_version(directory, bundles, kind, version, feed, key):
     else:
         download = directory / payload.name
         shutil.copy2(payload, download)
-    signature = Path(str(payload) + ".sig").read_text(encoding="utf-8").strip()
-    if not signature:
-        raise RuntimeError("the updater payload did not receive its signed version")
+    signature = signed_version(payload, version)
     return result, Offer(version, download, signature)
+
+
+def signed_version(artifact, version):
+    signature = Path(str(artifact) + ".sig").read_text(encoding="utf-8").strip()
+    record = base64.b64decode(signature, validate=True).decode("utf-8").splitlines()
+    if len(record) != 4 or not record[2].startswith("trusted comment: ") or not record[2].endswith(f"\tversion:{version}"):
+        raise RuntimeError("the updater signature does not bind this application version")
+    return signature
 
 
 def alternate_signature(artifact, key, *, version=B):
     env = {**clean_signing_env(), "TAURI_SIGNING_PRIVATE_KEY_PATH": str(key), "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": ""}
     tauri("signer", "sign", "--app-version", version, artifact, env=env, quiet=True)
-    return Path(str(artifact) + ".sig").read_text(encoding="utf-8").strip()
+    return signed_version(artifact, version)
 
 
 def linux_fixtures(directory, offer, key, main):
@@ -188,9 +195,10 @@ def test_preinstall(owner, ui, feed, offer, old, task, matrix, result):
 
 def run_successor(owner, ui, before, previous_pid, expected, task, expected_assets):
     pid = owner.attach(not_pid=previous_pid)
-    if owner.instance == before:
-        raise RuntimeError("package application did not create a new installed owner")
+    old = owner.process
     try:
+        if owner.instance == before or old.wait(timeout=15) != 0:
+            raise RuntimeError("previous owner did not exit after admitting a distinct replacement")
         ui.observe(pid, "Settings")
         same_version(owner, expected, task)
         if asset_manifest(expected_assets) != expected["assets_sha256"]:
@@ -267,12 +275,18 @@ def run_cases(directory, target, bundles, production, result):
                 ui.click(old_pid, "Retry")
                 tests["elevation_failure_retry"] = run_successor(owner, ui, instance, old_pid, old, task, dist)
                 verify_downloads(feed, "/update", "/artifact")
-        with Owner(binary, profile, cwd, path=restricted_path) as owner:
+        with Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner:
             old_pid, instance = owner.pid, owner.instance
+            if ui.query(old_pid, "Settings"):
+                raise RuntimeError("hidden updater fixture already had a visible workspace")
+            opened = owner.launch()
             ui.about(old_pid)
+            if opened.wait(timeout=15) != 0:
+                raise RuntimeError("native second invocation did not open the existing hidden owner")
             feed.set(offer)
             start_download(ui, old_pid, B)
             tests["valid_upgrade"] = run_successor(owner, ui, instance, old_pid, new, task, dist)
+            tests["valid_upgrade"]["hidden_owner_opened_before_consent"] = True
             verify_downloads(feed, "/update", "/artifact")
         if linux:
             # A second A→B on this disposable VM isolates successful installation

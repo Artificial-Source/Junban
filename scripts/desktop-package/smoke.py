@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import datetime
 import hashlib
 import json
 import os
 import platform
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -15,13 +19,14 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from install import ROOT, powershell
+from install import ROOT, artifact_in, installed_acl, powershell
 from scan import BLOCKED, NODE, hash_file
 
 PLUGIN = "pomodoro"
 PACKAGE_HASH = "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b"
 PUBLISHER = "35ab9815a29650c2985186daa06eef9362ff0312b89df0b080517ddcf18b8595"
 PLUGIN_API = f"/api/v1/plugins/{PLUGIN}"
+QA = ROOT / "scripts/desktop-qa"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -242,8 +247,11 @@ def handshake(owner):
     return {"plugin": PLUGIN, "package_sha256": PACKAGE_HASH, "metric": "25:00", **fence}
 
 
-def add_task(owner, title):
-    return owner.request("POST", "/api/v1/tasks", {"title": title}, 201)["event"]["primary"]["id"]
+def add_task(owner, title, *, today=False):
+    body = {"title": title}
+    if today:
+        body["due_date"] = datetime.date.today().isoformat()
+    return owner.request("POST", "/api/v1/tasks", body, 201)["event"]["primary"]["id"]
 
 
 def task_preserved(owner, task, title):
@@ -257,16 +265,123 @@ def evidence(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def exercise(binary, expected_hash, output, temp):
+def linux_shared_workspace(owner, hosted_title):
+    sys.path.insert(0, str(QA))
+    import access
+
+    access.observe("Complete task: " + hosted_title)
+    revision = owner.request("GET", "/api/v1/sync-state")["revision"]
+    title = "Task entered in the installed native desktop"
+    access.task(title)
+    page = owner.request("GET", "/api/v1/tasks")
+    matches = [task for task in page["tasks"] if task["title"] == title]
+    if len(matches) != 1 or page["revision"] <= revision:
+        raise RuntimeError("native input did not commit exactly one task to the hosted API's owner")
+    return {"hosted_operator_http_task_visible_in_webkit": True, "native_input_read_back_by_operator_http": True,
+            "revision_before_native_input": revision, "revision_after_native_input": page["revision"]}
+
+
+def witness(owner, artifact, revision, title, output):
+    result = subprocess.run([sys.executable, "-B", QA / "native-observe.py", "--pid", str(owner.pid),
+                             "--artifact", artifact, "--binary", owner.binary, "--revision", revision,
+                             "--output", output, "--task-title", title], timeout=100)
+    if result.returncode not in (0, 3):
+        result.check_returncode()
+    return json.loads(output.read_bytes())
+
+
+@contextlib.contextmanager
+def weakened_sibling(host):
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("changing a package ACL requires a disposable hosted runner")
+    if os.name == "nt":
+        env = {**os.environ, "JUNBAN_TEST_HOST": str(host)}
+        original = powershell("(Get-Acl -LiteralPath $env:JUNBAN_TEST_HOST).Sddl", env)
+        # Authenticated Users is not an install owner or administrator.
+        subprocess.run(["icacls.exe", host, "/grant", "*S-1-5-11:(W)"], check=True, timeout=15)
+        try:
+            yield
+        finally:
+            powershell("$a=Get-Acl -LiteralPath $env:JUNBAN_TEST_HOST; "
+                       "$a.SetSecurityDescriptorSddlForm($env:JUNBAN_TEST_DACL, "
+                       "[System.Security.AccessControl.AccessControlSections]::Access); "
+                       "Set-Acl -LiteralPath $env:JUNBAN_TEST_HOST -AclObject $a",
+                       {**env, "JUNBAN_TEST_DACL": original})
+    else:
+        original = stat.S_IMODE(host.stat().st_mode)
+        host.chmod(original | stat.S_IWOTH)
+        try:
+            yield
+        finally:
+            host.chmod(original)
+
+
+def test_sibling_denial(binary, profile, cwd, temp):
+    from native_ui import HostedUiUnavailable, NativeUi
+
+    host = binary.with_name("junban-plugin-host" + binary.suffix)
+    original = installed_acl((host,))
+    with weakened_sibling(host):
+        weak_acl = installed_acl((host,))[str(host)]
+        with Owner(binary, profile, cwd) as owner:
+            error = owner.request("GET", PLUGIN_API, status=503)["error"]["code"]
+            if error != "plugin_installation_untrusted":
+                raise RuntimeError(f"unexpected rejected placement error: {error}")
+            title = "Task persisted under weakened package placement"
+            task = add_task(owner, title, today=True)
+            exported = owner.request("GET", "/api/v1/exports/tasks?format=json")
+            if isinstance(exported, bytes):
+                exported = json.loads(exported)
+            if sum(t["title"] == title for t in exported["tasks"]) != 1:
+                raise RuntimeError("weakened installation prevented export of the committed task")
+            tree = capture_tree(owner.pid, host, 0)
+            try:
+                ui = NativeUi(temp)
+                warning = "Plugins cannot run from this installation."
+                ui.observe(owner.pid, warning, prefix=True)
+                ui.click(owner.pid, "Settings")
+                ui.click(owner.pid, "Extensions")
+                ui.observe(owner.pid, warning, prefix=True)
+                native = {"classification": "real", "observation": "warning visible before and after opening Extensions"}
+            except HostedUiUnavailable as unavailable:
+                native = {"classification": "absent", "reason": str(unavailable)}
+    if installed_acl((host,)) != original:
+        raise RuntimeError("baseline install ACL was not restored")
+    with Owner(binary, profile, cwd) as owner:
+        task_preserved(owner, task, title)
+        repaired = handshake(owner)
+    return {"weakened_host_acl": weak_acl, "denial": error, "process": tree, "native_warning": native,
+            "task_created_and_exported_via_http": True, "reactivated_without_grants_or_enable": repaired}
+
+
+def exercise(binary, expected_hash, output, temp, *, artifact=None, revision=None):
+    checks = {"status": "failed", "artifact_binary_sha256": expected_hash, "cwd_outside_checkout": True,
+              "http_not_native_input": True, "commit": revision}
+    if artifact:
+        checks["installer_sha256"] = hash_file(artifact)
+    try:
+        run_smoke(binary, expected_hash, temp, checks, artifact, revision, output)
+        checks["status"] = "passed"
+    finally:
+        evidence(output, checks)
+        print(json.dumps(checks, indent=2))
+
+
+def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output):
     launch_dir = temp / "outside-checkout"
     profile = default_profile(temp / "profile")
     if hash_file(binary) != expected_hash:
         raise RuntimeError("native smoke was not run on the scanned artifact")
-    checks = {"artifact_binary_sha256": expected_hash, "cwd_outside_checkout": True, "http_not_native_input": True}
     with Owner(binary, profile, launch_dir) as owner:
         checks["clean"] = capture_tree(owner.pid, owner.host, 0)
         title = "Installed desktop package smoke"
-        task = add_task(owner, title)
+        task = add_task(owner, title, today=True)
+        if artifact and platform.system() in ("Darwin", "Windows"):
+            checks["native_workspace"] = witness(owner, artifact, revision, title,
+                                                  output.with_name("native-workspace.json"))
+        if platform.system() == "Linux" and os.environ.get("JUNBAN_QA_HOME"):
+            checks["shared_workspace"] = linux_shared_workspace(owner, title)
+            checks["clean"] = capture_tree(owner.pid, owner.host, 0)
         checks["activation"] = activate(owner)
         checks["active"] = capture_tree(owner.pid, owner.host, 1)
         old_instance = owner.instance
@@ -280,18 +395,24 @@ def exercise(binary, expected_hash, output, temp):
         task_preserved(owner, task, title)
         checks["after_parent_death"] = {"data_preserved": True, "activation": handshake(owner),
                                         "process": capture_tree(owner.pid, owner.host, 1)}
-    evidence(output, checks)
+    if artifact and platform.system() in ("Darwin", "Windows"):
+        checks["weak_installation"] = test_sibling_denial(binary, profile, launch_dir, temp)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install-evidence", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--bundle-dir", required=True, type=Path)
     args = parser.parse_args()
     info = json.loads(args.install_evidence.read_bytes())
     binary = Path(info["installed"]["main"])
+    artifact = artifact_in(args.bundle_dir, info["package"]["format"]).resolve(strict=True)
+    if hash_file(artifact) != info["package"]["sha256"]:
+        raise RuntimeError("the selected installer did not match installation evidence")
     with tempfile.TemporaryDirectory(prefix="junban-package-smoke-") as temp:
-        exercise(binary, info["binary_info"][binary.name]["sha256"], args.output, Path(temp).resolve())
+        exercise(binary, info["binary_info"][binary.name]["sha256"], args.output, Path(temp).resolve(),
+                 artifact=artifact, revision=info["commit"])
 
 
 if __name__ == "__main__":

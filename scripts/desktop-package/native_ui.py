@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
-import time
 from pathlib import Path
 
 from smoke import wait_for
@@ -51,7 +50,7 @@ class NativeUi:
 
     def about(self, pid):
         self.click(pid, "Settings")
-        self.click(pid, "About", prefix=True)
+        self.click(pid, "About")
         self.observe(pid, "Check for updates")
 
 
@@ -74,18 +73,19 @@ def linux(pid, text, press, prefix):
         try:
             state = node.get_state_set()
             name = node.get_name() or ""
+            if not name and not press and (text_iface := node.get_text_iface()):
+                name = Atspi.Text.get_text(text_iface, 0, min(Atspi.Text.get_character_count(text_iface), 512)) or ""
             match = name.startswith(text) if prefix else name == text
-            if match and state.contains(Atspi.StateType.SHOWING):
-                if not press:
+            if match and not press and state.contains(Atspi.StateType.SHOWING):
+                return True
+            if (match and press and node.get_role() == Atspi.Role.PUSH_BUTTON
+                    and state.contains(Atspi.StateType.ENABLED) and node.get_component_iface()):
+                node.scroll_to(Atspi.ScrollType.ANYWHERE)
+                rect = node.get_extents(Atspi.CoordType.SCREEN)
+                x, y = rect.x + rect.width // 2, rect.y + rect.height // 2
+                if rect.width > 0 and rect.height > 0 and 0 <= x < 1440 and 0 <= y < 1000:
+                    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True, timeout=5)
                     return True
-                if (node.get_role() == Atspi.Role.PUSH_BUTTON and state.contains(Atspi.StateType.ENABLED)
-                        and node.get_component_iface()):
-                    node.scroll_to(Atspi.ScrollType.ANYWHERE)
-                    rect = node.get_extents(Atspi.CoordType.SCREEN)
-                    if rect.width > 0 and rect.height > 0 and rect.x >= 0 and rect.y >= 0:
-                        subprocess.run(["xdotool", "mousemove", str(rect.x + rect.width // 2),
-                                        str(rect.y + rect.height // 2), "click", "1"], check=True, timeout=5)
-                        return True
             for index in range(node.get_child_count()):
                 item = node.get_child_at_index(index)
                 if item:

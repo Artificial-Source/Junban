@@ -140,6 +140,27 @@ def exercise(args, smoke, work, record):
     finally:
         directory.chmod(original)
 
+    # Keep execute for other users. Only an effective-identity check detects
+    # that this installer owner cannot actually start the otherwise secure host.
+    original_host_mode = stat.S_IMODE(host.stat().st_mode)
+    host.chmod((original_host_mode & ~stat.S_IXUSR) | stat.S_IXOTH)
+    try:
+        if os.access(host, os.X_OK, effective_ids=True):
+            raise RuntimeError("effective-execute fixture requires a non-elevated install owner")
+        record["execute_denied_sibling"] = permissions(host)
+        with watch_opens(host) as opened:
+            with smoke.Owner(binary, profile, cwd) as owner:
+                denial = owner.request("GET", smoke.PLUGIN_API, status=503)["error"]["code"]
+                if denial != "plugin_installation_untrusted":
+                    raise RuntimeError(f"unexpected execute denial: {denial}")
+                smoke.task_preserved(owner, task, title)
+                pids = smoke.capture_tree(owner.pid, host, 0)["sibling_pids"]
+            if opened():
+                raise RuntimeError("execute-denied run opened or replaced the host")
+            record["execute_denied"] = {"api_denial": denial, "host_opened": False, "sibling_pids": pids}
+    finally:
+        host.chmod(original_host_mode)
+
     with smoke.Owner(binary, profile, cwd) as owner:
         record["repaired_activation"] = smoke.handshake(owner)  # without regranting or enabling
         repaired = owner.request("GET", smoke.PLUGIN_API)

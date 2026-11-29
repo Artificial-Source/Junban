@@ -1880,6 +1880,22 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
         Some(ERROR_ACCESS_DENIED.cast_signed())
     );
 
+    let staging = directory.0.join("staging");
+    create_private_directory(&staging).unwrap();
+    let staged = staging.join("private");
+    fs::write(&staged, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(&staged).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+    let publish = directory.0.join("to-publish");
+    fs::write(&publish, b"inert").unwrap();
+    restrict_private_file(&publish).unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(publish).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
     let profile = directory.0.join("custom-profile");
     let _owner = ProfileOwner::open(&profile).unwrap();
     let inherited = profile.join("inherited");
@@ -1887,6 +1903,38 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     assert_eq!(
         anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
         Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn private_staging_is_exclusive_and_restriction_refuses_a_final_symlink() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let directory = TestDir::new();
+    let staging = directory.0.join("stage");
+    create_private_directory(&staging).unwrap();
+    assert_eq!(
+        create_private_directory(&staging).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        staging.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let output = staging.join("output");
+    fs::write(&output, b"staged").unwrap();
+    fs::set_permissions(&output, fs::Permissions::from_mode(0o644)).unwrap();
+    let link = staging.join("link");
+    symlink(&output, &link).unwrap();
+    assert!(restrict_private_file(&link).is_err());
+    assert_eq!(
+        output.metadata().unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    restrict_private_file(&output).unwrap();
+    assert_eq!(
+        output.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
     );
 }
 

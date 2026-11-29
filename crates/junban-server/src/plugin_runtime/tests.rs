@@ -17,7 +17,7 @@ use junban_app::{
     PluginEventCursor, PluginInvocation, PluginInvocationState, PluginInvocationTerminalKind,
     PluginManifestEntry, ResourceRef, ResourceSnapshot, ResyncScope,
 };
-use junban_domain::{Task, TaskId, TaskTitle};
+use junban_domain::{Task, TaskDraft, TaskId, TaskTitle};
 use junban_plugin_sdk::{
     Capability, CommandDeclaration, DataKind, Dependency, EventKind, EventScope, HttpMethod,
     HttpOrigin, HttpScope, Permission, PermissionScope, Publisher, RuntimeManifest, RuntimeProfile,
@@ -1834,7 +1834,7 @@ fn prune_sqlite_invalidating_event_into_gap(profile_dir: &Path) {
 
 fn sqlite_app_service(owner: &ProfileOwner) -> AppService {
     let sink = BroadcastEventSink::new(16, Arc::new(ReminderWakeHub::new()));
-    junban_app::TaskService::new(Arc::new(owner.repository()), Arc::new(sink))
+    AppService::new(Arc::new(owner.repository()), Arc::new(sink))
 }
 
 fn test_deadlines() -> ProcessDeadlines {
@@ -6146,13 +6146,16 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
     );
     let service = sqlite_app_service(&owner);
     let parent = service
-        .create_task_simple(OperationId::new(), "Parent".to_owned(), None)
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("Parent").unwrap()),
+        )
         .await
         .unwrap()
         .task()
         .unwrap()
         .id;
-    let mut child = junban_domain::TaskDraft::new(TaskTitle::new("Child".to_owned()).unwrap());
+    let mut child = TaskDraft::new(TaskTitle::new("Child".to_owned()).unwrap());
     child.parent_id = Some(parent);
     child.due_date = Some("2027-01-01".parse().unwrap());
     child.recurrence_rule = Some(junban_domain::RecurrenceRule::new("daily").unwrap());

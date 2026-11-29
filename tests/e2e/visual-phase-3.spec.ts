@@ -206,7 +206,7 @@ test.beforeAll(async () => {
       copyFileSync(src, dest);
     }
   }
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
   seed = await seedPhase3Workspace(server.baseUrl, server.token);
   const [year, month, day] = seed.realServerToday.split("-").map(Number);
   await server.rewriteCompletionTimes(
@@ -218,7 +218,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 test.beforeEach(async ({ page }) => {

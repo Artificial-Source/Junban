@@ -94,7 +94,7 @@ function mergePlugins(
     });
   }
 
-  if (fixtureExtras?.length) {
+  if (__JUNBAN_QA__ && fixtureExtras?.length) {
     const seen = new Set(result.map((p) => p.id));
     for (const extra of fixtureExtras) {
       if (seen.has(extra.id)) continue;
@@ -193,7 +193,7 @@ export function PluginBrowser({
   onInstalledChange,
   onReviewPermissions,
   fixtureEntries,
-  fixtureMode,
+  fixtureMode: qaFixtureMode,
   initialSearch = "",
   initialFilter = "all",
   initialSelectedId = null,
@@ -210,6 +210,7 @@ export function PluginBrowser({
   initialFilter?: FilterTab;
   initialSelectedId?: string | null;
 }) {
+  const fixtureMode = __JUNBAN_QA__ ? qaFixtureMode : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const isMobile = useIsMobile();

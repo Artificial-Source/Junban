@@ -40,7 +40,8 @@ export type PresentationInput = {
 };
 
 export function mapControllerPresentation(input: PresentationInput): UseVoiceControllerResult {
-  const { settings, fixture, actions } = input;
+  const { settings, actions } = input;
+  const fixture = __JUNBAN_QA__ ? input.fixture : null;
   const browserSttAvailable = fixture ? true : isBrowserSttAvailable();
   const ttsAvailable = resolveTtsAvailable(settings, input.localTts, Boolean(fixture));
   const sttReady = resolveSttReady(settings, input.localStt, Boolean(fixture));
@@ -103,8 +104,9 @@ export function resolveCapabilityFlags(
   settings: ConfirmedVoiceSettings,
   localStt: LocalSttAdapter | null,
   localTts: LocalTtsAdapter | null,
-  fixture: VoiceFixture | null,
+  qaFixture: VoiceFixture | null,
 ): { browserSttAvailable: boolean; ttsAvailable: boolean; sttReady: boolean } {
+  const fixture = __JUNBAN_QA__ ? qaFixture : null;
   const browserSttAvailable = fixture ? true : isBrowserSttAvailable();
   return {
     browserSttAvailable,

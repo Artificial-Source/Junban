@@ -4,7 +4,7 @@
  * NOT part of ordinary CI. Run via:
  *   JUNBAN_LOCAL_VOICE_ACCEPTANCE=1 pnpm test:e2e:local-voice-acceptance
  *
- * Requires: pnpm build, cargo build --release -p junban-server, network to
+ * Requires: pnpm build:qa, cargo build --release -p junban-server, network to
  * Hugging Face for first-download (weights are not in git), Chromium.
  */
 import { createHash, randomUUID } from "node:crypto";
@@ -17,14 +17,6 @@ const ENABLED = process.env.JUNBAN_LOCAL_VOICE_ACCEPTANCE === "1";
 const FIXTURE_REL = "tests/acceptance/fixtures/whisper-plan-my-day-16k.wav";
 const FIXTURE_SHA256 = "09d36ecbb7c00737df3eb862321c312948a0741ad29aa32085685deb1ca96aa3";
 const FIXTURE_PHRASE = "plan my day";
-const EVIDENCE_PATH = join(
-  process.cwd(),
-  "goals/rust-rewrite/evidence/phase-6-wave-5-local-voice-acceptance.json",
-);
-const BLOCKER_PATH = join(
-  process.cwd(),
-  "goals/rust-rewrite/evidence/phase-6-wave-5-local-voice-acceptance-blocker.json",
-);
 
 test.describe.configure({ mode: "serial" });
 
@@ -33,11 +25,11 @@ test.skip(!ENABLED, "Set JUNBAN_LOCAL_VOICE_ACCEPTANCE=1 to run real local-voice
 let server: ServerContext;
 
 test.beforeAll(async () => {
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 function loadFixture() {
@@ -61,7 +53,7 @@ function loadFixture() {
 
 function writeEvidence(report: unknown, path: string) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
 }
 
 test("settings voice consent download path admits one verified package", async ({ page }) => {
@@ -109,7 +101,7 @@ test("settings voice consent download path admits one verified package", async (
 
 test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", async ({
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(45 * 60_000);
 
   const fixture = loadFixture();
@@ -192,7 +184,7 @@ test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", as
       ].filter(Boolean),
       note: "Executable harness ran but did not complete acceptance. Do not claim pass.",
     };
-    writeEvidence(blocker, BLOCKER_PATH);
+    writeEvidence(blocker, testInfo.outputPath("blocker.json"));
     await context.close();
     throw error;
   }
@@ -218,7 +210,10 @@ test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", as
     },
   };
 
-  writeEvidence(enriched, EVIDENCE_PATH);
+  writeEvidence(
+    enriched,
+    testInfo.outputPath(enriched.status === "passed" ? "acceptance.json" : "blocker.json"),
+  );
 
   await context.close();
 

@@ -61,7 +61,7 @@ type RegisterTaskEventHandler = (handler: (event: CommittedEventDto) => void) =>
  * so visual harnesses and snapshot tests do not subscribe or refresh over transport.
  */
 export function PluginsTab(props: PluginsTabProps = {}) {
-  if (props.fixture) {
+  if (__JUNBAN_QA__ && props.fixture) {
     return <PluginsTabBody {...props} registerTaskEventHandler={undefined} />;
   }
   return <PluginsTabConnected {...props} />;
@@ -73,11 +73,12 @@ function PluginsTabConnected(props: PluginsTabProps) {
 }
 
 function PluginsTabBody({
-  fixture,
+  fixture: qaFixture,
   registerTaskEventHandler,
 }: PluginsTabProps & {
   registerTaskEventHandler?: RegisterTaskEventHandler;
 }) {
+  const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(fixture?.plugins ?? []);
   const [policy, setPolicy] = useState<CommunityPolicy | null>(
     fixture

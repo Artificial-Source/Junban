@@ -1,12 +1,10 @@
 //! Lazy, single-owner parent supervisor for one exact plugin runtime graph.
 //!
-//! The supervisor is deliberately not composed into ordinary server startup or
-//! restore yet. It owns the bounded parent actor, the selected child process,
-//! runtime admission, invocation correlation, and graph-failure fencing. The
-//! additive resync driver below remains runtime-local until Packet B composes it
-//! with callback/effect authority and production ownership.
+//! The server owns the supervisor; it starts the child process only for an
+//! active plugin graph and shuts it down before restoring a profile.
+//! The supervisor owns admission, invocation correlation, graph-failure
+//! fencing, and retained-event catch-up and resync.
 
-#[allow(dead_code)] // Packet B composes this runtime-local driver with production ownership.
 pub(crate) mod resync;
 
 use std::{

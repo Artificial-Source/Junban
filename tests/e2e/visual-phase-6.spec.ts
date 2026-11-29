@@ -61,11 +61,11 @@ test.beforeAll(async () => {
     expect(createHash("sha256").update(snapBytes).digest("hex"), dest).toBe(scene.sha256);
   }
 
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 async function openScene(page: Page, scene: ManifestScene) {

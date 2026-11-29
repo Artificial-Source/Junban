@@ -54,7 +54,4 @@ pub use requests::{
     TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, TransferApply, TransferFormat,
     TransferPreview, WeeklyReviewPage,
 };
-pub use service::{EventSink, JunbanService, default_temporal_settings};
-
-/// Backward-compatible alias used by the Phase 1 server surface during Phase 2 cutover.
-pub type TaskService<R, E> = JunbanService<R, E>;
+pub use service::{EventSink, JunbanService};

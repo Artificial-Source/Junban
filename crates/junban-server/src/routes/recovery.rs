@@ -1,0 +1,399 @@
+//! Recovery-mode handlers and backup restore cutover.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use axum::{
+    Json,
+    body::Body,
+    extract::{Extension, State},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Response},
+};
+use http_body_util::BodyExt;
+use junban_app::{AppError, StagedFile};
+use junban_domain::TaskId;
+use junban_storage::ensure_private_dir;
+use tokio::io::AsyncWriteExt;
+
+use super::{
+    health_response, maintenance_status_response, recovery_status_response, staged_artifact_permit,
+};
+use crate::dto::{
+    HealthResponse, MaintenanceStatusResponse, RecoveryStatusResponse, RestoreResponse,
+};
+use crate::error::{ApiError, validation_error};
+use crate::{RecoveryState, RequestId, ServerState};
+
+pub(crate) async fn recovery_ui() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Junban recovery</title></head>
+<body>
+<main>
+  <h1>Junban recovery</h1>
+  <p>The database could not be opened. Restore a complete Junban backup, then restart the server.</p>
+  <form id="restore-form">
+    <label>Access token <input id="token" type="password" autocomplete="off" required></label>
+    <label>Complete backup <input id="backup" type="file" accept=".junban-backup,application/octet-stream" required></label>
+    <button type="submit">Restore backup</button>
+  </form>
+  <p id="result" role="status" aria-live="polite"></p>
+</main>
+<script src="/recovery.js" defer></script>
+</body>
+</html>"#,
+    )
+}
+
+pub(crate) async fn recovery_script() -> Response {
+    const SCRIPT: &str = r#"const form=document.getElementById('restore-form');
+const result=document.getElementById('result');
+form.addEventListener('submit',async(event)=>{
+  event.preventDefault();
+  result.textContent='Validating and restoring backup…';
+  const token=document.getElementById('token').value;
+  const file=document.getElementById('backup').files[0];
+  try {
+    const response=await fetch('/api/v1/backup/restore',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/octet-stream'},body:file});
+    const body=await response.json();
+    result.textContent=response.ok?'Restore complete. Restart Junban before continuing.':(body.error?.message??'Restore failed.');
+  } catch (_) { result.textContent='Restore request failed.'; }
+});"#;
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        SCRIPT,
+    )
+        .into_response()
+}
+
+pub(crate) async fn recovery_health(State(state): State<RecoveryState>) -> Json<HealthResponse> {
+    Json(health_response(state.instance_id(), state.maintenance()))
+}
+
+pub(crate) async fn recovery_status(
+    State(state): State<RecoveryState>,
+) -> Json<RecoveryStatusResponse> {
+    Json(recovery_status_response(state.maintenance()))
+}
+
+pub(crate) async fn recovery_maintenance_status(
+    State(state): State<RecoveryState>,
+) -> Json<MaintenanceStatusResponse> {
+    Json(maintenance_status_response(state.maintenance()))
+}
+
+/// Catch-all for API routes while the process is in recovery mode.
+pub(crate) async fn recovery_api_unavailable(
+    Extension(request_id): Extension<RequestId>,
+) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "recovery_mode",
+        "server is in recovery mode; only health and recovery endpoints are available",
+        false,
+        &request_id,
+    )
+}
+
+pub(super) async fn restore_backup(
+    state: ServerState,
+    request_id: RequestId,
+    body: Body,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    let artifact_permit = staged_artifact_permit(&state, &request_id)?;
+    let mut restore_permit = state
+        .try_begin_restore()
+        .ok_or_else(|| restore_conflict(&request_id))?;
+    let upload = stage_restore_upload(&state.profile_dir, body, &request_id).await?;
+    let worker_request_id = request_id.clone();
+    // Upload cancellation is harmless. Once the owned worker starts, the response
+    // future is only a waiter; it cannot release either permit or skip cutover.
+    tokio::spawn(async move {
+        let result = restore_owned_profile(&state, upload, &worker_request_id).await;
+        if result.is_ok() {
+            restore_permit.require_restart_on_finish();
+        }
+        drop(artifact_permit);
+        drop(restore_permit);
+        result
+    })
+    .await
+    .map_err(|_| restore_worker_failed(&request_id))?
+}
+
+async fn restore_owned_profile(
+    state: &ServerState,
+    upload: StagedFile,
+    request_id: &RequestId,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    // Validate everything before closing the normal admission and provider gates.
+    let candidate = state
+        .service
+        .prepare_restore(upload)
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
+
+    let gate = state.maintenance();
+    if gate.recovery_mode() {
+        // The normal owner and SQLite worker remain lock-retaining after a catastrophic
+        // rollback. Reuse only their validated restore primitive; every other application
+        // route remains closed by maintenance_guard until this process restarts.
+        return match state.service.restore_backup(candidate).await {
+            Ok(()) => Ok(Json(RestoreResponse {
+                restart_required: true,
+            })),
+            Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+        };
+    }
+    if !gate.enter_maintenance() {
+        return Err(restore_conflict(request_id));
+    }
+
+    // Once quiescence starts this runtime is intentionally non-resumable. Even a
+    // validated rollback requires restart so stale scheduler/service state never reopens.
+    gate.mark_restart_required();
+    // Wait for any detached reconfiguration worker and retain the permit through cutover.
+    // Its storage commit therefore finishes before permanent AI authority is established.
+    let _ai_reconfigure = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let deadline = tokio::time::Instant::now() + crate::RESTORE_DRAIN_DEADLINE;
+    // Cancel and drain AI and cloud speech before SSE/request/reminder quiescence so
+    // provider work cannot outlive cutover. Timeout keeps restart-required/maintenance.
+    if !state
+        .drain_ai_runtime(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .await
+    {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_ai_timeout",
+            "could not drain AI or speech work before restore",
+            false,
+            request_id,
+        ));
+    }
+
+    #[cfg(feature = "plugin-sdk")]
+    state.shutdown_plugin_runtime().await;
+
+    if !state
+        .quiesce_streams(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .await
+    {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_forwarder_timeout",
+            "could not close active streams before restore",
+            false,
+            request_id,
+        ));
+    }
+
+    if !gate
+        .drain(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        .await
+    {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_drain_timeout",
+            "could not drain admitted requests before restore",
+            false,
+            request_id,
+        ));
+    }
+
+    state.stop_reminder_coordinator().await;
+    match state.service.restore_backup(candidate).await {
+        Ok(()) => Ok(Json(RestoreResponse {
+            restart_required: true,
+        })),
+        Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+    }
+}
+
+pub(crate) fn restore_failure_after_quiescence(
+    gate: &crate::maintenance::MaintenanceGate,
+    error: AppError,
+    request_id: &RequestId,
+) -> ApiError {
+    if matches!(error, AppError::CatastrophicRestore) {
+        gate.enter_recovery();
+    }
+    ApiError::from_app(error, request_id)
+}
+
+pub(crate) async fn recovery_restore_backup(
+    State(state): State<RecoveryState>,
+    Extension(request_id): Extension<RequestId>,
+    body: Body,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    let mut permit = state
+        .try_begin_restore()
+        .ok_or_else(|| restore_conflict(&request_id))?;
+    let owner = state.owner();
+    let upload = stage_restore_upload(owner.profile_dir(), body, &request_id).await?;
+    let worker_request_id = request_id.clone();
+    // One blocking worker owns preflight, cutover, and the terminal state.
+    tokio::task::spawn_blocking(move || {
+        let result = (|| {
+            let candidate = owner
+                .prepare_restore(upload)
+                .map_err(|error| ApiError::from_app(error.into(), &worker_request_id))?;
+            #[cfg(test)]
+            state.pause_restore(crate::RecoveryRestoreStage::BeforeCutover);
+            // A cutover error may leave a durable marker for startup to reconcile.
+            // Do not accept another recovery upload before that restart.
+            permit.require_restart_on_finish();
+            owner
+                .complete_restore(candidate)
+                .map_err(|_| restore_worker_failed(&worker_request_id))?;
+            #[cfg(test)]
+            state.pause_restore(crate::RecoveryRestoreStage::AfterCutover);
+            Ok(Json(RestoreResponse {
+                restart_required: true,
+            }))
+        })();
+        drop(owner);
+        #[cfg(test)]
+        drop(state);
+        drop(permit);
+        result
+    })
+    .await
+    .map_err(|_| restore_worker_failed(&request_id))?
+}
+
+fn restore_conflict(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "maintenance_conflict",
+        "another restore is active or has completed",
+        false,
+        request_id,
+    )
+}
+
+fn restore_worker_failed(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "restore_outcome_unknown",
+        "restore did not confirm completion; restart Junban and inspect recovery status before retrying",
+        false,
+        request_id,
+    )
+}
+
+struct StagedPathGuard(Option<PathBuf>);
+
+impl StagedPathGuard {
+    fn into_staged(mut self, len: u64) -> StagedFile {
+        StagedFile::new(self.0.take().expect("staged path present"), len)
+    }
+}
+
+impl Drop for StagedPathGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+async fn stage_restore_upload(
+    profile_dir: &Path,
+    mut body: Body,
+    request_id: &RequestId,
+) -> Result<StagedFile, ApiError> {
+    // The blocking worker owns the guard as soon as the file exists. Cancelling
+    // the awaiting request cannot leave behind a file created by that worker.
+    let backups_dir = profile_dir.join("backups");
+    let (file, staged_guard) = tokio::task::spawn_blocking(move || {
+        ensure_private_dir(&backups_dir)?;
+        let path = backups_dir.join(format!(
+            ".restore-upload-{}.junban-backup",
+            TaskId::new().as_uuid()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
+        Ok::<_, io::Error>((file, StagedPathGuard(Some(path))))
+    })
+    .await
+    .map_err(io::Error::other)
+    .and_then(|result| result)
+    .map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not create private backup staging file",
+            true,
+            request_id,
+        )
+    })?;
+    let mut file = tokio::fs::File::from_std(file);
+
+    let mut len = 0usize;
+    while let Some(frame) = body.frame().await {
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(_) => {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_body",
+                    "could not read backup upload",
+                    false,
+                    request_id,
+                ));
+            }
+        };
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        len = len.saturating_add(data.len());
+        if len > crate::MAX_BACKUP_BODY_BYTES {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "backup upload exceeds the allowed size",
+                false,
+                request_id,
+            ));
+        }
+        if file.write_all(&data).await.is_err() {
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "storage_error",
+                "could not stage backup upload",
+                true,
+                request_id,
+            ));
+        }
+    }
+    if len == 0 {
+        return Err(validation_error(
+            junban_domain::ValidationError::Empty { field: "backup" },
+            request_id,
+        ));
+    }
+    if file.sync_all().await.is_err() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not durably stage backup upload",
+            true,
+            request_id,
+        ));
+    }
+    Ok(staged_guard.into_staged(len as u64))
+}

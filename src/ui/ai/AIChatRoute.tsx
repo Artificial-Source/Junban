@@ -43,8 +43,9 @@ export function AIChatRoute({
   onOpenVoiceSettings,
   onSelectTask,
   welcomeStats,
-  fixture,
+  fixture: qaFixture,
 }: AIChatRouteProps) {
+  const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
   const [loadState, setLoadState] = useState<LoadState>(() =>
     fixture
       ? fixture.forceNotConfigured

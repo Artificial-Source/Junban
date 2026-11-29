@@ -449,7 +449,7 @@ impl PatchTaskRequest {
             },
             sort_order: self.sort_order.map(SortOrder::new),
             recurrence_rule: map_opt_null(self.recurrence_rule, RecurrenceRule::new, request_id)?,
-            // Phase 3 remind/anchor fields are owned by a later server wave.
+            // Reminder changes use the dedicated reminder operations.
             ..TaskPatch::default()
         })
     }
@@ -1276,7 +1276,7 @@ impl From<TaskRelation> for RelationDto {
 pub struct AddRelationRequest {
     #[schema(value_type = String, format = Uuid)]
     pub to_task_id: String,
-    /// Only `blocks` is supported in Phase 2.
+    /// The supported relation kind is `blocks`.
     pub kind: String,
 }
 
@@ -3614,7 +3614,7 @@ impl PatchSettingsRequest {
             features,
             planning,
             keyboard_shortcuts,
-            // Wave 1: AI/voice settings are storage-backed; HTTP patch surface arrives later.
+            // AI and voice configuration use their dedicated endpoints.
             ai: None,
             voice: None,
         };

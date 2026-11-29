@@ -2,9 +2,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
+const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 function resolveFrom(specifier: string, fromPackage: string): string {
   const parent = require.resolve(fromPackage);
@@ -56,7 +58,7 @@ function junbanBinaryAssetUrls(): Plugin {
   };
 }
 
-export default defineConfig({
+export const sharedViteConfig = defineConfig({
   plugins: [react(), tailwindcss(), junbanBinaryAssetUrls()],
   resolve: {
     alias: {
@@ -88,4 +90,20 @@ export default defineConfig({
       "@diffusionstudio/piper-wasm",
     ],
   },
+});
+
+export default defineConfig(({ mode }) => {
+  const qa = mode === "qa";
+  return {
+    ...sharedViteConfig,
+    root: qa ? path.join(projectRoot, "tests/harness") : projectRoot,
+    publicDir: path.join(projectRoot, "public"),
+    // This is a compile-time boundary, not a user-configurable env variable.
+    define: { __JUNBAN_QA__: JSON.stringify(qa) },
+    build: {
+      ...sharedViteConfig.build,
+      outDir: path.join(projectRoot, qa ? "target/qa-web" : "dist"),
+      ...(qa ? { emptyOutDir: true } : {}),
+    },
+  };
 });

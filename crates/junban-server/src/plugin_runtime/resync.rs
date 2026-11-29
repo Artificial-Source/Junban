@@ -217,6 +217,7 @@ impl PluginResyncDriver {
         })
     }
 
+    #[cfg(test)]
     #[must_use]
     pub const fn lifecycle(&self) -> PluginResyncLifecycle {
         self.lifecycle

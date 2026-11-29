@@ -5,6 +5,7 @@ mod ai_secrets;
 mod backup_ops;
 mod catalog_ops;
 mod detail_ops;
+mod event_validation;
 mod helpers;
 mod migration;
 mod ops_types;
@@ -1030,7 +1031,7 @@ impl SqliteRepository {
                         let startup = PluginPackageStore::open_for_reconciliation(&profile_dir)
                             .map_err(|error| RepositoryError::Storage(error.to_string()))
                             .and_then(|store| {
-                                plugin_ops::reconcile_packages(
+                                plugin_ops::lifecycle::reconcile_packages(
                                     &mut connection,
                                     &store,
                                     Timestamp::now(),
@@ -1281,7 +1282,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginPackageReconciliation> {
         self.plugin_request(move |connection, store| {
-            plugin_ops::reconcile_packages(connection, store, now)
+            plugin_ops::lifecycle::reconcile_packages(connection, store, now)
         })
     }
 
@@ -1488,7 +1489,7 @@ impl PluginRepository for SqliteRepository {
         plugin_id: junban_plugin_sdk::PluginId,
     ) -> RepositoryFuture<'_, junban_app::PluginEventCursor> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::get_plugin_cursor(connection, plugin_id)
+            plugin_ops::resync::get_plugin_cursor(connection, plugin_id)
         })
     }
 
@@ -1498,7 +1499,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginResyncSession> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::open_plugin_resync_session(connection, request, now)
+            plugin_ops::resync::open_plugin_resync_session(connection, request, now)
         })
     }
 
@@ -1508,7 +1509,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginResyncPage> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::list_plugin_resync_page(connection, request, now)
+            plugin_ops::resync::list_plugin_resync_page(connection, request, now)
         })
     }
 
@@ -1518,7 +1519,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::FinalizePluginResyncOutcome> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::finalize_plugin_resync(connection, request, now)
+            plugin_ops::resync::finalize_plugin_resync(connection, request, now)
         })
     }
 
@@ -1528,7 +1529,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginEventCursor> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::mark_plugin_retention_loss(connection, request, now)
+            plugin_ops::resync::mark_plugin_retention_loss(connection, request, now)
         })
     }
 
@@ -1538,7 +1539,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginEventCursor> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::mark_plugin_invalidating_event(connection, request, now)
+            plugin_ops::resync::mark_plugin_invalidating_event(connection, request, now)
         })
     }
 
@@ -1548,7 +1549,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginEventCursor> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::verified_skip_plugin_cursor(connection, request, now)
+            plugin_ops::resync::verified_skip_plugin_cursor(connection, request, now)
         })
     }
 
@@ -1558,7 +1559,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, Option<junban_app::CommittedPluginInvocation>> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::replay_completed_plugin_operator(connection, identity, now)
+            plugin_ops::invocation::replay_completed_plugin_operator(connection, identity, now)
         })
     }
 
@@ -1568,7 +1569,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::ReservedPluginInvocation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::reserve_authorized_plugin_invocation(connection, request, now)
+            plugin_ops::invocation::reserve_authorized_plugin_invocation(connection, request, now)
         })
     }
 
@@ -1578,12 +1579,16 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginInvocation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::transition_authorized_plugin_invocation(connection, request, now)
+            plugin_ops::invocation::transition_authorized_plugin_invocation(
+                connection, request, now,
+            )
         })
     }
 
     fn list_plugin_invocations(&self) -> RepositoryFuture<'_, Vec<junban_app::PluginInvocation>> {
-        self.plugin_request(|connection, _| plugin_ops::list_plugin_invocations(connection))
+        self.plugin_request(|connection, _| {
+            plugin_ops::invocation::list_plugin_invocations(connection)
+        })
     }
 
     fn complete_authorized_plugin_invocation(
@@ -1592,7 +1597,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::CommittedPluginInvocation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::complete_authorized_plugin_invocation(connection, request, now)
+            plugin_ops::invocation::complete_authorized_plugin_invocation(connection, request, now)
         })
     }
 
@@ -1602,7 +1607,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::CommittedPluginInvocation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::commit_authorized_plugin_invocation(connection, request, now)
+            plugin_ops::invocation::commit_authorized_plugin_invocation(connection, request, now)
         })
     }
 
@@ -1613,7 +1618,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::retry_due_plugin(connection, operation_id, request, now)
+            plugin_ops::lifecycle::retry_due_plugin(connection, operation_id, request, now)
         })
     }
 
@@ -1624,7 +1629,12 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::complete_plugin_activation(connection, operation_id, request, now)
+            plugin_ops::lifecycle::complete_plugin_activation(
+                connection,
+                operation_id,
+                request,
+                now,
+            )
         })
     }
 
@@ -1635,7 +1645,12 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::record_plugin_attempt_failure(connection, operation_id, request, now)
+            plugin_ops::lifecycle::record_plugin_attempt_failure(
+                connection,
+                operation_id,
+                request,
+                now,
+            )
         })
     }
 
@@ -1645,7 +1660,7 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginGraphFenceOutcome> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::fence_plugin_graph(connection, request, now)
+            plugin_ops::lifecycle::fence_plugin_graph(connection, request, now)
         })
     }
 }

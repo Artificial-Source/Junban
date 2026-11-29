@@ -1,5 +1,5 @@
 /**
- * Concise Phase 2 DTO aliases over checked generated OpenAPI types.
+ * Concise DTO aliases over checked generated OpenAPI types.
  * Hand-written code imports from here or `client.ts`, never deep into generated paths.
  */
 
@@ -87,7 +87,7 @@ export type TaskListParams = NonNullable<operations["list_tasks"]["parameters"][
 export type ScopeFilter = string;
 
 // ---------------------------------------------------------------------------
-// Phase 3 planning / time DTOs
+// Planning and time DTOs
 // ---------------------------------------------------------------------------
 
 export type CalendarTasksResponse = Schemas["CalendarTasksResponse"];
@@ -156,7 +156,7 @@ export type SettleReminderFailedRequest = Schemas["SettleReminderFailedRequest"]
 export type RescheduleReminderRequest = Schemas["RescheduleReminderRequest"];
 
 // ---------------------------------------------------------------------------
-// Phase 4 settings / transfer / hosted operations
+// Settings, transfer, and hosted operations
 // ---------------------------------------------------------------------------
 
 export type AppSettingsResponse = Schemas["AppSettingsResponse"];

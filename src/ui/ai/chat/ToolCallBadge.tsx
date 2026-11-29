@@ -15,7 +15,7 @@ export const ToolCallBadge = memo(function ToolCallBadge({
   const label = toolBadgeLabel(name, args);
   const Icon = meta.icon;
   // Immutable capture froze completed badges as tight secondary chips (less rounding).
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <span

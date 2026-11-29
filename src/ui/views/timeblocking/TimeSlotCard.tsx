@@ -178,7 +178,7 @@ export function TimeSlotCard({
                 >
                   {task.title}
                 </span>
-                {!phase3VisualFixture && (
+                {(!__JUNBAN_QA__ || !phase3VisualFixture) && (
                   <>
                     <button
                       type="button"

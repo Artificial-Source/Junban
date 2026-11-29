@@ -1816,8 +1816,12 @@ fn api_route_table() -> Router<ServerState> {
             "/api/v1/exports/tasks",
             get(export_tasks).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
         )
-        // Backup download has no request body; restore needs a dedicated 512 MiB ceiling.
+        // Checking and restoring share the complete-backup upload ceiling.
         .route("/api/v1/backup", get(create_backup))
+        .route(
+            "/api/v1/backup/validate",
+            post(routes::recovery::validate_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
+        )
         .route(
             "/api/v1/backup/restore",
             post(restore_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
@@ -2724,6 +2728,7 @@ impl Modify for SecurityAddon {
         routes::apply_import,
         routes::export_tasks,
         routes::create_backup,
+        routes::recovery::validate_backup,
         routes::restore_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,

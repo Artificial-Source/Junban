@@ -1372,24 +1372,29 @@ export async function createBackup(): Promise<DownloadArtifact> {
   });
 }
 
-/** Restore a complete backup artifact. Server responds with restart_required. */
-export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
-  const upload = () =>
-    rawFetch(
-      "/api/v1/backup/restore",
-      {
-        method: "POST",
-        headers: {
-          ...authHeaders(),
-          "Content-Type": "application/octet-stream",
-        },
-        body,
-      },
-      { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
-      parseResponse<RestoreResponse>,
-    );
-  // The desktop reconciles an unconfirmed cutover through health, not a second upload.
-  return isDesktop() ? upload() : withNetworkRetry(upload);
+function uploadBackup<T>(
+  path: string,
+  body: Blob,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  return rawFetch(
+    path,
+    { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/octet-stream" }, body },
+    { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
+    consume,
+  );
+}
+
+export function validateBackup(file: File): Promise<void> {
+  return uploadBackup("/api/v1/backup/validate", file, async (response) => {
+    await throwIfNotOk(response);
+    if (response.status !== 204) throw new NetworkError("Couldn't confirm the backup check.", false);
+  });
+}
+
+/** Never automatically replay a possibly committed restore on either transport. */
+export function restoreBackup(body: Blob): Promise<RestoreResponse> {
+  return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
 }
 
 /** Effective Host allowlist (CLI + persisted). */

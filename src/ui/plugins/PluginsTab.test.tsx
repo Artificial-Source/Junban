@@ -114,6 +114,20 @@ describe("PluginsTab", () => {
     expect(container.textContent).toContain("Browse Community Plugins");
   });
 
+  it("offers the author guide beside Browse without changing Restricted Mode", () => {
+    renderTab(root, { fixture: { communityEnabled: false } });
+    const browse = buttonWithText(container, "Browse Community Plugins");
+    const guide = browse.parentElement?.querySelector("a");
+    expect(guide?.textContent?.trim()).toBe("Make a plugin with AI");
+    expect(guide?.href).toMatch(
+      /^https:\/\/github\.com\/Artificial-Source\/Junban\/blob\/[0-9a-f]{40}\/docs\/plugin-authoring-for-ai\.md$/,
+    );
+    expect(guide?.rel).toContain("noreferrer");
+    guide?.focus();
+    expect(document.activeElement).toBe(guide);
+    expect(container.textContent).toContain("Restricted Mode is ON");
+  });
+
   it("opens safety confirmation when turning off Restricted Mode", () => {
     renderTab(root, {
       fixture: {
@@ -229,8 +243,7 @@ describe("PluginsTab", () => {
     expect(getCommunityPolicy).toHaveBeenCalledTimes(1 + PLUGIN_EVENT_TYPES.length);
     expect(container.textContent).toContain("Pomodoro Timer Refreshed");
   });
-
-  it("forwards exact scoped grants in server order and uses distinct operation ids", async () => {
+  it("saves exact community grants without enabling until a separate choice", async () => {
     const scopedPermissions: PluginPermission[] = [
       {
         capability: "events:subscribe",
@@ -257,8 +270,19 @@ describe("PluginsTab", () => {
       enabled: true,
       updatedAt: "2026-08-04T15:00:00.000Z",
     });
-    replaceGrants.mockResolvedValue({});
-    enablePlugin.mockResolvedValue({});
+    replaceGrants.mockImplementation(async () => {
+      listPlugins.mockResolvedValue([{ ...plugin, grantedPermissions: scopedPermissions }]);
+    });
+    enablePlugin.mockImplementation(async () => {
+      listPlugins.mockResolvedValue([
+        {
+          ...plugin,
+          grantedPermissions: scopedPermissions,
+          desiredEnabled: true,
+          runtimeState: "active",
+        },
+      ]);
+    });
 
     await act(async () => {
       root.render(createElement(Tab));
@@ -288,6 +312,13 @@ describe("PluginsTab", () => {
     await act(async () => {
       await Promise.resolve();
     });
+    expect(enablePlugin).not.toHaveBeenCalled();
+    const toggle = container.querySelector<HTMLInputElement>(
+      '[data-testid="plugin-card-sample-timer"] input[type="checkbox"]',
+    );
+    expect(toggle?.checked).toBe(false);
+    await act(async () => toggle?.click());
+    expect(toggle?.checked).toBe(true);
 
     expect(replaceGrants).toHaveBeenCalledOnce();
     expect(replaceGrants.mock.calls[0]?.[0]).toBe(plugin.pluginId);

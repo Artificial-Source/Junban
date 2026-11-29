@@ -1,7 +1,5 @@
 /**
  * Project view: list or board layout with sections.
- * Preserves the legacy project header, section chrome, and task input.
- * Calendar style is absent until Phase 3.
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TaskInput } from "../components/TaskInput";

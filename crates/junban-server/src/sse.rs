@@ -15,7 +15,9 @@ use std::{
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use futures_core::Stream;
 use jiff::Timestamp;
-use junban_app::{AffectedIds, CommittedEvent, EventCatchUp, EventType, ResyncScope, TaskService};
+use junban_app::{
+    AffectedIds, CommittedEvent, EventCatchUp, EventType, JunbanService, ResyncScope,
+};
 use junban_domain::OperationId;
 use junban_storage::SqliteRepository;
 use tokio::sync::{broadcast, mpsc};
@@ -25,7 +27,7 @@ use uuid::Uuid;
 use crate::BroadcastEventSink;
 use crate::dto::CommittedEventDto;
 
-pub(crate) type AppService = TaskService<SqliteRepository, BroadcastEventSink>;
+pub(crate) type AppService = JunbanService<SqliteRepository, BroadcastEventSink>;
 
 // Hard cap: bearer holders are untrusted for availability. Not configurable yet.
 pub const MAX_SSE_CONNECTIONS: usize = 64;

@@ -20,9 +20,9 @@ use std::{
 use ed25519_dalek::SigningKey;
 use junban_app::{
     PluginInstallSource, PluginRuntimeState, ReplacePluginGrantsRequest, SetPluginSettingRequest,
-    StagedFile, TrustPublisherRequest,
+    StagedFile, TaskListAsOf, TrustPublisherRequest,
 };
-use junban_domain::{OperationId, TaskDraft, TaskTitle};
+use junban_domain::{OperationId, TaskDraft, TaskQuery, TaskTitle};
 use junban_plugin_sdk::{
     AuthorityFence, Capability, CommandDeclaration, DataKind, Dependency, EventKind, EventScope,
     HttpMethod, HttpOrigin, HttpScope, InputField, InvocationRequest, Permission, PermissionScope,
@@ -150,7 +150,7 @@ impl Drop for ProfileGuard {
 
 fn app_service(owner: &ProfileOwner) -> AppService {
     let sink = BroadcastEventSink::new(32, Arc::new(ReminderWakeHub::new()));
-    junban_app::TaskService::new(Arc::new(owner.repository()), Arc::new(sink))
+    AppService::new(Arc::new(owner.repository()), Arc::new(sink))
 }
 
 fn stage_bytes(root: &Path, bytes: &[u8]) -> StagedFile {
@@ -1092,7 +1092,10 @@ async fn composition_scenario(paths: &FixturePaths) {
     );
     assert!(
         service
-            .list_tasks_simple()
+            .list_tasks(
+                TaskQuery::new().with_limit(100).unwrap(),
+                TaskListAsOf::from_zoned(&jiff::ZonedDateTime::now()).unwrap(),
+            )
             .await
             .expect("list tasks after plugin effect")
             .tasks

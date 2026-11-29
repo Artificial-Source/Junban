@@ -30,7 +30,7 @@ Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `j
 | `junban-app`         | Framework-free task use cases and application-owned repository/event ports                                                                                 |
 | `junban-server`      | Axum composition, HTTP DTO/OpenAPI authority, principal/scope auth, static serving, SSE, and reusable API-only owner runtime                               |
 | `junban-cli`         | Native CLI session, HTTP executor, versioned automation catalog, and human/JSON commands                                                                   |
-| `junban-mcp`         | Native MCP stdio adapter over the CLI session/catalog (Wave 3 completes tools/resources/prompts)                                                           |
+| `junban-mcp`         | Native MCP stdio server exposing tools, resources, and prompts over the CLI session and automation catalog                                                 |
 | `junban-ai`          | Optional lazy chat/speech provider clients (no default-startup construct)                                                                                  |
 | `junban-plugin-sdk`  | Exact WIT, source/runtime manifests, JBP1/JRI1 trust, artifact tooling, capability/dependency inspection, and private protocol contracts; no runtime owner |
 | `junban-plugin-host` | Adjacent on-demand Wasmtime child with selective linking, bounded multi-plugin runtime ownership, typed callbacks, deadlines, and cleanup                  |
@@ -74,7 +74,7 @@ Mutation tools require an approval bound to canonical tool name and arguments be
 
 - `src/` is React/Vite/Tailwind only.
 - Node and pnpm build and test the frontend; they are not shipped runtimes.
-- The production UI is static assets served by the Rust server (Phase 1+).
+- The Rust server serves the production UI from `dist/`. Browser fixtures and voice acceptance run from a separate QA build in `target/qa-web/`, never from the shipped artifact.
 - Components should not import backend, storage, or Node APIs.
 
 ## Plugin architecture

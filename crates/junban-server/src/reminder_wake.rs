@@ -1,7 +1,7 @@
 //! Process-global reminder wake coordinator and ephemeral reminder SSE.
 //!
 //! One loop sleeps until the next control-plane wake instant from
-//! `TaskService::next_reminder_wake_at`, broadcasts a content-free
+//! `JunbanService::next_reminder_wake_at`, broadcasts a content-free
 //! `reminders_due` signal, and recomputes when `Notify` fires after user
 //! mutations or reminder control-plane writes. Overdue rows without a browser
 //! owner cannot busy-loop: after each due broadcast the loop waits at least

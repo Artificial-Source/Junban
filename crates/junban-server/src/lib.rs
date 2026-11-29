@@ -2084,7 +2084,7 @@ fn was_published(result: &io::Result<()>) -> bool {
     result.is_ok()
         || result
             .as_ref()
-            .is_err_and(|e| junban_storage::durability_uncertain(e))
+            .is_err_and(junban_storage::durability_uncertain)
 }
 
 enum AuthenticatedRequest {

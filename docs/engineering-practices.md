@@ -64,6 +64,8 @@ Split by coherent ownership. Keep items private by default and expose `pub(crate
 
 CI is the authority for format and lint: `cargo fmt` and Clippy with `--all-targets` and `-D warnings`. Treat pedantic lints and `too_many_lines` as review smoke alarms, not automatic split mandates. Do not treat `cognitive_complexity` as a trusted quality metric.
 
+The workspace denies unsafe operations inside `unsafe fn` without an explicit block. Clippy checks for a safety justification at each unsafe block and flags avoidable cloning or string conversion (`cloned_instead_of_copied`, `implicit_clone`, `inefficient_to_string`). The same CI warning policy applies to these named checks; other pedantic lints remain opt-in.
+
 ### Async and shared state
 
 Do not hold synchronous locks across `.await`. Prefer cancellation-safe `select!`, RAII guards, and supervised tasks with explicit shutdown. Shared mutable state should stay short-lived and ownership-clear.

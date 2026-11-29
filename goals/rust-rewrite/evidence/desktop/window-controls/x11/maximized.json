@@ -1,0 +1,20 @@
+{
+  "source_revision": "ed76a4de7b7effe237eac159fc1d33bb7f2da04d",
+  "package": "Junban_0.1.0_amd64.deb",
+  "sha256": "b36c3463fa78b5707ebf907cb6888e1fbea6533db0a6abdc81edc88b2a69a290",
+  "client": "WINDOW=8388621\nX=0\nY=0\nWIDTH=1440\nHEIGHT=1000\nSCREEN=0",
+  "display_dpi": 96,
+  "output_scale": 1,
+  "compositor": "Openbox 3.6.1",
+  "method": "import -window owned XID",
+  "theme": "Dark",
+  "maximized": true,
+  "surface_px": [
+    1440,
+    1000
+  ],
+  "crop_px": [
+    1440,
+    120
+  ]
+}

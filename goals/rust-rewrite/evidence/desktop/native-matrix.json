@@ -157,6 +157,65 @@
           "warning",
           "wayland_fallback"
         ]
+      },
+      {
+        "artifact_sha256": "b36c3463fa78b5707ebf907cb6888e1fbea6533db0a6abdc81edc88b2a69a290",
+        "revision": "ed76a4de7b7effe237eac159fc1d33bb7f2da04d",
+        "real": {
+          "workspace": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "close_restore": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "no_replace_export": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "theme_screens": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "capture_geometry": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "os_registration": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "quit": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "capture": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "backup_download": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          }
+        },
+        "stand_in": {
+          "hidden_login_launch": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          }
+        },
+        "sources": [
+          {
+            "file": "linux-ed76a4de-lifecycle.json",
+            "verdict": "passed"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "desktop_pss",
+          "gnome_banner_lifetime",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "wayland_fallback"
+        ]
       }
     ],
     "x86_64-apple-darwin": [

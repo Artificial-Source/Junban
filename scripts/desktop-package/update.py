@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import dataclasses
 import json
 import os
@@ -209,6 +210,25 @@ def run_successor(owner, ui, before, previous_pid, expected, task, expected_asse
         kill_pid(pid)
 
 
+@contextlib.contextmanager
+def installed_stage(name, owner, ui, feed, result):
+    pid = owner.pid
+    try:
+        yield
+    except RuntimeError:
+        diagnostic = {"stage": name, "requests": feed.hits(), "owner_exit": owner.process.poll()}
+        result["failed_install_stage"] = diagnostic
+        if platform.system() == "Linux" and diagnostic["owner_exit"] is None:
+            diagnostic["visible_status"] = [
+                text for text in (
+                    "Could not close Junban's windows", "Installation failed:",
+                    "Could not open installed Junban:", "Not a compatible Junban update:",
+                    DOWNLOAD_FAILURE, "Downloading", "Check for updates",
+                ) if ui.query(pid, text, prefix=True)
+            ]
+        raise
+
+
 def run_cases(directory, target, bundles, production, result):
     name, kind, _ = TARGETS[target]
     linux = name == "Linux"
@@ -261,21 +281,8 @@ def run_cases(directory, target, bundles, production, result):
             ui.observe(owner.pid, "Settings")
             opener.wait(timeout=15)
             test_preinstall(owner, ui, feed, offer, old, task, faults, tests)
-        if linux:
-            empty_path = directory / "without-elevation"
-            empty_path.mkdir()
-            with Owner(binary, profile, cwd, path=str(empty_path)) as owner:
-                ui.about(owner.pid)
-                feed.set(offer)
-                start_download(ui, owner.pid, B)
-                ui.observe(owner.pid, "Installation failed:", prefix=True)
-                if hash_file(binary) != bin_hash(old, binary):
-                    raise RuntimeError("elevation fixture unexpectedly replaced the installed application")
-                old_pid, instance = owner.pid, owner.instance
-                ui.click(old_pid, "Retry")
-                tests["elevation_failure_retry"] = run_successor(owner, ui, instance, old_pid, old, task, dist)
-                verify_downloads(feed, "/update", "/artifact")
-        with Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner:
+        with (Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner,
+              installed_stage("valid_upgrade", owner, ui, feed, result)):
             old_pid, instance = owner.pid, owner.instance
             if ui.query(old_pid, "Settings"):
                 raise RuntimeError("hidden updater fixture already had a visible workspace")
@@ -289,10 +296,27 @@ def run_cases(directory, target, bundles, production, result):
             tests["valid_upgrade"]["hidden_owner_opened_before_consent"] = True
             verify_downloads(feed, "/update", "/artifact")
         if linux:
-            # A second A→B on this disposable VM isolates successful installation
-            # from the controlled restart failure. Versions share one source SHA.
+            # Restore A without touching the synthetic owner's profile, then
+            # exercise the failure paths separately from the valid upgrade.
             subprocess.run(["sudo", "-n", "dpkg", "--install", a_package], check=True, timeout=120)
-            with Owner(binary, profile, cwd, path=restricted_path) as owner:
+            empty_path = directory / "without-elevation"
+            empty_path.mkdir()
+            with (Owner(binary, profile, cwd, path=str(empty_path)) as owner,
+                  installed_stage("elevation_failure_retry", owner, ui, feed, result)):
+                ui.about(owner.pid)
+                feed.set(offer)
+                start_download(ui, owner.pid, B)
+                ui.observe(owner.pid, "Installation failed:", prefix=True)
+                if (hash_file(binary) != bin_hash(old, binary)
+                        or hash_file(owner.host) != bin_hash(old, owner.host)):
+                    raise RuntimeError("elevation fixture unexpectedly replaced an installed binary")
+                verify_downloads(feed, "/update", "/artifact")
+                old_pid, instance = owner.pid, owner.instance
+                ui.click(old_pid, "Retry")
+                tests["elevation_failure_retry"] = run_successor(owner, ui, instance, old_pid, old, task, dist)
+                verify_downloads(feed, "/update", "/artifact")
+            with (Owner(binary, profile, cwd, path=restricted_path) as owner,
+                  installed_stage("restart_only_recovery", owner, ui, feed, result)):
                 old_pid, instance = owner.pid, owner.instance
                 ui.about(old_pid)
                 feed.set(restart_offer)

@@ -1394,7 +1394,11 @@ function uploadBackup<T>(
 ): Promise<T> {
   return rawFetch(
     path,
-    { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/octet-stream" }, body },
+    {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/octet-stream" },
+      body,
+    },
     { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
     consume,
   );
@@ -1403,7 +1407,8 @@ function uploadBackup<T>(
 export function validateBackup(file: File): Promise<void> {
   return uploadBackup("/api/v1/backup/validate", file, async (response) => {
     await throwIfNotOk(response);
-    if (response.status !== 204) throw new NetworkError("Couldn't confirm the backup check.", false);
+    if (response.status !== 204)
+      throw new NetworkError("Couldn't confirm the backup check.", false);
   });
 }
 

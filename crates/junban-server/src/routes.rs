@@ -1662,8 +1662,9 @@ pub async fn parse_quick_entry_route(
     let payload = extract_json(payload, &request_id)?;
     let as_of_date = server_as_of_date();
     if payload.include_tokens {
-        let (entry, tokens) = junban_domain::parse_quick_entry_with_tokens(&payload.input, as_of_date)
-            .map_err(|e| validation_error(e, &request_id))?;
+        let (entry, tokens) =
+            junban_domain::parse_quick_entry_with_tokens(&payload.input, as_of_date)
+                .map_err(|e| validation_error(e, &request_id))?;
         let mut dto = QuickEntryDto::from(entry);
         dto.as_of_date = Some(as_of_date);
         dto.tokens = Some(tokens.into_iter().map(Into::into).collect());

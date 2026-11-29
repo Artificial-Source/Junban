@@ -2693,7 +2693,8 @@ mod tests {
         fn count_completed(
             &self,
             _: Option<junban_plugin_sdk::private_body_types::CompletionWindow>,
-        ) -> crate::PluginQueryFuture<'_, junban_plugin_sdk::private_body_types::CompletionSummary> {
+        ) -> crate::PluginQueryFuture<'_, junban_plugin_sdk::private_body_types::CompletionSummary>
+        {
             Box::pin(async { Err(PluginQueryError::Unavailable) })
         }
     }

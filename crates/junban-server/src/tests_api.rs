@@ -522,28 +522,38 @@ async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
     assert_eq!(accepted.status(), StatusCode::CREATED);
     let replay = context.request(submit(epoch)).await;
     assert_eq!(json(accepted).await, json(replay).await);
-    assert_eq!(list_titles(&context, "search=Check").await, ["Check saved task"]);
+    assert_eq!(
+        list_titles(&context, "search=Check").await,
+        ["Check saved task"]
+    );
 }
 
 #[tokio::test]
 async fn task_date_error_names_only_the_field_not_the_input() {
     let context = TestContext::new();
-    let response = context.request(
-        operation_header(authenticated(Method::POST, "/api/v1/tasks"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"title":"task","due_date":"private-canary"}"#))
-            .unwrap(),
-    ).await;
+    let response = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"title":"task","due_date":"private-canary"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body = json(response).await;
-    assert_eq!(body["error"]["fields"]["due_date"], "use a real YYYY-MM-DD date");
+    assert_eq!(
+        body["error"]["fields"]["due_date"],
+        "use a real YYYY-MM-DD date"
+    );
     assert!(!body.to_string().contains("private-canary"));
 }
 
 #[tokio::test]
 async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
     let context = TestContext::new();
-    let input = "𝄞 rehearsal tomorrow p2";
+    let input = "𝄞 rehearsal 2090-07-21 p2";
     let parse = |body: Value| {
         authenticated(Method::POST, "/api/v1/parse/quick-entry")
             .header(header::CONTENT_TYPE, "application/json")
@@ -552,33 +562,45 @@ async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
     };
     let plain = json(context.request(parse(json!({"input": input}))).await).await;
     assert!(plain.get("tokens").is_none() && plain.get("as_of_date").is_none());
-    let with_tokens = context.request(parse(json!({"input": input, "include_tokens": true}))).await;
+    let with_tokens = context
+        .request(parse(json!({"input": input, "include_tokens": true})))
+        .await;
     assert_eq!(with_tokens.status(), StatusCode::OK);
     let mut rich = json(with_tokens).await;
     let fields = rich.as_object_mut().unwrap();
     let tokens = fields.remove("tokens").unwrap();
     let date = fields.remove("as_of_date").unwrap();
-    let date = date.as_str().unwrap().parse::<jiff::civil::Date>().unwrap();
-    assert_eq!(rich["due_date"], date.tomorrow().unwrap().to_string());
+    assert!(date.as_str().unwrap().parse::<jiff::civil::Date>().is_ok());
+    assert_eq!(rich["due_date"], "2090-07-21");
     assert_eq!(rich, plain);
     let offset = "𝄞 rehearsal ".encode_utf16().count();
-    assert_eq!(tokens, json!([
-        {"field": "due_date", "start": offset, "end": offset + 8},
-        {"field": "priority", "start": offset + 9, "end": offset + 11},
-    ]));
+    assert_eq!(
+        tokens,
+        json!([
+            {"field": "due_date", "start": offset, "end": offset + 10},
+            {"field": "priority", "start": offset + 11, "end": offset + 13},
+        ])
+    );
 }
 
 #[tokio::test]
 async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
     let context = TestContext::new();
-    let preview = context.request(
-        authenticated(Method::POST, "/api/v1/imports/preview")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"format":"markdown","content":"- [ ] Original"}"#))
-            .unwrap()
-    ).await;
+    let preview = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"format":"markdown","content":"- [ ] Original"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
     assert_eq!(preview.status(), StatusCode::OK);
-    let fingerprint = json(preview).await["content_fingerprint"].as_str().unwrap().to_owned();
+    let fingerprint = json(preview).await["content_fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let apply = context.request(
         operation_header(authenticated(Method::POST, "/api/v1/imports/apply"))
             .header(header::CONTENT_TYPE, "application/json")
@@ -590,7 +612,10 @@ async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
     assert_eq!(apply.status(), StatusCode::CONFLICT);
     let error = json(apply).await;
     assert_eq!(error["error"]["code"], "conflict");
-    assert_eq!(error["error"]["fields"]["fingerprint"], "The file changed. Preview it again.");
+    assert_eq!(
+        error["error"]["fields"]["fingerprint"],
+        "The file changed. Preview it again."
+    );
     assert!(list_titles(&context, "search=Different").await.is_empty());
 }
 

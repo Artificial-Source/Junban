@@ -179,7 +179,10 @@ export function AppLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [addTaskTrigger, setAddTaskTrigger] = useState(0);
+  const [captureFocus, setCaptureFocus] = useState<{ route: typeof route; request: number } | null>(
+    null,
+  );
+  const addTaskTrigger = captureFocus?.route === route ? captureFocus.request : 0;
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -354,11 +357,14 @@ export function AppLayout() {
     [navigate],
   );
 
-  const followToastHref = useCallback((href: string) => {
-    // Product links are canonical paths on web and root-document fragments in the desktop app.
-    const target = parseRoute(href.startsWith("/#/") ? href.slice(2) : href);
-    if (target) handleNavigate(target);
-  }, [handleNavigate]);
+  const followToastHref = useCallback(
+    (href: string) => {
+      // Product links are canonical paths on web and root-document fragments in the desktop app.
+      const target = parseRoute(href.startsWith("/#/") ? href.slice(2) : href);
+      if (target) handleNavigate(target);
+    },
+    [handleNavigate],
+  );
 
   /** Thin focused-task AI launch — route authority stays in useRouting; query is attached after. */
   const handleAskAi = useCallback(
@@ -372,11 +378,11 @@ export function AppLayout() {
 
   const handleAddTask = useCallback(() => {
     if (mainRef.current?.querySelector('input[name="task"]:enabled:not([readonly])')) {
-      setAddTaskTrigger((previous) => previous + 1);
+      setCaptureFocus((previous) => ({ route, request: (previous?.request ?? 0) + 1 }));
     } else {
       setQuickAddOpen(true);
     }
-  }, []);
+  }, [route]);
 
   const handleSelectTask = useCallback((id: string) => {
     const focused = document.activeElement;
@@ -622,13 +628,38 @@ export function AppLayout() {
   );
 
   const reviewActions = [
-    ...(dailyPlanningEnabled ? [
-      { id: "plan-my-day", label: "Plan My Day", onClick: () => { setDrawerOpen(false); setPlanMyDayOpen(true); } },
-      { id: "end-of-day", label: "End of Day", onClick: () => { setDrawerOpen(false); setEndOfDayOpen(true); } },
-    ] : []),
-    ...(weeklyReviewEnabled ? [
-      { id: "weekly-review", label: "Weekly Review", onClick: () => { setDrawerOpen(false); setWeeklyReviewOpen(true); } },
-    ] : []),
+    ...(dailyPlanningEnabled
+      ? [
+          {
+            id: "plan-my-day",
+            label: "Plan My Day",
+            onClick: () => {
+              setDrawerOpen(false);
+              setPlanMyDayOpen(true);
+            },
+          },
+          {
+            id: "end-of-day",
+            label: "End of Day",
+            onClick: () => {
+              setDrawerOpen(false);
+              setEndOfDayOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(weeklyReviewEnabled
+      ? [
+          {
+            id: "weekly-review",
+            label: "Weekly Review",
+            onClick: () => {
+              setDrawerOpen(false);
+              setWeeklyReviewOpen(true);
+            },
+          },
+        ]
+      : []),
   ];
 
   // Command palette commands
@@ -735,7 +766,11 @@ export function AppLayout() {
                 },
               ]
             : []),
-          ...reviewActions.map(({ id, label, onClick }) => ({ id, name: label, callback: onClick })),
+          ...reviewActions.map(({ id, label, onClick }) => ({
+            id,
+            name: label,
+            callback: onClick,
+          })),
           {
             id: "settings-plugins",
             name: "Go to Extensions",

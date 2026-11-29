@@ -649,7 +649,7 @@ pub enum BulkActionDto {
 #[serde(deny_unknown_fields)]
 pub struct BulkTasksRequest {
     /// Supply each selected task UUID exactly once; at most 500 tasks per request.
-    #[schema(value_type = Vec<String>, format = Uuid, min_items = 1, max_items = 500)]
+    #[schema(value_type = Vec<String>, format = Uuid, max_items = 500)]
     pub task_ids: Vec<String>,
     pub action: BulkActionDto,
 }
@@ -2271,7 +2271,11 @@ impl From<junban_domain::QuickEntryToken> for QuickEntryTokenDto {
             Field::Deadline => QuickEntryFieldDto::Deadline,
             Field::RecurrenceRule => QuickEntryFieldDto::RecurrenceRule,
         };
-        Self { field, start: token.start, end: token.end }
+        Self {
+            field,
+            start: token.start,
+            end: token.end,
+        }
     }
 }
 

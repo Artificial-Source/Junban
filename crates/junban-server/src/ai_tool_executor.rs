@@ -2775,7 +2775,9 @@ fn app_error_code(error: &AppError) -> &'static str {
         AppError::IdempotencyMismatch => "idempotency_mismatch",
         AppError::OperationTooLarge | AppError::ResultLimitExceeded => "limit_exceeded",
         AppError::Validation(_) => "validation",
-        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => "unavailable",
+        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => {
+            "unavailable"
+        }
     }
 }
 

@@ -1824,7 +1824,8 @@ fn api_route_table() -> Router<ServerState> {
         .route("/api/v1/backup", get(create_backup))
         .route(
             "/api/v1/backup/validate",
-            post(routes::recovery::validate_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
+            post(routes::recovery::validate_backup)
+                .layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
         )
         .route(
             "/api/v1/backup/restore",
@@ -1960,7 +1961,10 @@ async fn maintenance_guard(
         {
             // Admission holds cutover off until the handler finishes. A prior
             // sync-state GET alone cannot fence a replay across restore and restart.
-            let id = request.extensions().get::<RequestId>().expect("security guard");
+            let id = request
+                .extensions()
+                .get::<RequestId>()
+                .expect("security guard");
             match state.service.get_sync_state().await {
                 Ok(sync) if expected.as_bytes() == sync.event_epoch.as_bytes() => {}
                 Ok(_) => return routes::event_reset_required(id).into_response(),

@@ -1418,7 +1418,8 @@ describe("Phase 4 endpoint request shapes", () => {
 
   it("checks the selected file without a restore or a success receipt from any other status", async () => {
     const file = new File(["same bytes"], "selected.junban-backup");
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }));
     vi.stubGlobal("fetch", fetchMock);

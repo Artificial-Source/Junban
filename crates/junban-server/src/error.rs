@@ -208,20 +208,27 @@ pub fn extract_task_json<T>(
     payload: Result<Json<T>, JsonRejection>,
     request_id: &RequestId,
 ) -> Result<T, ApiError> {
-    use std::error::Error;
     use serde_path_to_error::Segment;
+    use std::error::Error;
 
     if let Err(JsonRejection::JsonDataError(rejection)) = &payload {
         let mut source = rejection.source();
         while let Some(error) = source {
-            if let Some(error) = error.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>() {
+            if let Some(error) =
+                error.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>()
+            {
                 let mut path = error.path().iter();
                 if matches!(path.next(), Some(Segment::Map { key }) if key == "due_date")
                     && path.next().is_none()
                 {
-                    return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_json",
-                        "request body contains an invalid due date", false, request_id)
-                        .with_field("due_date", "use a real YYYY-MM-DD date"));
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_json",
+                        "request body contains an invalid due date",
+                        false,
+                        request_id,
+                    )
+                    .with_field("due_date", "use a real YYYY-MM-DD date"));
                 }
                 break;
             }

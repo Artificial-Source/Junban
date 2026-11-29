@@ -14,6 +14,7 @@ use junban_cli::{
     CliError, OutputMode, TargetOptions, collect_status, emit_status, output, session::with_session,
 };
 use junban_server::AutomationScope;
+use serde_json::json;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -122,11 +123,13 @@ enum ToolCommand {
 
 #[derive(Debug, Subcommand)]
 enum TaskCommand {
+    /// List tasks. Today includes overdue tasks; use the list_tasks tool for one exact due date.
     List {
         #[arg(long)]
         view: Option<String>,
         #[arg(long)]
         search: Option<String>,
+        /// pending, completed, cancelled, or comma-separated values. Omit for the view's default.
         #[arg(long)]
         status: Option<String>,
         #[arg(long)]
@@ -150,6 +153,7 @@ enum TaskCommand {
         #[arg(long)]
         priority: Option<u8>,
     },
+    /// Change at least one field on a task by exact UUID.
     Edit {
         id: String,
         #[arg(long)]
@@ -246,6 +250,7 @@ enum ReminderCommand {
         #[arg(long)]
         task_id: String,
     },
+    /// Set the first reminder or move an existing one without changing the due date.
     Snooze {
         #[arg(long)]
         task_id: String,
@@ -278,6 +283,7 @@ enum PlanCommand {
         #[arg(long)]
         date: Option<String>,
     },
+    /// List calendar tasks for the required inclusive --from/--to date range.
     Calendar {
         #[arg(long)]
         from: String,
@@ -286,6 +292,7 @@ enum PlanCommand {
         #[arg(long)]
         project_id: Option<String>,
     },
+    /// Show completion stats for the required inclusive --from/--to date range.
     Stats {
         #[arg(long)]
         from: String,
@@ -316,6 +323,7 @@ enum PlanCommand {
 
 #[derive(Debug, Subcommand)]
 enum DataCommand {
+    /// Download tasks. Use --overwrite only to replace an existing output file.
     Export {
         #[arg(long)]
         format: String,
@@ -324,6 +332,7 @@ enum DataCommand {
         #[arg(long, default_value_t = false)]
         overwrite: bool,
     },
+    /// Preview a file without writing. Review the warnings and save content_fingerprint.
     #[command(name = "import-preview")]
     ImportPreview {
         #[arg(long)]
@@ -331,20 +340,24 @@ enum DataCommand {
         #[arg(long)]
         file: PathBuf,
     },
+    /// Apply the same file and format using the fingerprint from import-preview.
     Import {
         #[arg(long)]
         format: String,
         #[arg(long)]
         file: PathBuf,
+        /// The content_fingerprint returned by import-preview for these exact file bytes.
         #[arg(long)]
         fingerprint: String,
     },
+    /// Download a backup. Use --overwrite only to replace an existing output file.
     Backup {
         #[arg(long)]
         output: String,
         #[arg(long, default_value_t = false)]
         overwrite: bool,
     },
+    /// Replace the profile from a backup with --confirm restore; restart afterward.
     Restore {
         #[arg(long)]
         input: String,
@@ -438,20 +451,14 @@ fn confirm_is(value: &Option<String>, expected: &str) -> bool {
 #[tokio::main]
 async fn main() -> ExitCode {
     let raw: Vec<_> = std::env::args_os().collect();
-    let json_intent = raw.iter().skip(1).any(|arg| arg == OsStr::new("--json"));
+    let json_intent = raw
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != OsStr::new("--"))
+        .any(|arg| arg == OsStr::new("--json"));
     let args = match Args::try_parse_from(&raw) {
         Ok(args) => args,
-        Err(_error) if json_intent => {
-            let parse_error = CliError::usage(
-                "argument_parse_failed",
-                "command-line arguments are invalid; use --help for supported syntax",
-            );
-            if let Err(write_error) = output::write_json_error(&parse_error) {
-                output::write_stderr(&write_error.to_string());
-                return exit_code(write_error.exit_code());
-            }
-            return exit_code(parse_error.exit_code());
-        }
+        Err(error) if json_intent => return print_json_parse_result(&error),
         Err(error)
             if matches!(
                 error.kind(),
@@ -473,6 +480,37 @@ async fn main() -> ExitCode {
         OutputMode::Human
     };
     exit_code(run(mode, args).await)
+}
+
+fn print_json_parse_result(error: &clap::Error) -> ExitCode {
+    let (value, code) = match error.kind() {
+        ErrorKind::DisplayHelp => (json!({ "help": error.render().to_string() }), 0),
+        ErrorKind::DisplayVersion => (json!({ "version": env!("CARGO_PKG_VERSION") }), 0),
+        kind => {
+            // Clap's rendered errors can include raw arguments and values.
+            let message = match kind {
+                ErrorKind::UnknownArgument => "unknown argument",
+                ErrorKind::InvalidSubcommand => "unknown command",
+                ErrorKind::MissingRequiredArgument => "missing required argument",
+                ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+                    "missing command"
+                }
+                ErrorKind::InvalidValue | ErrorKind::ValueValidation => "invalid argument value",
+                ErrorKind::ArgumentConflict => "conflicting arguments",
+                _ => "command-line arguments are invalid",
+            };
+            let error = CliError::usage("argument_parse_failed", message);
+            (
+                json!({ "error": error.to_json().error, "usage": "junban --help" }),
+                error.exit_code(),
+            )
+        }
+    };
+    if let Err(write_error) = output::write_json_success(&value) {
+        output::write_stderr(&write_error.to_string());
+        return exit_code(write_error.exit_code());
+    }
+    exit_code(code)
 }
 
 fn exit_code(code: i32) -> ExitCode {
@@ -514,6 +552,21 @@ async fn run(mode: OutputMode, args: Args) -> i32 {
                 .await?;
             }
             Command::Task { action } => {
+                if matches!(
+                    &action,
+                    TaskCommand::Edit {
+                        title: None,
+                        description: None,
+                        due_date: None,
+                        priority: None,
+                        ..
+                    }
+                ) {
+                    return Err(CliError::usage(
+                        "task_edit_empty",
+                        "task edit: supply at least one field (--title, --description, --due-date, or --priority)",
+                    ));
+                }
                 with_session(options, async move |session| match action {
                     TaskCommand::List {
                         view,

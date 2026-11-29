@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use junban_server::{RouteAccess, classified_routes};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{EXCLUDED_OPERATION_IDS, ToolAccess, ToolCatalog, build_catalog, catalog, openapi};
 
@@ -29,6 +29,8 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
         "reminder_events",
         "plugin_contribution_events",
         "health",
+        "preview_task_recurrence",
+        "validate_backup",
     ] {
         assert!(!names.contains(forbidden));
     }
@@ -76,6 +78,39 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
             "required catalog tool {required} missing"
         );
     }
+}
+
+#[test]
+fn discovery_examples_use_canonical_fields_for_common_task_requests() {
+    let catalog = catalog();
+    let list = catalog.get("list_tasks").unwrap();
+    assert!(list.description.contains("as_of_date"));
+    assert!(list.description.contains("next_cursor"));
+    assert_eq!(list.input_schema["examples"][0]["due_on"], "2030-01-15");
+    assert_eq!(
+        list.input_schema["examples"][1],
+        json!({"status": "pending", "overdue": true})
+    );
+    let create = catalog.get("create_task").unwrap();
+    assert_eq!(
+        create.input_schema["examples"][0]["recurrence_rule"],
+        "every 2 weeks"
+    );
+    assert_eq!(create.input_schema["examples"][0]["due_date"], "2030-01-14");
+    let bulk = catalog.get("bulk_tasks").unwrap();
+    assert!(bulk.description.contains("500 unique"));
+    assert_eq!(
+        bulk.input_schema["examples"][0]["action"],
+        json!({"type": "schedule", "schedule": {"due_date": "2030-01-16"}})
+    );
+    for name in ["create_tag", "create_project"] {
+        let tool = catalog.get(name).unwrap();
+        assert_eq!(tool.input_schema["examples"][0]["color"], "#2D6A4F");
+    }
+    let slot = catalog.get("replace_time_slot_tasks").unwrap();
+    assert!(slot.description.starts_with("Reorder all existing tasks"));
+    assert!(slot.description.contains("every current task UUID exactly once"));
+    assert!(slot.description.contains("append_time_slot_task or remove_time_slot_task"));
 }
 
 #[test]
@@ -225,6 +260,9 @@ fn catalog_count_is_stable_snapshot() {
         catalog.tools.len(),
         catalog.names()
     );
+    for (scope, count) in [("read", 26), ("write", 49), ("data", 2), ("operator", 10)] {
+        assert_eq!(catalog.filter_scope(Some(scope)).len(), count, "{scope}");
+    }
     assert!(
         !catalog.names().contains(&"get_principal"),
         "principal discovery must stay out of the shared operator tool catalog"

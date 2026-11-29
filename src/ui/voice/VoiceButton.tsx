@@ -72,6 +72,7 @@ export function VoiceButton({
   return (
     <div className="flex flex-col items-start gap-2">
       <button
+        data-desktop-voice
         type="button"
         onClick={onToggle}
         disabled={controlDisabled}
@@ -96,6 +97,7 @@ export function VoiceButton({
           <p>{resolvedPermission}</p>
           <button
             type="button"
+            data-desktop-voice
             onClick={onRetry ?? onToggle}
             disabled={disabled || visualState === "transcribing"}
             className="mt-2 rounded border border-error/50 px-2 py-1 font-medium hover:bg-error/10 disabled:opacity-50"

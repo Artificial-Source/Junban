@@ -74,6 +74,7 @@ export const ChatInput = forwardRef<
       {voice.showCallButton && (
         <button
           type="button"
+          data-desktop-voice
           onClick={voice.onStartCall}
           disabled={isStreaming}
           aria-label="Start voice call"

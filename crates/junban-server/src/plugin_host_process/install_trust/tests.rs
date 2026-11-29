@@ -187,4 +187,17 @@ fn os_loader_or_access_rejection_is_sticky_only_for_desktop_before_spawn() {
         );
         assert!(*policy.blocked.borrow());
     }
+    // Mode/ACL inspection cannot detect a missing interpreter. Ask the real
+    // loader to resolve a path beneath a non-directory; no program can start.
+    fs::write(&install.host, b"#!/dev/null/junban-missing-loader\n").unwrap();
+    let policy = DesktopPolicy::new();
+    assert!(policy.register(&install.app));
+    let error = std::process::Command::new(&install.host)
+        .status()
+        .unwrap_err();
+    assert_eq!(
+        policy.spawn_error(error),
+        PluginHostProcessError::InstallationUntrusted
+    );
+    assert!(*policy.blocked.borrow());
 }

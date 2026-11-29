@@ -2198,7 +2198,7 @@ pub struct HostListResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostListRequest {
-    /// When omitted, a non-empty replacement enables hosting.
+    /// Omit to replace only the retained hostnames without changing hosting's current state.
     #[serde(default)]
     pub enabled: Option<bool>,
     pub hosts: Vec<String>,
@@ -3509,8 +3509,6 @@ impl From<AppSettings> for AppSettingsResponse {
 #[serde(deny_unknown_fields)]
 pub struct PatchSettingsRequest {
     #[serde(default)]
-    pub capture_shortcut: Option<CaptureShortcutDto>,
-    #[serde(default)]
     pub appearance: Option<AppearanceSettingsDto>,
     #[serde(default)]
     pub date_time: Option<DateTimeSettingsDto>,
@@ -3637,12 +3635,7 @@ impl PatchSettingsRequest {
             })
             .transpose()?;
         let patch = SettingsPatch {
-            capture_shortcut: self
-                .capture_shortcut
-                .map(|v| junban_domain::CaptureShortcut {
-                    enabled: v.enabled,
-                    accelerator: v.accelerator,
-                }),
+            capture_shortcut: None,
             appearance,
             date_time,
             task_defaults,

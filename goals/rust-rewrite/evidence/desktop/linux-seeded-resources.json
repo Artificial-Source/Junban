@@ -1,0 +1,30 @@
+{
+  "diagnostic": {
+    "instrumentation": "Wry WebKit resource-load-started connected before navigation, static /assets/ filename allowlist; no inspector or JS injection",
+    "loaded": {
+      "core-CwBWH9_g.js": 2876,
+      "createLucideIcon-JN3CkUjj.js": 3230,
+      "event-BPUXyo88.js": 1064,
+      "main-TSTj_jx_.js": 494124,
+      "rolldown-runtime-COiEfhsA.js": 1116,
+      "src-Bl_v6flW.css": 101582,
+      "src-C7_BfDNo.js": 249116
+    },
+    "static_entry_js_bytes": 747586,
+    "observed_all_static_js_and_css": true
+  },
+  "split": {
+    "instrumentation": "Wry WebKit resource-load-started connected before navigation, static /assets/ filename allowlist; no inspector or JS injection",
+    "loaded": {
+      "core-CwBWH9_g.js": 2876,
+      "createLucideIcon-8BZJowfM.js": 3230,
+      "event-BPUXyo88.js": 1064,
+      "main-CWyhMXXa.js": 441992,
+      "rolldown-runtime-COiEfhsA.js": 1116,
+      "src-BR4-tZUU.js": 249116,
+      "src-CA1H0ShR.css": 101416
+    },
+    "static_entry_js_bytes": 695454,
+    "observed_all_static_js_and_css": true
+  }
+}

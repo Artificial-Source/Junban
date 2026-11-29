@@ -28,3 +28,9 @@ class SeatTest(unittest.TestCase):
         with patch.dict(os.environ, JUNBAN_QA_MONITOR='0'):
             with self.assertRaisesRegex(ValueError, 'invalid owned window'):
                 seat.fixed_viewport({'pid': 101, 'address': 'active'})
+
+    def test_powered_off_target_is_refused_without_dispatch(self):
+        with patch.object(seat, 'compositor', return_value='[{"id":0,"dpmsStatus":false}]') as ctl:
+            with self.assertRaisesRegex(RuntimeError, 'will not wake'):
+                seat.powered_monitor(0)
+            ctl.assert_called_once_with('-j', 'monitors')

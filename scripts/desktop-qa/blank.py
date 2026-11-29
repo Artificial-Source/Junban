@@ -63,6 +63,9 @@ def main():
             geometry = ui.geometry(window)
         ui.observe('Reference ready', onscreen=not seat_mode)
         time.sleep(SETTLE)
+        if seat_mode:
+            current = next(w for w in seat.own_windows(receipt['pid']) if w['address'] == window['address'])
+            require(seat.geometry(current) == geometry, 'physical reference viewport changed')
         shot = accounting.snapshot(guard.pid, receipt['pid'])
         doc = dict(classification='stand-in', diagnostic='system WebKit empty GTK view; no Tauri/Junban; not an installed product or budget sample',
                    launcher='C GTK' if args.native_view else 'Python GTK',

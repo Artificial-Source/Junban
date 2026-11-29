@@ -60,6 +60,9 @@ def installed(args):
 @contextlib.contextmanager
 def launch(binary, args=(), profile=None):
     env = os.environ.copy()
+    if env.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
+        import seat
+        seat.powered_monitor()
     if profile is not None:
         env.update(XDG_DATA_HOME=str(profile / 'data'), XDG_CACHE_HOME=str(profile / 'cache'),
                    XDG_STATE_HOME=str(profile / 'state'))
@@ -168,6 +171,9 @@ def measure(args, report):
                     time.sleep(SETTLE)
                 ui.until('settled task visible', lambda: display.visible_row(WORK))
                 require(not display.capture_exists(receipt['pid']), 'capture unexpectedly exists')
+                if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
+                    require(display.geometry(display.main_window(receipt['pid'])) == sample['main_geometry'],
+                            'physical viewport changed before settlement')
                 sample['settled'] = accounting.snapshot(guard.pid, receipt['pid'])
                 if args.mode == 'calibrate' or number == 1:
                     import mapping

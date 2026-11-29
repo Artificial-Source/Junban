@@ -114,7 +114,9 @@ test("a denied write is not a sign-out, and an interruption before commit preser
     });
   });
   await draft.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("This connection link doesn’t allow that change.");
+  await expect(page.getByRole("alert")).toHaveText(
+    "This connection link doesn’t allow that change.",
+  );
   await expect(draft).toHaveValue(title);
   await expect(page.getByRole("button", { name: "Retry same change" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();

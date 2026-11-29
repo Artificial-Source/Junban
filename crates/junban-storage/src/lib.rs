@@ -1579,12 +1579,16 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, junban_app::PluginInvocation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::invocation::transition_authorized_plugin_invocation(connection, request, now)
+            plugin_ops::invocation::transition_authorized_plugin_invocation(
+                connection, request, now,
+            )
         })
     }
 
     fn list_plugin_invocations(&self) -> RepositoryFuture<'_, Vec<junban_app::PluginInvocation>> {
-        self.plugin_request(|connection, _| plugin_ops::invocation::list_plugin_invocations(connection))
+        self.plugin_request(|connection, _| {
+            plugin_ops::invocation::list_plugin_invocations(connection)
+        })
     }
 
     fn complete_authorized_plugin_invocation(
@@ -1625,7 +1629,12 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::lifecycle::complete_plugin_activation(connection, operation_id, request, now)
+            plugin_ops::lifecycle::complete_plugin_activation(
+                connection,
+                operation_id,
+                request,
+                now,
+            )
         })
     }
 
@@ -1636,7 +1645,12 @@ impl PluginRepository for SqliteRepository {
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         self.plugin_request(move |connection, _| {
-            plugin_ops::lifecycle::record_plugin_attempt_failure(connection, operation_id, request, now)
+            plugin_ops::lifecycle::record_plugin_attempt_failure(
+                connection,
+                operation_id,
+                request,
+                now,
+            )
         })
     }
 

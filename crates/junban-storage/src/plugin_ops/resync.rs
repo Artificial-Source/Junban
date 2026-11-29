@@ -1,13 +1,13 @@
 //! Retained plugin event delivery, cursor transitions, and resync snapshots.
 
-#[cfg(test)]
-use super::next_activation_epoch;
 use super::invocation::{
     has_other_active_invocation, load_invocation, runtime_admits_ordinary, verify_delivery,
 };
+#[cfg(test)]
+use super::next_activation_epoch;
 use super::{
-    apply_kv_replacement, as_i64, has_capability, load_installed_plugin, parse_timestamp, parse_u64,
-    runtime_state_name, validate_kv_replacement,
+    apply_kv_replacement, as_i64, has_capability, load_installed_plugin, parse_timestamp,
+    parse_u64, runtime_state_name, validate_kv_replacement,
 };
 use crate::rows::{load_project, load_tag, load_task, revision_to_i64, storage_error};
 use crate::tx::{canonical_json, write_receipt_response_in_transaction};
@@ -1634,7 +1634,8 @@ pub(super) fn verify_retained_event_source(
 mod tests {
     use super::super::invocation::{
         commit_invocation_for_test, list_plugin_invocations, load_invocation,
-        reserve_invocation_for_test, terminalize_invocation_for_test, transition_invocation_for_test,
+        reserve_invocation_for_test, terminalize_invocation_for_test,
+        transition_invocation_for_test,
     };
     use super::super::tests::{
         TestProfile, activate_plugin, append_invalidating_task_move,

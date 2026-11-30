@@ -125,6 +125,45 @@ describe("useVoiceController", () => {
     expect(latest?.phase).toBe("idle");
   });
 
+  it("cancels a pending native push-to-talk grant when the user stops before permission", async () => {
+    let requested!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    let allow!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      allow = resolve;
+    });
+    const invoke = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        requested();
+        return pending;
+      })
+      .mockResolvedValue(undefined);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke } });
+    try {
+      render();
+      expect(invoke).not.toHaveBeenCalled();
+      await act(async () => {
+        latest?.togglePushToTalk();
+        await opened;
+      });
+      expect(invoke.mock.calls.map(([command, args]) => [command, args])).toEqual([
+        ["desktop_voice_session", { active: true }],
+      ]);
+      act(() => latest?.stop());
+      await act(async () => allow());
+      expect(invoke.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+        "desktop_voice_session",
+        { active: false },
+      ]);
+      expect(latest?.phase).toBe("idle");
+    } finally {
+      Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    }
+  });
+
   it("session identity changes are tracked without speaking stale content", () => {
     const messages: ChatMessageView[] = [
       {

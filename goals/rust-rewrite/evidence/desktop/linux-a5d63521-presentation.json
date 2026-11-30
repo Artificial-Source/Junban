@@ -1,0 +1,21 @@
+{
+  "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc",
+  "artifact_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+  "verdict": "geometry mismatch",
+  "reference_revision": "5e2b2b5adc865f401843c5030285293c5fabccc5",
+  "private_reference": "Compared locally only: screenshots/hosted-access-dark.png (git blob 3a63ceb1a80b7ec17488b2aba42866d23ca0130e); QuickCapture.tsx and window specification. No independent capture screenshot in that archive.",
+  "observations": {
+    "visual_comparison": {
+      "classification": "real",
+      "surface": "Installed product in Xvfb/Openbox. The synthetic PNG paths and SHA-256 values are in linux-a5d63521-lifecycle.json.",
+      "matches": ["1200×800 main content", "dark left-rail Settings dialog with right-hand status and hosting cards", "dark capture uses a visible blue focus outline and the natural-language example"],
+      "differences": ["Hosted has its own tab rather than Data; extra effective/immutable/retained hostname rows push Tailscale details below the fold.", "Capture adds an explicit heading, Add task and Hide controls, and Enter/Esc help; the legacy idle form centered a single input.", "Installed capture is 680×200, not 680×140. The later native geometry fix is not in this installer."],
+      "approval": "No pixel-equivalence or new owner approval claimed. No golden rewritten."
+    },
+    "accessibility_probe": {
+      "classification": "real",
+      "verified": "Observed real main and capture via AT-SPI, edited an actual task using keyboard input, exercised Escape in capture, and observed light/dark settings via accessible radio buttons.",
+      "limits": "Not a screen-reader or WCAG certification. Impeccable source detector scanned five desktop TSX files: zero regex findings; contrast and parsed-element rules did not run. No devtools in the artifact."
+    }
+  }
+}

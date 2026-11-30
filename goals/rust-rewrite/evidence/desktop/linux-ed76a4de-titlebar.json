@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "mode": "titlebar-double-click",
+  "artifact": {
+    "deb_sha256": "b36c3463fa78b5707ebf907cb6888e1fbea6533db0a6abdc81edc88b2a69a290",
+    "binary_sha256": "984a076fde89dd32e206cdea3fe268442a598e6ef269e5fcc217364b56073602",
+    "binary": "/home/xn3/.cache/junban-p8-functional-ed76a4de/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 79,
+    "revision": "ed76a4de7b7effe237eac159fc1d33bb7f2da04d"
+  },
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      6.5810546875,
+      25.32373046875,
+      41.73681640625
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu",
+    "requested_webkit_disable_compositing_mode": false
+  },
+  "verdict": "failed",
+  "failures": {
+    "titlebar_double_click": "TimeoutError: titlebar double-click must set both WM maximized atoms"
+  },
+  "known_scope": "Installed pre-four-pixel-fix artifact. No post-fix installed titlebar result is represented here.",
+  "observations": {
+    "titlebar_double_click": {
+      "classification": "real",
+      "method": "two XTest Button1 clicks 90ms apart",
+      "before": [
+        1200,
+        800
+      ],
+      "maximized": false,
+      "restored": false
+    }
+  }
+}

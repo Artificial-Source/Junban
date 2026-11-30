@@ -15,6 +15,12 @@
     --junban-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   }
 
+  /* Body-portaled dialogs start below the desktop frame, never in hosted browsers. */
+  :root:has([data-desktop-titlebar]) {
+    --desktop-titlebar-height: 2rem;
+    --desktop-weekly-review-max-height: min(90vh, calc(100dvh - var(--desktop-titlebar-height)));
+  }
+
   html,
   body {
     background-color: var(--color-surface-secondary);

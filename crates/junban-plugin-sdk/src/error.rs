@@ -40,6 +40,12 @@ pub enum SdkError {
     ComponentEncoding,
     #[error("component authority is invalid: {field}")]
     ComponentAuthority { field: &'static str },
+    #[error("component import `{interface}/{member}`: {reason}")]
+    ComponentImportAbi {
+        interface: &'static str,
+        member: &'static str,
+        reason: &'static str,
+    },
     #[error("protocol frame is invalid: {field}")]
     Protocol { field: &'static str },
 }

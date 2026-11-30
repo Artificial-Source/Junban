@@ -5736,6 +5736,7 @@ fn callback_error_reply(kind: HostCallKind, callback_error: PluginCallbackError)
     let error = callback_error.host();
     match kind {
         HostCallKind::QueryTasks => HostCallReply::QueryTasks(WitResult::Err(error)),
+        HostCallKind::CountCompleted => HostCallReply::CountCompleted(WitResult::Err(error)),
         HostCallKind::QueryProjects => HostCallReply::QueryProjects(WitResult::Err(error)),
         HostCallKind::QueryTags => HostCallReply::QueryTags(WitResult::Err(error)),
         HostCallKind::GetSettings => HostCallReply::GetSettings(WitResult::Err(error)),

@@ -70,7 +70,10 @@ pub use query::{
     MAX_FILTER_INPUT_CHARS, TaskCursor, TaskFilter, TaskQuery, TaskSort, TaskViewPreset,
     parse_filter, validate_page_limit,
 };
-pub use quick_entry::{MAX_QUICK_ENTRY_CHARS, QuickEntry, parse_quick_entry};
+pub use quick_entry::{
+    MAX_QUICK_ENTRY_CHARS, QuickEntry, QuickEntryField, QuickEntryToken, parse_quick_entry,
+    parse_quick_entry_with_tokens,
+};
 pub use recurrence::{
     MonthlyAnchorDay, NextOccurrence, NextOccurrenceRequest, OccurrenceAbsoluteOffsets,
     RecurrenceSource, civil_occurrences_in_range, next_occurrence, resolve_due_instant,

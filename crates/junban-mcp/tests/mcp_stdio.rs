@@ -545,7 +545,10 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
         .iter()
         .find(|tool| tool["name"] == "create_task")
         .unwrap();
-    assert!(create_task.get("inputSchema").is_some());
+    assert_eq!(
+        create_task["inputSchema"]["examples"][0]["recurrence_rule"],
+        "every 2 weeks"
+    );
     assert!(create_task.get("outputSchema").is_some());
     assert_eq!(create_task["annotations"]["openWorldHint"], false);
     assert_eq!(create_task["annotations"]["readOnlyHint"], false);
@@ -572,6 +575,11 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
         .unwrap();
     let description = reminder["description"].as_str().unwrap();
     assert!(description.contains("Set a reminder") && description.contains("due date"));
+    assert!(description.contains("first reminder"));
+    assert_eq!(
+        reminder["inputSchema"]["examples"][0]["remind_at"],
+        "2030-01-16T10:00:00Z"
+    );
 
     let call = rpc(
         &mut stdin,

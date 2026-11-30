@@ -2771,11 +2771,13 @@ fn resource_type_kind(resource_type: junban_app::ResourceType) -> &'static str {
 fn app_error_code(error: &AppError) -> &'static str {
     match error {
         AppError::NotFound => "not_found",
-        AppError::Conflict => "conflict",
+        AppError::Conflict | AppError::ImportFingerprintMismatch => "conflict",
         AppError::IdempotencyMismatch => "idempotency_mismatch",
         AppError::OperationTooLarge | AppError::ResultLimitExceeded => "limit_exceeded",
         AppError::Validation(_) => "validation",
-        AppError::Storage | AppError::CatastrophicRestore => "unavailable",
+        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => {
+            "unavailable"
+        }
     }
 }
 
@@ -2838,7 +2840,7 @@ fn map_app_error(tool: &str, error: AppError) -> ToolResultEnvelope {
         AppError::NotFound => {
             ToolResultEnvelope::error(tool, "not_found", "resource was not found")
         }
-        AppError::Conflict => {
+        AppError::Conflict | AppError::ImportFingerprintMismatch => {
             ToolResultEnvelope::error(tool, "conflict", "operation conflicts with current state")
         }
         AppError::IdempotencyMismatch => ToolResultEnvelope::error(
@@ -2854,7 +2856,7 @@ fn map_app_error(tool: &str, error: AppError) -> ToolResultEnvelope {
         AppError::Validation(_) => {
             ToolResultEnvelope::error(tool, "validation", "request failed validation")
         }
-        AppError::Storage | AppError::CatastrophicRestore => {
+        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => {
             ToolResultEnvelope::unavailable(tool, "storage is temporarily unavailable")
         }
     }

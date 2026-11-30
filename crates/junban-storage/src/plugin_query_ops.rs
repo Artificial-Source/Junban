@@ -1,15 +1,20 @@
-//! SQLite authority for ordinary plugin task/project/tag pages.
+//! SQLite authority for ordinary plugin task/project/tag pages and completion counts.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use junban_app::{
     PLUGIN_QUERY_REPLY_BYTES_MAX, PluginCatalogQuery, PluginQueryError, PluginTaskQuery,
     plugin_catalog_query_bytes, plugin_project_view, plugin_query_json_len, plugin_tag_view,
     plugin_task_query_bytes, plugin_task_view,
 };
+use junban_domain::MAX_ANALYSIS_TASK_READ;
 use junban_plugin_sdk::{
     HostCallReply,
-    private_body_types::{Priority, ProjectPage, TagPage, TaskPage, TaskStatus, WitResult},
+    private_body_types::{
+        CompletionSummary, CompletionWindow, Priority, ProjectPage, TagPage, TaskPage, TaskStatus,
+        WitResult,
+    },
 };
 use rusqlite::{Connection, Row, Rows, params_from_iter, types::Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +34,12 @@ const CURSOR_TEXT_BYTES: usize = 163;
 // The cursor replaces JSON null with an unescaped, quoted base64url string.
 const CURSOR_JSON_EXTRA_BYTES: usize = CURSOR_TEXT_BYTES + 2 - "null".len();
 const CURSOR_INPUT_BYTES_MAX: usize = 512;
+const COMPLETION_WINDOW_DAYS_MAX: i32 = 31;
+const COMPLETION_QUERY_LIMIT: i64 = MAX_ANALYSIS_TASK_READ as i64 + 1;
+// There is no completion-date index. Require a seek to the completed status
+// and cap the candidate rows, not the matches: a narrow window can still be
+// too expensive to count exactly.
+const COMPLETION_QUERY_SQL: &str = "SELECT completed_at FROM tasks INDEXED BY idx_tasks_status WHERE status = 'completed' LIMIT ?1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueryKind {
@@ -153,6 +164,126 @@ pub(crate) fn query_tags(
     let now = unix_now()?;
     keys.refresh(profile_dir, now)?;
     query_tags_at(connection, keys, query, now)
+}
+
+pub(crate) fn count_completed(
+    connection: &Connection,
+    window: Option<CompletionWindow>,
+) -> Result<CompletionSummary, PluginQueryError> {
+    let zone = TimeZone::try_system().map_err(|_| PluginQueryError::Unavailable)?;
+    count_completed_at(connection, window, Timestamp::now(), &zone)
+}
+
+fn count_completed_at(
+    connection: &Connection,
+    window: Option<CompletionWindow>,
+    now: Timestamp,
+    zone: &TimeZone,
+) -> Result<CompletionSummary, PluginQueryError> {
+    let bounds = window
+        .as_ref()
+        .map(|window| {
+            let from = parse_completion_date(&window.from)?;
+            let before = parse_completion_date(&window.before)?;
+            let days = from
+                .until(before)
+                .map_err(|_| PluginQueryError::InvalidInput)?
+                .get_days();
+            if !(1..=COMPLETION_WINDOW_DAYS_MAX).contains(&days) {
+                return Err(PluginQueryError::InvalidInput);
+            }
+            Ok((from, before, days))
+        })
+        .transpose()?;
+    let as_of_date = zone.to_datetime(now).date();
+    let tx = connection
+        .unchecked_transaction()
+        .map_err(|_| PluginQueryError::Unavailable)?;
+    let (from, before, days) = match bounds {
+        Some(bounds) => bounds,
+        None => {
+            let settings = crate::settings_ops::load_settings_tx(&tx)
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            let offset = settings
+                .date_time
+                .week_start
+                .offset_of(as_of_date.weekday());
+            let from = as_of_date
+                .checked_sub(i64::from(offset).days())
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            let before = from
+                .checked_add(7.days())
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            (from, before, 7)
+        }
+    };
+    let mut daily = vec![0; days as usize];
+    select_completed(&tx, from, before, zone, &mut daily)?;
+    tx.commit().map_err(|_| PluginQueryError::Unavailable)?;
+    Ok(CompletionSummary {
+        as_of_date: as_of_date.to_string(),
+        from: from.to_string(),
+        before: before.to_string(),
+        count: daily.iter().sum(),
+        daily,
+    })
+}
+
+fn parse_completion_date(value: &str) -> Result<Date, PluginQueryError> {
+    if value.len() != 10
+        || !value.bytes().enumerate().all(|(index, byte)| match index {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+    {
+        return Err(PluginQueryError::InvalidInput);
+    }
+    value.parse().map_err(|_| PluginQueryError::InvalidInput)
+}
+
+fn select_completed(
+    connection: &Connection,
+    from: Date,
+    before: Date,
+    zone: &TimeZone,
+    daily: &mut [u32],
+) -> Result<(), PluginQueryError> {
+    let mut statement = connection
+        .prepare_cached(COMPLETION_QUERY_SQL)
+        .map_err(|_| PluginQueryError::Unavailable)?;
+    let mut rows = statement
+        .query([COMPLETION_QUERY_LIMIT])
+        .map_err(|_| PluginQueryError::Unavailable)?;
+    for _ in 0..MAX_ANALYSIS_TASK_READ {
+        let Some(row) = rows.next().map_err(|_| PluginQueryError::Unavailable)? else {
+            return Ok(());
+        };
+        let completed_at: Timestamp = row
+            .get_ref(0)
+            .map_err(|_| PluginQueryError::Unavailable)?
+            .as_str()
+            .map_err(|_| PluginQueryError::Unavailable)?
+            .parse()
+            .map_err(|_| PluginQueryError::Unavailable)?;
+        // Map each instant to its local date. A civil midnight can be skipped
+        // or repeated; starting from instants avoids picking a wall-clock offset.
+        let date = zone.to_datetime(completed_at).date();
+        if from <= date && date < before {
+            let offset = from
+                .until(date)
+                .map_err(|_| PluginQueryError::Unavailable)?
+                .get_days();
+            daily[offset as usize] += 1;
+        }
+    }
+    if rows
+        .next()
+        .map_err(|_| PluginQueryError::Unavailable)?
+        .is_some()
+    {
+        return Err(PluginQueryError::OperationTooLarge);
+    }
+    Ok(())
 }
 
 fn unix_now() -> Result<u64, PluginQueryError> {

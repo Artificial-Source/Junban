@@ -3251,6 +3251,108 @@
         ]
       }
     },
+    "/api/v1/backup/validate": {
+      "post": {
+        "tags": ["routes::recovery"],
+        "operationId": "validate_backup",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Backup passed restore preparation without replacing live data"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/calendar/tasks": {
       "get": {
         "tags": ["routes"],
@@ -9135,7 +9237,7 @@
           {
             "name": "view",
             "in": "query",
-            "description": "Exact built-in view preset. Structured filters are applied in addition.",
+            "description": "Apply a view preset plus any filters. Today includes pending tasks due today or earlier.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/TaskViewPresetDto"
@@ -9144,6 +9246,7 @@
           {
             "name": "search",
             "in": "query",
+            "description": "Search title and description for text. Check the returned titles and IDs before editing.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9152,6 +9255,7 @@
           {
             "name": "status",
             "in": "query",
+            "description": "Comma-separated pending, completed, or cancelled. Omit for no additional status filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9215,7 +9319,7 @@
           {
             "name": "due_on",
             "in": "query",
-            "description": "Civil due date filter (`YYYY-MM-DD`).",
+            "description": "Match exactly this civil due date (YYYY-MM-DD), not overdue dates.",
             "required": false,
             "schema": {
               "type": "string",
@@ -9253,6 +9357,7 @@
           {
             "name": "overdue",
             "in": "query",
+            "description": "True matches pending tasks due strictly before the owner's current civil date.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -9269,6 +9374,7 @@
           {
             "name": "cursor",
             "in": "query",
+            "description": "Pass the previous page's next_cursor with unchanged filters and sort.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10426,6 +10532,121 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/recurrence-preview": {
+      "post": {
+        "tags": ["routes::recurrence_preview"],
+        "operationId": "preview_task_recurrence",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurrencePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurrencePreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12425,7 +12646,7 @@
           {
             "name": "date",
             "in": "query",
-            "description": "Civil date filter (`YYYY-MM-DD`). Defaults to server-local today.",
+            "description": "One civil date (YYYY-MM-DD). Omit to use the owner's current local date.",
             "required": false,
             "schema": {
               "type": "string",
@@ -14651,7 +14872,9 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "Supply each selected task UUID exactly once; at most 500 tasks per request.",
+            "maxItems": 500
           }
         },
         "additionalProperties": false
@@ -15048,7 +15271,9 @@
             "type": "boolean"
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "description": "Six-digit RGB color, for example `#2D6A4F`.",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
           },
           "favorite": {
             "type": "boolean"
@@ -15126,7 +15351,9 @@
         "required": ["name", "color"],
         "properties": {
           "color": {
-            "type": "string"
+            "type": "string",
+            "description": "Six-digit RGB color, for example `#2D6A4F`.",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
           },
           "name": {
             "type": "string"
@@ -15157,7 +15384,8 @@
           },
           "due_date": {
             "type": ["string", "null"],
-            "format": "date"
+            "format": "date",
+            "description": "First due date for a recurring task; use an owner civil date (YYYY-MM-DD)."
           },
           "due_time": {
             "oneOf": [
@@ -15189,7 +15417,8 @@
             "format": "uuid"
           },
           "recurrence_rule": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Use Junban recurrence syntax, such as `weekly`, `weekdays`, or `every 2 weeks`."
           },
           "section_id": {
             "type": ["string", "null"],
@@ -15808,7 +16037,8 @@
             "type": "string"
           },
           "fingerprint": {
-            "type": "string"
+            "type": "string",
+            "description": "The preview's `content_fingerprint`; send the same bytes and format."
           },
           "format": {
             "$ref": "#/components/schemas/TransferFormatDto"
@@ -16404,6 +16634,10 @@
         "type": "object",
         "required": ["input"],
         "properties": {
+          "include_tokens": {
+            "type": "boolean",
+            "description": "Include exact source spans for interactive editing. Omit for plain parsing."
+          },
           "input": {
             "type": "string"
           }
@@ -16473,7 +16707,9 @@
             "type": ["boolean", "null"]
           },
           "color": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Six-digit RGB color, for example `#2D6A4F`.",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
           },
           "favorite": {
             "type": ["boolean", "null"]
@@ -16616,7 +16852,9 @@
         "type": "object",
         "properties": {
           "color": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Six-digit RGB color, for example `#2D6A4F`.",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
           },
           "name": {
             "type": ["string", "null"]
@@ -16702,7 +16940,8 @@
             "type": ["array", "null"],
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Replace the entire tag list with these exact IDs. Omit to keep existing tags."
           },
           "title": {
             "type": ["string", "null"]
@@ -18011,6 +18250,11 @@
         "type": "object",
         "required": ["title", "tag_names", "someday"],
         "properties": {
+          "as_of_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Owner civil date used for this preview's relative dates."
+          },
           "deadline": {
             "type": ["string", "null"],
             "format": "date-time"
@@ -18052,6 +18296,47 @@
           },
           "title": {
             "type": "string"
+          },
+          "tokens": {
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/QuickEntryTokenDto"
+            }
+          }
+        }
+      },
+      "QuickEntryFieldDto": {
+        "type": "string",
+        "enum": [
+          "due_date",
+          "priority",
+          "project_name",
+          "tag_names",
+          "estimated_minutes",
+          "dread",
+          "someday",
+          "deadline",
+          "recurrence_rule"
+        ]
+      },
+      "QuickEntryTokenDto": {
+        "type": "object",
+        "required": ["field", "start", "end"],
+        "properties": {
+          "end": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Exclusive UTF-16 offset into the original input.",
+            "minimum": 0
+          },
+          "field": {
+            "$ref": "#/components/schemas/QuickEntryFieldDto"
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Inclusive UTF-16 offset into the original input.",
+            "minimum": 0
           }
         }
       },
@@ -18065,6 +18350,81 @@
           },
           "restart_required": {
             "type": "boolean"
+          }
+        }
+      },
+      "RecurrencePreviewOccurrence": {
+        "type": "object",
+        "required": ["due_date"],
+        "properties": {
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_instant": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "due_time": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LocalDueTimeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RecurrencePreviewRequest": {
+        "type": "object",
+        "required": ["base_revision", "recurrence_rule", "due_date", "due_time"],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "due_date": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "due_time": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LocalDueTimeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recurrence_rule": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecurrencePreviewResponse": {
+        "type": "object",
+        "required": ["base_revision", "as_of_date", "occurrences"],
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "occurrences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecurrencePreviewOccurrence"
+            },
+            "maxItems": 3
           }
         }
       },
@@ -18434,7 +18794,8 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "All current slot member IDs, exactly once, in their new order. Use append/remove to change membership."
           }
         },
         "additionalProperties": false
@@ -18494,7 +18855,8 @@
         "properties": {
           "remind_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Set or replace the reminder at this RFC 3339 instant with offset or Z. Does not change the due date."
           }
         },
         "additionalProperties": false
@@ -19268,10 +19630,12 @@
         "properties": {
           "as_of_date": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "Current civil date sampled by the owner for this list."
           },
           "next_cursor": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Continue with the same filters and sort. Absent when no pages remain."
           },
           "revision": {
             "type": "integer",
@@ -19668,7 +20032,8 @@
         ],
         "properties": {
           "content_fingerprint": {
-            "type": "string"
+            "type": "string",
+            "description": "Pass this value as `fingerprint` with the same content and format when applying."
           },
           "drafts": {
             "type": "array",

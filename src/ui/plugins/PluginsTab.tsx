@@ -5,7 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Puzzle, Search, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { CommittedEventDto } from "../api/client";
+import { ApiError, type CommittedEventDto } from "../api/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { DesktopPluginWarning } from "../desktop/DesktopStatus";
@@ -113,6 +113,10 @@ function PluginsTabBody({
   const [searchQuery, setSearchQuery] = useState(fixture?.searchQuery ?? "");
   const [showSafetyDialog, setShowSafetyDialog] = useState(Boolean(fixture?.openSafetyDialog));
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unconfirmedToggle, setUnconfirmedToggle] = useState<Pick<
+    InstalledPlugin,
+    "pluginId" | "packageGeneration" | "desiredEnabled"
+  > | null>(null);
   const [settingValues, setSettingValues] = useState<Record<string, PluginSetting[]>>(
     fixture?.settingValues ?? {},
   );
@@ -138,6 +142,14 @@ function PluginsTabBody({
         transport.getCommunityPolicy(),
       ]);
       setPlugins(list);
+      setUnconfirmedToggle((pending) => {
+        if (!pending) return null;
+        const current = list.find((plugin) => plugin.pluginId === pending.pluginId);
+        return current?.packageGeneration === pending.packageGeneration &&
+          current.desiredEnabled !== pending.desiredEnabled
+          ? pending
+          : null;
+      });
       setPolicy(community);
       setLoadState("ready");
       setLoadError(null);
@@ -300,6 +312,7 @@ function PluginsTabBody({
       return;
     }
     setToggling((prev) => new Set(prev).add(pluginId));
+    setUnconfirmedToggle(null);
     try {
       setActionError(null);
       if (plugin.desiredEnabled) {
@@ -311,7 +324,17 @@ function PluginsTabBody({
       // contributions after the operator's activation transition has settled.
       await Promise.all([refresh(), refreshContributions()]);
     } catch (error) {
-      setActionError(pluginActionError(error, "Failed to toggle plugin"));
+      if (error instanceof ApiError && error.status < 500 && error.status !== 408) {
+        setActionError(pluginActionError(error, "Failed to toggle plugin"));
+      } else {
+        // A lost reply doesn't tell us whether the server applied the change.
+        setUnconfirmedToggle({
+          pluginId,
+          packageGeneration: plugin.packageGeneration,
+          desiredEnabled: !plugin.desiredEnabled,
+        });
+        await Promise.all([refresh(), refreshContributions()]);
+      }
     } finally {
       setToggling((prev) => {
         const next = new Set(prev);
@@ -380,6 +403,12 @@ function PluginsTabBody({
     }
   };
 
+  const actionNotice =
+    actionError ??
+    (unconfirmedToggle
+      ? "Junban couldn't confirm the change. Check the extension's status before trying again."
+      : null);
+
   return (
     <>
       <DesktopPluginWarning />
@@ -424,9 +453,9 @@ function PluginsTabBody({
         </div>
       )}
 
-      {actionError && (
+      {actionNotice && (
         <div className="mb-4 text-sm text-error" role="alert">
-          <p>{actionError}</p>
+          <p>{actionNotice}</p>
         </div>
       )}
 

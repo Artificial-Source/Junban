@@ -1667,6 +1667,10 @@ fn api_route_table() -> Router<ServerState> {
             post(undo_operation),
         )
         .route("/api/v1/parse/quick-entry", post(parse_quick_entry_route))
+        .route(
+            "/api/v1/tasks/{task_id}/recurrence-preview",
+            post(routes::recurrence_preview::preview_task_recurrence),
+        )
         .route("/api/v1/parse/filter", post(parse_filter_route))
         .route("/api/v1/parse/text-import", post(parse_text_import_route))
         .route(
@@ -1817,8 +1821,13 @@ fn api_route_table() -> Router<ServerState> {
             "/api/v1/exports/tasks",
             get(export_tasks).layer(DefaultBodyLimit::max(MAX_TRANSFER_BODY_BYTES)),
         )
-        // Backup download has no request body; restore needs a dedicated 512 MiB ceiling.
+        // Checking and restoring share the complete-backup upload ceiling.
         .route("/api/v1/backup", get(create_backup))
+        .route(
+            "/api/v1/backup/validate",
+            post(routes::recovery::validate_backup)
+                .layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
+        )
         .route(
             "/api/v1/backup/restore",
             post(restore_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
@@ -1947,6 +1956,22 @@ async fn maintenance_guard(
         return next.run(request).await;
     }
     if !restore && let Some(_admission) = gate.try_admit() {
+        if !matches!(*request.method(), Method::GET | Method::HEAD)
+            && path.starts_with("/api/v1/")
+            && let Some(expected) = request.headers().get("x-junban-event-epoch")
+        {
+            // Admission holds cutover off until the handler finishes. A prior
+            // sync-state GET alone cannot fence a replay across restore and restart.
+            let id = request
+                .extensions()
+                .get::<RequestId>()
+                .expect("security guard");
+            match state.service.get_sync_state().await {
+                Ok(sync) if expected.as_bytes() == sync.event_epoch.as_bytes() => {}
+                Ok(_) => return routes::event_reset_required(id).into_response(),
+                Err(error) => return ApiError::from_app(error, id).into_response(),
+            }
+        }
         return next.run(request).await;
     }
 
@@ -2640,6 +2665,7 @@ impl Modify for SecurityAddon {
         routes::list_task_activity,
         routes::undo_operation,
         routes::parse_quick_entry_route,
+        routes::recurrence_preview::preview_task_recurrence,
         routes::parse_filter_route,
         routes::parse_text_import_route,
         routes::events,
@@ -2712,6 +2738,7 @@ impl Modify for SecurityAddon {
         routes::apply_import,
         routes::export_tasks,
         routes::create_backup,
+        routes::recovery::validate_backup,
         routes::restore_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
@@ -2814,6 +2841,11 @@ impl Modify for SecurityAddon {
         dto::MutationResponse,
         dto::ParseQuickEntryRequest,
         dto::QuickEntryDto,
+        dto::QuickEntryFieldDto,
+        dto::QuickEntryTokenDto,
+        routes::recurrence_preview::RecurrencePreviewRequest,
+        routes::recurrence_preview::RecurrencePreviewOccurrence,
+        routes::recurrence_preview::RecurrencePreviewResponse,
         dto::ParseFilterRequest,
         dto::ParsedFilterResponse,
         dto::TaskFilterDto,

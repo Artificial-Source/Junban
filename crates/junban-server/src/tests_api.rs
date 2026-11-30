@@ -503,6 +503,123 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
 }
 
 #[tokio::test]
+async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
+    let context = TestContext::new();
+    let sync = get_json(&context, "/api/v1/sync-state").await.1;
+    let epoch = sync["event_epoch"].as_str().unwrap();
+    let operation = Uuid::new_v4().to_string();
+    let submit = |epoch: &str| {
+        operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-junban-event-epoch", epoch)
+            .body(Body::from(r#"{"title":"Check saved task"}"#))
+            .unwrap()
+    };
+    let stale = context.request(submit("previous-workspace")).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "event_reset_required");
+    let accepted = context.request(submit(epoch)).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let replay = context.request(submit(epoch)).await;
+    assert_eq!(json(accepted).await, json(replay).await);
+    assert_eq!(
+        list_titles(&context, "search=Check").await,
+        ["Check saved task"]
+    );
+}
+
+#[tokio::test]
+async fn task_date_error_names_only_the_field_not_the_input() {
+    let context = TestContext::new();
+    let response = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"title":"task","due_date":"private-canary"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(
+        body["error"]["fields"]["due_date"],
+        "use a real YYYY-MM-DD date"
+    );
+    assert!(!body.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
+async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
+    let context = TestContext::new();
+    let input = "𝄞 rehearsal 2090-07-21 p2";
+    let parse = |body: Value| {
+        authenticated(Method::POST, "/api/v1/parse/quick-entry")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let plain = json(context.request(parse(json!({"input": input}))).await).await;
+    assert!(plain.get("tokens").is_none() && plain.get("as_of_date").is_none());
+    let with_tokens = context
+        .request(parse(json!({"input": input, "include_tokens": true})))
+        .await;
+    assert_eq!(with_tokens.status(), StatusCode::OK);
+    let mut rich = json(with_tokens).await;
+    let fields = rich.as_object_mut().unwrap();
+    let tokens = fields.remove("tokens").unwrap();
+    let date = fields.remove("as_of_date").unwrap();
+    assert!(date.as_str().unwrap().parse::<jiff::civil::Date>().is_ok());
+    assert_eq!(rich["due_date"], "2090-07-21");
+    assert_eq!(rich, plain);
+    let offset = "𝄞 rehearsal ".encode_utf16().count();
+    assert_eq!(
+        tokens,
+        json!([
+            {"field": "due_date", "start": offset, "end": offset + 10},
+            {"field": "priority", "start": offset + 11, "end": offset + 13},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
+    let context = TestContext::new();
+    let preview = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"format":"markdown","content":"- [ ] Original"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let fingerprint = json(preview).await["content_fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let apply = context.request(
+        operation_header(authenticated(Method::POST, "/api/v1/imports/apply"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "format": "markdown", "content": "- [ ] Different", "fingerprint": fingerprint
+            }).to_string()))
+            .unwrap()
+    ).await;
+    assert_eq!(apply.status(), StatusCode::CONFLICT);
+    let error = json(apply).await;
+    assert_eq!(error["error"]["code"], "conflict");
+    assert_eq!(
+        error["error"]["fields"]["fingerprint"],
+        "The file changed. Preview it again."
+    );
+    assert!(list_titles(&context, "search=Different").await.is_empty());
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context
@@ -5121,6 +5238,63 @@ async fn create_automation_via_api(
     assert!(meta.get("token").is_none());
     assert!(meta.get("token_sha256").is_none());
     (id.to_string(), token, meta)
+}
+
+#[tokio::test]
+async fn recurrence_preview_requires_read_and_never_changes_the_task_or_revision() {
+    let context = TestContext::new();
+    let (_, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_, data_token, _) = create_automation_via_api(&context, &["data"]).await;
+    let created = create_task(&context, "Review subscription").await;
+    let uri = format!(
+        "/api/v1/tasks/{}/recurrence-preview",
+        task_id_from(&created)
+    );
+    let revision = created["event"]["snapshot"]["task"]["revision"]
+        .as_u64()
+        .unwrap();
+    let before = get_json(&context, "/api/v1/sync-state").await.1;
+    let preview = |token: &str, base_revision| {
+        bearer(Method::POST, &uri, token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "base_revision": base_revision, "recurrence_rule": "monthly",
+                    "due_date": "2090-01-31", "due_time": null,
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        context
+            .request(preview(&data_token, revision))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        context
+            .request(preview(&read_token, revision + 1))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let response = context.request(preview(&read_token, revision)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["base_revision"], revision);
+    assert_eq!(
+        body["occurrences"],
+        json!([
+            {"due_date": "2090-02-28"}, {"due_date": "2090-03-31"}, {"due_date": "2090-04-30"},
+        ])
+    );
+    assert_eq!(get_json(&context, "/api/v1/sync-state").await.1, before);
+    assert_eq!(
+        list_titles(&context, "status=pending").await,
+        ["Review subscription"]
+    );
 }
 
 #[tokio::test]

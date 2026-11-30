@@ -708,6 +708,7 @@ fn json_intent_turns_clap_failures_into_one_redacted_json_error() {
         assert_eq!(stdout.lines().count(), 1, "args={args:?}");
         let value: Value = serde_json::from_str(stdout.trim()).unwrap();
         assert_eq!(value["error"]["code"], "argument_parse_failed");
+        assert_eq!(value["usage"], "junban --help");
         assert!(!stdout.contains("inline-secret-value"));
         assert!(!stdout.contains("not-a-number"));
     }
@@ -719,6 +720,56 @@ fn json_intent_turns_clap_failures_into_one_redacted_json_error() {
     assert!(!human_error.status.success());
     assert!(human_error.stdout.is_empty());
     assert!(String::from_utf8_lossy(&human_error.stderr).contains("Usage:"));
+}
+
+#[test]
+fn json_help_and_version_are_successful_information() {
+    for (args, key, expected) in [
+        (
+            &["--json", "plan", "calendar", "--help"][..],
+            "help",
+            "--from",
+        ),
+        (
+            &["--json", "--version"][..],
+            "version",
+            env!("CARGO_PKG_VERSION"),
+        ),
+    ] {
+        let output = junban().args(args).output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1);
+        let value: Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value[key].as_str().unwrap().contains(expected));
+        assert!(value.get("error").is_none());
+    }
+}
+
+#[test]
+fn empty_task_edit_is_a_usage_error_before_connecting() {
+    let output = junban()
+        .args([
+            "--json",
+            "--server",
+            "http://127.0.0.1:1",
+            "task",
+            "edit",
+            "00000000-0000-4000-8000-000000000001",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "task_edit_empty");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("supply at least one field")
+    );
 }
 
 #[test]

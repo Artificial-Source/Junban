@@ -18,7 +18,8 @@ export function ConnectionScreen({ rejected = false }: { rejected?: boolean }) {
             : "Open the connection link from the person running Junban."}
         </p>
         <details className="mx-auto max-w-sm text-left text-sm text-on-surface-secondary">
-          <summary className="cursor-pointer rounded-md px-2 py-2 font-medium text-on-surface hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          {/* Chromium can paint the forced tap highlight over the label. Keep the system palette. */}
+          <summary className="cursor-pointer rounded-md px-2 py-2 font-medium text-on-surface hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus forced-colors:forced-color-adjust-none forced-colors:bg-[Canvas] forced-colors:text-[CanvasText] forced-colors:[-webkit-tap-highlight-color:transparent] forced-colors:hover:underline forced-colors:active:underline">
             Running Junban yourself?
           </summary>
           <ol className="mt-2 list-decimal space-y-2 pl-6">

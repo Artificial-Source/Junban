@@ -1,6 +1,5 @@
 /**
- * Restore cutover must call enterRestartRequired only after an authoritative
- * restart_required response — not before preflight and not on failure.
+ * Backup checks and restores go through separate controls and report distinct outcomes.
  *
  * @vitest-environment jsdom
  */
@@ -17,6 +16,20 @@ const showToast = vi.fn();
 const refreshCatalog = vi.fn();
 const runMutation = vi.fn();
 const restoreBackup = vi.fn();
+const validateBackup = vi.fn();
+const createBackup = vi.fn();
+const getHealth = vi.fn();
+const isDesktop = vi.fn();
+const finishDownload = vi.fn();
+
+vi.mock("../../desktop/bridge", () => ({
+  isDesktop: () => isDesktop(),
+  desktop: {
+    prepareDownload: async () => {},
+    bindDownload: async () => true,
+    finishDownload: (url: string) => finishDownload(url),
+  },
+}));
 
 vi.mock("../../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
@@ -32,10 +45,12 @@ vi.mock("../../api/client", async () => {
   return {
     ...actual,
     restoreBackup: (body: Blob) => restoreBackup(body),
+    validateBackup: (file: File) => validateBackup(file),
+    getHealth: () => getHealth(),
     previewImport: vi.fn(),
     applyImport: vi.fn(),
     exportTasks: vi.fn(),
-    createBackup: vi.fn(),
+    createBackup: () => createBackup(),
   };
 });
 
@@ -51,6 +66,11 @@ beforeEach(() => {
   refreshCatalog.mockReset();
   runMutation.mockReset();
   restoreBackup.mockReset();
+  validateBackup.mockReset();
+  createBackup.mockReset();
+  getHealth.mockReset().mockResolvedValue({ restart_required: false });
+  isDesktop.mockReset().mockReturnValue(false);
+  finishDownload.mockReset();
 });
 
 afterEach(() => {
@@ -58,6 +78,8 @@ afterEach(() => {
     root.unmount();
   });
   container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function mount() {
@@ -66,34 +88,166 @@ function mount() {
   });
 }
 
-async function stageAndConfirmRestore(fileName = "profile.junban-backup") {
-  const input = container.querySelector(
-    'input[aria-label="Backup file to restore"]',
-  ) as HTMLInputElement | null;
-  expect(input).not.toBeNull();
-
-  const file = new File([new Uint8Array([1, 2, 3])], fileName, {
-    type: "application/octet-stream",
-  });
-  await act(async () => {
-    Object.defineProperty(input, "files", {
-      configurable: true,
-      value: [file],
-    });
-    input!.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-
-  const confirm = Array.from(container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Restore backup",
+function button(label: string): HTMLButtonElement {
+  const matched = [...container.querySelectorAll("button")].find(
+    (item) => item.textContent?.trim() === label,
   );
-  expect(confirm).toBeTruthy();
+  expect(matched, label).toBeDefined();
+  return matched!;
+}
+
+async function selectBackup(action: "check" | "restore", name = "profile.junban-backup") {
+  const input = container.querySelector<HTMLInputElement>(
+    `input[aria-label="Backup file to ${action}"]`,
+  )!;
+  const file = new File([new Uint8Array([1, 2, 3])], name, { type: "application/octet-stream" });
   await act(async () => {
-    confirm!.click();
-    await Promise.resolve();
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  return file;
+}
+
+async function stageAndConfirmRestore() {
+  await selectBackup("restore");
+  await act(async () => {
+    button("Replace tasks and settings").click();
   });
 }
 
+describe("DataTab backup check", () => {
+  it("checks the selected file without opening restore or reporting a restart", async () => {
+    let confirmCheck!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      confirmCheck = resolve;
+    });
+    validateBackup.mockReturnValue(pending);
+    mount();
+
+    const file = await selectBackup("check");
+    expect(validateBackup).toHaveBeenCalledExactlyOnceWith(file);
+    expect(container.textContent).toContain("Checking profile.junban-backup…");
+    expect(button("Restore a backup…").disabled).toBe(true);
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(restoreBackup).not.toHaveBeenCalled();
+
+    await act(async () => confirmCheck());
+    expect(container.textContent).toContain(
+      "Backup checked. You can restore from “profile.junban-backup”",
+    );
+    expect(container.textContent).toContain("Your tasks haven’t changed.");
+    expect(button("Restore a backup…").disabled).toBe(false);
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("offers another file for a rejected backup, without calling restore", async () => {
+    validateBackup.mockRejectedValue(
+      new ApiError("internal validation detail", {
+        status: 422,
+        code: "validation_error",
+        retryable: false,
+        requestId: "req-check",
+      }),
+    );
+    mount();
+    await selectBackup("check", "broken.junban-backup");
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("This version of Junban can’t restore this file.");
+    expect(alert?.textContent).toContain("The file is invalid or unsupported.");
+    expect(alert?.textContent).not.toContain("internal validation detail");
+    expect(button("Choose another file").disabled).toBe(false);
+    expect(restoreBackup).not.toHaveBeenCalled();
+  });
+
+  it("reports an interrupted check separately from an unreadable backup", async () => {
+    validateBackup.mockRejectedValue(new Error("network disconnected"));
+    mount();
+    await selectBackup("check");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Couldn’t finish checking. Try again.",
+    );
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+  });
+});
+
+describe("DataTab creates a backup", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:backup";
+        static revokeObjectURL = () => {};
+      },
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    createBackup.mockResolvedValue({
+      filename: "browser.junban-backup",
+      blob: new Blob(["backup"]),
+    });
+  });
+
+  it("only reports that the browser began the download with its suggested basename", async () => {
+    mount();
+    await act(async () => button("Create backup").click());
+    expect(container.textContent).toContain(
+      "Download started: browser.junban-backup. Find it in your browser’s downloads.",
+    );
+    expect(container.textContent).not.toContain("Saved to Downloads");
+  });
+
+  it("waits for the native download result and reports the final basename", async () => {
+    isDesktop.mockReturnValue(true);
+    let finish!: (name: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    finishDownload.mockReturnValue(pending);
+    mount();
+    await act(async () => button("Create backup").click());
+    expect(container.textContent).toContain("Creating backup…");
+    expect(container.textContent).not.toContain("Saved to Downloads");
+
+    await act(async () => finish("junban (1).junban-backup"));
+    expect(container.textContent).toContain("Saved to Downloads: junban (1).junban-backup");
+  });
+
+  it.each([
+    ["Download was cancelled", "Download cancelled."],
+    ["The download did not complete", "Couldn’t create the backup. Try again."],
+  ])("reports native failure %s without claiming the file was saved", async (error, message) => {
+    isDesktop.mockReturnValue(true);
+    finishDownload.mockRejectedValue(new Error(error));
+    mount();
+    await act(async () => button("Create backup").click());
+    expect(container.textContent).toContain(message);
+    expect(container.textContent).not.toContain("Saved to Downloads");
+  });
+});
+
 describe("DataTab restore restart-required", () => {
+  it.each(["Cancel", "Escape"])(
+    "focuses Cancel, and %s never uploads or leaves focus behind",
+    async (action) => {
+      mount();
+      const opener = button("Restore a backup…");
+      await selectBackup("restore");
+      expect(document.activeElement).toBe(button("Cancel"));
+      expect(restoreBackup).not.toHaveBeenCalled();
+      expect(validateBackup).not.toHaveBeenCalled();
+
+      await act(async () => {
+        if (action === "Cancel") button("Cancel").click();
+        else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      expect(restoreBackup).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Restore cancelled.");
+    },
+  );
+
   it("calls enterRestartRequired after successful restore with restart_required", async () => {
     restoreBackup.mockResolvedValue({ restart_required: true });
     mount();
@@ -103,15 +257,15 @@ describe("DataTab restore restart-required", () => {
 
     expect(restoreBackup).toHaveBeenCalledTimes(1);
     expect(enterRestartRequired).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("Restart required");
-    expect(showToast).toHaveBeenCalledWith("info", "Restart required after restore");
+    expect(container.textContent).toContain("Restore complete. Restart Junban to continue.");
+    expect(showToast).not.toHaveBeenCalled();
   });
 
   it("does not call enterRestartRequired when restore fails", async () => {
     restoreBackup.mockRejectedValue(
       new ApiError("Restore rejected", {
-        status: 400,
-        code: "bad_backup",
+        status: 422,
+        code: "validation_error",
         retryable: false,
         requestId: "req-restore-fail",
       }),
@@ -122,9 +276,46 @@ describe("DataTab restore restart-required", () => {
 
     expect(restoreBackup).toHaveBeenCalledTimes(1);
     expect(enterRestartRequired).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Restore rejected");
-    expect(container.textContent).not.toContain("Restart required. Stop and start");
+    expect(container.textContent).toContain("This version of Junban can’t restore this file.");
+    expect(container.textContent).not.toContain("Restore complete");
   });
+
+  it("reports known rollback as a failure that still requires restart", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Rolled back", {
+        status: 503,
+        code: "restore_rolled_back",
+        retryable: false,
+        requestId: "req-rollback",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("Your original tasks and settings are back.");
+    expect(container.textContent).toContain("Restart Junban before trying again.");
+    expect(container.textContent).not.toContain("Restore complete");
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+    expect(button("Restore a backup…").disabled).toBe(true);
+  });
+
+  it.each([true, false])(
+    "does not infer success from health restart_required=%s after a lost reply",
+    async (restartRequired) => {
+      restoreBackup.mockRejectedValue(new Error("connection interrupted"));
+      getHealth.mockResolvedValue({ restart_required: restartRequired });
+      mount();
+      await stageAndConfirmRestore();
+
+      expect(getHealth).toHaveBeenCalledTimes(1);
+      expect(restoreBackup).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("Couldn’t confirm the restore.");
+      expect(container.textContent).not.toContain("Restore complete");
+      expect(container.textContent).not.toContain("Your original tasks and settings are back.");
+      expect(enterRestartRequired).not.toHaveBeenCalled();
+      expect(button("Restore a backup…").disabled).toBe(restartRequired);
+    },
+  );
 
   it("does not suppress SSE before the restore response arrives", async () => {
     let resolveRestore: ((value: { restart_required: boolean }) => void) | undefined;
@@ -136,24 +327,9 @@ describe("DataTab restore restart-required", () => {
     );
     mount();
 
-    const input = container.querySelector(
-      'input[aria-label="Backup file to restore"]',
-    ) as HTMLInputElement;
-    const file = new File([new Uint8Array([9])], "profile.junban-backup");
-    await act(async () => {
-      Object.defineProperty(input, "files", { configurable: true, value: [file] });
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-
-    const confirm = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "Restore backup",
-    );
-    expect(confirm).toBeTruthy();
-
-    // Kick off restore without awaiting completion.
-    act(() => {
-      confirm!.click();
-    });
+    await selectBackup("restore");
+    act(() => button("Replace tasks and settings").click());
+    expect(button("Restoring…").disabled).toBe(true);
     await act(async () => {
       await Promise.resolve();
     });

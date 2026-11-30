@@ -63,6 +63,8 @@ import type {
   PatchTimeSlotRequest,
   ProfileResponse,
   QuickEntryDto,
+  RecurrencePreviewRequest,
+  RecurrencePreviewResponse,
   RelationListResponse,
   ReleaseReminderLeaseRequest,
   ReminderDeliveryLeaseDto,
@@ -112,6 +114,10 @@ const TOKEN_STORAGE_KEY = "junban-access-token";
 const TOKEN_INVALIDATED = "junban:token-invalidated";
 let tokenGeneration = 0;
 let desktopToken: string | null = null;
+
+export function getCredentialGeneration(): number {
+  return tokenGeneration;
+}
 
 /** Set the native launch bearer for this document only. */
 export function setDesktopToken(token: string): void {
@@ -438,8 +444,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 /**
- * Retry only ambiguous network failures, once, with the same key/body.
- * HTTP error envelopes and aborts are never retried.
+ * Retry an explicitly repeatable read once. Never use this to resolve an
+ * ambiguous write: only its owner knows the credential, epoch, body and key.
  */
 async function withNetworkRetry<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -510,22 +516,20 @@ async function sendJsonNoIdempotency<T>(
     body?: unknown;
   },
 ): Promise<T> {
-  return withNetworkRetry(async () => {
-    const headers =
-      options.body === undefined
-        ? authHeaders()
-        : { ...authHeaders(), "Content-Type": "application/json" };
-    return rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  });
+  const headers =
+    options.body === undefined
+      ? authHeaders()
+      : { ...authHeaders(), "Content-Type": "application/json" };
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -548,24 +552,26 @@ async function sendMutation<T>(
     operationId: string;
     body?: unknown;
     json?: boolean;
+    expectedEventEpoch?: string;
   },
 ): Promise<T> {
   const headers =
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
-  return withNetworkRetry(async () => {
-    return rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  });
+  if (options.expectedEventEpoch !== undefined) {
+    headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
+  }
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -592,9 +598,8 @@ export type AuthenticatedRequestOptions = {
    */
   timeoutMs?: number | null;
   /**
-   * Retry one ambiguous network failure with the same headers/body.
-   * Default: true for non-GET. Streaming POSTs must pass false — never
-   * auto-replay after an ambiguous dispatch.
+   * Opt in to one retry for a repeatable GET. A lost effect response never
+   * silently re-dispatches provider, plugin, or workspace authority.
    */
   retryNetwork?: boolean;
 };
@@ -624,7 +629,7 @@ export async function authenticatedFetch(
   options: AuthenticatedRequestOptions = {},
 ): Promise<Response> {
   const method = options.method ?? "GET";
-  const retryNetwork = options.retryNetwork ?? method !== "GET";
+  const retryNetwork = options.retryNetwork === true && method === "GET";
   const run = () =>
     rawFetch(
       path,
@@ -662,7 +667,7 @@ export async function authenticatedJson<T>(
       { timeoutMs: options.timeoutMs },
       parseResponse<T>,
     );
-  return (options.retryNetwork ?? method !== "GET") ? withNetworkRetry(run) : run();
+  return options.retryNetwork === true && method === "GET" ? withNetworkRetry(run) : run();
 }
 
 /**
@@ -725,16 +730,23 @@ export async function getTask(
 export async function createTask(
   body: CreateTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTask(
   taskId: string,
   body: PatchTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation(`/api/v1/tasks/${taskId}`, { method: "PATCH", operationId, body });
+  return sendMutation(`/api/v1/tasks/${taskId}`, {
+    method: "PATCH",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function deleteTask(taskId: string, operationId: string): Promise<MutationResponse> {
@@ -837,8 +849,9 @@ export async function deleteSection(
 export async function createTag(
   body: CreateTagRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tags", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tags", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTag(
@@ -970,10 +983,27 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // Parsers (read-only; no idempotency key)
 // ---------------------------------------------------------------------------
 
-export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
+export async function parseQuickEntry(
+  body: ParseQuickEntryRequest,
+  signal?: AbortSignal,
+): Promise<QuickEntryDto> {
   return authenticatedJson("/api/v1/parse/quick-entry", {
     method: "POST",
     body,
+    signal,
+    retryNetwork: false,
+  });
+}
+
+export function previewTaskRecurrence(
+  taskId: string,
+  body: RecurrencePreviewRequest,
+  signal?: AbortSignal,
+): Promise<RecurrencePreviewResponse> {
+  return authenticatedJson(`/api/v1/tasks/${taskId}/recurrence-preview`, {
+    method: "POST",
+    body,
+    signal,
     retryNetwork: false,
   });
 }
@@ -1193,21 +1223,25 @@ export async function rescheduleReminder(
   taskId: string,
   body: RescheduleReminderRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/reschedule`, {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
 export async function dismissReminder(
   taskId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/dismiss`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1348,24 +1382,34 @@ export async function createBackup(): Promise<DownloadArtifact> {
   });
 }
 
-/** Restore a complete backup artifact. Server responds with restart_required. */
-export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
-  const upload = () =>
-    rawFetch(
-      "/api/v1/backup/restore",
-      {
-        method: "POST",
-        headers: {
-          ...authHeaders(),
-          "Content-Type": "application/octet-stream",
-        },
-        body,
-      },
-      { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
-      parseResponse<RestoreResponse>,
-    );
-  // The desktop reconciles an unconfirmed cutover through health, not a second upload.
-  return isDesktop() ? upload() : withNetworkRetry(upload);
+function uploadBackup<T>(
+  path: string,
+  body: Blob,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  return rawFetch(
+    path,
+    {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/octet-stream" },
+      body,
+    },
+    { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
+    consume,
+  );
+}
+
+export function validateBackup(file: File): Promise<void> {
+  return uploadBackup("/api/v1/backup/validate", file, async (response) => {
+    await throwIfNotOk(response);
+    if (response.status !== 204)
+      throw new NetworkError("Couldn't confirm the backup check.", false);
+  });
+}
+
+/** Never automatically replay a possibly committed restore on either transport. */
+export function restoreBackup(body: Blob): Promise<RestoreResponse> {
+  return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
 }
 
 /** Effective Host allowlist (CLI + persisted). */
@@ -1404,10 +1448,12 @@ export async function clearDiagnostics(): Promise<void> {
 export async function undoOperation(
   sourceOperationId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/operations/${sourceOperationId}/undo`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 

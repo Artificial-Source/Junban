@@ -3,7 +3,7 @@
  * Preserves legacy gradient header + expand/settings chrome.
  */
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 import {
   BarChart3,
   CalendarDays,
@@ -122,6 +122,7 @@ export function PluginCard({
   const detailsId = useId();
   const toggleId = useId();
   const Icon = iconFor(plugin);
+  const toggleRef = useRef<HTMLInputElement>(null);
   const active = plugin.desiredEnabled && plugin.runtimeState.toLowerCase() === "active";
   const enabled = plugin.desiredEnabled;
   const permissions = plugin.requestedPermissions.map((permission) => permission.capability);
@@ -181,7 +182,7 @@ export function PluginCard({
             <p className="mt-0.5 text-xs text-on-surface-muted">by {author}</p>
           </div>
 
-          {isBundled ? (
+          {isBundled || !isRestricted ? (
             <label
               htmlFor={toggleId}
               className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${
@@ -190,6 +191,7 @@ export function PluginCard({
             >
               <span className="sr-only">{plugin.name}</span>
               <input
+                ref={toggleRef}
                 id={toggleId}
                 type="checkbox"
                 checked={enabled}
@@ -257,7 +259,11 @@ export function PluginCard({
             {needsApproval && !isRestricted && onRequestApproval ? (
               <button
                 type="button"
-                onClick={onRequestApproval}
+                onClick={() => {
+                  // On successful review this button disappears; the toggle remains.
+                  toggleRef.current?.focus({ preventScroll: true });
+                  onRequestApproval();
+                }}
                 disabled={mutationDisabled}
                 className="mt-2 rounded bg-accent-action px-3 py-1 text-xs text-on-accent-action hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
               >

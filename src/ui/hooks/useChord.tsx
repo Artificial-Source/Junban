@@ -1,5 +1,6 @@
 /** Server-confirmed keyboard shortcuts and two-key chord indicator. */
 import { useEffect, useRef, useState } from "react";
+import { TWO_KEY_CHORD_TIMEOUT_MS } from "../views/settings/keyboardShortcuts";
 
 export interface ShortcutCommand {
   id: string;
@@ -60,10 +61,13 @@ export function formatShortcutBinding(
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  return target.isContentEditable;
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      !!target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="spinbutton"]',
+      ))
+  );
 }
 
 /** Normalize keydown input to the persisted platform-independent spelling. */
@@ -91,7 +95,11 @@ export function normalizeKey(
 }
 
 export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord: ChordState } {
-  const [pendingChord, setPendingChord] = useState<string | null>(null);
+  const [indicator, setIndicator] = useState<{ enabled: boolean; pending: string | null }>({
+    enabled,
+    pending: null,
+  });
+  if (indicator.enabled !== enabled) setIndicator({ enabled, pending: null });
   const commandsRef = useRef(commands);
   commandsRef.current = commands;
   const pendingChordRef = useRef<string | null>(null);
@@ -101,7 +109,8 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
     if (!enabled) return;
 
     function clearChord() {
-      setPendingChord(null);
+      if (pendingChordRef.current === null) return;
+      setIndicator({ enabled, pending: null });
       pendingChordRef.current = null;
       if (chordTimerRef.current) {
         clearTimeout(chordTimerRef.current);
@@ -110,7 +119,18 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
     }
 
     function handleKeyDown(e: KeyboardEvent) {
-      if (isTypingTarget(e.target)) return;
+      if (
+        e.key === "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.key === "Process" ||
+        e.composedPath().some(isTypingTarget) ||
+        window.getSelection()?.isCollapsed === false
+      ) {
+        clearChord();
+        return;
+      }
+      if (e.repeat) return;
 
       const pressed = normalizeKey(e);
       if (!pressed) return;
@@ -131,10 +151,10 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
         const [first, second] = command.binding.split(" ");
         if (second && first === pressed) {
           e.preventDefault();
-          setPendingChord(pressed);
+          setIndicator({ enabled, pending: pressed });
           pendingChordRef.current = pressed;
           if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
-          chordTimerRef.current = setTimeout(clearChord, 1000);
+          chordTimerRef.current = setTimeout(clearChord, TWO_KEY_CHORD_TIMEOUT_MS);
           return;
         }
       }
@@ -148,14 +168,28 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
       }
     }
 
+    const clearOnEditorEntry = (event: FocusEvent) => {
+      if (event.composedPath().some(isTypingTarget)) clearChord();
+    };
+    const clearOnSelection = () => {
+      if (window.getSelection()?.isCollapsed === false) clearChord();
+    };
     window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", clearChord);
+    document.addEventListener("focusin", clearOnEditorEntry);
+    document.addEventListener("selectionchange", clearOnSelection);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", clearChord);
+      document.removeEventListener("focusin", clearOnEditorEntry);
+      document.removeEventListener("selectionchange", clearOnSelection);
+      pendingChordRef.current = null;
       if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
+      chordTimerRef.current = null;
     };
   }, [enabled]);
 
-  return { chord: { pending: pendingChord } };
+  return { chord: { pending: enabled ? indicator.pending : null } };
 }
 
 export function ChordIndicator({ chord }: { chord: ChordState }) {

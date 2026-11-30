@@ -5,7 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Puzzle, Search, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { CommittedEventDto } from "../api/client";
+import { ApiError, type CommittedEventDto } from "../api/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { DesktopPluginWarning } from "../desktop/DesktopStatus";
@@ -14,6 +14,7 @@ import { PluginCard } from "./components/PluginCard";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { Toggle } from "./components/Toggle";
 import { createPluginOperationId } from "./operation-id";
+import { usePlugins } from "./PluginProvider";
 import * as transport from "./transport";
 import { arePermissionsFullyGranted } from "./parsers";
 import type {
@@ -80,6 +81,7 @@ function PluginsTabBody({
   registerTaskEventHandler?: RegisterTaskEventHandler;
 }) {
   const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
+  const { refreshContributions } = usePlugins();
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(fixture?.plugins ?? []);
   const [policy, setPolicy] = useState<CommunityPolicy | null>(
     fixture
@@ -111,6 +113,10 @@ function PluginsTabBody({
   const [searchQuery, setSearchQuery] = useState(fixture?.searchQuery ?? "");
   const [showSafetyDialog, setShowSafetyDialog] = useState(Boolean(fixture?.openSafetyDialog));
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unconfirmedToggle, setUnconfirmedToggle] = useState<Pick<
+    InstalledPlugin,
+    "pluginId" | "packageGeneration" | "desiredEnabled"
+  > | null>(null);
   const [settingValues, setSettingValues] = useState<Record<string, PluginSetting[]>>(
     fixture?.settingValues ?? {},
   );
@@ -136,6 +142,14 @@ function PluginsTabBody({
         transport.getCommunityPolicy(),
       ]);
       setPlugins(list);
+      setUnconfirmedToggle((pending) => {
+        if (!pending) return null;
+        const current = list.find((plugin) => plugin.pluginId === pending.pluginId);
+        return current?.packageGeneration === pending.packageGeneration &&
+          current.desiredEnabled !== pending.desiredEnabled
+          ? pending
+          : null;
+      });
       setPolicy(community);
       setLoadState("ready");
       setLoadError(null);
@@ -241,7 +255,7 @@ function PluginsTabBody({
       await transport.replaceGrants(pluginId, permissionPlugin.packageGeneration, permissions, {
         operationId: createPluginOperationId(),
       });
-      if (!permissionPlugin.desiredEnabled) {
+      if (permissionPlugin.provenance === "bundled" && !permissionPlugin.desiredEnabled) {
         enabling = true;
         await transport.enablePlugin(pluginId, { operationId: createPluginOperationId() });
       }
@@ -298,6 +312,7 @@ function PluginsTabBody({
       return;
     }
     setToggling((prev) => new Set(prev).add(pluginId));
+    setUnconfirmedToggle(null);
     try {
       setActionError(null);
       if (plugin.desiredEnabled) {
@@ -305,9 +320,21 @@ function PluginsTabBody({
       } else {
         await transport.enablePlugin(pluginId, { operationId: createPluginOperationId() });
       }
-      await refresh();
+      // The workspace event can precede the runtime becoming ready. Discover
+      // contributions after the operator's activation transition has settled.
+      await Promise.all([refresh(), refreshContributions()]);
     } catch (error) {
-      setActionError(pluginActionError(error, "Failed to toggle plugin"));
+      if (error instanceof ApiError && error.status < 500 && error.status !== 408) {
+        setActionError(pluginActionError(error, "Failed to toggle plugin"));
+      } else {
+        // A lost reply doesn't tell us whether the server applied the change.
+        setUnconfirmedToggle({
+          pluginId,
+          packageGeneration: plugin.packageGeneration,
+          desiredEnabled: !plugin.desiredEnabled,
+        });
+        await Promise.all([refresh(), refreshContributions()]);
+      }
     } finally {
       setToggling((prev) => {
         const next = new Set(prev);
@@ -376,6 +403,12 @@ function PluginsTabBody({
     }
   };
 
+  const actionNotice =
+    actionError ??
+    (unconfirmedToggle
+      ? "Junban couldn't confirm the change. Check the extension's status before trying again."
+      : null);
+
   return (
     <>
       <DesktopPluginWarning />
@@ -420,9 +453,9 @@ function PluginsTabBody({
         </div>
       )}
 
-      {actionError && (
+      {actionNotice && (
         <div className="mb-4 text-sm text-error" role="alert">
-          <p>{actionError}</p>
+          <p>{actionNotice}</p>
         </div>
       )}
 
@@ -519,6 +552,7 @@ function PluginsTabBody({
                   onToggleExpand={() =>
                     setExpandedPlugin(expandedPlugin === plugin.pluginId ? null : plugin.pluginId)
                   }
+                  toggling={toggling.has(plugin.pluginId)}
                   onToggle={() => void handleToggle(plugin.pluginId)}
                   onRequestApproval={() => setPermissionPlugin(plugin)}
                   onRevoke={() => void handleRevoke(plugin.pluginId)}
@@ -564,16 +598,27 @@ function PluginsTabBody({
 
       <section className="mb-8">
         <div className="border-t border-border pt-6">
-          <button
-            type="button"
-            onClick={() => setBrowserOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover"
-          >
-            <Puzzle size={16} />
-            Browse Community Plugins
-          </button>
+          <div className="flex flex-col items-start gap-2 md:flex-row md:flex-wrap md:items-center">
+            <button
+              type="button"
+              onClick={() => setBrowserOpen(true)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover md:min-h-0"
+            >
+              <Puzzle aria-hidden="true" size={16} />
+              Browse Community Plugins
+            </button>
+            <a
+              href="https://github.com/Artificial-Source/Junban/blob/861587aed6b2f7bf2fe93247033ef8011105c20d/docs/plugin-authoring-for-ai.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center rounded text-sm text-accent-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus md:min-h-6"
+            >
+              Make a plugin with AI
+            </a>
+          </div>
           <p className="mt-2 text-xs text-on-surface-muted">
-            Discover and install extensions from the community.
+            Give your coding assistant the starter and tell it what you want to see. You review
+            permissions before it can run.
           </p>
         </div>
       </section>

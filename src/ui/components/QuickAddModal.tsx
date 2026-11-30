@@ -11,23 +11,31 @@ import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { extractTemplateVariables } from "../lib/templateVariables";
 import type { TemplateDto } from "../api/client";
+import type { AppRoute } from "../hooks/useRouting";
 
 interface QuickAddModalProps {
   open: boolean;
   onClose: () => void;
+  origin?: AppRoute;
   /** Optional path to Settings → Templates when none exist yet. */
   onManageTemplates?: () => void;
 }
 
-export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModalProps) {
+export function QuickAddModal({ open, onClose, origin, onManageTemplates }: QuickAddModalProps) {
   const { catalog } = useWorkspace();
-  const { parseQuickEntry, createFromQuickEntry, applyTemplate } = useTaskMutations();
+  const { applyTemplate } = useTaskMutations();
   const [submitting, setSubmitting] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showExamples, setShowExamples] = useState(false);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const busy = submitting || captureBusy;
   const [pendingTemplate, setPendingTemplate] = useState<TemplateDto | null>(null);
   const [variableValues, setVariableValues] = useState<Record<string, string>>({});
   const [variableError, setVariableError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const examplesButton = useRef<HTMLButtonElement>(null);
+  const templatesButton = useRef<HTMLButtonElement>(null);
+  const [viewportHeight, setViewportHeight] = useState<number>();
   const variableFormId = useId();
   useFocusTrap(dialogRef, open);
 
@@ -50,28 +58,20 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
   useEffect(() => {
     if (!open) {
       setShowTemplates(false);
+      setShowExamples(false);
       resetVariableState();
       setSubmitting(false);
     }
   }, [open, resetVariableState]);
 
-  const handleParseAndCreate = useCallback(
-    async (input: string): Promise<boolean> => {
-      setSubmitting(true);
-      try {
-        const parsed = await parseQuickEntry(input);
-        const result = await createFromQuickEntry(parsed);
-        if (!result) {
-          throw new Error("The task could not be created.");
-        }
-        onClose();
-        return true;
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [parseQuickEntry, createFromQuickEntry, onClose],
-  );
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!open || !viewport) return;
+    const update = () => setViewportHeight(viewport.scale === 1 ? viewport.height : undefined);
+    update();
+    viewport.addEventListener("resize", update);
+    return () => viewport.removeEventListener("resize", update);
+  }, [open]);
 
   const commitTemplate = useCallback(
     async (template: TemplateDto, variables: Array<{ name: string; value: string }>) => {
@@ -124,18 +124,23 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || submitting) return;
+      if (e.key !== "Escape" || busy || e.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
       if (pendingTemplate) {
         resetVariableState();
+        templatesButton.current?.focus();
+        return;
+      }
+      if (showExamples) {
+        setShowExamples(false);
+        examplesButton.current?.focus();
         return;
       }
       onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose, submitting, pendingTemplate, resetVariableState]);
-
-  if (!open) return null;
+  }, [open, onClose, busy, pendingTemplate, resetVariableState, showExamples]);
 
   const variablesComplete =
     pendingVariables.length > 0 &&
@@ -143,17 +148,19 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[20vh] bg-black/40 backdrop-blur-sm"
+      hidden={!open}
+      className={`fixed inset-x-0 top-0 z-50 h-dvh items-start justify-center overflow-y-auto bg-black/40 p-3 pt-4 backdrop-blur-sm md:pt-[20vh] ${open ? "flex" : "hidden"}`}
+      style={viewportHeight ? { height: viewportHeight } : undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
+        if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={open ? true : undefined}
         aria-labelledby="quick-add-title"
-        className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in"
+        className="w-full max-w-lg rounded-xl border border-border bg-surface shadow-2xl motion-safe:animate-scale-fade-in"
         aria-busy={submitting || undefined}
       >
         <div className="flex items-center justify-between px-4 pt-3 pb-1">
@@ -165,34 +172,52 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
           </span>
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              ref={examplesButton}
+              onClick={() => setShowExamples((value) => !value)}
+              disabled={busy}
+              aria-expanded={showExamples}
+              className="min-h-[44px] rounded-md px-2 text-xs text-accent-foreground hover:underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-6 md:px-1"
+            >
+              Examples
+            </button>
+            <button
+              type="button"
+              ref={templatesButton}
               onClick={() => {
                 setShowTemplates((v) => !v);
                 if (showTemplates) resetVariableState();
               }}
-              disabled={submitting}
+              disabled={busy}
               aria-expanded={showTemplates}
-              className="text-xs text-accent-foreground hover:underline"
+              className="min-h-[44px] rounded-md px-2 text-xs text-accent-foreground hover:underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-6 md:px-1"
             >
               Templates
             </button>
             <button
+              type="button"
               onClick={onClose}
-              disabled={submitting}
+              disabled={busy}
               aria-label="Close quick add"
-              className="p-1 text-on-surface-muted hover:text-on-surface rounded-md hover:bg-surface-tertiary transition-colors"
+              className="grid size-11 place-items-center rounded-md text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:ring-2 focus-visible:ring-focus md:size-6"
             >
-              <X size={16} />
+              <X size={16} aria-hidden="true" />
             </button>
           </div>
         </div>
         <div className="px-4 pb-4">
           <TaskInput
-            onParseAndCreate={handleParseAndCreate}
-            placeholder='Add a task... (e.g., "buy milk tomorrow p1 #groceries")'
-            autoFocus
+            origin={origin}
+            active={open}
+            disabled={submitting}
+            onAdded={onClose}
+            onCheckList={onClose}
+            onBusyChange={setCaptureBusy}
+            showExamples={showExamples}
           />
           {showTemplates && (
             <div className="mt-2 rounded-lg border border-border bg-surface-secondary p-2">
+              <fieldset disabled={busy}>
               <p className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
                 Templates
               </p>
@@ -297,6 +322,7 @@ export function QuickAddModal({ open, onClose, onManageTemplates }: QuickAddModa
                   ))}
                 </div>
               )}
+              </fieldset>
             </div>
           )}
         </div>

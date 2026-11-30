@@ -6,7 +6,7 @@
  */
 import { lazy, Suspense, useEffect, useRef, useState, useCallback } from "react";
 import type { NavigateTarget } from "../hooks/useRouting";
-import { useRouting } from "../hooks/useRouting";
+import { parseRoute, useRouting } from "../hooks/useRouting";
 import { AIChatRouteFallback } from "../ai/AIChatRouteFallback";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useIsMobile } from "../hooks/useIsMobile";
@@ -24,7 +24,7 @@ import { useSmartNudges } from "../hooks/useSmartNudges";
 import { useReminderDelivery } from "../hooks/useReminderDelivery";
 import { Sidebar } from "../components/Sidebar";
 import { BottomNavBar } from "../components/BottomNavBar";
-import { FAB } from "../components/FAB";
+import { LiveUpdatesBanner } from "../components/LiveUpdatesBanner";
 import { MobileDrawer } from "../components/MobileDrawer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ToastContainer } from "../components/Toast";
@@ -125,7 +125,8 @@ export function AppLayout() {
     dismissToast,
     undo,
     redo,
-    sseError,
+    liveUpdates,
+    pristineWorkspace,
     retrySync,
     registerTaskEventHandler,
     settings,
@@ -178,7 +179,10 @@ export function AppLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [addTaskTrigger, setAddTaskTrigger] = useState(0);
+  const [captureFocus, setCaptureFocus] = useState<{ route: typeof route; request: number } | null>(
+    null,
+  );
+  const addTaskTrigger = captureFocus?.route === route ? captureFocus.request : 0;
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -354,6 +358,15 @@ export function AppLayout() {
     [navigate],
   );
 
+  const followToastHref = useCallback(
+    (href: string) => {
+      // Product links are canonical paths on web and root-document fragments in the desktop app.
+      const target = parseRoute(href.startsWith("/#/") ? href.slice(2) : href);
+      if (target) handleNavigate(target);
+    },
+    [handleNavigate],
+  );
+
   /** Thin focused-task AI launch — route authority stays in useRouting; query is attached after. */
   const handleAskAi = useCallback(
     (taskId: string) => {
@@ -365,12 +378,12 @@ export function AppLayout() {
   );
 
   const handleAddTask = useCallback(() => {
-    if (isMobile) {
-      setQuickAddOpen(true);
+    if (mainRef.current?.querySelector('input[name="task"]:enabled:not([readonly])')) {
+      setCaptureFocus((previous) => ({ route, request: (previous?.request ?? 0) + 1 }));
     } else {
-      setAddTaskTrigger((prev) => prev + 1);
+      setQuickAddOpen(true);
     }
-  }, [isMobile]);
+  }, [route]);
 
   const handleSelectTask = useCallback((id: string) => {
     const focused = document.activeElement;
@@ -615,6 +628,41 @@ export function AppLayout() {
     }),
   );
 
+  const reviewActions = [
+    ...(dailyPlanningEnabled
+      ? [
+          {
+            id: "plan-my-day",
+            label: "Plan My Day",
+            onClick: () => {
+              setDrawerOpen(false);
+              setPlanMyDayOpen(true);
+            },
+          },
+          {
+            id: "end-of-day",
+            label: "End of Day",
+            onClick: () => {
+              setDrawerOpen(false);
+              setEndOfDayOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(weeklyReviewEnabled
+      ? [
+          {
+            id: "weekly-review",
+            label: "Weekly Review",
+            onClick: () => {
+              setDrawerOpen(false);
+              setWeeklyReviewOpen(true);
+            },
+          },
+        ]
+      : []),
+  ];
+
   // Command palette commands
   const paletteCommands: Command[] = [
     {
@@ -695,6 +743,11 @@ export function AppLayout() {
             callback: () => handleNavigate({ name: "settings" }),
           },
           {
+            id: "settings-keyboard",
+            name: "Keyboard shortcuts",
+            callback: () => handleNavigate({ name: "settings", tab: "keyboard" }),
+          },
+          {
             id: "settings-data",
             name: "Go to Data",
             callback: () => handleNavigate({ name: "settings", tab: "data" }),
@@ -714,29 +767,11 @@ export function AppLayout() {
                 },
               ]
             : []),
-          ...(dailyPlanningEnabled
-            ? [
-                {
-                  id: "plan-my-day",
-                  name: "Plan My Day",
-                  callback: () => setPlanMyDayOpen(true),
-                },
-                {
-                  id: "end-of-day",
-                  name: "End of Day",
-                  callback: () => setEndOfDayOpen(true),
-                },
-              ]
-            : []),
-          ...(weeklyReviewEnabled
-            ? [
-                {
-                  id: "weekly-review",
-                  name: "Weekly Review",
-                  callback: () => setWeeklyReviewOpen(true),
-                },
-              ]
-            : []),
+          ...reviewActions.map(({ id, label, onClick }) => ({
+            id,
+            name: label,
+            callback: onClick,
+          })),
           {
             id: "settings-plugins",
             name: "Go to Extensions",
@@ -787,18 +822,7 @@ export function AppLayout() {
 
       <DesktopPluginWarning workspace />
 
-      {/* SSE error banner */}
-      {sseError && (
-        <div
-          role="alert"
-          className="bg-warning/10 border-b border-warning/30 px-4 py-2 text-sm text-on-warning"
-        >
-          {sseError}{" "}
-          <button type="button" onClick={retrySync} className="underline">
-            Retry
-          </button>
-        </div>
-      )}
+      {!restartRequired && <LiveUpdatesBanner state={liveUpdates} onReconnect={retrySync} />}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Desktop sidebar */}
@@ -814,6 +838,10 @@ export function AppLayout() {
               onNavigate={handleNavigate}
               onAddTask={handleAddTask}
               onSearch={openSearch}
+              pristine={pristineWorkspace}
+              searchBinding={shortcut("search", "cmd+k")}
+              addBinding={shortcut("quick-add", "cmd+a")}
+              reviewActions={reviewActions}
               collapsed={sidebarCollapsed}
               onToggleCollapsed={() => setSidebarCollapsed(!sidebarCollapsed)}
               catalog={catalog}
@@ -1062,6 +1090,11 @@ export function AppLayout() {
                 openSearch();
               }}
               collapsed={false}
+              mobile
+              pristine={pristineWorkspace}
+              searchBinding={shortcut("search", "cmd+k")}
+              addBinding={shortcut("quick-add", "cmd+a")}
+              reviewActions={reviewActions}
               catalog={catalog}
               onOpenProjectModal={() => {
                 setDrawerOpen(false);
@@ -1082,16 +1115,14 @@ export function AppLayout() {
 
       {/* Mobile nav */}
       {isMobile && (
-        <>
-          <FAB onClick={handleAddTask} />
-          <BottomNavBar
-            currentView={view}
-            onNavigate={handleNavigate}
-            onMenuOpen={() => setDrawerOpen(true)}
-            menuOpen={drawerOpen}
-            menuId={MOBILE_DRAWER_ID}
-          />
-        </>
+        <BottomNavBar
+          currentView={view}
+          onNavigate={handleNavigate}
+          onAddTask={handleAddTask}
+          onMenuOpen={() => setDrawerOpen(true)}
+          menuOpen={drawerOpen}
+          menuId={MOBILE_DRAWER_ID}
+        />
       )}
 
       {/* Task detail panel — stays mounted across background refreshes so drafts survive. */}
@@ -1162,6 +1193,7 @@ export function AppLayout() {
       <div className="contents" data-app-overlay>
         <QuickAddModal
           open={quickAddOpen}
+          origin={route}
           onClose={() => setQuickAddOpen(false)}
           onManageTemplates={() => handleNavigate({ name: "settings", tab: "templates" })}
         />
@@ -1220,6 +1252,7 @@ export function AppLayout() {
           toasts={toasts}
           onDismiss={dismissToast}
           onUndo={(opId) => void undo(opId)}
+          onFollowHref={followToastHref}
         />
       </div>
 

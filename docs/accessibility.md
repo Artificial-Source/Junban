@@ -15,6 +15,9 @@ Junban preserves the approved interface, including its accessibility behavior. T
 - Search and palette use labelled dialog/listbox semantics with one interactive surface per option.
 - List and board movement have keyboard paths; modifier+Space supports bulk range selection; bulk Move/Tag menus provide arrow, Home, End, Escape, and trigger-focus restoration.
 - The bulk bar is a named region and pending mutations expose busy/status feedback.
+- Global shortcuts leave editing, text selection and active input composition to the browser; keyboard help shows the current platform binding. Opening an overlay, leaving the window, entering an editor, or pressing Escape cancels a partially entered chord.
+- On phones, Inbox, Today, Add task, Upcoming and Menu remain usable above the safe area, even when a notification is on screen. The drawer and desktop rail expose the same More views links and available review actions.
+- Task confirmations name the saved action and link to its destination when needed. A timed notification pauses while it contains keyboard focus or the pointer; leaving both resumes the remaining time. An unconfirmed save stays next to its draft and never presents an unrelated receipt as success.
 
 ## Validation posture
 

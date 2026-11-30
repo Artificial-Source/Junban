@@ -16,10 +16,32 @@ export default defineConfig({
   projects: [
     {
       name: "functional",
-      testMatch: /(?:functional|workspace-quality)\.spec\.ts/,
+      testMatch:
+        /(?:functional|workspace-quality|product-(?:shell|backup|capture|planning|plugin-author))\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },
+      },
+    },
+    ...(process.env.JUNBAN_PRODUCT_WEBKIT === "1"
+      ? [
+          {
+            name: "product-webkit",
+            testMatch: /product-(?:shell|backup|capture|planning)\.spec\.ts$/,
+            use: { ...devices["Desktop Safari"], reducedMotion: "reduce" as const },
+          },
+        ]
+      : []),
+    {
+      name: "visual-product",
+      testMatch: /product-visual\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
+        deviceScaleFactor: 1,
+        timezoneId: "UTC",
+        locale: "en-US",
+        reducedMotion: "reduce",
       },
     },
     {

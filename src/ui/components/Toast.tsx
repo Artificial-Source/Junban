@@ -80,18 +80,31 @@ export type ToastContainerProps = {
   toasts: ToastEntry[];
   onDismiss: (id: string) => void;
   onUndo?: (operationId: string) => void;
+  onFollowHref?: (href: string) => void;
 };
 
-export function ToastContainer({ toasts, onDismiss, onUndo }: ToastContainerProps) {
+export function ToastContainer({ toasts, onDismiss, onUndo, onFollowHref }: ToastContainerProps) {
+  function renderToast(toast: ToastEntry) {
+    return (
+      <ToastItem
+        key={toast.id}
+        toast={toast}
+        onDismiss={onDismiss}
+        onUndo={onUndo}
+        onFollowHref={onFollowHref}
+      />
+    );
+  }
   return (
-    <div
-      aria-live="polite"
-      aria-atomic="false"
-      className="pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+1rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16"
-    >
-      {toasts.map((toast) => (
-        <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} onUndo={onUndo} />
-      ))}
+    <div className="pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+.5rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16">
+      <div
+        className="flex w-full flex-col items-center gap-2"
+        aria-live="polite"
+        aria-relevant="additions text"
+      >
+        {toasts.filter((toast) => !toast.action).map(renderToast)}
+      </div>
+      {toasts.filter((toast) => toast.action).map(renderToast)}
     </div>
   );
 }
@@ -100,60 +113,82 @@ function ToastItem({
   toast,
   onDismiss,
   onUndo,
+  onFollowHref,
 }: {
   toast: ToastEntry;
   onDismiss: (id: string) => void;
   onUndo?: (operationId: string) => void;
+  onFollowHref?: (href: string) => void;
 }) {
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
+  const remaining = useRef(toast.durationMs === undefined ? 4000 : toast.durationMs);
   const inverted = Boolean(toast.inverted || toast.action);
 
   useEffect(() => {
-    if (toast.durationMs === null) return;
-    const ms = toast.durationMs ?? 4000;
-    timerRef.current = setTimeout(() => onDismiss(toast.id), ms);
+    if (remaining.current === null || paused) return;
+    const started = performance.now();
+    const timer = setTimeout(() => onDismiss(toast.id), remaining.current);
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      clearTimeout(timer);
+      remaining.current = Math.max(0, (remaining.current ?? 0) - (performance.now() - started));
     };
-  }, [toast.id, toast.durationMs, onDismiss]);
+  }, [toast.id, paused, onDismiss]);
 
   const Icon =
     toast.kind === "success" ? CheckCircle2 : toast.kind === "error" ? AlertCircle : Info;
   const iconColor =
     toast.kind === "success"
-      ? "text-(color:--color-success)"
+      ? "text-(color:--text-color-success)"
       : toast.kind === "error"
-        ? "text-(color:--color-error)"
+        ? "text-(color:--text-color-error)"
         : "text-on-surface-muted";
 
   return (
     <div
-      role={toast.action ? "alert" : "status"}
+      role={toast.action ? "alert" : undefined}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
       className={
         inverted
-          ? "pointer-events-auto flex w-auto items-center gap-3 rounded-lg bg-on-surface px-4 py-2.5 text-sm text-surface shadow-lg animate-toast-in"
-          : "pointer-events-auto flex w-full items-center gap-2 rounded-lg border border-border bg-surface px-4 py-3 shadow-lg animate-toast-in"
+          ? "pointer-events-auto flex w-auto flex-wrap items-center gap-x-3 rounded-lg bg-on-surface px-4 py-2.5 text-sm text-surface shadow-lg animate-toast-in"
+          : "pointer-events-auto flex w-full flex-wrap items-center gap-x-2 rounded-lg border border-border bg-surface px-4 py-2 shadow-lg animate-toast-in"
       }
     >
       {!inverted && <Icon size={16} className={`flex-shrink-0 ${iconColor}`} aria-hidden="true" />}
-      <span className={`flex-1 text-sm ${inverted ? "text-surface" : "text-on-surface"}`}>
+      <span
+        className={`min-w-0 flex-1 wrap-break-word text-sm ${inverted ? "text-surface" : "text-on-surface"}`}
+      >
         {toast.message}
-        {toast.href && (
-          <>
-            {" "}
-            <a
-              href={toast.href}
-              className={
-                inverted
-                  ? "underline decoration-surface/70 hover:decoration-surface"
-                  : "font-medium text-accent-foreground underline"
-              }
-            >
-              {toast.hrefLabel ?? "Open"}
-            </a>
-          </>
-        )}
       </span>
+      {toast.href && (
+        <a
+          href={toast.href}
+          onClick={(event) => {
+            if (
+              !onFollowHref ||
+              !toast.href ||
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            onFollowHref(toast.href);
+          }}
+          className="inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium text-accent-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+        >
+          {toast.hrefLabel ?? "Open"}
+        </a>
+      )}
       {toast.undoOperationId && onUndo && (
         <button
           type="button"
@@ -161,9 +196,9 @@ function ToastItem({
             onUndo(toast.undoOperationId!);
             onDismiss(toast.id);
           }}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-action/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex min-h-11 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-action/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
         >
-          <Undo2 size={12} />
+          <Undo2 size={12} aria-hidden="true" />
           Undo
         </button>
       )}
@@ -174,7 +209,7 @@ function ToastItem({
             toast.action?.onClick();
             onDismiss(toast.id);
           }}
-          className="rounded border border-surface px-1.5 py-0.5 font-medium text-surface underline transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
+          className="min-h-11 rounded border border-surface px-2 py-0.5 font-medium text-surface underline transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface md:min-h-8"
         >
           {toast.action.label}
         </button>
@@ -185,8 +220,8 @@ function ToastItem({
         aria-label="Dismiss notification"
         className={
           inverted
-            ? "ml-1 rounded text-surface transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
-            : "flex-shrink-0 rounded-md p-1 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            ? "ml-1 flex size-11 items-center justify-center rounded text-surface transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface md:size-auto md:p-1"
+            : "flex size-11 shrink-0 items-center justify-center rounded-md text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:size-auto md:p-1"
         }
       >
         <X size={14} aria-hidden="true" />

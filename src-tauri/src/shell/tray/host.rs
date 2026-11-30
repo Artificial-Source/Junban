@@ -8,17 +8,6 @@ const PATH: &str = "/StatusNotifierWatcher";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const HOST: &str = "IsStatusNotifierHostRegistered";
 const BUS: &str = "org.freedesktop.DBus";
-struct Watch {
-    bus: gio::DBusConnection,
-    ids: Vec<gio::SignalSubscriptionId>,
-}
-impl Drop for Watch {
-    fn drop(&mut self) {
-        for id in self.ids.drain(..) {
-            self.bus.signal_unsubscribe(id);
-        }
-    }
-}
 fn registered(reply: Result<glib::Variant, glib::Error>) -> bool {
     reply
         .ok()
@@ -49,7 +38,7 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
         return;
     };
     let revision = Rc::new(Cell::new(0u64));
-    let mut ids = Vec::with_capacity(4);
+    let mut subscriptions = Vec::with_capacity(4);
     // Subscribe before snapshotting. Refresh against the current name owner;
     // discard delayed replies superseded by subsequent ownership/host signals.
     for (sender, path, interface, member, arg0) in [
@@ -78,18 +67,19 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
     ] {
         let app = app.clone();
         let revision = Rc::clone(&revision);
-        ids.push(bus.signal_subscribe(
+        subscriptions.push(bus.subscribe_to_signal(
             Some(sender),
             Some(interface),
             Some(member),
             Some(path),
             arg0,
             gio::DBusSignalFlags::NONE,
-            move |bus, _, _, _, _, body| {
+            move |signal| {
                 let generation = revision.get().wrapping_add(1);
                 revision.set(generation);
                 if member == "NameOwnerChanged"
-                    && body
+                    && signal
+                        .parameters
                         .get::<(String, String, String)>()
                         .is_some_and(|(_, _, new)| new.is_empty())
                 {
@@ -98,7 +88,7 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
                 }
                 let app = app.clone();
                 let revision = Rc::clone(&revision);
-                let reply = bus.call_future(
+                let reply = signal.connection.call_future(
                     Some(WATCHER),
                     PATH,
                     PROPERTIES,
@@ -129,5 +119,6 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
         None::<&gio::Cancellable>,
     );
     desktop.has_tray.store(registered(reply), Ordering::Release);
-    app.manage(Watch { bus, ids });
+    // GIO keeps the connection alive and unsubscribes when these guards drop.
+    app.manage(subscriptions);
 }

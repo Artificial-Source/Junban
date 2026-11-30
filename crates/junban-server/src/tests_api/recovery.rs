@@ -238,7 +238,7 @@ async fn backup_validate_requires_operator_octet_stream_and_normal_admission() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(json(response).await["error"]["code"], "maintenance_mode");
 
-    let owner = RecoveryOwner::open(&context.directory.join("recovery")).unwrap();
+    let owner = RecoveryOwner::open(context.directory.join("recovery")).unwrap();
     let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
     let response = recovery_router(state, context.directory.join("web"))
         .oneshot(validation_upload(Body::empty()))

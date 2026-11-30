@@ -10,7 +10,7 @@ while ([datetime]::UtcNow -lt $end) {
         $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
         $control = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $name)
         if ($null -ne $control -and -not $control.Current.IsOffscreen -and -not $control.Current.BoundingRectangle.IsEmpty) {
-            Write-Output 'observed workspace task control'
+            Write-Output ($handle.ToInt64())
             exit 0
         }
     }

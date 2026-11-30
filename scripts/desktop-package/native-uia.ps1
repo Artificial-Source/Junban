@@ -7,8 +7,13 @@ function Trace($stage) {
 Trace ("ready arch=$env:PROCESSOR_ARCHITECTURE wow64=$env:PROCESSOR_ARCHITEW6432 " +
        "64bit=$([Environment]::Is64BitProcess) apartment=$([Threading.Thread]::CurrentThread.ApartmentState)")
 Trace "shell=$([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)"
-Trace 'loading UI Automation assemblies'
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+# Bind the inbox .NET Framework assemblies by strong name instead of
+# PowerShell's Add-Type module and partial-name resolution.
+foreach ($assembly in @('UIAutomationTypes', 'UIAutomationClient')) {
+    Trace "loading framework assembly $assembly"
+    $loaded = [Reflection.Assembly]::Load("$assembly, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35")
+    Trace "loaded $($loaded.GetName().Name)"
+}
 Trace 'checking interactive session'
 if (-not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
     [Console]::Error.WriteLine('Windows runner has no interactive desktop in this session')

@@ -546,10 +546,54 @@ impl AiConfigPutRequest {
     }
 }
 
+/// Destination displayed when the operator entered the credential.
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiCredentialDestinationDto {
+    AiProvider {
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        #[schema(required = true)]
+        provider: Option<AiProviderPresetDto>,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        #[schema(required = true)]
+        base_url: Option<String>,
+    },
+    VoiceStt {
+        provider: SpeechProviderPresetDto,
+    },
+    VoiceTts {
+        provider: SpeechProviderPresetDto,
+    },
+}
+
+impl AiCredentialDestinationDto {
+    fn matches(
+        &self,
+        target: AiCredentialTargetDto,
+        ai: &AiSettings,
+        voice: &VoiceSettings,
+    ) -> bool {
+        match (self, target) {
+            (Self::AiProvider { provider, base_url }, AiCredentialTargetDto::AiProvider) => {
+                *provider == ai.provider.map(Into::into)
+                    && base_url.as_deref() == ai.base_url.as_ref().map(ProviderBaseUrl::as_str)
+            }
+            (Self::VoiceStt { provider }, AiCredentialTargetDto::VoiceStt) => {
+                *provider == voice.stt_provider.into()
+            }
+            (Self::VoiceTts { provider }, AiCredentialTargetDto::VoiceTts) => {
+                *provider == voice.tts_provider.into()
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PutAiCredentialRequest {
     pub kind: AiSecretKindDto,
+    pub expected_destination: AiCredentialDestinationDto,
     #[schema(write_only, max_length = 8192)]
     pub secret: String,
 }
@@ -797,6 +841,18 @@ pub async fn put_ai_credential(
         .get_settings()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if !payload
+        .expected_destination
+        .matches(target, &current.ai, &current.voice)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "credential_destination_changed",
+            "the confirmed credential destination changed; refresh settings before binding",
+            false,
+            &request_id,
+        ));
+    }
     validate_credential_authority(target, kind, &current.ai, &current.voice, &request_id)?;
     let commit_state = state.clone();
     let commit_request_id = request_id.clone();
@@ -1013,6 +1069,7 @@ pub async fn discover_ai_provider_models(
 pub async fn create_ai_response(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<crate::sse::StreamAuthority>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<CreateAiResponseRequest>, JsonRejection>,
@@ -1020,16 +1077,8 @@ pub async fn create_ai_response(
     let session_id = parse_path_id(&session_id, AiSessionId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
-    let permit = state.try_acquire_sse().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "sse_connection_limit",
-            "too many concurrent event streams",
-            true,
-            &request_id,
-        )
-    })?;
-    let serial = Arc::clone(&state.ai_reconfigure).lock_owned().await;
+    let (permit, serial) =
+        crate::ai_chat::AiStreamPermit::acquire(&state, &request_id, authority).await?;
     crate::ai_chat::start_response(
         state.clone(),
         &request_id,
@@ -2249,6 +2298,9 @@ mod tests {
     fn credential_request_debug_is_redacted() {
         let request = PutAiCredentialRequest {
             kind: AiSecretKindDto::ApiKey,
+            expected_destination: AiCredentialDestinationDto::VoiceStt {
+                provider: SpeechProviderPresetDto::Groq,
+            },
             secret: "route-secret-marker".to_owned(),
         };
         assert!(!format!("{request:?}").contains("route-secret-marker"));

@@ -20,8 +20,10 @@ use tokio::sync::oneshot;
 use crate::{
     AiDecisionCompletion, AiDecisionPayload, AiRuntimeError, AiTerminalOutcome, ServerState,
     ai_identity::AiApprovalDecisionIdentity,
-    ai_tool_executor::{ToolExecContext, execute_tool, execute_tool_recovery},
-    ai_tool_registry::{ToolEffect, ToolOutcome, ToolResultEnvelope, validate_tool_call},
+    ai_tool_executor::{ToolExecContext, execute_approved_tool},
+    ai_tool_registry::{
+        ToolOutcome, ToolResultEnvelope, ValidatedToolAction, validate_approval_tool_call,
+    },
     ai_tool_transcript::{bound_chat_result, push_tool_event, stable_rejection_result},
 };
 
@@ -93,14 +95,8 @@ pub(crate) async fn dispatch_approval_decision(
     if action_hash != approval.action_hash {
         return Err(ApprovalDecisionError::ActionMismatch);
     }
-    let (action, canonical_arguments) =
-        validate_tool_call(&approval.tool_name, &approval.arguments_json)
-            .map_err(|_| ApprovalDecisionError::InvalidAuthority)?;
-    if action.effect() != ToolEffect::ApprovalRequired
-        || canonical_arguments != approval.arguments_json
-    {
-        return Err(ApprovalDecisionError::InvalidAuthority);
-    }
+    let action = validate_approval_tool_call(&approval.tool_name, &approval.arguments_json)
+        .map_err(|_| ApprovalDecisionError::InvalidAuthority)?;
 
     let run = state.service.get_ai_run_state(approval.run_id).await?;
     if decision == ApprovalDecision::Approve
@@ -163,6 +159,12 @@ pub(crate) async fn dispatch_approval_decision(
     if !status_allowed || run.state.is_terminal() {
         return Err(ApprovalDecisionError::Unavailable);
     }
+    if decision == ApprovalDecision::Approve
+        && approval.status != AiApprovalStatus::Consumed
+        && matches!(&action, ValidatedToolAction::TimeblockingReplanDay(_))
+    {
+        return Err(ApprovalDecisionError::Unavailable);
+    }
 
     let permit = state
         .ai_runtime()
@@ -222,7 +224,7 @@ fn rejection_checkpoint_content(
 async fn approve_worker(
     state: ServerState,
     approval: AiToolApproval,
-    action: crate::ai_tool_registry::ValidatedToolAction,
+    action: ValidatedToolAction,
     decision_receipt: OperationId,
     permit: crate::AiDecisionPermit,
 ) -> Result<ApprovalDecisionOutcome, junban_app::AppError> {
@@ -256,7 +258,6 @@ async fn approve_worker(
         return Err(junban_app::AppError::Conflict);
     }
     let settings = state.service.get_settings().await?;
-    let context = ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings);
 
     let mut approved_content = assistant.content;
     let dispatch_operation_id = if recovering_dispatch {
@@ -309,17 +310,15 @@ async fn approve_worker(
         dispatch_operation_id
     };
 
-    let executed = if recovering_dispatch {
-        execute_tool_recovery(&state.service, &action, &context, dispatch_operation_id).await?
-    } else {
-        execute_tool(
-            &state.service,
-            &action,
-            &context,
-            Some(dispatch_operation_id),
-        )
-        .await
-    };
+    let context = ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings);
+    let executed = execute_approved_tool(
+        &state.service,
+        action,
+        &context,
+        dispatch_operation_id,
+        recovering_dispatch,
+    )
+    .await?;
     let result = bound_chat_result(executed)?;
     let terminal = finish_dispatched_tool_result(
         &state,
@@ -429,14 +428,8 @@ fn map_runtime_error(error: AiRuntimeError) -> ApprovalDecisionError {
 }
 
 async fn recover_one_dispatch(state: &ServerState, approval: AiToolApproval) -> io::Result<()> {
-    let (action, canonical_arguments) =
-        validate_tool_call(&approval.tool_name, &approval.arguments_json)
-            .map_err(|_| ai_recovery_invalid())?;
-    if action.effect() != ToolEffect::ApprovalRequired
-        || canonical_arguments != approval.arguments_json
-    {
-        return Err(ai_recovery_invalid());
-    }
+    let action = validate_approval_tool_call(&approval.tool_name, &approval.arguments_json)
+        .map_err(|_| ai_recovery_invalid())?;
     let dispatch_raw = approval
         .operation_id
         .as_deref()
@@ -483,9 +476,15 @@ async fn recover_one_dispatch(state: &ServerState, approval: AiToolApproval) -> 
         .map_err(ai_recovery_error)?;
     let context = ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings);
     let result = bound_chat_result(
-        execute_tool_recovery(&state.service, &action, &context, dispatch_operation_id)
-            .await
-            .map_err(ai_recovery_error)?,
+        execute_approved_tool(
+            &state.service,
+            action,
+            &context,
+            dispatch_operation_id,
+            true,
+        )
+        .await
+        .map_err(ai_recovery_error)?,
     )
     .map_err(ai_recovery_error)?;
     finish_dispatched_tool_result(

@@ -93,6 +93,7 @@ export type NavigateTarget = View | AppRoute | { name: "settings"; tab?: Setting
 
 type HistoryState = {
   junbanBackground?: string;
+  junbanTaskReturn?: boolean;
 } | null;
 
 function isUuid(value: string): boolean {
@@ -332,9 +333,11 @@ export function viewToPath(view: View): string {
 function readHistoryState(): HistoryState {
   const state = window.history.state;
   if (!state || typeof state !== "object") return null;
-  const background = (state as { junbanBackground?: unknown }).junbanBackground;
-  if (typeof background !== "string" || !background) return null;
-  return { junbanBackground: background };
+  const background = "junbanBackground" in state ? state.junbanBackground : undefined;
+  return {
+    junbanBackground: typeof background === "string" && background ? background : undefined,
+    junbanTaskReturn: "junbanTaskReturn" in state && state.junbanTaskReturn === true,
+  };
 }
 
 function resolveBackgroundRoute(settingsPath: boolean): AppRoute {
@@ -373,6 +376,7 @@ export function useRouting(): {
   navigate: (target: NavigateTarget) => void;
   openSettings: (tab?: SettingsTabId | null) => void;
   closeSettings: () => void;
+  closeTask: () => void;
   navigateSettings: (tab: SettingsTabId | null) => void;
   focusModeOpen: boolean;
   setFocusModeOpen: (open: boolean) => void;
@@ -463,7 +467,9 @@ export function useRouting(): {
       const path = routeToPath(next);
       const url = readFocusQuery() ? pathWithFocus(true, path, "") : path;
       if (`${window.location.pathname}${window.location.search}` !== url) {
-        window.history.pushState(null, "", url);
+        const previous = parseRoute(window.location.pathname);
+        const followsContent = next.name === "task" && previous && previous.name !== "task";
+        window.history.pushState(followsContent ? { junbanTaskReturn: true } : null, "", url);
       }
       setRoute(next);
       setSettings({ open: false });
@@ -471,6 +477,16 @@ export function useRouting(): {
     },
     [openSettings],
   );
+
+  const closeTask = useCallback(() => {
+    if (readHistoryState()?.junbanTaskReturn) {
+      window.history.back();
+    } else {
+      window.history.replaceState(null, "", "/today");
+      setRoute(todayRoute());
+      setFocusModeOpenState(false);
+    }
+  }, []);
 
   const setFocusModeOpen = useCallback((open: boolean) => {
     const url = pathWithFocus(open);
@@ -490,6 +506,7 @@ export function useRouting(): {
     settingsOpen,
     navigate,
     openSettings,
+    closeTask,
     closeSettings,
     navigateSettings,
     focusModeOpen,

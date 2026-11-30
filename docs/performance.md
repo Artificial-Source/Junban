@@ -207,6 +207,12 @@ python3 scripts/bench-hosted-server.py --mode phase4 --quick
 pnpm bench:phase4:quick
 ```
 
+## Cross-surface conformance
+
+`pnpm conformance` runs the frozen 17-revision corpus on current optimized binaries: authenticated HTTP, an attached CLI, a temporary-owner CLI, and persistent MCP. The harness checks resulting state, revisions, export/backup contents and the current storage schema independently. It uses the current MCP file and error contracts, not a relaxed decoder that would also accept historical results. A clean checkout is required for an authoritative report; the default destination is `goals/rust-rewrite/evidence/conformance.json`.
+
+For a historical reproduction only, use `--phase5` or `--phase6` with matching historical binaries and static assets. The corresponding package scripts retain the published protocol names and distinct historical destinations.
+
 ## Phase 5 automation harness (`junban-phase5-automation-v1`)
 
 Protocol authority: [`../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
@@ -215,7 +221,7 @@ The automation harness measures optimized `junban`, `junban-mcp`, and the owning
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
-python3 scripts/check-phase5-conformance.py --authoritative \
+python3 scripts/check-phase5-conformance.py --phase5 --authoritative \
   --output goals/rust-rewrite/evidence/phase-5-conformance.json
 python3 scripts/check-phase5-automation-budget.py \
   --output goals/rust-rewrite/evidence/phase-5-automation-owner-delta-raw.json
@@ -238,14 +244,14 @@ The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-o
 ### Quick Phase 5 smoke (not evidence)
 
 ```bash
-python3 scripts/check-phase5-conformance.py --quick
+python3 scripts/check-phase5-conformance.py --self-check
 python3 scripts/check-phase5-automation-budget.py --quick
 pnpm bench:phase5:quick
 ```
 
 ## Phase 6 schema-v6 conformance rerun (`junban-phase6-conformance-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, rerun against current optimized binaries with schema version 6 as the explicit head authority. It does not regenerate or weaken `phase-5-conformance.json`.
+Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
@@ -317,7 +323,7 @@ The clean zero-swap campaign at exact `e196313b5a463681254a2401ebc9787f99e97e13`
 | Rust                  |  73,342,976 / 105,062,400 bytes |  91,678,720 / 131,328,000 bytes |
 | TypeScript standalone | 553,934,848 / 645,459,968 bytes | 692,418,560 / 806,824,960 bytes |
 
-These active-only gates do not change the ordinary no-plugin 24-MiB current / 32-MiB peak ceiling. Exact amended-head run `31634972732` attempt 1 passed at `67a7f89e1b72676b7ab0d36b050358f16d401da4`, measuring normalized Rust 73,666,560/105,299,968 bytes and TypeScript 528,908,288/651,735,040 bytes current/peak. Immutable raw JSON is release/tag `phase7-slice2e-calibration-67a7f89`, SHA-256 `9fb264569f47c10b3338728707aa94a9c47d11bd1d70acf6b7cffd4174aa6982`; focused final recheck reported no material finding. Wave 5 must replace normalized harness evidence with product-integrated default/Rust/TypeScript evidence.
+These active-only gates do not change the ordinary no-plugin 24-MiB current / 32-MiB peak ceiling. Exact amended-head run `31634972732` attempt 1 passed at `67a7f89e1b72676b7ab0d36b050358f16d401da4`, measuring normalized Rust 73,666,560/105,299,968 bytes and TypeScript 528,908,288/651,735,040 bytes current/peak. Immutable raw JSON is release/tag `phase7-slice2e-calibration-67a7f89`, SHA-256 `9fb264569f47c10b3338728707aa94a9c47d11bd1d70acf6b7cffd4174aa6982`; focused final recheck reported no material finding. The [integrated closure below](#phase-7-wave-5-integrated-closure) records the subsequent default, Rust, and TypeScript measurements on the product.
 
 ## Phase 7 Wave 5 integrated closure
 

@@ -10,7 +10,7 @@
  * Comments / activity / relations stay as separate resource actions.
  * Phase 3 adds recurrence (draft Save) and reminder controls (dedicated API).
  */
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from "react";
 import {
   X,
   Trash2,
@@ -36,6 +36,8 @@ import {
 } from "lucide-react";
 import type { TaskDto, TagDto, CommentDto, TaskActivityDto, RelationDto } from "../api/client";
 import {
+  ApiError,
+  patchTask as patchTaskApi,
   getTask,
   listTasks,
   listTaskReminders,
@@ -45,6 +47,7 @@ import {
   generateOperationId,
   taskFromCommittedEvent,
   type ReminderOccurrenceDto,
+  type PatchTaskRequest,
 } from "../api/client";
 import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
 import { wouldCreateParentCycle } from "../lib/taskHierarchy";
@@ -56,19 +59,17 @@ import { formatRecurrenceLabel } from "../lib/recurrence";
 import { TaskMutationFeedback } from "./TaskMutationFeedback";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RecurrencePicker } from "./RecurrencePicker";
-import { buildTaskPatch, draftFromTask, type TaskDraft } from "./taskDraft";
+import {
+  buildTaskPatch,
+  draftFromTask,
+  localDateTimeInputFromInstant,
+  mergeTaskDraft,
+  type TaskDraft,
+} from "./taskDraft";
 
 const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
 );
-
-function localDateTimeInputFromInstant(value: string | null | undefined): string {
-  if (!value) return "";
-  const instant = new Date(value);
-  if (Number.isNaN(instant.getTime())) return "";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`;
-}
 
 function utcInstantFromLocalDateTimeInput(value: string, currentInstant?: string | null): string {
   if (currentInstant && localDateTimeInputFromInstant(currentInstant) === value) {
@@ -79,11 +80,14 @@ function utcInstantFromLocalDateTimeInput(value: string, currentInstant?: string
 
 interface TaskDetailPanelProps {
   task: TaskDto;
+  authorityEpoch?: number;
   onClose: () => void;
   /** Optional — full-page route can omit navigation chrome. */
   onOpenFullPage?: (taskId: string) => void;
   /** Captured before the async detail load isolates the application shell. */
   returnFocusTo?: HTMLElement | null;
+  returnFocusFallback?: HTMLElement | null;
+  page?: boolean;
   /** Enter Focus Mode for this task (`?focus=1`). */
   onEnterFocusMode?: (taskId: string) => void;
   /**
@@ -97,18 +101,21 @@ interface TaskDetailPanelProps {
 
 export function TaskDetailPanel({
   task,
+  authorityEpoch = 0,
   onClose,
   onOpenFullPage,
   returnFocusTo,
+  returnFocusFallback,
+  page = false,
   onEnterFocusMode,
   onAskAi,
-  phase3VisualFixture = false,
+  phase3VisualFixture: qaPhase3 = false,
 }: TaskDetailPanelProps) {
-  const { catalog, mutationPhase, mutationError, revision, settings } = useWorkspace();
+  const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
+  const { catalog, mutationPhase, mutationError, revision, settings, runMutation } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
   const {
-    patchTask,
     deleteTask,
     completeTask,
     uncompleteTask,
@@ -130,10 +137,13 @@ export function TaskDetailPanel({
     void reloadActivity();
   }, [reloadComments, reloadActivity]);
 
-  // Committed source of truth for the open task. Draft is independent until Save/Reload.
-  const [committed, setCommitted] = useState<TaskDto>(task);
-  const [draft, setDraft] = useState<TaskDraft>(() => draftFromTask(task));
-  const [stale, setStale] = useState(false);
+  const [edit, setEdit] = useState(() => {
+    const initial = draftFromTask(task);
+    return { committed: task, base: initial, draft: initial };
+  });
+  const { committed, base, draft: localDraft } = edit;
+  const latestDraft = draftFromTask(committed);
+  const { draft, conflicts } = mergeTaskDraft(base, localDraft, latestDraft);
   const [editingDescription, setEditingDescription] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,17 +177,28 @@ export function TaskDetailPanel({
   const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const acceptNextCommittedRef = useRef(false);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const committedRef = useRef(committed);
-  committedRef.current = committed;
+  const editRef = useRef(edit);
+  const lastAuthorityEpoch = useRef(authorityEpoch);
+  editRef.current = edit;
+  const publishEdit = useCallback((next: typeof edit) => {
+    editRef.current = next;
+    setEdit(next);
+  }, []);
+  const adoptSnapshot = useCallback(
+    (next: TaskDto, allowLowerRevision = false) => {
+      const current = editRef.current;
+      if (next.id !== current.committed.id) return;
+      if (!allowLowerRevision && next.revision < current.committed.revision) return;
+      const merged = mergeTaskDraft(current.base, current.draft, draftFromTask(next));
+      publishEdit({ committed: next, base: merged.base, draft: merged.draft });
+    },
+    [publishEdit],
+  );
 
   // Full reset only when the opened task identity changes.
   useEffect(() => {
-    setCommitted(task);
-    setDraft(draftFromTask(task));
-    setStale(false);
+    const initial = draftFromTask(task);
+    publishEdit({ committed: task, base: initial, draft: initial });
     setError(null);
     setEditingDescription(false);
     setConfirmDelete(false);
@@ -186,7 +207,7 @@ export function TaskDetailPanel({
     setParentResults([]);
     setShowParentSearch(false);
     setSubtaskTitle("");
-    setFixtureAddingSubtask(false);
+    if (__JUNBAN_QA__) setFixtureAddingSubtask(false);
     setRelSearch("");
     setRelResults([]);
     setShowRelSearch(false);
@@ -194,59 +215,42 @@ export function TaskDetailPanel({
     setResourceError(null);
     setSubtasksExpanded(true);
     setEditingReminder(false);
-    acceptNextCommittedRef.current = false;
   }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps -- identity-only reset
 
-  // When the parent pushes a newer committed snapshot for the same task:
-  // - after our own successful Save, accept it and reset the draft
-  // - if the draft is dirty, keep it and show a stale notice (no silent merge)
-  // - if clean, adopt the remote fields
+  // Only the shell's fenced prop may replace a snapshot with a lower revision.
   useEffect(() => {
-    if (task.id !== committedRef.current.id) return;
-    if (
-      task.revision === committedRef.current.revision &&
-      task.updated_at === committedRef.current.updated_at
-    ) {
-      return;
-    }
-
-    if (acceptNextCommittedRef.current) {
-      acceptNextCommittedRef.current = false;
-      setCommitted(task);
-      setDraft(draftFromTask(task));
-      setStale(false);
-      return;
-    }
-
-    const dirty = buildTaskPatch(committedRef.current, draftRef.current) !== null;
-    setCommitted(task);
-    if (dirty) {
-      setStale(true);
-    } else {
-      setDraft(draftFromTask(task));
-      setStale(false);
-    }
-  }, [task]);
+    const restored = lastAuthorityEpoch.current !== authorityEpoch;
+    lastAuthorityEpoch.current = authorityEpoch;
+    adoptSnapshot(task, restored);
+  }, [adoptSnapshot, authorityEpoch, task]);
 
   // Keep keyboard focus within the modal and return it to the control that opened it.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (page) return;
     openerRef.current =
       returnFocusTo ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }, []); // Capture the original opener before moving focus.
+
+  useLayoutEffect(() => {
     titleRef.current?.focus();
+  }, [task.id]);
+
+  useEffect(() => {
+    if (page) return;
     return () => {
       const opener = openerRef.current;
       // The shell releases `inert` in the same commit; restore afterward so
       // browsers do not reject focus while the opener is still isolated.
       queueMicrotask(() => {
-        if (opener?.isConnected) opener.focus();
+        const fallback = returnFocusFallback;
+        const target = opener?.isConnected && !opener.closest("[inert]") ? opener : fallback;
+        if (target?.isConnected && !target.closest("[inert]")) {
+          target.focus({ preventScroll: true });
+        }
       });
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- opener is captured exactly once at mount
-
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, [task.id]);
+  }, []); // Restore only when the panel unmounts.
 
   // Focused hierarchy context — parent via getTask, children via parent_id query.
   useEffect(() => {
@@ -383,7 +387,7 @@ export function TaskDetailPanel({
   }, [showRelSearch, relSearch, committed.id, blocks, blockedBy]);
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (confirmDelete) return;
+    if (page || confirmDelete || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -412,25 +416,43 @@ export function TaskDetailPanel({
     }
   };
 
-  const updateDraft = useCallback(<K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => {
-    setDraft((prev) => ({ ...prev, [key]: value }));
-  }, []);
+  const updateDraft = useCallback(
+    <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => {
+      const current = editRef.current;
+      publishEdit({ ...current, draft: { ...current.draft, [key]: value } });
+    },
+    [publishEdit],
+  );
 
-  const handleReloadCommitted = () => {
-    setDraft(draftFromTask(committed));
-    setStale(false);
+  const updateDeadline = (input: string) => {
+    const original = editRef.current.base.deadline;
+    updateDraft(
+      "deadline",
+      input === localDateTimeInputFromInstant(original)
+        ? original
+        : input
+          ? new Date(input).toISOString()
+          : "",
+    );
+  };
+
+  const resolveConflicts = (keepMine: boolean) => {
+    const resolved = { ...draft };
+    const accept = <K extends keyof TaskDraft>(key: K) => {
+      resolved[key] = latestDraft[key];
+    };
+    if (!keepMine) for (const key of conflicts) accept(key);
+    publishEdit({ committed, base: latestDraft, draft: resolved });
     setError(null);
-    setEditingDescription(false);
   };
 
   const handleSave = async () => {
-    if (pending) return;
-    const trimmedTitle = draft.title.trim();
-    if (!trimmedTitle) {
+    if (pending || conflicts.length) return;
+    if (!draft.title.trim()) {
       setError("Title must not be empty.");
       return;
     }
-    const patch = buildTaskPatch(committed, { ...draft, title: trimmedTitle });
+    const patch = buildTaskPatch(committed, draft);
     if (!patch) {
       setError(null);
       return;
@@ -438,19 +460,49 @@ export function TaskDetailPanel({
     setPending(true);
     setError(null);
     try {
-      const result = await patchTask(committed.id, patch);
+      let needsResolution = false;
+      const result = await runMutation(
+        async (operationId) => {
+          try {
+            const guarded: PatchTaskRequest = { ...patch, expected_revision: committed.revision };
+            return await patchTaskApi(committed.id, guarded, operationId);
+          } catch (caught) {
+            if (
+              !(caught instanceof ApiError) ||
+              caught.status !== 409 ||
+              caught.code !== "conflict"
+            )
+              throw caught;
+            const latest = await getTask(committed.id);
+            if (latest.revision === committed.revision) throw caught;
+            adoptSnapshot(latest);
+            const current = editRef.current;
+            const merged = mergeTaskDraft(
+              current.base,
+              current.draft,
+              draftFromTask(current.committed),
+            );
+            needsResolution = merged.conflicts.length > 0;
+            const retry = needsResolution ? null : buildTaskPatch(current.committed, merged.draft);
+            if (!retry) throw caught;
+            const guarded: PatchTaskRequest = {
+              ...retry,
+              expected_revision: current.committed.revision,
+            };
+            return patchTaskApi(current.committed.id, guarded, generateOperationId());
+          }
+        },
+        { undoLabel: "Edit task", successToast: "Task updated" },
+      );
       if (!result) {
-        setError("Could not save changes.");
+        if (!needsResolution)
+          setError("Could not save changes. Review the latest task and try again.");
       } else {
         setEditingDescription(false);
-        // Accept the next authoritative snapshot for this panel (from response or fan-out).
-        acceptNextCommittedRef.current = true;
-        const snapshot = taskFromCommittedEvent(result.event);
-        if (snapshot) {
-          acceptNextCommittedRef.current = false;
-          setCommitted(snapshot);
-          setDraft(draftFromTask(snapshot));
-          setStale(false);
+        const snapshot = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
+        if (snapshot.revision >= editRef.current.committed.revision) {
+          const saved = draftFromTask(snapshot);
+          publishEdit({ committed: snapshot, base: saved, draft: saved });
         }
       }
     } catch {
@@ -641,7 +693,7 @@ export function TaskDetailPanel({
         return;
       }
       const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
+      if (next) adoptSnapshot(next);
     } catch (caught) {
       setReminderError(
         caught instanceof Error ? caught.message : "The reminder could not be scheduled.",
@@ -662,7 +714,7 @@ export function TaskDetailPanel({
       }
       setReminderInput("");
       const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
+      if (next) adoptSnapshot(next);
     } catch (caught) {
       setReminderError(
         caught instanceof Error ? caught.message : "The reminder could not be cleared.",
@@ -676,15 +728,14 @@ export function TaskDetailPanel({
     setReminderError(null);
     setPending(true);
     try {
-      const base = committed.remind_at ? new Date(committed.remind_at) : new Date();
-      base.setMinutes(base.getMinutes() + minutes);
-      const result = await rescheduleReminder(committed.id, base.toISOString(), "Snooze reminder");
+      const nextTime = new Date(Date.now() + minutes * 60_000).toISOString();
+      const result = await rescheduleReminder(committed.id, nextTime, "Snooze reminder");
       if (result === null) {
         setReminderError("The reminder could not be snoozed.");
         return;
       }
       const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
+      if (next) adoptSnapshot(next);
     } catch (caught) {
       setReminderError(
         caught instanceof Error ? caught.message : "The reminder could not be snoozed.",
@@ -734,19 +785,28 @@ export function TaskDetailPanel({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-fade-in"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Task: ${committed.title}`}
-        onClick={onClose}
-        onKeyDown={handleDialogKeyDown}
+        className={
+          page
+            ? "w-full"
+            : "fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-fade-in"
+        }
+        role={page ? undefined : "dialog"}
+        aria-modal={page ? undefined : true}
+        aria-label={page ? undefined : `Task: ${committed.title}`}
+        onClick={page ? undefined : onClose}
+        onKeyDown={page ? undefined : handleDialogKeyDown}
       >
         <div
           ref={dialogRef}
           data-testid="task-detail-surface"
-          className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border border-border bg-surface shadow-xl animate-slide-up-fade md:relative md:inset-auto md:mx-4 md:h-[85dvh] md:max-h-[85dvh] md:max-w-4xl md:rounded-lg md:animate-scale-fade-in"
+          className={
+            page
+              ? "flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-surface"
+              : "fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border border-border bg-surface shadow-xl animate-slide-up-fade md:relative md:inset-auto md:mx-4 md:h-[85dvh] md:max-h-[85dvh] md:max-w-4xl md:rounded-lg md:animate-scale-fade-in"
+          }
           onClick={(e) => e.stopPropagation()}
         >
+          {page && <h1 className="sr-only">{committed.title}</h1>}
           {/* Header — full width */}
           <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
@@ -1449,19 +1509,28 @@ export function TaskDetailPanel({
                 )}
               </div>
 
-              {stale && (
-                <div
-                  role="status"
-                  className="flex items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-on-warning"
-                >
-                  <span>This task changed elsewhere. Your unsaved edits are preserved.</span>
-                  <button
-                    type="button"
-                    onClick={handleReloadCommitted}
-                    className="shrink-0 rounded-md border border-warning/40 px-2 py-1 font-medium hover:bg-warning/15"
-                  >
-                    Reload
-                  </button>
+              {conflicts.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                  <p role="status">
+                    This task changed elsewhere. Review your edits to{" "}
+                    {conflicts.map((key) => key.replaceAll("_", " ")).join(", ")}.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-md border border-warning/40 px-2 py-1"
+                      onClick={() => resolveConflicts(false)}
+                    >
+                      Use latest values
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md border border-warning/40 px-2 py-1"
+                      onClick={() => resolveConflicts(true)}
+                    >
+                      Keep my edits
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1488,13 +1557,13 @@ export function TaskDetailPanel({
                 className={
                   draftDirty
                     ? "sticky bottom-0 mt-auto border-t border-border/60 bg-surface/95 pt-3 pb-1 backdrop-blur-sm"
-                    : "sr-only"
+                    : "hidden"
                 }
               >
                 <button
                   type="button"
                   onClick={() => void handleSave()}
-                  disabled={pending}
+                  disabled={pending || conflicts.length > 0}
                   className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Save changes
@@ -1559,8 +1628,8 @@ export function TaskDetailPanel({
                         <input
                           id="task-deadline"
                           type="datetime-local"
-                          value={draft.deadline}
-                          onChange={(e) => updateDraft("deadline", e.target.value)}
+                          value={localDateTimeInputFromInstant(draft.deadline)}
+                          onChange={(e) => updateDeadline(e.target.value)}
                           disabled={pending}
                           aria-label="Deadline"
                           className={
@@ -1572,7 +1641,7 @@ export function TaskDetailPanel({
                         {draft.deadline && (
                           <button
                             type="button"
-                            onClick={() => updateDraft("deadline", "")}
+                            onClick={() => updateDeadline("")}
                             disabled={pending}
                             aria-label="Clear deadline"
                             className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"

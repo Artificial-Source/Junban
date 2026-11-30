@@ -118,17 +118,6 @@ export { VoiceButton, type VoiceButtonProps } from "./VoiceButton";
 export { VoiceCallOverlay, type VoiceCallOverlayProps } from "./VoiceCallOverlay";
 
 export {
-  FIXTURE_CALL_LISTENING,
-  FIXTURE_CALL_PROCESSING,
-  FIXTURE_CALL_RECOGNITION_ERROR,
-  FIXTURE_CALL_SPEAKING,
-  FIXTURE_PTT_ERROR,
-  FIXTURE_PTT_LISTENING,
-  FIXTURE_PTT_TRANSCRIBING,
-  FIXTURE_VAD_GRACE,
-} from "./fixtures";
-
-export {
   enumerateMicrophones,
   MIC_PREFERENCES_STORAGE_KEY,
   readMicPreferences,

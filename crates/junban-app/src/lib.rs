@@ -1,7 +1,7 @@
 //! Application use cases and persistence/event ports for Junban.
 //!
 //! Transport and SQLite details stay outside this crate. Storage implements
-//! [`Repository`]; callers publish committed events only after a successful return.
+//! [`Repository`] and publishes durable commits independently of request completion.
 
 mod ai;
 mod artifact;
@@ -41,19 +41,17 @@ pub use plugin_query::*;
 pub use plugin_resync::*;
 pub use ports::{Repository, RepositoryFuture, SyncState};
 pub use requests::{
-    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AppSettings, BulkAction, BulkSchedule, BulkTagChange,
-    CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest, CollectedTasks, CommentPatch,
-    DailyPlanPage, DismissReminder, DopamineMenuPage, EatTheFrogPage, EndOfDayPage, ExportFormat,
-    ImportApplyRequest, ImportPreviewRequest, MarkOwnerLostReminders, MoveTarget, NudgesPage,
-    OrderAnchor, ProjectDraft, ProjectListPage, ProjectPatch, ReminderLeaseRequest, ReorderScope,
-    ReplanPastBlocksAction, ReplanPastBlocksPreview, RescheduleReminder, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, SettleReminderDelivered,
-    SettleReminderFailed, StatsPage, TagDraft, TagListPage, TagPatch, TaskJarPage, TaskListAsOf,
-    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
-    TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
-    TimeblockingRangeQuery, TransferApply, TransferFormat, TransferPreview, WeeklyReviewPage,
+    ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AnalysisTaskScope, AppSettings, BulkAction,
+    BulkSchedule, BulkTagChange, CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest,
+    CollectedTasks, CommentPatch, DailyPlanPage, DismissReminder, DopamineMenuPage, EatTheFrogPage,
+    EndOfDayPage, ExportFormat, ImportApplyRequest, ImportPreviewRequest, MarkOwnerLostReminders,
+    MoveTarget, NudgesPage, OrderAnchor, ProjectDraft, ProjectListPage, ProjectPatch,
+    ReminderLeaseRequest, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    RescheduleReminder, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
+    SettingsPatch, SettleReminderDelivered, SettleReminderFailed, StatsPage, TagDraft, TagListPage,
+    TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft,
+    TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch,
+    TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, TransferApply, TransferFormat,
+    TransferPreview, WeeklyReviewPage,
 };
-pub use service::{EventSink, JunbanService, default_temporal_settings};
-
-/// Backward-compatible alias used by the Phase 1 server surface during Phase 2 cutover.
-pub type TaskService<R, E> = JunbanService<R, E>;
+pub use service::{EventSink, JunbanService};

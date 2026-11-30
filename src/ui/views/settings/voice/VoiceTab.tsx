@@ -44,6 +44,9 @@ export function VoiceTab() {
     setVoiceDraft,
     clearError,
     save,
+    canEditCredential,
+    credentialsNeedRefresh,
+    refresh,
     submitCredential,
     removeCredential,
     credentialBusy,
@@ -73,6 +76,13 @@ export function VoiceTab() {
       </div>
     );
   }
+
+  const sttCredentialReady = canEditCredential("voice_stt");
+  const ttsCredentialReady = canEditCredential("voice_tts");
+  const saveDisabled = saving || Boolean(credentialBusy) || credentialsNeedRefresh || !dirty;
+  const unsavedCredentialHelp = credentialsNeedRefresh
+    ? "Reload settings before entering a credential."
+    : "Save the provider before entering a credential.";
 
   const handleSttChange = (value: SpeechProviderPresetDto) => {
     if (
@@ -160,6 +170,11 @@ export function VoiceTab() {
           )}
         </div>
       )}
+      {credentialsNeedRefresh && !credentialBusy && (
+        <button type="button" className="mb-4 text-sm underline" onClick={() => void refresh()}>
+          Reload settings
+        </button>
+      )}
 
       <div className="max-w-lg space-y-8">
         <div className="rounded-lg border border-warning/30 bg-warning/5 p-3">
@@ -207,15 +222,20 @@ export function VoiceTab() {
 
           {sttNeedsCredential && (
             <CredentialControl
+              key={`${confirmed.voice.stt_provider}:${sttCredentialReady}`}
               target="voice_stt"
               label="STT API Key"
-              helpText={speechProviderHelp(voiceDraft.stt_provider)}
-              present={sttPresent}
-              metadata={confirmed.credentials.voice_stt}
+              helpText={
+                sttCredentialReady
+                  ? speechProviderHelp(voiceDraft.stt_provider)
+                  : unsavedCredentialHelp
+              }
+              present={sttCredentialReady && sttPresent}
+              metadata={sttCredentialReady ? confirmed.credentials.voice_stt : null}
               defaultKind={speechSecretKind(voiceDraft.stt_provider)}
               kindOptions={speechSecretKindOptions(voiceDraft.stt_provider)}
               busy={credentialBusy === "voice_stt"}
-              disabled={saving}
+              disabled={saving || Boolean(credentialBusy) || !sttCredentialReady}
               onSubmit={(body) => submitCredential("voice_stt", body)}
               onDelete={() => removeCredential("voice_stt")}
             />
@@ -271,15 +291,20 @@ export function VoiceTab() {
 
           {ttsNeedsCredential && (
             <CredentialControl
+              key={`${confirmed.voice.tts_provider}:${ttsCredentialReady}`}
               target="voice_tts"
               label="TTS API Key"
-              helpText={speechProviderHelp(voiceDraft.tts_provider)}
-              present={ttsPresent}
-              metadata={confirmed.credentials.voice_tts}
+              helpText={
+                ttsCredentialReady
+                  ? speechProviderHelp(voiceDraft.tts_provider)
+                  : unsavedCredentialHelp
+              }
+              present={ttsCredentialReady && ttsPresent}
+              metadata={ttsCredentialReady ? confirmed.credentials.voice_tts : null}
               defaultKind={speechSecretKind(voiceDraft.tts_provider)}
               kindOptions={speechSecretKindOptions(voiceDraft.tts_provider)}
               busy={credentialBusy === "voice_tts"}
-              disabled={saving}
+              disabled={saving || Boolean(credentialBusy) || !ttsCredentialReady}
               onSubmit={(body) => submitCredential("voice_tts", body)}
               onDelete={() => removeCredential("voice_tts")}
             />
@@ -387,9 +412,9 @@ export function VoiceTab() {
 
         <button
           type="button"
-          disabled={saving || !dirty}
+          disabled={saveDisabled}
           onClick={() => void save()}
-          className={primaryButtonClass(saving || !dirty)}
+          className={primaryButtonClass(saveDisabled)}
         >
           {saving ? "Saving…" : "Save voice settings"}
         </button>

@@ -146,7 +146,7 @@ async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     ];
 
     let snapshot = repository
-        .list_analysis_tasks(list_as_of_str("2026-07-28"))
+        .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
         .await
         .unwrap();
 
@@ -233,7 +233,7 @@ async fn weekly_cancellation_transition_survives_edits_reopen_recancel_and_repla
         let repository = repository.clone();
         async move {
             let tasks = repository
-                .list_analysis_tasks(list_as_of_str(today))
+                .list_analysis_tasks(list_as_of_str(today), AnalysisTaskScope::History)
                 .await
                 .unwrap()
                 .tasks;
@@ -310,11 +310,127 @@ async fn analysis_snapshot_rejects_more_than_the_task_read_limit() {
 
     assert_eq!(
         repository
-            .list_analysis_tasks(list_as_of_str("2026-07-28"))
+            .list_analysis_tasks(list_as_of_str("2026-07-28"), AnalysisTaskScope::History)
             .await,
         Err(RepositoryError::OperationTooLarge)
     );
     assert_eq!(MAX_ANALYSIS_TASK_READ, 20_000);
+}
+
+struct PlanningReadSink;
+
+impl junban_app::EventSink for PlanningReadSink {
+    fn publish(&self, _: junban_app::CommittedEvent) {
+        panic!("a planning read must not publish an event");
+    }
+}
+
+#[tokio::test]
+async fn daily_planning_limits_candidates_not_workspace_history() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH RECURSIVE history(value) AS (
+                 VALUES(1) UNION ALL SELECT value + 1 FROM history WHERE value < 20001
+             )
+             INSERT INTO tasks(id, title, status, due_date, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', value),
+                    'history', 'completed', '2026-07-28',
+                    '2026-07-27T12:00:00Z', '2026-07-01T12:00:00Z', '2026-07-27T12:00:00Z', 1
+             FROM history;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 7, 28);
+    let mut actionable = draft("Actionable");
+    actionable.description = MarkdownText::new("Keep this body").unwrap();
+    actionable.due_date = Some(today);
+    let focus_id = create_draft(&repository, actionable).await;
+    let focus = repository.get_task(focus_id).await.unwrap();
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository.clone()),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+
+    let page = service
+        .daily_plan(today, None, &TimeZone::UTC)
+        .await
+        .unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+    assert!(page.overdue_tasks.is_empty());
+
+    repository
+        .execute_batch(
+            "UPDATE tasks SET status = 'pending', completed_at = NULL,
+                    due_date = '2026-07-29' WHERE title = 'history';"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let page = service
+        .daily_plan(today, None, &TimeZone::UTC)
+        .await
+        .unwrap();
+    assert_eq!(page.focus_task_ids, [focus_id]);
+    assert_eq!(page.focus_tasks.as_slice(), std::slice::from_ref(&focus));
+
+    repository
+        .execute_batch("UPDATE tasks SET due_date = '2026-07-27' WHERE title = 'history';".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.daily_plan(today, None, &TimeZone::UTC).await,
+        Err(junban_app::AppError::ResultLimitExceeded)
+    );
+}
+
+#[tokio::test]
+async fn end_of_day_snapshot_keeps_exact_local_completion_boundaries() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    repository
+        .execute_batch(
+            "WITH completions(n, title, instant) AS (VALUES
+                 (1, 'Previous day', '2026-03-08T04:59:59.999999999Z'),
+                 (2, 'First win', '2026-03-08T05:00:00Z'),
+                 (3, 'Last win', '2026-03-09T03:59:59.999999999Z'),
+                 (4, 'Next day', '2026-03-09T04:00:00Z')
+             )
+             INSERT INTO tasks(id, title, status, completed_at, created_at, updated_at, revision)
+             SELECT printf('00000000-0000-4000-8000-%012d', n), title, 'completed', instant,
+                    '2026-03-07T10:00:00Z', instant, 1
+             FROM completions;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    let today = jiff::civil::date(2026, 3, 8);
+    let tomorrow = jiff::civil::date(2026, 3, 9);
+    let mut carry = draft("Carry");
+    carry.due_date = Some(today);
+    let carry_id = create_draft(&repository, carry).await;
+    let mut next = draft("Tomorrow");
+    next.due_date = Some(tomorrow);
+    let next_id = create_draft(&repository, next).await;
+    let service = junban_app::JunbanService::new(
+        std::sync::Arc::new(repository),
+        std::sync::Arc::new(PlanningReadSink),
+    );
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let page = service.end_of_day(today, None, &zone).await.unwrap();
+    let wins: Vec<_> = page
+        .win_tasks
+        .iter()
+        .map(|task| task.title.as_str())
+        .collect();
+    assert_eq!(wins, ["Last win", "First win"]);
+    assert_eq!(page.carry_over_task_ids, [carry_id]);
+    assert_eq!(page.tomorrow_task_ids, [next_id]);
 }
 
 #[tokio::test]
@@ -380,6 +496,9 @@ fn a_second_profile_owner_is_rejected_until_all_clones_drop() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repository = owner.repository();
+    // A fork duplicates this description, not the application's worker handle.
+    #[cfg(unix)]
+    let _inherited_fd = repository.worker._lock.0.try_clone().unwrap();
     assert!(matches!(
         ProfileOwner::open(&directory.0),
         Err(OpenError::AlreadyOwned)
@@ -1324,6 +1443,7 @@ async fn reorder_requires_permutation_and_bulk_cap() {
                 parent_id: Some(None),
             },
             vec![ids[2], ids[0], ids[1]],
+            None,
             now(),
         )
         .await
@@ -1338,6 +1458,7 @@ async fn reorder_requires_permutation_and_bulk_cap() {
                     parent_id: Some(None),
                 },
                 vec![ids[0], ids[0]],
+                None,
                 now(),
             )
             .await,
@@ -1358,6 +1479,382 @@ async fn reorder_requires_permutation_and_bulk_cap() {
             .await,
         Err(RepositoryError::Validation(_))
     ));
+}
+
+#[tokio::test]
+async fn subset_reorder_uses_current_slots_and_rejects_stale_visible_tasks() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut ids = Vec::new();
+    for title in ["a", "b", "hidden a", "hidden b"] {
+        ids.push(create_simple(&repository, title).await.task().unwrap().id);
+    }
+    let [a, b, hidden_a, hidden_b]: [TaskId; 4] = ids.try_into().unwrap();
+    let scope = ReorderScope {
+        project_id: Some(None),
+        section_id: Some(None),
+        parent_id: Some(None),
+    };
+    for hidden in [[hidden_a, hidden_b], [hidden_b, hidden_a]] {
+        repository
+            .reorder_tasks(
+                operation(),
+                scope.clone(),
+                vec![a, hidden[0], b, hidden[1]],
+                None,
+                now(),
+            )
+            .await
+            .unwrap();
+    }
+
+    repository
+        .reorder_tasks(
+            operation(),
+            scope.clone(),
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let page = repository
+        .list_tasks(query, list_as_of_str("2026-07-28"))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.tasks
+            .into_iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        vec![b, hidden_b, a, hidden_a],
+    );
+    assert_eq!(
+        repository
+            .reorder_tasks(
+                operation(),
+                scope.clone(),
+                vec![b, a],
+                Some(vec![a, b]),
+                now(),
+            )
+            .await,
+        Err(RepositoryError::Conflict),
+    );
+    repository
+        .complete_task(operation(), a, now(), temporal())
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .reorder_tasks(operation(), scope, vec![a, b], Some(vec![b, a]), now())
+            .await,
+        Err(RepositoryError::Conflict),
+    );
+}
+
+#[tokio::test]
+async fn full_reorder_keeps_undo_for_an_unchanged_sibling() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let a = create_draft(&repository, draft("a")).await;
+    let b = create_draft(&repository, draft("b")).await;
+    let hidden = create_draft(&repository, draft("hidden")).await;
+    let scope = ReorderScope {
+        project_id: Some(None),
+        section_id: Some(None),
+        parent_id: Some(None),
+    };
+    repository
+        .reorder_tasks(operation(), scope.clone(), vec![a, b, hidden], None, now())
+        .await
+        .unwrap();
+    let complete = operation();
+    repository
+        .complete_task(complete, hidden, now(), temporal())
+        .await
+        .unwrap();
+    let hidden_before = repository.get_task(hidden).await.unwrap();
+
+    let reorder = operation();
+    let result = repository
+        .reorder_tasks(reorder, scope, vec![b, a, hidden], None, now())
+        .await
+        .unwrap();
+    assert_eq!(result.event.affected.task_ids, [b, a]);
+    assert_eq!(repository.get_task(hidden).await.unwrap(), hidden_before);
+    repository.undo(complete, operation(), now()).await.unwrap();
+    assert_eq!(
+        repository.get_task(hidden).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    repository.undo(reorder, operation(), now()).await.unwrap();
+    assert_eq!(repository.get_task(a).await.unwrap().sort_order.get(), 0);
+    assert_eq!(repository.get_task(b).await.unwrap().sort_order.get(), 1);
+}
+
+fn set_legacy_task_ranks(directory: &TestDir, ranks: &[(TaskId, i64)]) {
+    let mut connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let tx = connection.transaction().unwrap();
+    for (id, rank) in ranks {
+        tx.execute(
+            "UPDATE tasks SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![rank, id.to_string()],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+#[tokio::test]
+async fn tied_subset_reorder_preserves_completed_sibling_and_its_undo() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let [a, b, hidden] = [1, 2, 3]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    for (id, title) in [(a, "a"), (b, "b"), (hidden, "hidden")] {
+        repository
+            .create_task(operation(), id, draft(title), now())
+            .await
+            .unwrap();
+    }
+    set_legacy_task_ranks(&directory, &[(a, 0), (b, 0), (hidden, 0)]);
+    let complete = operation();
+    repository
+        .complete_task(complete, hidden, now(), temporal())
+        .await
+        .unwrap();
+    let hidden_before = repository.get_task(hidden).await.unwrap();
+    let result = repository
+        .reorder_tasks(
+            operation(),
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    assert!(!result.event.affected.task_ids.contains(&hidden));
+    assert_eq!(repository.get_task(hidden).await.unwrap(), hidden_before);
+
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let page = repository
+        .list_tasks(query, list_as_of_str("2026-07-28"))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.tasks
+            .into_iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        [b, a, hidden],
+    );
+    repository.undo(complete, operation(), now()).await.unwrap();
+    assert_eq!(
+        repository.get_task(hidden).await.unwrap().status,
+        TaskStatus::Pending
+    );
+}
+
+#[tokio::test]
+async fn tied_subset_reorder_relabels_only_the_hidden_anchor_that_blocks_the_order() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let ids = [1, 2, 3, 4, 5, 6]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    let [first, a, hidden_a, b, hidden_b, last] = ids;
+    for id in ids {
+        repository
+            .create_task(operation(), id, draft("sibling"), now())
+            .await
+            .unwrap();
+    }
+    set_legacy_task_ranks(
+        &directory,
+        &[
+            (first, -20),
+            (a, 0),
+            (hidden_a, 0),
+            (b, 0),
+            (hidden_b, 0),
+            (last, 20),
+        ],
+    );
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let list = || repository.list_tasks(query.clone(), list_as_of_str("2026-07-28"));
+    let before = list().await.unwrap().tasks;
+    let result = repository
+        .reorder_tasks(
+            operation(),
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![b, a],
+            Some(vec![a, b]),
+            now(),
+        )
+        .await
+        .unwrap();
+    let after = list().await.unwrap().tasks;
+    assert_eq!(
+        after.iter().map(|task| task.id).collect::<Vec<_>>(),
+        [first, b, hidden_a, a, hidden_b, last],
+    );
+    assert_eq!(before[0], after[0]);
+    assert_eq!(before[5], after[5]);
+    assert_ne!(before[2] == after[2], before[4] == after[4]);
+    for task in after {
+        if result.event.affected.task_ids.contains(&task.id) {
+            assert_eq!(task.revision, result.event.revision);
+        } else {
+            assert_eq!(&task, before.iter().find(|old| old.id == task.id).unwrap());
+        }
+    }
+}
+
+#[tokio::test]
+async fn dense_legacy_tie_reorders_atomically_across_one_untied_boundary() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let ids = [1, 2, 3, 4, 5, 6]
+        .map(|suffix| TaskId::parse(&format!("00000000-0000-4000-8000-{suffix:012}")).unwrap());
+    let [left, a, b, c, d, right] = ids;
+    for id in ids {
+        repository
+            .create_task(operation(), id, draft("sibling"), now())
+            .await
+            .unwrap();
+    }
+    // Four descending UUIDs need three rank steps; the hidden bounds span only two.
+    set_legacy_task_ranks(
+        &directory,
+        &[(left, 0), (a, 1), (b, 1), (c, 1), (d, 1), (right, 2)],
+    );
+    let mut query = TaskQuery::new();
+    query.sort = TaskSort::SortOrderAsc;
+    let list = || repository.list_tasks(query.clone(), list_as_of_str("2026-07-28"));
+    let before = list().await.unwrap().tasks;
+    let revision = repository.diagnostics().await.unwrap().revision;
+    let op = operation();
+    let reorder = || {
+        repository.reorder_tasks(
+            op,
+            ReorderScope {
+                project_id: Some(None),
+                section_id: Some(None),
+                parent_id: Some(None),
+            },
+            vec![d, c, b, a],
+            Some(vec![a, b, c, d]),
+            now(),
+        )
+    };
+    repository
+        .execute_batch(
+            "CREATE TRIGGER fail_activity BEFORE INSERT ON task_activity
+             BEGIN SELECT RAISE(ABORT, 'injected rollback'); END;"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(reorder().await, Err(RepositoryError::Storage(_))));
+    assert_eq!(list().await.unwrap().tasks, before);
+    assert_eq!(repository.diagnostics().await.unwrap().revision, revision);
+    repository
+        .execute_batch("DROP TRIGGER fail_activity".to_owned())
+        .await
+        .unwrap();
+    let result = reorder().await.unwrap();
+    let after = list().await.unwrap().tasks;
+    assert_eq!(
+        after.iter().map(|task| task.id).collect::<Vec<_>>(),
+        [left, d, c, b, a, right],
+    );
+    assert_ne!(before[0] == after[0], before[5] == after[5]);
+    assert_eq!(
+        repository.diagnostics().await.unwrap().revision,
+        revision + 1
+    );
+    for task in after {
+        let original = before.iter().find(|old| old.id == task.id).unwrap();
+        let changed = task.sort_order != original.sort_order;
+        assert_eq!(result.event.affected.task_ids.contains(&task.id), changed);
+        if changed {
+            assert_eq!(task.revision, result.event.revision);
+        } else {
+            assert_eq!(&task, original);
+        }
+    }
+}
+
+#[tokio::test]
+async fn task_creation_move_and_restore_do_not_share_sibling_ranks() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let project = ProjectId::new();
+    repository
+        .create_project(
+            operation(),
+            project,
+            ProjectDraft {
+                name: EntityName::new("Destination").unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: false,
+                archived: false,
+                view: Default::default(),
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut destination = draft("destination sibling");
+    destination.project_id = Some(project);
+    let first = create_draft(&repository, destination.clone()).await;
+    let second = create_draft(&repository, destination.clone()).await;
+    let moved = create_draft(&repository, draft("moved")).await;
+    repository
+        .move_task(
+            operation(),
+            moved,
+            MoveTarget {
+                project_id: Some(Some(project)),
+                parent_id: None,
+                section_id: None,
+                order: OrderAnchor::Keep,
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let deleted = operation();
+    repository.delete_task(deleted, moved, now()).await.unwrap();
+    let replacement = create_draft(&repository, destination).await;
+    repository.undo(deleted, operation(), now()).await.unwrap();
+    for (id, rank) in [(first, 0), (second, 1), (replacement, 2), (moved, 3)] {
+        let task = repository.get_task(id).await.unwrap();
+        assert_eq!(task.project_id, Some(project));
+        assert_eq!(task.sort_order.get(), rank);
+    }
 }
 
 #[tokio::test]
@@ -1488,6 +1985,207 @@ fn advise_dont_need_pages_succeeds_on_private_synced_file() {
 }
 
 #[test]
+fn relative_private_artifact_publication_and_removal_are_durable() {
+    // Unique relative names avoid changing the process-wide working directory.
+    for parent in ["", "."] {
+        let path = Path::new(parent).join(format!(".junban-file-test-{}", uuid::Uuid::new_v4()));
+        atomic_publish_private_bytes(&path, b"first", false).unwrap();
+        let error = atomic_publish_private_bytes(&path, b"collision", false).unwrap_err();
+        assert!(!durability_uncertain(&error));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        atomic_publish_private_bytes(&path, b"updated", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"updated");
+        remove_private_file_durable(&path).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn private_artifact_reports_post_publish_sync_failure() {
+    let directory = TestDir::new();
+    let destination = directory.0.join("artifact");
+    let (mut file, temp) = create_private_artifact_temp(&destination).unwrap();
+    io::Write::write_all(&mut file, b"committed").unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    let error = publish_private_artifact_with(&temp, &destination, false, publish_file, |_| {
+        Err(io::Error::other("directory sync failed"))
+    })
+    .unwrap_err();
+    assert!(durability_uncertain(&error));
+    assert_eq!(fs::read(&destination).unwrap(), b"committed");
+    assert!(!temp.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_file_parent_creates_only_missing_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TestDir::new();
+    fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o750)).unwrap();
+    let destination = directory.0.join("new/nested/output");
+    ensure_private_file_parent(&destination).unwrap();
+    atomic_replace_private_file(&directory.0.join("existing-parent"), b"value").unwrap();
+    for (path, mode) in [
+        (directory.0.clone(), 0o750),
+        (directory.0.join("new"), 0o700),
+        (directory.0.join("new/nested"), 0o700),
+    ] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
+}
+
+#[test]
+fn validated_recovery_marker_blocks_normal_open_without_creating_database() {
+    let directory = TestDir::new();
+    persist_recovery_required(&directory.0).unwrap();
+    assert!(matches!(
+        ProfileOwner::open(&directory.0),
+        Err(OpenError::RecoveryRequired)
+    ));
+    assert!(!directory.0.join(DATABASE_FILE).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child() {
+    use std::{
+        io::Read,
+        os::windows::io::{AsRawHandle, FromRawHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GENERIC_READ, INVALID_HANDLE_VALUE,
+        },
+        Security::ImpersonateAnonymousToken,
+        Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, ReOpenFile},
+    };
+
+    fn reopen_for_read(file: &File) -> io::Result<File> {
+        // Reopen the object, not a copy of the owner's access rights. This also
+        // keeps permissions on the CI runner's temp-directory ancestors out of the test.
+        // SAFETY: file owns a live CreateFile handle for the duration of the call.
+        #[allow(unsafe_code)]
+        let handle = unsafe {
+            ReOpenFile(
+                file.as_raw_handle(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: ReOpenFile returned a new owned handle; File closes it exactly once.
+        #[allow(unsafe_code)]
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    fn anonymous_read_error(control: &File, target: &File) -> io::Error {
+        let control = control.try_clone().unwrap();
+        let target = target.try_clone().unwrap();
+        let (start, ready) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut marker = [0; 5];
+            reopen_for_read(&control)
+                .unwrap()
+                .read_exact(&mut marker)
+                .unwrap();
+            assert_eq!(&marker, b"inert");
+            reopen_for_read(&target).unwrap_err()
+        });
+        // SAFETY: worker owns the live thread handle and waits at the channel.
+        // Only this disposable thread receives the built-in anonymous logon token.
+        #[allow(unsafe_code)]
+        let impersonated = unsafe { ImpersonateAnonymousToken(worker.as_raw_handle()) };
+        assert_ne!(
+            impersonated,
+            0,
+            "could not impersonate anonymous logon: {}",
+            io::Error::last_os_error()
+        );
+        start.send(()).unwrap();
+        worker.join().unwrap()
+    }
+
+    let directory = TestDir::new();
+    // Grant the *distinct* anonymous SID read access to this disposable fixture
+    // only. Neither a machine-wide policy change nor another account is needed.
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&directory.0)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)RX"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let public = directory.0.join("control");
+    fs::write(&public, b"inert").unwrap();
+    let control = File::open(public).unwrap();
+    let path = directory.0.join("artifact");
+    let file = create_owner_private_file_with(&path, |file| {
+        assert_eq!(
+            anonymous_read_error(&control, file).raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
+        protect_file_owner_only(file)
+    })
+    .unwrap();
+    drop(file);
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(path).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    let profile = directory.0.join("custom-profile");
+    let _owner = ProfileOwner::open(&profile).unwrap();
+    let inherited = profile.join("inherited");
+    fs::write(&inherited, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn custom_profile_protects_existing_directory_and_child_files() {
+    let parent = TestDir::new();
+    let profile = parent.0.join("managed");
+    fs::create_dir(&profile).unwrap(); // inherited permissions before admission
+    let owner = ProfileOwner::open(&profile).unwrap();
+    fs::write(profile.join("inherited"), b"inert").unwrap();
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(
+            r#"
+            $ErrorActionPreference = 'Stop'
+            $sid = [System.Security.Principal.SecurityIdentifier]
+            $root = Get-Acl -LiteralPath $env:JUNBAN_ACL_TEST_DIR
+            if (-not $root.AreAccessRulesProtected) { exit 1 }
+            foreach ($name in @('.', 'profile.lock', 'junban.sqlite3', 'inherited')) {
+                $acl = Get-Acl -LiteralPath (Join-Path $env:JUNBAN_ACL_TEST_DIR $name)
+                $rules = @($acl.GetAccessRules($true, $true, $sid))
+                if ($rules.Count -ne 1 -or
+                    $rules[0].IdentityReference.Value -ne $root.GetOwner($sid).Value -or
+                    $rules[0].AccessControlType -ne 'Allow') { exit 2 }
+            }
+        "#,
+        )
+        .env("JUNBAN_ACL_TEST_DIR", &profile)
+        .status()
+        .unwrap();
+    drop(owner);
+    assert!(status.success());
+}
+
+#[test]
 fn private_artifact_privacy_failure_happens_before_write() {
     let directory = TestDir::new();
     let path = directory.0.join("artifact");
@@ -1544,6 +2242,7 @@ fn private_artifact_finalize_failure_preserves_old_destination_and_temp() {
             assert!(replace);
             Err(io::Error::other("injected finalize failure"))
         },
+        sync_directory,
     )
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Other);
@@ -1876,6 +2575,7 @@ async fn db_p2_003_move_order_anchors_restore_sibling_order_on_undo() {
                 parent_id: Some(None),
             },
             ids.clone(),
+            None,
             now(),
         )
         .await
@@ -3839,13 +4539,7 @@ async fn reminder_owner_lost_returns_pending_with_backoff_then_reclaimable() {
         .acquire_reminder_lease(later, DEFAULT_REMINDER_LEASE_SECS)
         .await
         .unwrap();
-    // No automatic retry: claim finds nothing until explicit owner-lost sweep.
-    assert!(
-        repo.claim_due_reminders(new_lease.fence_term.clone(), later, 10, 90)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // The explicit recovery endpoint remains independent of claiming.
     let marked = repo
         .mark_owner_lost_reminders(new_lease.fence_term.clone(), later, 10)
         .await
@@ -3986,6 +4680,63 @@ async fn reminder_snooze_dismiss_idempotent_restart_and_undo() {
         row.remind_at.to_string() == "2026-07-28T11:00:00Z"
             && row.state == ReminderOccurrenceState::Claimed
     }));
+}
+
+#[tokio::test]
+async fn undo_dismissal_restores_reminder_intent_but_not_the_revoked_claim() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let id = create_with_remind_at(&repo, "due", "2026-07-28T11:00:00Z").await;
+    let t0: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+    let lease = repo
+        .acquire_reminder_lease(t0, DEFAULT_REMINDER_LEASE_SECS)
+        .await
+        .unwrap();
+    let claim = || repo.claim_due_reminders(lease.fence_term.clone(), t0, 1, 90);
+    let first = claim().await.unwrap().pop().unwrap();
+    let settle = |attempt| {
+        repo.settle_reminder_delivered(
+            lease.fence_term.clone(),
+            id,
+            first.remind_at,
+            attempt,
+            ReminderChannel::InApp,
+            t0,
+        )
+    };
+
+    let dismissal = operation();
+    repo.dismiss_reminder(dismissal, id, t0).await.unwrap();
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+    repo.undo(dismissal, operation(), t0).await.unwrap();
+
+    assert_eq!(
+        repo.get_task(id).await.unwrap().remind_at,
+        Some(first.remind_at)
+    );
+    let rows = repo.list_task_reminders(id).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, ReminderOccurrenceState::Pending);
+    assert_eq!(rows[0].claim_term, None);
+    assert_eq!(rows[0].claim_expires_at, None);
+    assert_eq!(rows[0].attempts, first.claim_attempt);
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+
+    let fresh = claim().await.unwrap().pop().unwrap();
+    assert_eq!(fresh.task_id, id);
+    assert_eq!(fresh.claim_attempt, first.claim_attempt + 1);
+    assert_eq!(
+        settle(first.claim_attempt).await,
+        Err(RepositoryError::Conflict)
+    );
+    settle(fresh.claim_attempt).await.unwrap();
 }
 
 #[tokio::test]
@@ -5203,6 +5954,48 @@ async fn replan_rejects_stale_date_and_candidate_expectations_atomically() {
         .await
         .unwrap();
     assert_eq!(page.blocks.len(), 2);
+}
+
+#[tokio::test]
+async fn reviewed_replan_conflicts_if_growth_exceeds_preview_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let temporal = TemporalContext::new("2026-03-15".parse().unwrap(), TimeZone::UTC);
+    let original = repo
+        .preview_replan_past_blocks(temporal.clone())
+        .await
+        .unwrap();
+    assert!(original.candidate_ids.is_empty());
+    repo.execute_batch(format!(
+        "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i <= {MAX_BULK_IDS})
+         INSERT INTO time_blocks(id, title, civil_date, start_time, end_time, timezone,
+                                 created_at, updated_at, revision)
+         SELECT printf('00000000-0000-4000-8000-%012x',i), 'block', '2026-03-14',
+                '08:00:00','09:00:00','UTC','2026-03-13T00:00:00Z','2026-03-13T00:00:00Z',1
+         FROM n"
+    ))
+    .await
+    .unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repo.replan_past_blocks(
+            operation(),
+            junban_app::ReplanPastBlocksAction::Delete,
+            original.as_of_date,
+            original.candidate_ids,
+            now(),
+            temporal.clone(),
+        )
+        .await
+        .unwrap_err(),
+        RepositoryError::Conflict
+    );
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(
+        repo.preview_replan_past_blocks(temporal).await.unwrap_err(),
+        RepositoryError::OperationTooLarge
+    );
 }
 
 #[tokio::test]

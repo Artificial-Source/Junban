@@ -20,6 +20,9 @@ pub enum NormalizedStreamEvent {
     /// Model proposed a tool/function call. Arguments are canonical JSON text.
     ToolProposed {
         call_id: String,
+        /// Exact Gemini wire ID, if supplied. Other adapters use `call_id` directly.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider_call_id: Option<String>,
         name: String,
         arguments: String,
     },

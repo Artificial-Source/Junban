@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("..");
 @import "./ui/themes/light.css";
 @import "./ui/themes/dark.css";
 @import "./ui/themes/nord.css";
@@ -11,6 +11,10 @@
 }
 
 @layer base {
+  :root {
+    --junban-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
   html,
   body {
     background-color: var(--color-surface-secondary);
@@ -78,6 +82,9 @@
     --color-on-surface-secondary: CanvasText;
     --color-on-surface-muted: CanvasText;
     --color-border: CanvasText;
+    --text-color-success: CanvasText;
+    --text-color-warning: CanvasText;
+    --text-color-error: CanvasText;
     --color-accent-action: Highlight;
     --color-accent-action-hover: Highlight;
     --color-on-accent-action: HighlightText;
@@ -123,7 +130,7 @@
 
 @layer utilities {
   .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--junban-safe-area-bottom);
   }
   .border-l-3 {
     border-left-width: 3px;

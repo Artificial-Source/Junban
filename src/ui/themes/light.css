@@ -21,6 +21,10 @@
   --color-warning: #e6a817;
   --color-on-warning: #1d1d1f;
   --color-error: #dc3545;
+  /* The text-* utilities use these rather than the fills used by bg-* and border-*. */
+  --text-color-success: #125323;
+  --text-color-warning: #674300;
+  --text-color-error: #981d2a;
   --color-priority-1: #dc3545;
   --color-priority-2: #e6a817;
   --color-priority-3: #bf5af2;

@@ -1,6 +1,6 @@
 //! Task create/patch/status/delete/move/reorder/bulk operations.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use jiff::Timestamp;
 use junban_app::{
@@ -26,9 +26,10 @@ use crate::reminder_ops::{
     load_reminder_snapshot, post_with_reminders, reminders_into_post, sync_task_reminder_intent,
 };
 use crate::rows::{
-    collect_descendants, delete_task_row, ensure_tags_exist, field_activity, insert_task,
+    collect_descendants, delete_task_row, ensure_tags_exist, field_activity, insert_new_task,
     load_comments_for_tasks, load_relations_touching, load_task, load_task_activity_for_tasks,
-    parse_sql, storage_error, task_exists, update_task_row,
+    parse_sql, reserve_task_sort_order, storage_error, task_exists, task_scope_changed,
+    update_task_row,
 };
 use crate::timeblock_ops::{detach_planning_links_for_tasks, load_planning_links_for_tasks};
 use crate::tx::{MutationEffect, canonical_json, mutate};
@@ -36,7 +37,7 @@ use crate::undo_ops::{apply_inverse, validate_inverse_post_image};
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-enum Req<'a> {
+pub(super) enum Req<'a> {
     CreateTask {
         draft: &'a TaskDraft,
     },
@@ -66,6 +67,8 @@ enum Req<'a> {
     ReorderTasks {
         scope: &'a ReorderScope,
         ordered_ids: &'a [TaskId],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_order: Option<&'a [TaskId]>,
     },
     BulkTasks {
         task_ids: &'a [TaskId],
@@ -121,9 +124,12 @@ pub(crate) fn create_task(
             if draft.estimated_minutes.is_none() {
                 draft.estimated_minutes = settings.task_defaults.default_estimated_minutes;
             }
-            let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+            let mut task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+            if let Some(due_time) = &task.due_time {
+                due_time.time_zone.resolve().map_err(validation)?;
+            }
             validate_task_refs(tx, &task)?;
-            insert_task(tx, &task)?;
+            insert_new_task(tx, &mut task)?;
             sync_task_reminder_intent(tx, &task, now)?;
             let reminders = load_reminder_snapshot(tx, &[task.id], now)?;
             let activity = vec![field_activity(
@@ -171,12 +177,28 @@ pub(crate) fn patch_task(
         now,
         move |tx, revision| {
             let before = load_task(tx, task_id)?;
+            if patch
+                .expected_revision
+                .is_some_and(|expected| expected != before.revision)
+            {
+                return Err(RepositoryError::Conflict);
+            }
             let before_reminders = load_reminder_snapshot(tx, &[task_id], now)?;
             let mut after = before.clone();
             apply_patch(&mut after, &patch)?;
+            if let Some(due_time) = &after.due_time
+                && (patch.due_date.is_some()
+                    || patch.due_time.is_some()
+                    || matches!(patch.recurrence_rule, Some(Some(_))))
+            {
+                due_time.time_zone.resolve().map_err(validation)?;
+            }
             after.updated_at = now;
             after.revision = revision;
             validate_task_refs(tx, &after)?;
+            if after.sort_order != before.sort_order || task_scope_changed(&before, &after) {
+                reserve_task_sort_order(tx, &mut after)?;
+            }
             update_task_row(tx, &after)?;
             // Reconcile occurrence rows when schedule or terminal status changes.
             sync_task_reminder_intent(tx, &after, now)?;
@@ -269,28 +291,29 @@ fn complete_pending_set(
     temporal: &TemporalContext,
     mut seq: u32,
 ) -> Result<CompletePendingResult, RepositoryError> {
-    let recurring_count = pending_ids
-        .iter()
-        .map(|id| load_task(tx, *id))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|task| task.recurrence_rule.is_some())
-        .count();
-    if pending_ids.len().saturating_add(recurring_count) > MAX_BULK_IDS {
-        return Err(RepositoryError::OperationTooLarge);
-    }
-
     let mut sources_before = Vec::with_capacity(pending_ids.len());
     let mut generated_ids = Vec::new();
     let mut post_tasks = Vec::new();
     let mut activity = Vec::new();
 
-    for task_id in pending_ids {
-        let before = load_task(tx, *task_id)?;
+    for &task_id in pending_ids {
+        let before = load_task(tx, task_id)?;
         if before.status != TaskStatus::Pending {
             return Err(RepositoryError::Conflict);
         }
-        sources_before.push(before.clone());
+        // A source-only uncomplete intentionally leaves its successor in place. That
+        // child still owns the lineage even if its schedule, status or title changed.
+        let generate = before.recurrence_rule.is_some()
+            && !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE recurrence_source_id = ?1)",
+                    [task_id.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(storage_error)?;
+        if generate && pending_ids.len() + generated_ids.len() >= MAX_BULK_IDS {
+            return Err(RepositoryError::OperationTooLarge);
+        }
         let mut after = before.clone();
         after.try_complete(now).map_err(map_transition)?;
         after.completion_operation_id = Some(operation_id);
@@ -312,9 +335,9 @@ fn complete_pending_set(
         ));
         seq = seq.saturating_add(1);
 
-        if before.recurrence_rule.is_some() {
-            let child = build_generated_child(&before, now, revision, temporal)?;
-            insert_task(tx, &child)?;
+        if generate {
+            let mut child = build_generated_child(&before, now, revision, temporal)?;
+            insert_new_task(tx, &mut child)?;
             // Generated child may carry a shifted remind_at — materialize its pending row.
             sync_task_reminder_intent(tx, &child, now)?;
             generated_ids.push(child.id);
@@ -332,7 +355,8 @@ fn complete_pending_set(
             seq = seq.saturating_add(1);
             post_tasks.push(child);
         }
-        post_tasks.push(load_task(tx, after.id)?);
+        post_tasks.push(after);
+        sources_before.push(before);
     }
 
     Ok(CompletePendingResult {
@@ -881,6 +905,9 @@ pub(crate) fn move_task(
         after.updated_at = now;
         after.revision = revision;
         validate_task_refs(tx, &after)?;
+        if matches!(target.order, OrderAnchor::Keep) && task_scope_changed(&before, &after) {
+            reserve_task_sort_order(tx, &mut after)?;
+        }
         update_task_row(tx, &after)?;
         let mut restored = vec![before.clone()];
         let sibling_before = apply_order_anchor(
@@ -943,23 +970,160 @@ pub(crate) fn move_task(
     })
 }
 
+struct ReorderSlot {
+    id: TaskId,
+    rank: i128,
+    uuid_descents: i128,
+    fixed: bool,
+    tied: bool,
+}
+
+fn plan_subset_reorder(
+    siblings: &[TaskId],
+    requested: Vec<TaskId>,
+    visible: &HashSet<TaskId>,
+    current: &HashMap<TaskId, (SortOrder, bool)>,
+) -> impl Iterator<Item = (TaskId, SortOrder)> + use<> {
+    let mut requested = requested.into_iter();
+    let mut slots = Vec::with_capacity(siblings.len());
+    let mut uuid_descents = 0;
+    for (index, &sibling) in siblings.iter().enumerate() {
+        let fixed = !visible.contains(&sibling);
+        let id = if fixed {
+            sibling
+        } else {
+            requested.next().expect("validated permutation")
+        };
+        let rank = current[&sibling].0;
+        let tied = index > 0 && current[&siblings[index - 1]].0 == rank
+            || siblings
+                .get(index + 1)
+                .is_some_and(|next| current[next].0 == rank);
+        if slots
+            .last()
+            .is_some_and(|previous: &ReorderSlot| previous.id > id)
+        {
+            uuid_descents += 1;
+        }
+        // Removing the required step at each descending UUID turns rank
+        // assignment into a nondecreasing sequence with fixed anchors.
+        slots.push(ReorderSlot {
+            id,
+            rank: i128::from(rank.get()) - uuid_descents,
+            uuid_descents,
+            fixed,
+            tied,
+        });
+    }
+
+    let mut lower = i128::from(i64::MIN);
+    let mut upper = i128::from(i64::MAX) - uuid_descents;
+    let mut previous = lower;
+    if !slots.iter().filter(|slot| slot.fixed).all(|slot| {
+        let fits = (previous..=upper).contains(&slot.rank);
+        previous = slot.rank;
+        fits
+    }) {
+        retain_compatible_anchors(&mut slots, lower, upper);
+    }
+    for slot in slots.iter_mut().rev() {
+        if slot.fixed {
+            upper = slot.rank;
+        } else {
+            slot.rank = slot.rank.min(upper);
+        }
+    }
+    slots.into_iter().map(move |slot| {
+        lower = lower.max(slot.rank);
+        (slot.id, SortOrder::new((lower + slot.uuid_descents) as i64))
+    })
+}
+
+fn retain_compatible_anchors(slots: &mut [ReorderSlot], lower: i128, upper: i128) {
+    // Legacy ties can leave no room between hidden siblings. Keep as many
+    // anchors as possible, protecting untied rows first; relabeling the
+    // remaining rows is atomic, but may invalidate their earlier Undo.
+    let mut best = None;
+    let mut score = vec![(0, 0); slots.len()];
+    let mut predecessor = vec![None; slots.len()];
+    for index in 0..slots.len() {
+        let slot = &mut slots[index];
+        if !slot.fixed || !(lower..=upper).contains(&slot.rank) {
+            slot.fixed = false;
+            continue;
+        }
+        let rank = slot.rank;
+        let untied = usize::from(!slot.tied);
+        slot.fixed = false;
+        let previous = (0..index)
+            .filter(|&i| score[i].1 != 0 && slots[i].rank <= rank)
+            .max_by_key(|&i| score[i]);
+        let (unique, total) = previous.map_or((0, 0), |i| score[i]);
+        score[index] = (unique + untied, total + 1);
+        predecessor[index] = previous;
+        if best.is_none_or(|i| score[index] > score[i]) {
+            best = Some(index);
+        }
+    }
+    while let Some(index) = best {
+        slots[index].fixed = true;
+        best = predecessor[index];
+    }
+}
+
 pub(crate) fn reorder_tasks(
     c: &mut Connection,
     op: OperationId,
     scope: ReorderScope,
     ordered_ids: Vec<TaskId>,
+    expected_order: Option<Vec<TaskId>>,
     now: Timestamp,
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::ReorderTasks {
         scope: &scope,
         ordered_ids: &ordered_ids,
+        expected_order: expected_order.as_deref(),
     })?;
     mutate(c, op, request, now, move |tx, revision| {
         let parent_id = scope.parent_id.unwrap_or(None);
         let project_id = scope.project_id.unwrap_or(None);
         let section_id = scope.section_id.unwrap_or(None);
-        let scope_ids = scope_siblings(tx, parent_id, project_id, section_id)?;
-        validate_reorder_permutation(&scope_ids, &ordered_ids).map_err(|error| {
+        // One extra row distinguishes an oversized or incomplete permutation without
+        // reading the rest of the scope.
+        let scan_limit = expected_order
+            .as_ref()
+            .map_or(ordered_ids.len(), |_| MAX_BULK_IDS)
+            .saturating_add(1);
+        let mut statement = tx
+            .prepare(
+                "SELECT id, sort_order, status = 'pending' FROM tasks
+                 WHERE parent_id IS ?1 AND project_id IS ?2 AND section_id IS ?3
+                 ORDER BY sort_order, id LIMIT ?4",
+            )
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map(
+                params![
+                    parent_id.map(|id| id.to_string()),
+                    project_id.map(|id| id.to_string()),
+                    section_id.map(|id| id.to_string()),
+                    i64::try_from(scan_limit).unwrap_or(i64::MAX),
+                ],
+                |row| {
+                    let id = parse_sql(row.get(0)?, TaskId::parse)?;
+                    Ok((id, SortOrder::new(row.get(1)?), row.get::<_, bool>(2)?))
+                },
+            )
+            .map_err(storage_error)?;
+        let mut scope_ids = Vec::new();
+        let mut current = HashMap::new();
+        for row in rows {
+            let (id, sort_order, pending) = row.map_err(storage_error)?;
+            scope_ids.push(id);
+            current.insert(id, (sort_order, pending));
+        }
+        let expected_ids = expected_order.as_deref().unwrap_or(&scope_ids);
+        validate_reorder_permutation(expected_ids, &ordered_ids).map_err(|error| {
             if matches!(
                 error,
                 ValidationError::IncompletePermutation { .. } | ValidationError::Duplicate { .. }
@@ -969,57 +1133,94 @@ pub(crate) fn reorder_tasks(
                 validation(error)
             }
         })?;
+        let (subset_ranks, full_order) = if let Some(expected) = expected_order {
+            if expected.is_empty() {
+                return Err(RepositoryError::Conflict);
+            }
+            if scope_ids.len() > MAX_BULK_IDS {
+                return Err(RepositoryError::OperationTooLarge);
+            }
+            let visible: HashSet<_> = expected.iter().copied().collect();
+            if !scope_ids
+                .iter()
+                .filter(|id| visible.contains(*id))
+                .eq(&expected)
+            {
+                return Err(RepositoryError::Conflict);
+            }
+            if expected.iter().any(|id| !current[id].1) {
+                return Err(RepositoryError::Conflict);
+            }
+            // Substitute into the current slots, not the order the client last saw.
+            (
+                Some(plan_subset_reorder(
+                    &scope_ids,
+                    ordered_ids,
+                    &visible,
+                    &current,
+                )),
+                Vec::new(),
+            )
+        } else {
+            (None, ordered_ids)
+        };
+        let ranks = subset_ranks.into_iter().flatten().chain(
+            full_order
+                .into_iter()
+                .enumerate()
+                .map(|(index, id)| (id, SortOrder::new(index as i64))),
+        );
         let mut before_tasks = Vec::new();
-        for id in &scope_ids {
-            before_tasks.push(load_task(tx, *id)?);
-        }
-        for (index, id) in ordered_ids.iter().enumerate() {
-            let mut task = load_task(tx, *id)?;
-            task.sort_order = SortOrder::new(index as i64);
-            task.updated_at = now;
-            task.revision = revision;
-            update_task_row(tx, &task)?;
-        }
         let mut after_tasks = Vec::new();
-        for id in &ordered_ids {
-            after_tasks.push(load_task(tx, *id)?);
+        let mut affected_ids = Vec::new();
+        let mut activity = Vec::new();
+        for (id, sort_order) in ranks {
+            if current[&id].0 == sort_order {
+                continue;
+            }
+            let before = load_task(tx, id)?;
+            let mut after = before.clone();
+            after.sort_order = sort_order;
+            after.updated_at = now;
+            after.revision = revision;
+            update_task_row(tx, &after)?;
+            before_tasks.push(before);
+            after_tasks.push(after);
+            affected_ids.push(id);
+            activity.push(field_activity(
+                revision,
+                u32::try_from(activity.len()).unwrap_or(u32::MAX),
+                op,
+                id,
+                TaskActivityAction::Updated,
+                Some("sort_order"),
+                None,
+                Some(sort_order.get().to_string()),
+                now,
+            ));
         }
-        let activity = ordered_ids
-            .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                field_activity(
-                    revision,
-                    u32::try_from(index).unwrap_or(u32::MAX),
-                    op,
-                    *id,
-                    TaskActivityAction::Updated,
-                    Some("sort_order"),
-                    None,
-                    Some((index as i64).to_string()),
-                    now,
-                )
-            })
-            .collect();
-        let before_ids: Vec<_> = before_tasks.iter().map(|task| task.id).collect();
-        let before_reminders = load_reminder_snapshot(tx, &before_ids, now)?;
-        let after_reminders = load_reminder_snapshot(tx, &ordered_ids, now)?;
-        let undo = undo_pair(
-            &restore_tasks_inverse(before_tasks, before_reminders),
-            &post_with_reminders(after_tasks, after_reminders),
-        )?;
+        let undo = if affected_ids.is_empty() {
+            None
+        } else {
+            // Reordering changes no reminder state; both images capture the same set.
+            let reminders = load_reminder_snapshot(tx, &affected_ids, now)?;
+            Some(undo_pair(
+                &restore_tasks_inverse(before_tasks, reminders.clone()),
+                &post_with_reminders(after_tasks, reminders),
+            )?)
+        };
         Ok(MutationEffect {
             event_type: EventType::new(EventType::TASK_REORDERED),
             primary: None,
             snapshot: None,
             affected: AffectedIds {
-                task_ids: ordered_ids,
+                task_ids: affected_ids,
                 ..AffectedIds::default()
             },
             resync: ResyncScope::TASKS,
             task_activity: activity,
             summary_subject: None,
-            undo: Some(undo),
+            undo,
             mark_undone: None,
             uncomplete_outcome: None,
         })
@@ -1207,35 +1408,37 @@ pub(crate) fn bulk_tasks(
         }
 
         if matches!(action, BulkAction::Uncomplete) {
-            // Dedup by completion operation so overlapping cascade roots reverse once.
-            let mut seen_ops = HashSet::new();
+            // Exact reversals are grouped by completion operation; expired operations
+            // no longer own a group reversal, so reopen every selected source separately.
+            let mut seen_ops: HashMap<OperationId, bool> = HashMap::new();
             let mut source_only_ids = Vec::new();
-            let mut exact_ops = Vec::new();
+            let mut materials = Vec::new();
             for task_id in &task_ids {
                 let task = load_task(tx, *task_id)?;
                 if task.status != TaskStatus::Completed {
                     return Err(RepositoryError::Conflict);
                 }
-                match task.completion_operation_id {
-                    Some(completion_op) if seen_ops.insert(completion_op) => {
-                        if load_completion_material(tx, completion_op)?.is_some() {
-                            exact_ops.push(completion_op);
+                let Some(completion_op) = task.completion_operation_id else {
+                    source_only_ids.push(*task_id);
+                    continue;
+                };
+                match seen_ops.entry(completion_op) {
+                    Entry::Occupied(entry) => {
+                        if !*entry.get() {
+                            source_only_ids.push(*task_id);
+                        }
+                    }
+                    Entry::Vacant(entry) => {
+                        let material = load_completion_material(tx, completion_op)?;
+                        entry.insert(material.is_some());
+                        if let Some((inverse, post)) = material {
+                            validate_inverse_post_image(tx, &inverse, &post)?;
+                            materials.push((inverse, post));
                         } else {
                             source_only_ids.push(*task_id);
                         }
                     }
-                    Some(_) => {}
-                    None => source_only_ids.push(*task_id),
                 }
-            }
-
-            // Validate every exact completion before mutating any.
-            let mut materials = Vec::new();
-            for completion_op in &exact_ops {
-                let (inverse, post) = load_completion_material(tx, *completion_op)?
-                    .ok_or(RepositoryError::Conflict)?;
-                validate_inverse_post_image(tx, &inverse, &post)?;
-                materials.push((inverse, post));
             }
 
             let mut before_tasks = Vec::new();
@@ -1310,6 +1513,12 @@ pub(crate) fn bulk_tasks(
             });
         }
 
+        if let BulkAction::Schedule { schedule } = &action
+            && let Some(Some(due_time)) = &schedule.due_time
+        {
+            due_time.time_zone.resolve().map_err(validation)?;
+        }
+
         let mut before_tasks = Vec::new();
         let mut after_tasks = Vec::new();
         let mut before_reminders = Vec::new();
@@ -1348,6 +1557,9 @@ pub(crate) fn bulk_tasks(
                         after.section_id = section_id;
                     }
                     validate_task_refs(tx, &after)?;
+                    if task_scope_changed(&before, &after) {
+                        reserve_task_sort_order(tx, &mut after)?;
+                    }
                 }
                 BulkAction::Tag { change } => {
                     let mut tags: HashSet<_> = after.tag_ids.iter().copied().collect();
@@ -1364,8 +1576,6 @@ pub(crate) fn bulk_tasks(
                     after.tag_ids = tag_ids;
                 }
                 BulkAction::Schedule { schedule } => {
-                    let due_before = after.due_date;
-                    let time_before = after.due_time.clone();
                     if let Some(due_date) = &schedule.due_date {
                         after.due_date = *due_date;
                     }
@@ -1384,7 +1594,13 @@ pub(crate) fn bulk_tasks(
                             reason: "due_time requires due_date",
                         }));
                     }
-                    if after.due_date != due_before || after.due_time != time_before {
+                    if schedule.due_date.is_some()
+                        && schedule.due_time.is_none()
+                        && let Some(due_time) = &after.due_time
+                    {
+                        due_time.time_zone.resolve().map_err(validation)?;
+                    }
+                    if after.due_date != before.due_date || after.due_time != before.due_time {
                         after.recurrence_anchor_day = resolve_recurrence_anchor(
                             after.recurrence_rule.as_ref(),
                             after.due_date,
@@ -1425,4 +1641,226 @@ pub(crate) fn bulk_tasks(
             uncomplete_outcome: None,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use jiff::{civil::date, tz::TimeZone};
+    use junban_app::{BulkSchedule, TaskListAsOf};
+    use junban_domain::{LocalDueTime, MonthlyAnchorDay, RecurrenceRule, TaskQuery, TaskTitle};
+
+    use super::*;
+
+    fn database() -> Connection {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        crate::migration::migrate(&mut connection, Path::new("")).unwrap();
+        connection
+    }
+
+    #[test]
+    fn task_patch_revision_rejects_stale_writer_but_replays_the_committed_write() {
+        let now = "2026-01-31T12:00:00Z".parse().unwrap();
+        let mut db = database();
+        let id = TaskId::new();
+        let created = create_task(
+            &mut db,
+            OperationId::new(),
+            id,
+            TaskDraft::new(TaskTitle::new("original").unwrap()),
+            now,
+        )
+        .unwrap();
+        let patch = |title: &str| TaskPatch {
+            expected_revision: Some(created.event.revision),
+            title: Some(TaskTitle::new(title).unwrap()),
+            ..TaskPatch::default()
+        };
+        let operation = OperationId::new();
+        let winner = patch_task(&mut db, operation, id, patch("first"), now).unwrap();
+        assert_eq!(
+            patch_task(&mut db, OperationId::new(), id, patch("second"), now).unwrap_err(),
+            RepositoryError::Conflict
+        );
+        let replay = patch_task(&mut db, operation, id, patch("first"), now).unwrap();
+        assert!(!replay.newly_committed);
+        assert_eq!(replay.event, winner.event);
+        let task = get_task(&db, id).unwrap();
+        assert_eq!(task.title.as_str(), "first");
+        assert_eq!(task.revision, winner.event.revision);
+    }
+
+    #[test]
+    fn recurrence_recompletion_preserves_edited_successors_after_receipt_expiry() {
+        let now = "2026-01-31T12:00:00Z".parse().unwrap();
+        let later = "2026-03-03T12:00:00Z".parse().unwrap();
+        let temporal = || TemporalContext::new(date(2026, 1, 31), TimeZone::UTC);
+        let as_of = || TaskListAsOf::for_local_date(date(2026, 1, 31), &TimeZone::UTC).unwrap();
+
+        for count in [1, 2] {
+            let mut db = database();
+            let sources: Vec<_> = (0..count)
+                .map(|_| {
+                    let id = TaskId::new();
+                    let mut draft = TaskDraft::new(TaskTitle::new("Monthly").unwrap());
+                    draft.due_date = Some(date(2026, 1, 31));
+                    draft.recurrence_rule = Some(RecurrenceRule::new("monthly").unwrap());
+                    create_task(&mut db, OperationId::new(), id, draft, now).unwrap();
+                    id
+                })
+                .collect();
+
+            let complete = |db: &mut Connection, at| {
+                if count == 1 {
+                    complete_task(db, OperationId::new(), sources[0], at, temporal())
+                } else {
+                    bulk_tasks(
+                        db,
+                        OperationId::new(),
+                        sources.clone(),
+                        BulkAction::Complete,
+                        at,
+                        temporal(),
+                    )
+                }
+            };
+            assert_eq!(
+                complete(&mut db, now)
+                    .unwrap()
+                    .event
+                    .affected
+                    .task_ids
+                    .len(),
+                count * 2
+            );
+            let mut edited = Vec::new();
+            for child in crate::query_ops::list_tasks(&db, TaskQuery::new(), as_of())
+                .unwrap()
+                .tasks
+                .into_iter()
+                .filter(|task| task.recurrence_source_id.is_some())
+            {
+                assert_eq!(child.due_date, Some(date(2026, 2, 28)));
+                assert_eq!(
+                    child.recurrence_anchor_day,
+                    Some(MonthlyAnchorDay::new(31).unwrap())
+                );
+                patch_task(
+                    &mut db,
+                    OperationId::new(),
+                    child.id,
+                    TaskPatch {
+                        title: Some(TaskTitle::new("Independent successor edit").unwrap()),
+                        ..TaskPatch::default()
+                    },
+                    now,
+                )
+                .unwrap();
+                edited.push(get_task(&db, child.id).unwrap());
+            }
+            assert_eq!(edited.len(), count);
+
+            if count == 1 {
+                let reopened =
+                    uncomplete_task(&mut db, OperationId::new(), sources[0], later, temporal())
+                        .unwrap();
+                assert_eq!(
+                    reopened.uncomplete_outcome,
+                    Some(UncompleteOutcome::SourceOnly)
+                );
+            } else {
+                let reopened = bulk_tasks(
+                    &mut db,
+                    OperationId::new(),
+                    sources.clone(),
+                    BulkAction::Uncomplete,
+                    later,
+                    temporal(),
+                )
+                .unwrap();
+                assert_eq!(reopened.event.affected.task_ids, sources);
+            }
+            for &source in &sources {
+                assert_eq!(get_task(&db, source).unwrap().status, TaskStatus::Pending);
+            }
+            let recompleted = complete(&mut db, later).unwrap();
+            assert_eq!(recompleted.event.affected.task_ids, sources);
+            let tasks = crate::query_ops::list_tasks(&db, TaskQuery::new(), as_of())
+                .unwrap()
+                .tasks;
+            for &source in &sources {
+                assert_eq!(get_task(&db, source).unwrap().status, TaskStatus::Completed);
+                assert_eq!(
+                    tasks
+                        .iter()
+                        .filter(|task| task.recurrence_source_id == Some(source))
+                        .count(),
+                    1
+                );
+            }
+            for child in edited {
+                assert_eq!(get_task(&db, child.id).unwrap(), child);
+            }
+        }
+    }
+
+    #[test]
+    fn task_schedule_writes_reject_unresolvable_timezone() {
+        let mut db = database();
+        let now = "2026-03-07T12:00:00Z".parse().unwrap();
+        let date = date(2026, 3, 7);
+        let task_id = TaskId::new();
+        let mut draft = TaskDraft::new(TaskTitle::new("Timed recurrence").unwrap());
+        draft.due_date = Some(date);
+        draft.recurrence_rule = Some(RecurrenceRule::new("daily").unwrap());
+        let unknown = LocalDueTime::parse("02:30", "America/NewYork").unwrap();
+        let rejected = Err(RepositoryError::Validation(ValidationError::Invalid {
+            field: "time_zone",
+            reason: "unknown IANA timezone",
+        }));
+        draft.due_time = Some(unknown.clone());
+        assert_eq!(
+            create_task(&mut db, OperationId::new(), task_id, draft.clone(), now),
+            rejected
+        );
+        draft.due_time = Some(LocalDueTime::parse("02:30", "America/New_York").unwrap());
+        create_task(&mut db, OperationId::new(), task_id, draft, now).unwrap();
+        let before = get_task(&db, task_id).unwrap();
+        assert_eq!(
+            patch_task(
+                &mut db,
+                OperationId::new(),
+                task_id,
+                TaskPatch {
+                    due_time: Some(Some(unknown.clone())),
+                    ..TaskPatch::default()
+                },
+                now,
+            ),
+            rejected
+        );
+        assert_eq!(
+            bulk_tasks(
+                &mut db,
+                OperationId::new(),
+                vec![task_id],
+                BulkAction::Schedule {
+                    schedule: BulkSchedule {
+                        due_date: None,
+                        due_time: Some(Some(unknown)),
+                        deadline: None,
+                        someday: None,
+                    },
+                },
+                now,
+                TemporalContext::new(date, TimeZone::UTC),
+            ),
+            rejected
+        );
+        assert_eq!(get_task(&db, task_id).unwrap(), before);
+    }
 }

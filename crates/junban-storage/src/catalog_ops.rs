@@ -19,9 +19,10 @@ use serde::Serialize;
 use crate::helpers::{constraint_conflict, validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    ensure_project_exists, field_activity, insert_task, load_project, load_project_parent_edges,
-    load_saved_filter, load_section, load_tag, load_task, load_template, normalize_tag_name,
-    parse_sql, resolve_tag_names, storage_error, update_task_row, view_style_str,
+    ensure_project_exists, field_activity, insert_new_task, load_project,
+    load_project_parent_edges, load_saved_filter, load_section, load_tag, load_task, load_template,
+    normalize_tag_name, parse_sql, reserve_task_sort_order, resolve_tag_names, storage_error,
+    update_task_row, view_style_str,
 };
 use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
@@ -589,6 +590,7 @@ pub(crate) fn delete_project(
             after.section_id = None;
             after.updated_at = now;
             after.revision = revision;
+            reserve_task_sort_order(tx, &mut after)?;
             update_task_row(tx, &after)?;
             if before.project_id != after.project_id {
                 activity.push(field_activity(
@@ -809,6 +811,7 @@ pub(crate) fn delete_section(
             after.section_id = None;
             after.updated_at = now;
             after.revision = revision;
+            reserve_task_sort_order(tx, &mut after)?;
             update_task_row(tx, &after)?;
             activity.push(field_activity(
                 revision,
@@ -1180,9 +1183,9 @@ pub(crate) fn apply_template(
                 .map_err(validation)?;
         let mut draft = template.draft_after_substitution(title, description);
         draft.tag_ids = resolve_tag_names(tx, &template.tag_names)?;
-        let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+        let mut task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
         validate_task_refs(tx, &task)?;
-        insert_task(tx, &task)?;
+        insert_new_task(tx, &mut task)?;
         let activity = vec![field_activity(
             revision,
             0,

@@ -61,41 +61,36 @@ function redactError(error: unknown): VoiceError {
   return voiceError("unknown");
 }
 
-async function withTimeout(
-  run: (signal: AbortSignal) => Promise<Response>,
+async function withTimeout<T>(
+  run: (signal: AbortSignal | undefined) => Promise<Response>,
+  consume: (response: Response) => Promise<T>,
   options: CloudSpeechTransportOptions,
-): Promise<Response> {
+): Promise<T | { status: "error"; error: VoiceError }> {
   const timeoutMs =
     options.timeoutMs === undefined ? DEFAULT_REQUEST_TIMEOUT_MS : options.timeoutMs;
   const external = options.signal;
-  const controller = new AbortController();
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const onExternal = () => controller.abort();
-  if (external) {
-    if (external.aborted) throw voiceError("aborted");
-    external.addEventListener("abort", onExternal);
-  }
-  if (timeoutMs !== null && timeoutMs !== undefined) {
-    timer = setTimeout(
-      () => {
-        timedOut = true;
-        controller.abort();
-      },
-      Math.max(1, timeoutMs),
-    );
-  }
+  const deadline = timeoutMs === null ? undefined : new AbortController();
+  const signal =
+    deadline && external
+      ? AbortSignal.any([external, deadline.signal])
+      : (deadline?.signal ?? external);
+  const timer =
+    timeoutMs === null ? undefined : setTimeout(() => deadline?.abort(), Math.max(1, timeoutMs));
 
   try {
-    return await run(controller.signal);
+    signal?.throwIfAborted();
+    const response = await run(signal);
+    signal?.throwIfAborted();
+    if (!response.ok) await parseAuthenticatedResponse(response);
+    const value = await consume(response);
+    signal?.throwIfAborted();
+    return value;
   } catch (error) {
-    if (timedOut) throw voiceError("network");
-    if (isAbortLike(error) || external?.aborted) throw voiceError("aborted");
-    throw redactError(error);
+    if (deadline?.signal.aborted) return { status: "error", error: voiceError("network") };
+    if (external?.aborted) return { status: "error", error: voiceError("aborted") };
+    return { status: "error", error: redactError(error) };
   } finally {
-    if (timer) clearTimeout(timer);
-    external?.removeEventListener("abort", onExternal);
+    clearTimeout(timer);
   }
 }
 
@@ -117,51 +112,35 @@ export async function createVoiceTranscription(
   const form = new FormData();
   form.append(CLOUD_STT_FIELD_NAME, validated.blob, filenameForAudioMime(validated.mime));
 
+  return withTimeout(
+    (signal) =>
+      fetchImpl(VOICE_TRANSCRIPTIONS_PATH, {
+        method: "POST",
+        headers: authHeader(getToken),
+        body: form,
+        signal,
+        credentials: "same-origin",
+      }),
+    readTranscription,
+    options,
+  );
+}
+
+async function readTranscription(response: Response): Promise<CloudTranscriptionResult> {
+  let body: unknown;
   try {
-    const response = await withTimeout(
-      (signal) =>
-        fetchImpl(VOICE_TRANSCRIPTIONS_PATH, {
-          method: "POST",
-          headers: authHeader(getToken),
-          body: form,
-          signal,
-          credentials: "same-origin",
-        }),
-      options,
-    );
-
-    if (!response.ok) {
-      try {
-        await parseAuthenticatedResponse(response);
-      } catch (error) {
-        return { status: "error", error: redactError(error) };
-      }
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return { status: "error", error: voiceError("invalid_response") };
-    }
-    if (
-      !body ||
-      typeof body !== "object" ||
-      typeof (body as { text?: unknown }).text !== "string"
-    ) {
-      return { status: "error", error: voiceError("invalid_response") };
-    }
-    const text = (body as { text: string }).text;
-    if (new TextEncoder().encode(text).length > MAX_SPEECH_TEXT_BYTES) {
-      return { status: "error", error: voiceError("invalid_response") };
-    }
-    return { status: "ok", text };
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && "message" in error) {
-      return { status: "error", error: error as VoiceError };
-    }
-    return { status: "error", error: redactError(error) };
+    body = await response.json();
+  } catch {
+    return { status: "error", error: voiceError("invalid_response") };
   }
+  if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string") {
+    return { status: "error", error: voiceError("invalid_response") };
+  }
+  const { text } = body;
+  if (new TextEncoder().encode(text).length > MAX_SPEECH_TEXT_BYTES) {
+    return { status: "error", error: voiceError("invalid_response") };
+  }
+  return { status: "ok", text };
 }
 
 /**
@@ -183,71 +162,59 @@ export async function createVoiceSpeech(
   const getToken = options.getToken ?? getStoredToken;
   const fetchImpl = options.fetchImpl ?? fetch;
 
-  try {
-    const response = await withTimeout(
-      (signal) =>
-        fetchImpl(VOICE_SPEECH_PATH, {
-          method: "POST",
-          headers: {
-            ...authHeader(getToken),
-            "Content-Type": "application/json",
-            Accept: "audio/mpeg, audio/wav",
-          },
-          body: JSON.stringify({ text: trimmed }),
-          signal,
-          credentials: "same-origin",
-        }),
-      options,
-    );
+  return withTimeout(
+    (signal) =>
+      fetchImpl(VOICE_SPEECH_PATH, {
+        method: "POST",
+        headers: {
+          ...authHeader(getToken),
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg, audio/wav",
+        },
+        body: JSON.stringify({ text: trimmed }),
+        signal,
+        credentials: "same-origin",
+      }),
+    readSpeechAudio,
+    options,
+  );
+}
 
-    if (!response.ok) {
-      try {
-        await parseAuthenticatedResponse(response);
-      } catch (error) {
-        return { status: "error", error: redactError(error) };
-      }
-    }
+async function readSpeechAudio(response: Response): Promise<CloudSpeechAudioResult> {
+  const rawType = response.headers.get("content-type") ?? "";
+  const mime = rawType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (!ACCEPTED_TTS_RESPONSE_MIME.includes(mime as (typeof ACCEPTED_TTS_RESPONSE_MIME)[number])) {
+    return { status: "error", error: voiceError("invalid_response") };
+  }
 
-    const rawType = response.headers.get("content-type") ?? "";
-    const mime = rawType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-    if (!ACCEPTED_TTS_RESPONSE_MIME.includes(mime as (typeof ACCEPTED_TTS_RESPONSE_MIME)[number])) {
-      return { status: "error", error: voiceError("invalid_response") };
-    }
+  const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
+  if (!cacheControl.includes("no-store")) {
+    return { status: "error", error: voiceError("invalid_response") };
+  }
 
-    const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
-    if (!cacheControl.includes("no-store")) {
-      return { status: "error", error: voiceError("invalid_response") };
-    }
-
-    const contentLength = response.headers.get("content-length");
-    if (contentLength) {
-      const n = Number(contentLength);
-      if (Number.isFinite(n) && n > MAX_SPEECH_AUDIO_BYTES) {
-        return { status: "error", error: voiceError("audio_too_large") };
-      }
-    }
-
-    let buffer: ArrayBuffer;
-    try {
-      buffer = await response.arrayBuffer();
-    } catch (error) {
-      if (isAbortLike(error)) return { status: "error", error: voiceError("aborted") };
-      return { status: "error", error: voiceError("network") };
-    }
-    if (buffer.byteLength <= 0) {
-      return { status: "error", error: voiceError("empty_audio") };
-    }
-    if (buffer.byteLength > MAX_SPEECH_AUDIO_BYTES) {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) {
+    const n = Number(contentLength);
+    if (Number.isFinite(n) && n > MAX_SPEECH_AUDIO_BYTES) {
       return { status: "error", error: voiceError("audio_too_large") };
     }
-
-    return { status: "ok", blob: new Blob([buffer], { type: mime }), mime };
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && "message" in error) {
-      return { status: "error", error: error as VoiceError };
-    }
-    return { status: "error", error: redactError(error) };
   }
+
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await response.arrayBuffer();
+  } catch (error) {
+    if (isAbortLike(error)) return { status: "error", error: voiceError("aborted") };
+    return { status: "error", error: voiceError("network") };
+  }
+  if (buffer.byteLength <= 0) {
+    return { status: "error", error: voiceError("empty_audio") };
+  }
+  if (buffer.byteLength > MAX_SPEECH_AUDIO_BYTES) {
+    return { status: "error", error: voiceError("audio_too_large") };
+  }
+
+  return { status: "ok", blob: new Blob([buffer], { type: mime }), mime };
 }
 
 export type CloudAudioPlayback = {

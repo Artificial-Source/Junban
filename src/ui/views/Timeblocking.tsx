@@ -42,10 +42,12 @@ import {
   type TimeSlotDto,
 } from "../api/client";
 import { ViewSkeleton } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { todayKey } from "../lib/dates";
+import { isVisualFixture } from "../lib/visualFixture";
 import { toCivilDateKey } from "./calendar/calendarRange";
 import {
   BlockEditorDialog,
@@ -110,11 +112,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
     : DEFAULT_WORK_DAY_END;
   const gridInterval = DEFAULT_GRID_INTERVAL_MINUTES;
   const defaultDuration = DEFAULT_BLOCK_DURATION_MINUTES;
-  // The immutable legacy screenshot uses its original label only on the dedicated
-  // visual-fixture route. Runtime creation is manual until the AI phase.
-  const isVisualFixture =
-    new URLSearchParams(window.location.search).get("visual-fixture") === "phase-3";
-  const addBlockLabel = isVisualFixture ? "Auto-schedule" : "Add block";
+  // The pinned legacy capture uses its original label only in the QA artifact.
+  const phase3VisualFixture = __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
+  const addBlockLabel = phase3VisualFixture ? "Auto-schedule" : "Add block";
 
   const range = useMemo(() => timeblockingRequestRange(selectedDate, mode), [selectedDate, mode]);
 
@@ -654,7 +654,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
 
       <div
         className={`flex min-h-[68px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-surface px-2 sm:gap-3 ${
-          isVisualFixture ? "pt-[22px] pb-0 sm:pr-10 sm:pl-4" : "py-2 sm:px-4"
+          phase3VisualFixture ? "pt-[22px] pb-0 sm:pr-10 sm:pl-4" : "py-2 sm:px-4"
         }`}
       >
         <button
@@ -883,15 +883,22 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!sidebarCollapsed && (
           <div
-            className="hidden w-[min(100%,280px)] shrink-0 md:flex"
+            className="hidden w-[min(100%,280px)] shrink-0 flex-col md:flex"
             data-testid="timeblocking-sidebar-shell"
           >
-            <TaskSidebar
-              tasks={taskQuery.tasks}
-              scheduledTaskIds={scheduledTaskIds}
-              onSelectTask={onSelectTask}
-              onScheduleTask={scheduleTaskNow}
-            />
+            <div className="min-h-0 flex-1">
+              <TaskSidebar
+                tasks={taskQuery.tasks}
+                scheduledTaskIds={scheduledTaskIds}
+                onSelectTask={onSelectTask}
+                onScheduleTask={scheduleTaskNow}
+              />
+            </div>
+            {(taskQuery.nextCursor || taskQuery.error) && (
+              <div className="border-r border-border bg-surface-secondary px-3 pb-3">
+                <TaskPagination query={taskQuery} showInitialError />
+              </div>
+            )}
           </div>
         )}
         {!sidebarCollapsed && (
@@ -927,7 +934,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
             defaultDuration={defaultDuration}
             selectedKey={selectedKey}
             mutationPending={mutationPending}
-            phase3VisualFixture={isVisualFixture}
+            phase3VisualFixture={phase3VisualFixture}
             onSelect={setSelectedKey}
             onOpenBlockEditor={(key) => {
               const block = blocks.find((item) => item.occurrence_key === key);
@@ -953,6 +960,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         open={editor !== null}
         initial={editor}
         tasks={taskQuery.tasks}
+        taskPagination={<TaskPagination query={taskQuery} showInitialError />}
         projects={projects}
         slots={slots}
         pending={mutationPending}

@@ -13,26 +13,41 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isStaleAuthorityError } from "./parsers";
+import { subscribeControlEvents } from "../api/client";
+import { RefreshCoalescer } from "../hooks/liveQuery";
+import { fenceFromContribution, isStaleAuthorityError } from "./parsers";
 import { createPluginOperationId } from "./operation-id";
 import * as transport from "./transport";
-import type { PluginContribution, RenderedContribution } from "./types";
-import { fenceOf } from "./DeclarativeRenderer";
+import type {
+  CommandValue,
+  PluginContribution,
+  PluginInvocationResult,
+  RenderedContribution,
+  ScalarNamedValue,
+} from "./types";
 
 export type PluginContextValue = {
   contributions: PluginContribution[];
   loading: boolean;
   error: string | null;
   refreshContributions: () => Promise<void>;
-  /** Drop all contributions and re-fetch (stale fence / health / uninstall). */
+  /** Rediscover authority without unmounting surfaces with unchanged fences. */
   invalidateContributions: () => Promise<void>;
-  invokeCommand: (contribution: PluginContribution) => Promise<void>;
-  renderSurface: (contribution: PluginContribution) => Promise<RenderedContribution | null>;
+  invokeCommand: (
+    contribution: PluginContribution,
+    values?: CommandValue[],
+  ) => Promise<PluginInvocationResult>;
+  renderSurface: (
+    contribution: PluginContribution,
+    signal?: AbortSignal,
+  ) => Promise<RenderedContribution | null>;
   invokeAction: (
     contribution: PluginContribution,
     actionId: string,
-    values?: Parameters<typeof transport.invokeSurfaceAction>[4],
+    values?: ScalarNamedValue[],
   ) => Promise<void>;
+  surfaceVersions: ReadonlyMap<string | null, number>;
+  watchSurface: () => () => void;
   handlePluginEvent: (eventType: string) => void;
 };
 
@@ -44,11 +59,44 @@ const EMPTY_PLUGIN_CONTEXT: PluginContextValue = Object.freeze({
   error: null,
   refreshContributions: async () => undefined,
   invalidateContributions: async () => undefined,
-  invokeCommand: async () => undefined,
+  invokeCommand: async () => {
+    throw new Error("Plugin commands are unavailable.");
+  },
   renderSurface: async () => null,
+  surfaceVersions: new Map(),
+  watchSurface: () => () => undefined,
   invokeAction: async () => undefined,
   handlePluginEvent: () => undefined,
 });
+
+export function contributionKey(
+  contribution: Pick<
+    PluginContribution,
+    "pluginId" | "localId" | "packageGeneration" | "activationEpoch" | "hostSessionId"
+  >,
+): string {
+  return JSON.stringify([
+    contribution.pluginId,
+    contribution.localId,
+    contribution.packageGeneration,
+    contribution.activationEpoch,
+    contribution.hostSessionId,
+  ]);
+}
+
+function assertRenderAuthority(receipt: RenderedContribution, contribution: PluginContribution) {
+  if (
+    contributionKey({ ...receipt, localId: receipt.surfaceId }) !== contributionKey(contribution)
+  ) {
+    throw new Error("This plugin surface is no longer current. Reload it to continue.");
+  }
+}
+
+export function invocationProblem(result: PluginInvocationResult): string | null {
+  if (result.status === "completed") return null;
+  if (result.status === "cancelled") return "The plugin cancelled the request. You can try again.";
+  return `The plugin did not complete the request${result.rejection ? ` (${result.rejection})` : ""}. Check the inputs and try again.`;
+}
 
 export function PluginProvider({
   children,
@@ -58,128 +106,153 @@ export function PluginProvider({
   enabled?: boolean;
 }) {
   const [contributions, setContributions] = useState<PluginContribution[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
-  const generationRef = useRef(0);
+  const [surfaceVersions, setSurfaceVersions] = useState<ReadonlyMap<string | null, number>>(
+    new Map(),
+  );
+  const [watchCount, setWatchCount] = useState(0);
+  const refreshQueue = useRef(new RefreshCoalescer());
+  const watchSurface = useCallback(() => {
+    setWatchCount((count) => count + 1);
+    return () => setWatchCount((count) => count - 1);
+  }, []);
+  const invalidateSurface = useCallback((pluginId: string | null) => {
+    setSurfaceVersions((previous) => {
+      const next = pluginId === null ? new Map<string | null, number>() : new Map(previous);
+      next.set(pluginId, (previous.get(pluginId) ?? 0) + 1);
+      return next;
+    });
+  }, []);
 
-  const refreshContributions = useCallback(async () => {
-    if (!enabled) {
-      setContributions([]);
-      return;
-    }
-    const gen = ++generationRef.current;
-    setLoading(true);
-    try {
-      const list = await transport.listContributions();
-      if (gen !== generationRef.current) return;
-      setContributions(list);
-      setError(null);
-    } catch (err) {
-      if (gen !== generationRef.current) return;
-      setError(err instanceof Error ? err.message : "Failed to load plugin contributions");
-      // Keep last known set unless authority is stale.
-      if (isStaleAuthorityError(err)) {
-        setContributions([]);
-      }
-    } finally {
-      if (gen === generationRef.current) setLoading(false);
-    }
-  }, [enabled]);
-
-  const invalidateContributions = useCallback(async () => {
-    setContributions([]);
-    await refreshContributions();
-  }, [refreshContributions]);
+  const refreshContributions = useCallback(
+    () =>
+      refreshQueue.current.run(async () => {
+        if (!enabled) return;
+        setLoading(true);
+        try {
+          setContributions(await transport.listContributions());
+          setError(null);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Failed to load plugin contributions");
+          if (isStaleAuthorityError(err)) setContributions([]);
+        } finally {
+          setLoading(false);
+        }
+      }),
+    [enabled],
+  );
 
   useEffect(() => {
-    void refreshContributions();
-  }, [refreshContributions]);
+    if (enabled) void refreshContributions();
+    else setContributions([]);
+  }, [enabled, refreshContributions]);
+
+  const watchEvents = enabled && watchCount > 0;
+  useEffect(() => {
+    if (!watchEvents) return;
+    return subscribeControlEvents("/api/v1/plugins/contributions/events", (payload) => {
+      if (!payload || typeof payload !== "object" || !("plugin_id" in payload)) return;
+      const pluginId = payload.plugin_id;
+      if (pluginId === null) {
+        // Connect/lag may have missed additions, removals, or authority changes.
+        void refreshContributions();
+        invalidateSurface(null);
+      } else if (typeof pluginId === "string") {
+        invalidateSurface(pluginId);
+      }
+    });
+  }, [watchEvents, invalidateSurface, refreshContributions]);
+
+  const refreshOnStale = useCallback(
+    (err: unknown) => {
+      // Keep identities while rediscovering. If the server reports the same
+      // fence, the requesting surface stays failed rather than retrying in a loop.
+      if (isStaleAuthorityError(err)) void refreshContributions();
+    },
+    [refreshContributions],
+  );
 
   const invokeCommand = useCallback(
-    async (contribution: PluginContribution) => {
-      if (contribution.kind !== "command") {
-        throw new Error("plugin contribution is not a command");
-      }
+    async (contribution: PluginContribution, values: CommandValue[] = []) => {
+      if (contribution.kind !== "command") throw new Error("Plugin contribution is not a command.");
       try {
-        await transport.invokeCommand(
+        const result = await transport.invokeCommand(
           contribution.pluginId,
           contribution.localId,
-          fenceOf(contribution),
-          [],
-          { operationId: createPluginOperationId() },
-        );
-      } catch (err) {
-        if (isStaleAuthorityError(err)) {
-          await invalidateContributions();
-        }
-        throw err;
-      }
-    },
-    [invalidateContributions],
-  );
-
-  const renderSurface = useCallback(
-    async (contribution: PluginContribution): Promise<RenderedContribution | null> => {
-      try {
-        return await transport.renderSurface(
-          contribution.pluginId,
-          contribution.localId,
-          fenceOf(contribution),
-        );
-      } catch (err) {
-        if (isStaleAuthorityError(err)) {
-          await invalidateContributions();
-        }
-        return null;
-      }
-    },
-    [invalidateContributions],
-  );
-
-  const invokeAction = useCallback(
-    async (
-      contribution: PluginContribution,
-      actionId: string,
-      values: Parameters<typeof transport.invokeSurfaceAction>[4] = [],
-    ) => {
-      try {
-        await transport.invokeSurfaceAction(
-          contribution.pluginId,
-          contribution.localId,
-          actionId,
-          fenceOf(contribution),
+          fenceFromContribution(contribution),
           values,
           { operationId: createPluginOperationId() },
         );
+        if (result.status === "completed") invalidateSurface(contribution.pluginId);
+        return result;
       } catch (err) {
-        if (isStaleAuthorityError(err)) {
-          await invalidateContributions();
-        }
+        refreshOnStale(err);
         throw err;
       }
     },
-    [invalidateContributions],
+    [invalidateSurface, refreshOnStale],
+  );
+
+  const renderSurface = useCallback(
+    async (contribution: PluginContribution, signal?: AbortSignal) => {
+      try {
+        const result = await transport.renderSurface(
+          contribution.pluginId,
+          contribution.localId,
+          fenceFromContribution(contribution),
+          { signal },
+        );
+        assertRenderAuthority(result, contribution);
+        return result;
+      } catch (err) {
+        if (!signal?.aborted) refreshOnStale(err);
+        throw err;
+      }
+    },
+    [refreshOnStale],
+  );
+
+  const invokeAction = useCallback(
+    async (contribution: PluginContribution, actionId: string, values: ScalarNamedValue[] = []) => {
+      try {
+        const result = await transport.invokeSurfaceAction(
+          contribution.pluginId,
+          contribution.localId,
+          actionId,
+          fenceFromContribution(contribution),
+          values,
+          { operationId: createPluginOperationId() },
+        );
+        const problem = invocationProblem(result);
+        if (problem) throw new Error(problem);
+        invalidateSurface(contribution.pluginId);
+      } catch (err) {
+        refreshOnStale(err);
+        throw err;
+      }
+    },
+    [invalidateSurface, refreshOnStale],
   );
 
   const handlePluginEvent = useCallback(
     (eventType: string) => {
-      if (!eventType.startsWith("plugin.")) return;
-      // Any plugin product event invalidates contribution authority.
-      void invalidateContributions();
+      if (eventType.startsWith("plugin.")) void refreshContributions();
     },
-    [invalidateContributions],
+    [refreshContributions],
   );
-
   const value = useMemo<PluginContextValue>(
     () => ({
       contributions,
       loading,
       error,
       refreshContributions,
-      invalidateContributions,
+      invalidateContributions: refreshContributions,
       invokeCommand,
       renderSurface,
       invokeAction,
+      surfaceVersions,
+      watchSurface,
       handlePluginEvent,
     }),
     [
@@ -187,7 +260,8 @@ export function PluginProvider({
       loading,
       error,
       refreshContributions,
-      invalidateContributions,
+      surfaceVersions,
+      watchSurface,
       invokeCommand,
       renderSurface,
       invokeAction,

@@ -129,21 +129,12 @@ export function PluginCard({
     plugin.requestedPermissions,
     plugin.grantedPermissions,
   );
-  const needsApproval = !plugin.builtin && !hasFullGrants && !enabled;
-  const author = plugin.author ?? (plugin.builtin ? "ASF" : plugin.publisherKeyId.slice(0, 12));
+  const isBundled = plugin.provenance === "bundled";
+  const needsApproval = !isBundled && !hasFullGrants && !enabled;
+  const author = plugin.author ?? (isBundled ? "ASF" : plugin.publisherKeyId.slice(0, 12));
 
   const handleToggle = () => {
-    if (!enabled && permissions.length > 0 && needsApproval && onRequestApproval) {
-      onRequestApproval();
-      return;
-    }
-    if (
-      !enabled &&
-      permissions.length > 0 &&
-      plugin.builtin &&
-      !hasFullGrants &&
-      onRequestApproval
-    ) {
+    if (!enabled && !hasFullGrants && permissions.length > 0 && onRequestApproval) {
       onRequestApproval();
       return;
     }
@@ -166,7 +157,7 @@ export function PluginCard({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="truncate text-sm font-semibold text-on-surface">{plugin.name}</h3>
-              {plugin.builtin ? (
+              {isBundled ? (
                 <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-0.5 text-xs text-on-surface-secondary">
                   Built-in
                 </span>
@@ -190,7 +181,7 @@ export function PluginCard({
             <p className="mt-0.5 text-xs text-on-surface-muted">by {author}</p>
           </div>
 
-          {plugin.builtin ? (
+          {isBundled ? (
             <label
               htmlFor={toggleId}
               className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${
@@ -256,7 +247,7 @@ export function PluginCard({
               </div>
             ) : null}
 
-            {isRestricted && !plugin.builtin ? (
+            {isRestricted && !isBundled ? (
               <p className="mt-2 flex items-center gap-1 text-xs text-warning">
                 <Lock size={10} />
                 Enable community plugins first
@@ -274,7 +265,7 @@ export function PluginCard({
               </button>
             ) : null}
 
-            {!plugin.builtin && enabled && permissions.length > 0 && onRevoke ? (
+            {!isBundled && enabled && permissions.length > 0 && onRevoke ? (
               <button
                 type="button"
                 onClick={onRevoke}
@@ -318,7 +309,7 @@ export function PluginCard({
               </div>
             ) : null}
 
-            {!plugin.builtin && onUninstall ? (
+            {!isBundled && onUninstall ? (
               <button
                 type="button"
                 disabled={isRestricted || mutationDisabled}

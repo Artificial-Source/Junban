@@ -108,6 +108,8 @@ export {
 } from "./events";
 
 const TOKEN_STORAGE_KEY = "junban-access-token";
+const TOKEN_INVALIDATED = "junban:token-invalidated";
+let tokenGeneration = 0;
 const MAX_TASK_PAGE_LIMIT = 100;
 const DEFAULT_SSE_BACKOFF_MS = 1000;
 const MAX_SSE_BACKOFF_MS = 30_000;
@@ -170,16 +172,23 @@ export function getStoredToken(): string | null {
 /** Save the bearer token to sessionStorage. */
 export function storeToken(token: string): void {
   sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  tokenGeneration += 1;
 }
 
 /** Remove the bearer token from sessionStorage. */
 export function clearStoredToken(): void {
   sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  tokenGeneration += 1;
 }
 
 /** Check whether a token is present (without exposing it). */
 export function hasStoredToken(): boolean {
   return getStoredToken() !== null;
+}
+
+export function onStoredTokenInvalidated(listener: () => void): () => void {
+  window.addEventListener(TOKEN_INVALIDATED, listener);
+  return () => window.removeEventListener(TOKEN_INVALIDATED, listener);
 }
 
 function decodeFragmentToken(fragment: string): string | null {
@@ -264,56 +273,47 @@ type RawFetchOptions = {
   timeoutMs?: number | null;
 };
 
-async function rawFetch(
+async function rawFetch<T = Response>(
   input: RequestInfo | URL,
   init?: RequestInit,
   options?: RawFetchOptions,
-): Promise<Response> {
+  consume?: (response: Response) => T | Promise<T>,
+): Promise<T> {
   const timeoutMs =
-    options && "timeoutMs" in options ? options.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
-  const externalSignal = init?.signal ?? undefined;
-  const controller = new AbortController();
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const onExternalAbort = () => {
-    controller.abort();
-  };
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      throw new NetworkError("Request aborted", false, true);
-    }
-    externalSignal.addEventListener("abort", onExternalAbort);
-  }
-
-  if (timeoutMs !== null && timeoutMs !== undefined) {
-    const ms = Math.max(1, timeoutMs);
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, ms);
-  }
+    options?.timeoutMs === null ? null : (options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const external = init?.signal ?? undefined;
+  if (external?.aborted) throw new NetworkError("Request aborted", false, true);
+  const deadline = timeoutMs === null ? undefined : new AbortController();
+  const signal =
+    deadline && external
+      ? AbortSignal.any([external, deadline.signal])
+      : (deadline?.signal ?? external);
+  const timer =
+    timeoutMs === null ? undefined : setTimeout(() => deadline?.abort(), Math.max(1, timeoutMs));
+  const generation = tokenGeneration;
 
   try {
-    return await fetch(input, {
-      ...init,
-      signal: controller.signal,
-      // Never send cookies cross-origin; same-origin is enough for the hosted shell.
-      credentials: "same-origin",
-    });
-  } catch (error) {
-    if (timedOut) {
-      // Retryable transport failure — not a caller abort. Outcome may be unknown.
-      throw new NetworkError("Request timed out", true, false);
+    const response = await fetch(input, { ...init, signal, credentials: "same-origin" });
+    if (consume && signal?.aborted) throw signal.reason;
+    if (!signal?.aborted && response.status === 401 && generation === tokenGeneration) {
+      const token = getStoredToken();
+      if (token && new Headers(init?.headers).get("Authorization") === `Bearer ${token}`) {
+        clearStoredToken();
+        window.dispatchEvent(new Event(TOKEN_INVALIDATED));
+      }
     }
-    if (isAbortError(error) || externalSignal?.aborted) {
+    const value = consume ? await consume(response) : (response as T);
+    if (consume && signal?.aborted) throw signal.reason;
+    return value;
+  } catch (error) {
+    if (deadline?.signal.aborted) throw new NetworkError("Request timed out");
+    if (isAbortError(error) || external?.aborted) {
       throw new NetworkError("Request aborted", false, true);
     }
+    if (error instanceof ApiError || error instanceof NetworkError) throw error;
     throw new NetworkError("Network request failed");
   } finally {
-    if (timer !== null) clearTimeout(timer);
-    externalSignal?.removeEventListener("abort", onExternalAbort);
+    clearTimeout(timer);
   }
 }
 
@@ -497,22 +497,30 @@ async function sendJsonNoIdempotency<T>(
       options.body === undefined
         ? authHeaders()
         : { ...authHeaders(), "Content-Type": "application/json" };
-    const response = await rawFetch(path, {
-      method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-    return parseResponse<T>(response);
+    return rawFetch(
+      path,
+      {
+        method: options.method,
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      },
+      undefined,
+      parseResponse<T>,
+    );
   });
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await rawFetch(path, {
-    ...init,
-    method: "GET",
-    headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-  });
-  return parseResponse<T>(response);
+  return rawFetch(
+    path,
+    {
+      ...init,
+      method: "GET",
+      headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function sendMutation<T>(
@@ -529,12 +537,16 @@ async function sendMutation<T>(
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
   return withNetworkRetry(async () => {
-    const response = await rawFetch(path, {
-      method: options.method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-    return parseResponse<T>(response);
+    return rawFetch(
+      path,
+      {
+        method: options.method,
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      },
+      undefined,
+      parseResponse<T>,
+    );
   });
 }
 
@@ -619,8 +631,20 @@ export async function authenticatedJson<T>(
   path: string,
   options: AuthenticatedRequestOptions = {},
 ): Promise<T> {
-  const response = await authenticatedFetch(path, options);
-  return parseResponse<T>(response);
+  const method = options.method ?? "GET";
+  const run = () =>
+    rawFetch(
+      path,
+      {
+        method,
+        headers: buildAuthenticatedHeaders(options),
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: options.signal,
+      },
+      { timeoutMs: options.timeoutMs },
+      parseResponse<T>,
+    );
+  return (options.retryNetwork ?? method !== "GET") ? withNetworkRetry(run) : run();
 }
 
 /**
@@ -638,8 +662,10 @@ export async function parseAuthenticatedResponse<T>(response: Response): Promise
 /** Check server health (unauthenticated). */
 export async function checkHealth(): Promise<boolean> {
   try {
-    const response = await rawFetch("/api/v1/health");
-    return response.ok;
+    return await rawFetch("/api/v1/health", undefined, undefined, async (response) => {
+      await response.body?.cancel();
+      return response.ok;
+    });
   } catch {
     return false;
   }
@@ -647,8 +673,7 @@ export async function checkHealth(): Promise<boolean> {
 
 /** Health payload (unauthenticated). */
 export async function getHealth(): Promise<HealthResponse> {
-  const response = await rawFetch("/api/v1/health");
-  return parseResponse(response);
+  return rawFetch("/api/v1/health", undefined, undefined, parseResponse<HealthResponse>);
 }
 
 export async function getProfile(): Promise<ProfileResponse> {
@@ -656,8 +681,8 @@ export async function getProfile(): Promise<ProfileResponse> {
 }
 
 /** Atomic event-stream epoch and revision snapshot. */
-export async function getSyncState(): Promise<SyncStateResponse> {
-  return getJson<SyncStateResponse>("/api/v1/sync-state");
+export async function getSyncState(signal?: AbortSignal): Promise<SyncStateResponse> {
+  return getJson<SyncStateResponse>("/api/v1/sync-state", { signal });
 }
 
 // ---------------------------------------------------------------------------
@@ -665,12 +690,18 @@ export async function getSyncState(): Promise<SyncStateResponse> {
 // ---------------------------------------------------------------------------
 
 /** Keyset task list/view/filter page. Limit is clamped to 1–100. */
-export async function listTasks(params?: TaskListParams): Promise<TaskListResponse> {
-  return getJson<TaskListResponse>(`/api/v1/tasks${toQuery(params)}`);
+export async function listTasks(
+  params?: TaskListParams,
+  signal?: AbortSignal,
+): Promise<TaskListResponse> {
+  return getJson<TaskListResponse>(`/api/v1/tasks${toQuery(params)}`, { signal });
 }
 
-export async function getTask(taskId: string): Promise<TaskListResponse["tasks"][number]> {
-  return getJson(`/api/v1/tasks/${taskId}`);
+export async function getTask(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<TaskListResponse["tasks"][number]> {
+  return getJson(`/api/v1/tasks/${taskId}`, { signal });
 }
 
 export async function createTask(
@@ -922,30 +953,23 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // ---------------------------------------------------------------------------
 
 export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
-  const response = await rawFetch("/api/v1/parse/quick-entry", {
+  return authenticatedJson("/api/v1/parse/quick-entry", {
     method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
+    body,
+    retryNetwork: false,
   });
-  return parseResponse(response);
 }
 
 export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilterResponse> {
-  const response = await rawFetch("/api/v1/parse/filter", {
-    method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
-  });
-  return parseResponse(response);
+  return authenticatedJson("/api/v1/parse/filter", { method: "POST", body, retryNetwork: false });
 }
 
 export async function parseTextImport(body: ParseTextImportRequest): Promise<TextImportResponse> {
-  const response = await rawFetch("/api/v1/parse/text-import", {
+  return authenticatedJson("/api/v1/parse/text-import", {
     method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
+    body,
+    retryNetwork: false,
   });
-  return parseResponse(response);
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,24 +1263,18 @@ async function downloadAuthenticated(
   fallbackFilename: string,
   options?: RawFetchOptions,
 ): Promise<DownloadArtifact> {
-  return withNetworkRetry(async () => {
-    const response = await rawFetch(
-      path,
-      {
-        method: "GET",
-        headers: authHeaders(),
-      },
-      options,
-    );
-    await throwIfNotOk(response);
-    const blob = await response.blob();
-    const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-    const filename = filenameFromContentDisposition(
-      response.headers.get("content-disposition"),
-      fallbackFilename,
-    );
-    return { blob, filename, contentType };
-  });
+  return withNetworkRetry(() =>
+    rawFetch(path, { method: "GET", headers: authHeaders() }, options, async (response) => {
+      await throwIfNotOk(response);
+      const blob = await response.blob();
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      const filename = filenameFromContentDisposition(
+        response.headers.get("content-disposition"),
+        fallbackFilename,
+      );
+      return { blob, filename, contentType };
+    }),
+  );
 }
 
 /** Full typed settings aggregate. */
@@ -1315,7 +1333,7 @@ export async function createBackup(): Promise<DownloadArtifact> {
 /** Restore a complete backup artifact. Server responds with restart_required. */
 export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
   return withNetworkRetry(async () => {
-    const response = await rawFetch(
+    return rawFetch(
       "/api/v1/backup/restore",
       {
         method: "POST",
@@ -1326,8 +1344,8 @@ export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
         body,
       },
       { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
+      parseResponse<RestoreResponse>,
     );
-    return parseResponse<RestoreResponse>(response);
   });
 }
 
@@ -1427,220 +1445,148 @@ function nextBackoff(current: number): number {
  * Browser EventSource is not used because the Authorization header is required.
  */
 export function subscribeToEvents(
-  onEvent: (event: SseEvent) => void,
+  onEvent: (event: SseEvent) => void | Promise<void>,
   onReconnect: () => void,
   onTerminal: (error: SseTerminalError) => void,
-  initialSince: number = 0,
+  initialSince = 0,
   onResync?: (scope: SseResyncScope, reason: string) => void | Promise<void>,
+  options?: {
+    resyncOnStart?: boolean;
+    onConnected?: () => void;
+    onCheckpoint?: (epoch: string, revision: number) => void;
+  },
 ): () => void {
   const controller = new AbortController();
-  let eventEpoch: string | null = null;
-  let lastRevision = initialSince;
-  let lastEventId = String(initialSince);
-  let stopped = false;
+  const { signal } = controller;
+  const all = { tasks: true, catalog: true, settings: true };
+  let checkpoint: { epoch: string; revision: number } | null = null;
   let resetAttempted = false;
-  let backoffMs = DEFAULT_SSE_BACKOFF_MS;
+  let backoff = DEFAULT_SSE_BACKOFF_MS;
 
-  const stopWithError = (error: SseTerminalError) => {
-    if (stopped) return;
-    stopped = true;
-    onTerminal(error);
+  const stop = (kind: SseTerminalError["kind"], message: string) => {
+    if (signal.aborted) return;
     controller.abort();
+    onTerminal({ kind, message });
   };
-
-  const emitResync = async (scope: SseResyncScope, reason: string) => {
+  const resync = async (scope: SseResyncScope, reason: string) => {
     if (onResync) await onResync(scope, reason);
     else onReconnect();
   };
+  const sample = async (reason?: string) => {
+    const sync = await getSyncState(signal);
+    if (!sync.event_epoch || !Number.isSafeInteger(sync.revision) || sync.revision < 0) {
+      stop("protocol", "Event synchronization state is unavailable.");
+      return null;
+    }
+    if (signal.aborted) return null;
+    if (reason) await resync(all, reason);
+    if (signal.aborted) return null;
+    const revision = reason ? sync.revision : initialSince;
+    options?.onCheckpoint?.(sync.event_epoch, revision);
+    return { epoch: sync.event_epoch, revision };
+  };
 
-  const connect = async () => {
-    while (!stopped) {
+  void (async () => {
+    while (!signal.aborted) {
       try {
-        if (eventEpoch === null) {
-          const sync = await getSyncState();
-          eventEpoch = sync.event_epoch;
-        }
-        const currentEpoch = eventEpoch;
-        if (!currentEpoch) {
-          stopWithError({
-            kind: "protocol",
-            message: "Event synchronization state is unavailable.",
-          });
-          return;
-        }
-        const headers: Record<string, string> = {
-          ...authHeaders(),
-          "Last-Event-ID": lastEventId,
-        };
-        const query = new URLSearchParams({
-          event_epoch: currentEpoch,
-          since: String(lastRevision),
-        });
+        checkpoint ??= await sample(options?.resyncOnStart ? "stream_restarted" : undefined);
+        if (!checkpoint || signal.aborted) return;
+        const { epoch, revision } = checkpoint;
+        const query = new URLSearchParams({ event_epoch: epoch, since: String(revision) });
         const response = await rawFetch(
-          `/api/v1/events?${query.toString()}`,
+          `/api/v1/events?${query}`,
           {
-            headers,
-            signal: controller.signal,
+            headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
+            signal,
           },
           { timeoutMs: null },
         );
-        if (response.status === 401 || response.status === 403) {
-          stopWithError({ kind: "authentication", message: "Event stream authentication failed." });
+        if (signal.aborted) {
+          void response.body?.cancel().catch(() => undefined);
           return;
         }
-        // A reset is handled once: establish the new stream identity, reload all
-        // authoritative snapshots, then reconnect from the sampled head.
-        if (response.status === 409) {
-          if (resetAttempted) {
-            stopWithError({
-              kind: "protocol",
-              message: "Event stream reset could not converge.",
-            });
+        if (!response.ok || !isEventStream(response)) {
+          void response.body?.cancel().catch(() => undefined);
+          if (response.status === 401 || response.status === 403) {
+            stop("authentication", "Event stream authentication failed.");
             return;
           }
-          resetAttempted = true;
-          const sync = await getSyncState();
-          await emitResync({ tasks: true, catalog: true, settings: true }, "event_reset_required");
-          eventEpoch = sync.event_epoch;
-          lastRevision = sync.revision;
-          lastEventId = String(sync.revision);
-          continue;
-        }
-        if (
-          !response.ok ||
-          !response.body ||
-          !response.headers.get("content-type")?.includes("text/event-stream")
-        ) {
-          stopWithError({
-            kind: "protocol",
-            message: "Event stream returned an invalid response.",
-          });
-          return;
-        }
-
-        // Successful open resets transient retry and reset handling.
-        backoffMs = DEFAULT_SSE_BACKOFF_MS;
-        resetAttempted = false;
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentEvent = "";
-        let currentId = "";
-        let currentData = "";
-
-        while (!stopped) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-            if (line.startsWith("event:")) {
-              currentEvent = line.slice(6).trim();
-            } else if (line.startsWith("id:")) {
-              currentId = line.slice(3).trim();
-            } else if (line.startsWith("data:")) {
-              // SSE allows optional leading space after the colon.
-              const dataValue = line.slice(5).startsWith(" ") ? line.slice(6) : line.slice(5);
-              currentData += (currentData ? "\n" : "") + dataValue;
-            } else if (line === "" && currentData) {
-              let data: unknown;
-              try {
-                data = JSON.parse(currentData);
-              } catch {
-                stopWithError({
-                  kind: "protocol",
-                  message: "Event stream contained invalid JSON.",
-                });
-                return;
-              }
-              if (!isCommittedEvent(data)) {
-                stopWithError({
-                  kind: "protocol",
-                  message: "Event stream contained an invalid event.",
-                });
-                return;
-              }
-
-              if (currentId) {
-                lastEventId = currentId;
-              } else if (data.revision > 0) {
-                lastEventId = String(data.revision);
-              }
-
-              // Monotonic delivery: ignore duplicates and rewound catch-up frames.
-              if (data.revision > lastRevision) {
-                lastRevision = data.revision;
-
-                if (isResyncRequired(data.event_type)) {
-                  await emitResync(
-                    { tasks: true, catalog: true, settings: true },
-                    "sync.resync_required",
-                  );
-                } else if (!isKnownEventType(data.event_type)) {
-                  // Unknown committed types are not fatal; request one coalesced resync.
-                  const tasks = data.resync.tasks;
-                  const catalog = data.resync.catalog;
-                  const settings = Boolean(data.resync.settings);
-                  await emitResync(
-                    tasks || catalog || settings
-                      ? { tasks, catalog, settings }
-                      : { tasks: true, catalog: true, settings: true },
-                    "unknown_event_type",
-                  );
-                } else {
-                  onEvent({
-                    id: currentId || String(data.revision),
-                    event: currentEvent,
-                    data,
-                  });
-                }
-              }
-
-              currentEvent = "";
-              currentId = "";
-              currentData = "";
+          if (response.status === 409) {
+            if (resetAttempted) {
+              stop("protocol", "Event stream reset could not converge.");
+              return;
             }
+            resetAttempted = true;
+            checkpoint = await sample("event_reset_required");
+            continue;
           }
-        }
-
-        if (!stopped) {
-          onReconnect();
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
+          if (response.status !== 408 && response.status !== 429 && response.status < 500) {
+            stop("protocol", "Event stream returned an invalid response.");
+            return;
+          }
+        } else {
+          resetAttempted = false;
+          options?.onConnected?.();
+          const openedAt = performance.now();
+          await readEventFrames(response.body, signal, async (frame) => {
+            let data: unknown;
+            try {
+              data = JSON.parse(frame.data);
+            } catch {
+              stop("protocol", "Event stream contained invalid JSON.");
+              return;
+            }
+            if (!isCommittedEvent(data) || (frame.id && frame.id !== String(data.revision))) {
+              stop("protocol", "Event stream contained an invalid event.");
+              return;
+            }
+            const applied = checkpoint?.revision ?? revision;
+            const marker = isResyncRequired(data.event_type);
+            if (data.revision < applied || (!marker && data.revision === applied)) return;
+            if (marker) {
+              await resync(all, "sync.resync_required");
+            } else {
+              // Leave the checkpoint untouched and reopen for retained-log catch-up.
+              if (data.revision !== applied + 1) throw new Error("Noncontiguous event stream");
+              if (isKnownEventType(data.event_type)) {
+                await onEvent({ id: String(data.revision), event: frame.event, data });
+              } else {
+                const { tasks, catalog, settings } = data.resync;
+                await resync(
+                  tasks || catalog || settings
+                    ? { tasks, catalog, settings: Boolean(settings) }
+                    : all,
+                  "unknown_event_type",
+                );
+              }
+            }
+            if (!signal.aborted) {
+              checkpoint = { epoch, revision: data.revision };
+              options?.onCheckpoint?.(epoch, data.revision);
+              backoff = DEFAULT_SSE_BACKOFF_MS;
+            }
+          });
+          if (performance.now() - openedAt > MAX_SSE_BACKOFF_MS) backoff = DEFAULT_SSE_BACKOFF_MS;
         }
       } catch (error) {
-        if (stopped || controller.signal.aborted) break;
+        if (signal.aborted) return;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-          stopWithError({
-            kind: "authentication",
-            message: "Event stream authentication failed.",
-          });
+          stop("authentication", "Event stream authentication failed.");
           return;
         }
         if (resetAttempted) {
-          stopWithError({
-            kind: "protocol",
-            message: "Event stream reset could not converge.",
-          });
+          stop("protocol", "Event stream reset could not converge.");
           return;
         }
-        onReconnect();
-        await reconnectDelay(backoffMs, controller.signal);
-        backoffMs = nextBackoff(backoffMs);
       }
+      if (signal.aborted) return;
+      onReconnect();
+      await reconnectDelay(backoff, signal);
+      backoff = nextBackoff(backoff);
     }
-  };
+  })();
 
-  void connect();
-
-  return () => {
-    stopped = true;
-    controller.abort();
-  };
+  return () => controller.abort();
 }
 
 // ---------------------------------------------------------------------------
@@ -1649,92 +1595,113 @@ export function subscribeToEvents(
 
 export type ReminderWakeHandler = (payload: { sequence: number; server_now: string }) => void;
 
-/**
- * Subscribe to content-free `reminders_due` wakes.
- * Authenticated fetch stream — no EventSource (Authorization header required).
- * No polling; the caller claims work only on wake or after lease acquire.
- */
-export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
-  const controller = new AbortController();
-  let stopped = false;
-  let backoffMs = DEFAULT_SSE_BACKOFF_MS;
+function isEventStream(
+  response: Response,
+): response is Response & { body: ReadableStream<Uint8Array> } {
+  return Boolean(
+    response.body && response.headers.get("content-type")?.includes("text/event-stream"),
+  );
+}
 
-  const connect = async () => {
-    while (!stopped) {
-      try {
-        const response = await rawFetch(
-          "/api/v1/reminders/events",
-          {
-            headers: { ...authHeaders() },
-            signal: controller.signal,
-          },
-          { timeoutMs: null },
-        );
-        if (response.status === 401 || response.status === 403) return;
-        if (
-          !response.ok ||
-          !response.body ||
-          !response.headers.get("content-type")?.includes("text/event-stream")
-        ) {
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
-          continue;
+type EventFrame = { id: string; event: string; data: string };
+
+async function readEventFrames(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onFrame: (frame: EventFrame) => void | Promise<void>,
+) {
+  const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder();
+  let pending = "";
+  let frame: EventFrame = { id: "", event: "", data: "" };
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done || signal.aborted) return;
+      const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+      pending = lines.pop() ?? "";
+      for (const raw of lines) {
+        if (signal.aborted) return;
+        const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+        if (line === "") {
+          if (frame.data) await onFrame(frame);
+          frame = { id: "", event: "", data: "" };
+        } else if (line.startsWith("event:")) {
+          frame.event = line.slice(6).trim();
+        } else if (line.startsWith("id:")) {
+          frame.id = line.slice(3).trim();
+        } else if (line.startsWith("data:")) {
+          const text = line.startsWith("data: ") ? line.slice(6) : line.slice(5);
+          frame.data += frame.data ? `\n${text}` : text;
         }
-        backoffMs = DEFAULT_SSE_BACKOFF_MS;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentData = "";
-        while (!stopped) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-            if (line.startsWith("data:")) {
-              const dataValue = line.slice(5).startsWith(" ") ? line.slice(6) : line.slice(5);
-              currentData += (currentData ? "\n" : "") + dataValue;
-            } else if (line === "" && currentData) {
-              try {
-                const payload = JSON.parse(currentData) as {
-                  sequence?: number;
-                  server_now?: string;
-                };
-                if (
-                  typeof payload.sequence === "number" &&
-                  typeof payload.server_now === "string"
-                ) {
-                  onWake({ sequence: payload.sequence, server_now: payload.server_now });
-                } else {
-                  // Content-free wakes may still arrive as empty/minimal frames.
-                  onWake({ sequence: 0, server_now: new Date().toISOString() });
-                }
-              } catch {
-                onWake({ sequence: 0, server_now: new Date().toISOString() });
-              }
-              currentData = "";
-            }
-          }
-        }
-        if (!stopped) {
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
-        }
-      } catch {
-        if (stopped || controller.signal.aborted) break;
-        await reconnectDelay(backoffMs, controller.signal);
-        backoffMs = nextBackoff(backoffMs);
       }
     }
-  };
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+}
 
-  void connect();
-  return () => {
-    stopped = true;
-    controller.abort();
-  };
+/** Content-free signals have no cursor; the server sends an initial wake when needed. */
+export function subscribeControlEvents(path: string, onData: (value: unknown) => void): () => void {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let backoff = DEFAULT_SSE_BACKOFF_MS;
+  void (async () => {
+    while (!signal.aborted) {
+      try {
+        const response = await rawFetch(
+          path,
+          { headers: authHeaders(), signal },
+          { timeoutMs: null },
+        );
+        if (signal.aborted) {
+          void response.body?.cancel().catch(() => undefined);
+          return;
+        }
+        if (response.ok && isEventStream(response)) {
+          await readEventFrames(response.body, signal, ({ data }) => {
+            let value: unknown;
+            try {
+              value = JSON.parse(data);
+            } catch {
+              return;
+            }
+            backoff = DEFAULT_SSE_BACKOFF_MS;
+            onData(value);
+          });
+        } else {
+          void response.body?.cancel().catch(() => undefined);
+          if (response.status !== 408 && response.status !== 429 && response.status < 500) return;
+        }
+      } catch {
+        if (signal.aborted) return;
+      }
+      await reconnectDelay(backoff, signal);
+      backoff = nextBackoff(backoff);
+    }
+  })();
+  return () => controller.abort();
+}
+
+export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
+  return subscribeControlEvents("/api/v1/reminders/events", (payload) => {
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "sequence" in payload &&
+      typeof payload.sequence === "number" &&
+      "server_now" in payload &&
+      typeof payload.server_now === "string"
+    ) {
+      onWake({ sequence: payload.sequence, server_now: payload.server_now });
+    }
+  });
 }
 
 export const TASK_PAGE_LIMIT = MAX_TASK_PAGE_LIMIT;

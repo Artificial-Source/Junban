@@ -14,7 +14,7 @@ use junban_ai::{
     ProviderError, SpeechCredential, SpeechRuntime, SynthesisRequest, SynthesisResult,
     TranscriptionRequest, TranscriptionResult,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore, SemaphorePermit};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_ACTIVE_CLOUD_SPEECH: usize = 4;
@@ -54,6 +54,7 @@ struct Inner {
 pub struct SpeechActivitySupervisor {
     inner: Mutex<Inner>,
     drained: Notify,
+    upload: Semaphore,
 }
 
 impl std::fmt::Debug for SpeechActivitySupervisor {
@@ -85,7 +86,14 @@ impl SpeechActivitySupervisor {
                 active: HashMap::new(),
             }),
             drained: Notify::new(),
+            upload: Semaphore::new(1),
         }
+    }
+
+    pub(crate) fn try_admit_upload(&self) -> Result<SemaphorePermit<'_>, SpeechRuntimeError> {
+        self.upload
+            .try_acquire()
+            .map_err(|_| SpeechRuntimeError::Capacity)
     }
 
     pub fn admit(

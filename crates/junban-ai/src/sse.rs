@@ -22,6 +22,7 @@ pub struct SseDecoder {
     byte_carry: Vec<u8>,
     /// Incomplete text line (without the terminating newline).
     line_carry: String,
+    skip_lf: bool,
     /// Accumulated `data:` lines for the current frame.
     data_lines: Vec<String>,
     event_name: Option<String>,
@@ -55,33 +56,24 @@ impl SseDecoder {
 
         self.account_response_bytes(chunk.len())?;
 
-        let mut bytes = std::mem::take(&mut self.byte_carry);
-        bytes.extend_from_slice(chunk);
-
-        let text = match std::str::from_utf8(&bytes) {
-            // byte_carry already taken and left empty on the complete path.
-            Ok(text) => text.to_owned(),
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if error.error_len().is_some() {
-                    return Err(ProviderError::stream("invalid UTF-8 in provider SSE body"));
-                }
-                // Incomplete sequence at the end — hold trailing bytes.
-                let text = std::str::from_utf8(&bytes[..valid])
-                    .map_err(|_| ProviderError::stream("invalid UTF-8 in provider SSE body"))?
-                    .to_owned();
-                self.byte_carry = bytes[valid..].to_vec();
-                // Incomplete UTF-8 sequences are small; reject pathological carry.
-                if self.byte_carry.len() > 4 {
-                    return Err(ProviderError::stream(
-                        "invalid UTF-8 carry in provider SSE body",
-                    ));
-                }
-                text
-            }
+        let mut joined = Vec::new();
+        let bytes = if self.byte_carry.is_empty() {
+            chunk
+        } else {
+            std::mem::swap(&mut joined, &mut self.byte_carry);
+            joined.extend_from_slice(chunk);
+            &joined
         };
-
-        self.push_text(&text)
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                let (valid, incomplete) = bytes.split_at(error.valid_up_to());
+                self.byte_carry.extend_from_slice(incomplete);
+                std::str::from_utf8(valid).expect("valid_up_to is a UTF-8 boundary")
+            }
+            Err(_) => return Err(ProviderError::stream("invalid UTF-8 in provider SSE body")),
+        };
+        self.push_text(text)
     }
 
     /// Finish the stream. A trailing partial event without a blank line is rejected
@@ -118,17 +110,25 @@ impl SseDecoder {
 
     fn push_text(&mut self, text: &str) -> Result<Vec<SseEvent>, ProviderError> {
         let mut events = Vec::new();
-        // Normalize CR LF / lone CR into LF so fragmented CRLF never leaves a
-        // bare `\r` field name across chunk boundaries.
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let mut rest = normalized.as_str();
-        while let Some(newline_at) = rest.find('\n') {
-            let mut line = rest[..newline_at].to_owned();
-            rest = &rest[newline_at + 1..];
-            if !self.line_carry.is_empty() {
-                self.line_carry.push_str(&line);
-                line = std::mem::take(&mut self.line_carry);
+        let mut rest = text;
+        while !rest.is_empty() {
+            if std::mem::take(&mut self.skip_lf) {
+                rest = rest.strip_prefix('\n').unwrap_or(rest);
             }
+            let Some(end) = rest.find(['\r', '\n']) else {
+                break;
+            };
+            let line = &rest[..end];
+            self.skip_lf = rest.as_bytes()[end] == b'\r';
+            rest = &rest[end + 1..];
+            if self.line_carry.is_empty() {
+                if let Some(event) = self.push_line(line)? {
+                    events.push(event);
+                }
+                continue;
+            }
+            self.line_carry.push_str(line);
+            let line = std::mem::take(&mut self.line_carry);
             if let Some(event) = self.push_line(&line)? {
                 events.push(event);
             }
@@ -241,6 +241,21 @@ fn trim_one_leading_space(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_chunk_split_preserves_multiline_crlf_event() {
+        let input = "event: delta\r\ndata: é\r\ndata: two\r\n\r\ndata: three\r\r".as_bytes();
+        for split in 0..=input.len() {
+            let mut decoder = SseDecoder::new();
+            let mut events = decoder.push(&input[..split]).unwrap();
+            events.extend(decoder.push(&input[split..]).unwrap());
+            events.extend(decoder.finish().unwrap());
+            assert_eq!(events.len(), 2, "split {split}");
+            assert_eq!(events[0].event.as_deref(), Some("delta"));
+            assert_eq!(events[0].data, "é\ntwo");
+            assert_eq!(events[1].data, "three");
+        }
+    }
 
     #[test]
     fn decodes_fragmented_multibyte_utf8_and_data_lines() {

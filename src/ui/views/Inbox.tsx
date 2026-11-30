@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { Inbox as InboxIcon } from "lucide-react";
 import type { TagDto } from "../api/client";
 import { TaskInput } from "../components/TaskInput";
-import { TaskList } from "../components/TaskList";
+import { TaskList, TaskPagination } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -38,7 +38,8 @@ export function Inbox({
   const today = useToday();
   const { catalog } = useWorkspace();
   const { parseQuickEntry, createFromQuickEntry } = useTaskMutations();
-  const { tasks, loading, error, reload } = useViewTasks({ view: "inbox", limit: 100 });
+  const query = useViewTasks({ view: "inbox", status: "pending,completed", limit: 100 });
+  const { tasks, loading, error, reload, nextCursor } = query;
 
   const tagMap = useMemo(() => {
     const map = new Map<string, TagDto>();
@@ -46,18 +47,17 @@ export function Inbox({
     return map;
   }, [catalog]);
 
-  const inboxTasks = useMemo(
-    () =>
-      tasks.sort((a, b) => {
-        if (a.status === "completed" && b.status !== "completed") return 1;
-        if (a.status !== "completed" && b.status === "completed") return -1;
-        return 0;
-      }),
-    [tasks],
-  );
+  const { inboxTasks, pendingCount } = useMemo(() => {
+    const pending = [];
+    const completed = [];
+    for (const task of tasks) {
+      if (task.status === "pending") pending.push(task);
+      else if (task.status === "completed") completed.push(task);
+    }
+    return { inboxTasks: pending.concat(completed), pendingCount: pending.length };
+  }, [tasks]);
 
   const { indent, outdent } = useHierarchyActions(inboxTasks);
-  const pendingCount = inboxTasks.filter((t) => t.status === "pending").length;
 
   const handleParseAndCreate = async (input: string): Promise<boolean> => {
     const parsed = await parseQuickEntry(input);
@@ -83,7 +83,7 @@ export function Inbox({
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load inbox: {error}</p>
@@ -104,6 +104,7 @@ export function Inbox({
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">Inbox</h1>
         <span className="text-sm text-on-surface-secondary">
           {pendingCount} {pendingCount === 1 ? "task" : "tasks"}
+          {nextCursor && " loaded"}
         </span>
       </div>
       <TaskInput onParseAndCreate={handleParseAndCreate} autoFocusTrigger={autoFocusTrigger} />
@@ -120,6 +121,7 @@ export function Inbox({
         onIndent={indent}
         onOutdent={outdent}
       />
+      <TaskPagination query={query} />
     </div>
   );
 }

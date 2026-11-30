@@ -160,7 +160,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
               type="button"
               onClick={onDailyBriefing}
               className={
-                isPhase6VisualFixture()
+                __JUNBAN_QA__ && isPhase6VisualFixture()
                   ? "w-full max-w-md mx-auto mb-3 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium text-on-surface"
                   : "w-full max-w-md mx-auto mb-3 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-accent-action text-on-accent-action text-sm font-medium hover:bg-accent-action-hover transition-colors"
               }

@@ -31,7 +31,7 @@ use junban_domain::OperationId;
 use junban_plugin_sdk::{
     AuthorityFence, Capability, EventKind, HttpMethod, InvocationOutcome as GuestInvocationOutcome,
     InvocationRequest, Permission, PermissionScope, PluginId, RuntimeManifest, SettingSchema,
-    SettingValue as ManifestSettingValue, Sha256Digest, canonical_permission_hash,
+    SettingValue as ManifestSettingValue, Sha256Digest, SurfaceKind, canonical_permission_hash,
     permission_set_hash,
     private_body_types::{
         CommandCall, DataValue, NamedSetting, NamedValue, ScalarNamedValue, ScalarValue,
@@ -54,9 +54,6 @@ use crate::{
 
 const PLUGIN_PACKAGE_UPLOAD_MAX: usize = junban_plugin_sdk::PACKAGE_BYTES_MAX;
 const DELIVERY_OPERATION_DOMAIN: &[u8] = b"junban.plugin.http.delivery.v1\0";
-const BUNDLED_REGISTRY_ROOT_KEY: &[u8; 32] =
-    include_bytes!("../../../plugins/registry/root-public-key.bin");
-const BUNDLED_REGISTRY_INDEX: &[u8] = include_bytes!("../../../plugins/registry/index.jri");
 const PLUGIN_REQUEST_ITEMS_MAX: usize = 128;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -381,7 +378,7 @@ pub struct PluginPackagePreviewResponse {
     pub description: String,
     pub version: String,
     pub junban_compatibility: String,
-    pub runtime_profile: String,
+    pub runtime_profile: &'static str,
     pub package_sha256: String,
     pub package_size: u64,
     pub component_sha256: String,
@@ -551,6 +548,13 @@ impl From<&junban_plugin_sdk::SettingDeclaration> for PluginSettingDeclarationDt
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginProvenanceDto {
+    Bundled,
+    Community,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct InstalledPluginDto {
     pub plugin_id: String,
@@ -559,6 +563,7 @@ pub struct InstalledPluginDto {
     pub version: String,
     pub package_sha256: String,
     pub publisher_key_id: String,
+    pub provenance: PluginProvenanceDto,
     pub package_generation: u64,
     pub activation_epoch: u64,
     pub desired_enabled: bool,
@@ -710,15 +715,38 @@ pub struct SetPluginSettingBody {
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct PluginCommandInputDto {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    #[schema(value_type = String)]
+    pub kind: junban_plugin_sdk::DataKind,
+    pub required: bool,
+}
+
+impl From<junban_plugin_sdk::InputField> for PluginCommandInputDto {
+    fn from(input: junban_plugin_sdk::InputField) -> Self {
+        Self {
+            id: input.id,
+            label: input.label,
+            description: input.description,
+            kind: input.kind,
+            required: input.required,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PluginContributionDto {
     pub contribution_id: String,
     pub plugin_id: String,
     pub local_id: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub title: String,
     pub description: Option<String>,
-    pub location: Option<String>,
+    pub location: Option<&'static str>,
     pub actions: Vec<String>,
+    pub inputs: Vec<PluginCommandInputDto>,
     pub package_generation: u64,
     pub activation_epoch: u64,
     pub host_session_id: String,
@@ -888,10 +916,10 @@ pub struct InvokePluginActionBody {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PluginInvocationResponse {
-    pub status: String,
-    pub terminal_kind: Option<String>,
+    pub status: &'static str,
+    pub terminal_kind: Option<&'static str>,
     pub revision: Option<u64>,
-    pub rejection: Option<String>,
+    pub rejection: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -912,7 +940,7 @@ pub struct RegistryEntryDto {
     pub author: String,
     pub license: String,
     pub search_tags: Vec<String>,
-    pub runtime_profile: String,
+    pub runtime_profile: &'static str,
     pub requested_capabilities: Vec<String>,
 }
 
@@ -953,6 +981,11 @@ fn installed_dto(plugin: &InstalledPlugin) -> InstalledPluginDto {
         version: plugin.version.clone(),
         package_sha256: plugin.package_sha256.to_string(),
         publisher_key_id: plugin.publisher_key_id.to_string(),
+        provenance: if plugin.is_bundled() {
+            PluginProvenanceDto::Bundled
+        } else {
+            PluginProvenanceDto::Community
+        },
         package_generation: plugin.package_generation,
         activation_epoch: plugin.activation_epoch,
         desired_enabled: plugin.desired_enabled,
@@ -993,17 +1026,23 @@ fn installed_dto(plugin: &InstalledPlugin) -> InstalledPluginDto {
 
 fn verified_registry(
     request_id: &RequestId,
-) -> Result<junban_plugin_sdk::VerifiedRegistry, ApiError> {
-    junban_plugin_sdk::parse_and_verify_registry(BUNDLED_REGISTRY_INDEX, BUNDLED_REGISTRY_ROOT_KEY)
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "bundled_registry_invalid",
-                "bundled plugin registry failed verification",
-                false,
-                request_id,
-            )
-        })
+) -> Result<&'static junban_plugin_sdk::VerifiedRegistry, ApiError> {
+    junban_app::bundled_plugin_registry().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "bundled_registry_invalid",
+            "bundled plugin registry failed verification",
+            false,
+            request_id,
+        )
+    })
+}
+
+fn runtime_profile_tag(profile: junban_plugin_sdk::RuntimeProfile) -> &'static str {
+    match profile {
+        junban_plugin_sdk::RuntimeProfile::Rust => "rust",
+        junban_plugin_sdk::RuntimeProfile::Typescript => "typescript",
+    }
 }
 
 fn registry_dto(entry: &junban_plugin_sdk::RegistryEntry) -> RegistryEntryDto {
@@ -1018,11 +1057,7 @@ fn registry_dto(entry: &junban_plugin_sdk::RegistryEntry) -> RegistryEntryDto {
         author: entry.author.clone(),
         license: entry.license.clone(),
         search_tags: entry.search_tags.clone(),
-        runtime_profile: match entry.runtime_profile {
-            junban_plugin_sdk::RuntimeProfile::Rust => "rust",
-            junban_plugin_sdk::RuntimeProfile::Typescript => "typescript",
-        }
-        .to_owned(),
+        runtime_profile: runtime_profile_tag(entry.runtime_profile),
         requested_capabilities: entry
             .requested_capabilities
             .iter()
@@ -1155,7 +1190,7 @@ async fn preview_from_admission(
         description: manifest.description.clone(),
         version: manifest.version.clone(),
         junban_compatibility: manifest.junban_compatibility.clone(),
-        runtime_profile: format!("{:?}", manifest.runtime_profile).to_ascii_lowercase(),
+        runtime_profile: runtime_profile_tag(manifest.runtime_profile),
         package_sha256: package.package_sha256().to_string(),
         package_size: package.package_size(),
         component_sha256: package.component_sha256().to_string(),
@@ -1492,11 +1527,19 @@ fn committed_invocation_response(committed: CommittedPluginInvocation) -> Plugin
     let (status, rejection) = match committed.outcome {
         PluginInvocationPublicOutcome::Completed => ("completed", None),
         PluginInvocationPublicOutcome::Cancelled => ("cancelled", None),
-        outcome => ("failed", Some(format!("{outcome:?}").to_ascii_lowercase())),
+        PluginInvocationPublicOutcome::GuestTrap => ("failed", Some("guesttrap")),
+        PluginInvocationPublicOutcome::Timeout => ("failed", Some("timeout")),
+        PluginInvocationPublicOutcome::ResourceLimit => ("failed", Some("resourcelimit")),
+        PluginInvocationPublicOutcome::InvalidOutput => ("failed", Some("invalidoutput")),
     };
     PluginInvocationResponse {
-        status: status.to_owned(),
-        terminal_kind: Some(format!("{:?}", committed.terminal_kind).to_ascii_lowercase()),
+        status,
+        terminal_kind: Some(match committed.terminal_kind {
+            junban_app::PluginInvocationTerminalKind::ReadOnly => "readonly",
+            junban_app::PluginInvocationTerminalKind::Http => "http",
+            junban_app::PluginInvocationTerminalKind::Kv => "kv",
+            junban_app::PluginInvocationTerminalKind::DomainEffect => "domaineffect",
+        }),
         revision: committed
             .mutation
             .as_ref()
@@ -1753,7 +1796,7 @@ pub async fn install_plugin_registry_entry(
     .await?;
     let verified = junban_app::VerifiedBundledPluginAdmission::new(
         admission,
-        &registry,
+        registry,
         &plugin_id,
         &body.version,
     )
@@ -1876,11 +1919,21 @@ async fn desired_enabled(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
+    if !enabled {
+        return remove_plugin(
+            state,
+            request_id,
+            operation,
+            plugin_id,
+            PluginRemoval::Disable,
+        )
+        .await;
+    }
     let _transition = state.plugin_reconfigure.lock().await;
     stop_runtime(&state, &request_id).await?;
     let outcome = state
         .service
-        .set_plugin_desired_enabled(operation, plugin_id.clone(), enabled, Timestamp::now())
+        .set_plugin_desired_enabled(operation, plugin_id, true, Timestamp::now())
         .await;
     let result = match outcome {
         Ok(value) => mutation_error(value, &request_id),
@@ -1943,20 +1996,80 @@ pub async fn uninstall_plugin(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let plugin_id = parse_plugin_id(&plugin_id, &request_id)?;
-    let _transition = state.plugin_reconfigure.lock().await;
-    stop_runtime(&state, &request_id).await?;
-    let outcome = state
-        .service
-        .uninstall_plugin(operation, plugin_id, Timestamp::now())
+    remove_plugin(
+        state,
+        request_id,
+        operation,
+        plugin_id,
+        PluginRemoval::Uninstall,
+    )
+    .await
+}
+
+#[derive(Debug)]
+enum PluginRemoval {
+    Disable,
+    Uninstall,
+}
+
+async fn remove_plugin(
+    state: ServerState,
+    request_id: RequestId,
+    operation: OperationId,
+    plugin_id: PluginId,
+    removal: PluginRemoval,
+) -> Result<Json<PluginMutationResponse>, ApiError> {
+    let transition = std::sync::Arc::clone(&state.plugin_reconfigure)
+        .lock_owned()
         .await;
-    let result = match outcome {
-        Ok(value) => mutation_error(value, &request_id),
-        Err(error) => Err(ApiError::from_app(error, &request_id)),
-    };
-    let resume = resume_runtime(&state, &request_id).await;
-    let mutation = result?;
-    resume?;
-    Ok(Json(mutation.into()))
+    let join_request_id = request_id.clone();
+    // Once accepted, request cancellation must not release the lock between
+    // isolating the child and committing the operator's choice.
+    tokio::spawn(async move {
+        let _transition = transition;
+        let _admission = state.maintenance().try_admit().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+        })?;
+        state
+            .plugin_runtime
+            .stop_for_reconfigure()
+            .await
+            .map_err(|error| plugin_error(error, &request_id))?;
+        let outcome = match removal {
+            PluginRemoval::Disable => {
+                state
+                    .service
+                    .set_plugin_desired_enabled(operation, plugin_id, false, Timestamp::now())
+                    .await
+            }
+            PluginRemoval::Uninstall => {
+                state
+                    .service
+                    .uninstall_plugin(operation, plugin_id, Timestamp::now())
+                    .await
+            }
+        };
+        let resume = resume_runtime(&state, &request_id).await;
+        let mutation = mutation_error(
+            outcome.map_err(|error| ApiError::from_app(error, &request_id))?,
+            &request_id,
+        )?;
+        if resume.is_err() {
+            tracing::warn!(
+                ?removal,
+                "plugin runtime did not resume after a committed removal"
+            );
+        }
+        Ok(Json(mutation.into()))
+    })
+    .await
+    .map_err(|_| plugin_error(PluginRuntimeError::Closed, &join_request_id))?
 }
 
 #[utoipa::path(get, path = "/api/v1/plugins/publishers", operation_id = "list_plugin_publishers", responses((status = 200, body = PublisherTrustListResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -2083,12 +2196,47 @@ pub async fn set_plugin_community_policy(
 ) -> Result<Json<PluginMutationResponse>, ApiError> {
     let operation = operation_id(&headers, &request_id)?;
     let body = extract_json_with_limit(payload, &request_id, 32 * 1024)?;
-    let mutation = state
-        .service
-        .set_community_plugin_policy(operation, body.enabled, Timestamp::now())
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    Ok(Json(mutation.into()))
+    let transition = std::sync::Arc::clone(&state.plugin_reconfigure)
+        .lock_owned()
+        .await;
+    // Once admitted, dropping the HTTP reply cannot release the reconfiguration
+    // lock between isolating the old guest and publishing the durable policy.
+    let enabled = body.enabled;
+    let join_request_id = request_id.clone();
+    tokio::spawn(async move {
+        let _transition = transition;
+        let _admission = state.maintenance().try_admit().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maintenance_mode",
+                "server is temporarily unavailable for maintenance",
+                true,
+                &request_id,
+            )
+        })?;
+        if !enabled {
+            state
+                .plugin_runtime
+                .stop_for_reconfigure()
+                .await
+                .map_err(|error| plugin_error(error, &request_id))?;
+        }
+        let result = state
+            .service
+            .set_community_plugin_policy(operation, enabled, Timestamp::now())
+            .await
+            .map_err(|error| ApiError::from_app(error, &request_id));
+        let resume = if enabled {
+            Ok(())
+        } else {
+            resume_runtime(&state, &request_id).await
+        };
+        let mutation = result?;
+        resume?;
+        Ok(Json(mutation.into()))
+    })
+    .await
+    .map_err(|_| plugin_error(PluginRuntimeError::Closed, &join_request_id))?
 }
 
 #[utoipa::path(get, path = "/api/v1/plugins/{plugin_id}/grants", operation_id = "list_plugin_grants", params(("plugin_id" = String, Path)), responses((status = 200, body = PluginGrantListResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -2572,35 +2720,57 @@ pub async fn delete_plugin_setting(
 }
 
 fn contributions(
-    plugin: &InstalledPlugin,
+    plugin: InstalledPlugin,
     host_session_id: OperationId,
 ) -> Vec<PluginContributionDto> {
     let mut result = Vec::new();
-    for command in &plugin.manifest.commands {
+    let has_commands = plugin.granted_capabilities.contains(&Capability::Commands);
+    for command in plugin
+        .manifest
+        .commands
+        .into_iter()
+        .filter(|_| has_commands)
+    {
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, command.id),
             plugin_id: plugin.plugin_id.to_string(),
-            local_id: command.id.clone(),
-            kind: "command".to_owned(),
-            title: command.title.clone(),
-            description: Some(command.description.clone()),
+            local_id: command.id,
+            kind: "command",
+            title: command.title,
+            description: Some(command.description),
             location: None,
             actions: Vec::new(),
+            inputs: command.inputs.into_iter().map(Into::into).collect(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
             host_session_id: host_session_id.to_string(),
         });
     }
-    for surface in &plugin.manifest.surfaces {
+    for surface in plugin.manifest.surfaces {
+        let (required, kind) = match surface.kind {
+            SurfaceKind::View => (Capability::UiView, "view"),
+            SurfaceKind::Panel => (Capability::UiPanel, "panel"),
+            SurfaceKind::Status => (Capability::UiStatus, "status"),
+        };
+        if !plugin.granted_capabilities.contains(&required) {
+            continue;
+        }
         result.push(PluginContributionDto {
             contribution_id: format!("{}:{}", plugin.plugin_id, surface.id),
             plugin_id: plugin.plugin_id.to_string(),
-            local_id: surface.id.clone(),
-            kind: format!("{:?}", surface.kind).to_ascii_lowercase(),
-            title: surface.title.clone(),
+            local_id: surface.id,
+            kind,
+            title: surface.title,
             description: None,
-            location: Some(format!("{:?}", surface.location).to_ascii_lowercase()),
-            actions: surface.actions.clone(),
+            location: Some(match surface.location {
+                junban_plugin_sdk::SurfaceLocation::Navigation => "navigation",
+                junban_plugin_sdk::SurfaceLocation::Tools => "tools",
+                junban_plugin_sdk::SurfaceLocation::Workspace => "workspace",
+                junban_plugin_sdk::SurfaceLocation::Sidebar => "sidebar",
+                junban_plugin_sdk::SurfaceLocation::Status => "status",
+            }),
+            actions: surface.actions,
+            inputs: Vec::new(),
             package_generation: plugin.package_generation,
             activation_epoch: plugin.activation_epoch,
             host_session_id: host_session_id.to_string(),
@@ -2634,8 +2804,8 @@ pub async fn list_plugin_contributions(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let mut values = Vec::new();
-    for plugin in &profile.plugins {
-        if snapshot.admitting_plugins.contains(&plugin.plugin_id) {
+    for plugin in profile.plugins {
+        if plugin.policy_eligible && snapshot.admitting_plugins.contains(&plugin.plugin_id) {
             values.extend(contributions(plugin, session));
         }
     }
@@ -2657,7 +2827,7 @@ pub async fn render_plugin_surface(
     let surface_id = parse_plugin_id(&surface_id, &request_id)?;
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2682,6 +2852,7 @@ pub async fn render_plugin_surface(
         .invoke_transient_fenced(plugin_id.clone(), Some(session), request)
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -2719,7 +2890,29 @@ pub async fn render_plugin_surface(
     }))
 }
 
-#[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/commands/{command_id}", operation_id = "invoke_plugin_command", params(("plugin_id" = String, Path), ("command_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginCommandBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
+fn valid_command_values(fields: &[junban_plugin_sdk::InputField], values: &[NamedValue]) -> bool {
+    let mut seen = [false; 32]; // Maximum number of fields in a signed command declaration.
+    if fields.len() > seen.len() || values.len() > fields.len() {
+        return false;
+    }
+    for value in values {
+        let Some((index, field)) = fields.iter().enumerate().find(|(_, f)| f.id == value.name)
+        else {
+            return false;
+        };
+        if std::mem::replace(&mut seen[index], true)
+            || !crate::plugin_callbacks::data_value_matches_kind(&value.value, field.kind)
+        {
+            return false;
+        }
+    }
+    fields
+        .iter()
+        .zip(seen)
+        .all(|(field, present)| !field.required || present)
+}
+
+#[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/commands/{command_id}", operation_id = "invoke_plugin_command", params(("plugin_id" = String, Path), ("command_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginCommandBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 422, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
 pub async fn invoke_plugin_command(
     State(state): State<ServerState>,
     axum::Extension(request_id): axum::Extension<RequestId>,
@@ -2770,7 +2963,7 @@ pub async fn invoke_plugin_command(
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     let payload_sha256 = Sha256Digest::of(&private_body);
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2781,6 +2974,22 @@ pub async fn invoke_plugin_command(
     {
         return Err(plugin_error(
             PluginRuntimeError::AuthorityRejected,
+            &request_id,
+        ));
+    }
+    let declaration = plugin
+        .manifest
+        .commands
+        .iter()
+        .find(|entry| entry.id == command_id.as_str())
+        .ok_or_else(|| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
+    if !matches!(&request, InvocationRequest::InvokeCommand(call) if valid_command_values(&declaration.inputs, &call.argument().values))
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "command values must match the declared input fields",
+            false,
             &request_id,
         ));
     }
@@ -2802,6 +3011,7 @@ pub async fn invoke_plugin_command(
         })
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -2870,7 +3080,7 @@ pub async fn invoke_plugin_surface_action(
     let session = OperationId::parse(&body.host_session_id)
         .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     let payload_sha256 = Sha256Digest::of(&private_body);
-    let _transition = state.plugin_reconfigure.lock().await;
+    let transition = state.plugin_reconfigure.lock().await;
     let plugin = state
         .service
         .get_installed_plugin(plugin_id.clone())
@@ -2902,6 +3112,7 @@ pub async fn invoke_plugin_surface_action(
         })
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
+    drop(transition);
     let outcome = handle
         .outcome()
         .await
@@ -2935,6 +3146,51 @@ mod tests {
             rejection: None,
             replayed: false,
         }
+    }
+
+    #[test]
+    fn reference_bulk_complete_command_requires_typed_task_ids() {
+        let registry = junban_app::bundled_plugin_registry().unwrap();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == "import-typescript")
+            .unwrap();
+        let bytes = BUNDLED_REGISTRY_PACKAGES
+            .iter()
+            .find_map(|(name, bytes)| (*name == entry.filename).then_some(*bytes))
+            .unwrap();
+        let manifest = junban_plugin_sdk::verify_package(bytes).unwrap().manifest;
+        let command = &manifest.commands[0];
+        assert_eq!(command.id, "bulk-complete");
+        let input =
+            serde_json::to_value(PluginCommandInputDto::from(command.inputs[0].clone())).unwrap();
+        assert_eq!(
+            input,
+            serde_json::json!({
+                "id": "task-ids", "label": "Tasks", "description": "The unique tasks to complete.",
+                "kind": "task-id-list", "required": true
+            })
+        );
+        assert!(!valid_command_values(&command.inputs, &[]));
+        let valid = NamedValue {
+            name: "task-ids".into(),
+            value: DataValue::TaskIdList(vec![junban_domain::TaskId::new().to_string()]),
+        };
+        assert!(valid_command_values(
+            &command.inputs,
+            std::slice::from_ref(&valid)
+        ));
+        assert!(!valid_command_values(
+            &command.inputs,
+            &[valid.clone(), valid]
+        ));
+        let wrong = NamedValue {
+            name: "task-ids".into(),
+            value: DataValue::StringList(vec!["not a task".into()]),
+        };
+        assert!(!valid_command_values(&command.inputs, &[wrong]));
     }
 
     fn response_bytes(committed: CommittedPluginInvocation) -> Vec<u8> {
@@ -3282,6 +3538,7 @@ mod tests {
             package_sha256: Sha256Digest::parse("3".repeat(64)).unwrap(),
             component_sha256: Sha256Digest::parse("2".repeat(64)).unwrap(),
             publisher_key_id: Sha256Digest::parse("1".repeat(64)).unwrap(),
+            policy_eligible: true,
             package_generation: 7,
             activation_epoch: 4,
             desired_enabled: true,
@@ -3296,6 +3553,7 @@ mod tests {
         };
 
         let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "community");
         assert_eq!(
             value["settings"],
             serde_json::json!([
@@ -3350,6 +3608,62 @@ mod tests {
     }
 
     #[test]
+    fn installed_provenance_is_exact_and_contributions_require_current_grants() {
+        let registry = junban_app::bundled_plugin_registry().unwrap();
+        let entry = registry
+            .index()
+            .entries
+            .iter()
+            .find(|entry| entry.plugin_id == "pomodoro")
+            .unwrap();
+        let (_, bytes) = BUNDLED_REGISTRY_PACKAGES
+            .iter()
+            .find(|(path, _)| *path == entry.filename.as_str())
+            .unwrap();
+        let package = PluginPackageAuthority::inspect(bytes).unwrap();
+        let now = Timestamp::constant(1_800_000_000, 0);
+        let mut plugin = InstalledPlugin {
+            plugin_id: package.plugin_id().clone(),
+            manifest: package.manifest().clone(),
+            version: package.manifest().version.clone(),
+            package_sha256: package.package_sha256().clone(),
+            component_sha256: package.component_sha256().clone(),
+            publisher_key_id: package.publisher_key_id().clone(),
+            policy_eligible: true,
+            package_generation: 1,
+            activation_epoch: 1,
+            desired_enabled: true,
+            runtime_state: PluginRuntimeState::Active,
+            granted_capabilities: vec![Capability::Commands, Capability::UiView],
+            dependencies_satisfied: true,
+            failure_count: 0,
+            last_error_code: None,
+            next_retry_at: None,
+            installed_at: now,
+            updated_at: now,
+        };
+        let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "bundled");
+        let session = OperationId::new();
+        let visible = contributions(plugin.clone(), session);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|item| item.local_id.as_str())
+                .collect::<Vec<_>>(),
+            ["pause", "reset", "skip", "start", "timer"]
+        );
+        plugin.package_sha256 = Sha256Digest::of(b"unrelated package");
+        let value = serde_json::to_value(installed_dto(&plugin)).unwrap();
+        assert_eq!(value["provenance"], "community");
+
+        plugin.granted_capabilities = vec![Capability::UiStatus];
+        let visible = contributions(plugin, session);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].local_id, "status");
+    }
+
+    #[test]
     fn durable_invocation_projection_is_byte_stable_for_every_public_outcome() {
         let mut mutation = committed(
             PluginInvocationPublicOutcome::Completed,
@@ -3378,6 +3692,16 @@ mod tests {
                 "rejection": null
             }),
         );
+
+        for (kind, expected) in [
+            (PluginInvocationTerminalKind::Http, "http"),
+            (PluginInvocationTerminalKind::Kv, "kv"),
+        ] {
+            assert_initial_and_replay_bytes(
+                committed(PluginInvocationPublicOutcome::Completed, kind),
+                serde_json::json!({"status":"completed","terminal_kind":expected,"revision":null,"rejection":null}),
+            );
+        }
 
         // Effect-free success durably terminalizes as a read-only receipt.
         assert_initial_and_replay_bytes(

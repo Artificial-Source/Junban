@@ -385,6 +385,9 @@ describe("Timeblocking view", () => {
     await act(async () => {
       settingsBtn.click();
     });
+    expect(container.querySelector('[data-testid="tb-settings-popover"]')?.textContent).toContain(
+      "Change daily capacity and work hours in Settings → Essentials.",
+    );
     expect(container.querySelector('[data-testid="tb-setting-capacity"]')?.textContent).toContain(
       "480",
     );
@@ -523,7 +526,9 @@ describe("Timeblocking view", () => {
     await act(async () => {
       seriesCard.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
-    expect(container.querySelector('[data-testid="series-edit-notice"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-edit-notice"]')?.textContent).toContain(
+      "Changes apply to the whole recurring series, not just this occurrence.",
+    );
 
     const title = container.querySelector('[data-testid="editor-title"]') as HTMLInputElement;
     await act(async () => {

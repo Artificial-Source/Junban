@@ -11,7 +11,7 @@ use std::{
 
 use junban_server::{LocalApiOwner, TOKEN_FILE};
 use junban_storage::ProfileOwner;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn unique_temp(label: &str) -> PathBuf {
@@ -26,8 +26,12 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_token(profile: &Path) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{}\n", "77".repeat(32))).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(
+        &profile.join(TOKEN_FILE),
+        format!("{}\n", "77".repeat(32)).as_bytes(),
+    )
+    .unwrap();
 }
 
 fn junban() -> Command {
@@ -43,7 +47,15 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 fn run_json(profile: &Path, args: &[&str]) -> (i32, Value, String) {
-    let output = junban()
+    run_json_in(profile, None, args)
+}
+
+fn run_json_in(profile: &Path, cwd: Option<&Path>, args: &[&str]) -> (i32, Value, String) {
+    let mut command = junban();
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let output = command
         .args(["--json", "--data-dir", profile.to_str().unwrap()])
         .args(args)
         .stdout(Stdio::piped())
@@ -101,6 +113,35 @@ async fn write_json_response(socket: &mut tokio::net::TcpStream, body: &str) {
         body.len()
     );
     socket.write_all(response.as_bytes()).await.unwrap();
+}
+
+async fn write_chunked_json(
+    socket: &mut tokio::net::TcpStream,
+    status: &str,
+    json: &str,
+    size: usize,
+    oversized: bool,
+) {
+    let headers = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{json}\r\n",
+        json.len(),
+    );
+    socket.write_all(headers.as_bytes()).await.unwrap();
+    let padding = [b' '; 64 * 1024];
+    let mut remaining = size - json.len();
+    let write_padding = async {
+        while remaining > 0 {
+            let take = remaining.min(padding.len());
+            socket.write_all(format!("{take:x}\r\n").as_bytes()).await?;
+            socket.write_all(&padding[..take]).await?;
+            socket.write_all(b"\r\n").await?;
+            remaining -= take;
+        }
+        socket.write_all(b"0\r\n\r\n").await
+    };
+    if let Err(error) = write_padding.await {
+        assert!(oversized, "body disconnected at exact boundary: {error}");
+    }
 }
 
 async fn accept_health(listener: &tokio::net::TcpListener) {
@@ -171,6 +212,191 @@ fn tools_list_json_is_versioned_and_deterministic() {
     assert_eq!(value_a["version"], 1);
     assert_eq!(value_a["tools"].as_array().unwrap().len(), 87);
     assert_eq!(value_a, value_b);
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn run_tool(profile: &Path, name: &str, arguments: Value) -> (i32, Value) {
+    let (status, body, stderr) = run_json(
+        profile,
+        &["tool", "call", name, "--input", &arguments.to_string()],
+    );
+    assert!(stderr.is_empty(), "{name}: {stderr}");
+    (status, body)
+}
+
+#[test]
+fn replan_delete_requires_confirmation_but_move_does_not() {
+    let root = unique_temp("replan-confirm");
+    let profile = root.join("profile");
+    write_token(&profile);
+    let preview = || {
+        let (status, result) = run_tool(&profile, "preview_replan_time_blocks", json!({}));
+        assert_eq!(status, 0, "{result}");
+        result
+    };
+    let yesterday = preview()["as_of_date"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::civil::Date>()
+        .unwrap()
+        .yesterday()
+        .unwrap()
+        .to_string();
+    let create = || {
+        let (status, result) = run_tool(
+            &profile,
+            "create_time_block",
+            json!({
+                "title":"Replan me", "date":yesterday, "start":"09:00", "end":"10:00", "time_zone":"UTC"
+            }),
+        );
+        assert_eq!(status, 0, "{result}");
+    };
+    let replan_input = |action: &str, preview: &Value| {
+        json!({
+            "action": action,
+            "expected_as_of_date": preview["as_of_date"],
+            "expected_candidate_ids": preview["candidate_ids"],
+        })
+    };
+
+    create();
+    let first = preview();
+    assert_eq!(first["candidate_ids"].as_array().unwrap().len(), 1);
+    let (status, moved) = run_tool(
+        &profile,
+        "replan_time_blocks",
+        replan_input("move_to_today", &first),
+    );
+    assert_eq!(status, 0, "{moved}");
+    assert_eq!(preview()["candidate_ids"], json!([]));
+    create();
+    let next = preview();
+    assert_eq!(next["candidate_ids"].as_array().unwrap().len(), 1);
+    let mut delete = replan_input("delete", &next);
+    let (status, rejected) = run_tool(&profile, "replan_time_blocks", delete.clone());
+    assert_eq!(status, 2, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "confirmation_required");
+    assert_eq!(preview()["candidate_ids"], next["candidate_ids"]);
+    delete["confirm"] = json!("delete");
+    let (status, deleted) = run_tool(&profile, "replan_time_blocks", delete);
+    assert_eq!(status, 0, "{deleted}");
+    assert_eq!(preview()["candidate_ids"], json!([]));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn chunked_catalog_success_and_error_bodies_enforce_exact_limits() {
+    let root = unique_temp("chunked-catalog");
+    fs::create_dir(&root).unwrap();
+    let credential = root.join("agent.token");
+    fs::write(&credential, "previous-bearer\n").unwrap();
+    let (listener, server) = fake_listener();
+    let statuses = [200, 200, 422, 422, 422, 422];
+    let server_thread = thread::spawn(move || {
+        runtime().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            for (index, status) in statuses.into_iter().enumerate() {
+                accept_health(&listener).await;
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert!(read_http_request(&mut socket).await.starts_with(b"GET /api/v1/profile "));
+                if status == 200 {
+                    write_chunked_json(&mut socket, "200 OK", "{}", 8 * 1024 * 1024 + index, index == 1).await;
+                } else {
+                    let body = r#"{"request_id":"fixture-request","error":{"code":"fixture_validation","message":"Invalid input","retryable":false}}"#;
+                    let excess = usize::from(index == 5);
+                    write_chunked_json(&mut socket, "422 Unprocessable Entity", body, 64 * 1024 + excess, excess != 0).await;
+                }
+            }
+        });
+    });
+    for (index, (exit, code)) in [
+        (0, None),
+        (1, Some("response_too_large")),
+        (2, Some("fixture_validation")),
+        (2, Some("fixture_validation")),
+        (2, Some("fixture_validation")),
+        (1, Some("response_too_large")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = explicit_command(&server, &credential)
+            .args(["tool", "call", "get_profile", "--input", "{}"])
+            .output()
+            .unwrap();
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{index}: {body}");
+        assert_eq!(body["error"]["code"].as_str(), code);
+        if exit == 2 {
+            assert_eq!(body["error"]["request_id"], "fixture-request");
+            assert_eq!(body["error"]["retryable"], false);
+        }
+    }
+    server_thread.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn relative_artifact_basenames_publish_restore_and_rotate() {
+    let root = unique_temp("relative-artifacts");
+    let profile = root.join("profile");
+    write_token(&profile);
+    let run = |args: &[&str]| {
+        let (status, body, stderr) = run_json_in(&profile, Some(&root), args);
+        assert_eq!(status, 0, "{args:?}: {body}, stderr: {stderr}");
+        body
+    };
+    run(&["task", "add", "Before backup"]);
+    run(&[
+        "data",
+        "export",
+        "--format",
+        "json",
+        "--output",
+        "tasks.json",
+    ]);
+    let first = fs::read(root.join("tasks.json")).unwrap();
+    let backup = run(&["data", "backup", "--output", "profile.junban-backup"]);
+    assert_eq!(backup["output_path"], "profile.junban-backup");
+    assert!(backup["bytes_written"].as_u64().unwrap() > 0);
+    run(&["task", "add", "After backup"]);
+    run(&[
+        "data",
+        "export",
+        "--format",
+        "json",
+        "--output",
+        "./tasks.json",
+        "--overwrite",
+    ]);
+    assert_ne!(fs::read(root.join("tasks.json")).unwrap(), first);
+    let restore = run(&[
+        "data",
+        "restore",
+        "--input",
+        "profile.junban-backup",
+        "--confirm",
+        "restore",
+    ]);
+    assert_eq!(restore["restart_required"], true);
+    let listed = run(&["task", "list", "--search", "After backup"]);
+    assert_eq!(listed["tasks"], json!([]));
+    let rotated = run(&[
+        "server",
+        "rotate-token",
+        "--write-token",
+        "rotated.token",
+        "--confirm",
+        "rotate-token",
+    ]);
+    assert_eq!(rotated["token_path"], "rotated.token");
+    assert!(fs::metadata(root.join("rotated.token")).unwrap().len() > 0);
+    assert!(
+        !root
+            .join("rotated.token.junban-token-rotation.pending.json")
+            .exists()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

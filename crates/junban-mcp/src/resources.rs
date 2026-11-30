@@ -11,7 +11,10 @@ pub const MAX_RESOURCE_BYTES: usize = 2 * 1024 * 1024;
 pub const STATIC_RESOURCES: &[(&str, &str)] = &[
     ("junban://profile", "Profile revision summary"),
     ("junban://sync", "Sync epoch and revision snapshot"),
-    ("junban://today", "Today task list"),
+    (
+        "junban://today",
+        "Today dashboard: pending tasks due today or overdue; use list_tasks with due_on for an exact day",
+    ),
     ("junban://projects", "Projects list"),
     ("junban://tags", "Tags list"),
     ("junban://settings", "Typed application settings"),
@@ -137,13 +140,11 @@ pub async fn read_resource(
             .map(|r| r.value),
         ResourceTarget::Project { project_id } => {
             let catalog_value = session.call_tool("get_catalog", json!({})).await?.value;
-            let projects = catalog_value
+            let project = catalog_value
                 .get("projects")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let project = projects
                 .into_iter()
+                .flatten()
                 .find(|entry| entry.get("id").and_then(Value::as_str) == Some(project_id.as_str()))
                 .ok_or_else(|| {
                     CliError::runtime("not_found", format!("project '{project_id}' not found"))
@@ -156,7 +157,6 @@ pub async fn read_resource(
                 .filter(|section| {
                     section.get("project_id").and_then(Value::as_str) == Some(project_id.as_str())
                 })
-                .cloned()
                 .collect::<Vec<_>>();
             Ok(json!({
                 "project": project,

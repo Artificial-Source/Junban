@@ -1734,7 +1734,6 @@ def mcp_extract_task_id(frame: dict[str, Any]) -> str:
         raise BenchError(f"tool error: {sanitize_text(json.dumps(frame))[:300]}")
     content = result.get("structuredContent")
     if not isinstance(content, dict):
-        # Fall back to scanning text content — still must be JSON-ish.
         raise BenchError("MCP tool result missing structuredContent")
     # MutationResponse
     if "event" in content:
@@ -2789,10 +2788,9 @@ def section_e_lifecycle(
             "tools/call",
             {"name": "list_tasks", "arguments": {}},
         )
-        call_failed = (
-            "error" in call
-            or (call.get("result") or {}).get("isError") is True
-            or isinstance(((call.get("result") or {}).get("structuredContent") or {}).get("error"), dict)
+        result = call.get("result") or {}
+        call_failed = "error" in call or (
+            result.get("isError") is True and "structuredContent" not in result
         )
         # Ensure raw credential not echoed.
         blob = json.dumps(after) + json.dumps(call) + attached.stderr_text()

@@ -41,6 +41,7 @@ pub struct PluginHandleEventBody {
 pub enum PluginActiveEvent {
     HandleEvent(PluginHandleEventBody),
     Irrelevant,
+    ResyncRequired,
 }
 
 /// Conservative treatment used by resync-tail verification and starting catch-up.
@@ -90,8 +91,9 @@ enum DirectEvent {
 
 /// Convert a subscribed directly representable event for ordinary active delivery.
 ///
-/// Valid unsubscribed events, current bookkeeping events, and valid direct
-/// cascades that cannot be represented by one WIT subject are cursor-only work.
+/// Subscribed cascaded completions have no single exact WIT subject. Rebuild
+/// from the current baseline instead of silently skipping them or inventing
+/// historical subjects from affected IDs.
 pub fn convert_active_plugin_event(
     event_epoch: &str,
     event: &CommittedEvent,
@@ -107,6 +109,12 @@ pub fn convert_active_plugin_event(
                 event.revision,
                 *direct,
             )?))
+        }
+        DirectEvent::Nonrepresentable
+            if event.event_type.as_str() == EventType::TASK_COMPLETED
+                && subscriptions.contains(&SubscriptionEventKind::TaskCompleted) =>
+        {
+            Ok(PluginActiveEvent::ResyncRequired)
         }
         DirectEvent::Representable(_) | DirectEvent::Nonrepresentable | DirectEvent::Other => {
             Ok(PluginActiveEvent::Irrelevant)
@@ -205,7 +213,9 @@ fn affected_ids_are_valid(event: &CommittedEvent) -> bool {
     unique_bounded(&event.affected.task_ids, MAX_BULK_IDS)
         && unique_bounded(&event.affected.project_ids, MAX_BULK_IDS)
         && unique_bounded(&event.affected.section_ids, MAX_BULK_IDS)
-        && unique_bounded(&event.affected.tag_ids, MAX_BULK_IDS)
+        && (unique_bounded(&event.affected.tag_ids, MAX_BULK_IDS)
+            // Storage corroborates this historic shape before retained delivery.
+            || event.has_legacy_import_tag_history_shape())
         && unique_bounded(&event.affected.template_ids, MAX_BULK_IDS)
         && unique_bounded(&event.affected.saved_filter_ids, MAX_BULK_IDS)
         && unique_bounded(&event.affected.comment_ids, MAX_BULK_IDS)
@@ -1479,8 +1489,16 @@ mod tests {
                 event.resync = ResyncScope::TASKS;
                 assert_eq!(
                     convert_active_plugin_event(EVENT_EPOCH, &event, &[subscription]).unwrap(),
-                    PluginActiveEvent::Irrelevant,
+                    if event_type == EventType::TASK_COMPLETED {
+                        PluginActiveEvent::ResyncRequired
+                    } else {
+                        PluginActiveEvent::Irrelevant
+                    },
                     "{event_type}"
+                );
+                assert_eq!(
+                    convert_active_plugin_event(EVENT_EPOCH, &event, &[]).unwrap(),
+                    PluginActiveEvent::Irrelevant
                 );
             } else {
                 assert_malformed(&event, subscription);
@@ -1509,7 +1527,11 @@ mod tests {
             add_other_direct_affected(&mut event, descriptor.resource);
             assert_eq!(
                 convert_active_plugin_event(EVENT_EPOCH, &event, &[subscription]).unwrap(),
-                PluginActiveEvent::Irrelevant,
+                if event_type == EventType::TASK_COMPLETED {
+                    PluginActiveEvent::ResyncRequired
+                } else {
+                    PluginActiveEvent::Irrelevant
+                },
                 "active {event_type}"
             );
             assert_eq!(
@@ -1702,6 +1724,32 @@ mod tests {
     }
 
     #[test]
+    fn retained_monthly_task_rejects_invalid_anchor_at_decode() {
+        let mut encoded = serde_json::to_value(task(7)).unwrap();
+        encoded["due_date"] = serde_json::json!("2026-08-06");
+        encoded["recurrence_rule"] = serde_json::json!("monthly");
+        for anchor in [1, 31] {
+            encoded["recurrence_anchor_day"] = serde_json::json!(anchor);
+            let task: Task = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(task.recurrence_anchor_day.unwrap().get(), anchor);
+        }
+        for anchor in [0, 32] {
+            encoded["recurrence_anchor_day"] = serde_json::json!(anchor);
+            assert!(serde_json::from_value::<Task>(encoded.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn retained_task_rejects_unresolvable_time_zone_at_decode() {
+        let mut encoded = serde_json::to_value(task(7)).unwrap();
+        encoded["due_date"] = serde_json::json!("2026-08-06");
+        encoded["due_time"] = serde_json::json!({"time": "09:30:00", "time_zone": "UTC"});
+        assert!(serde_json::from_value::<Task>(encoded.clone()).is_ok());
+        encoded["due_time"]["time_zone"] = serde_json::json!("invalid");
+        assert!(serde_json::from_value::<Task>(encoded).is_err());
+    }
+
+    #[test]
     fn task_snapshot_one_field_invariant_matrix_fails_closed() {
         let baseline = task(7);
         let malformed = vec![
@@ -1738,22 +1786,7 @@ mod tests {
             ),
             with_json_fields(
                 &baseline,
-                &[
-                    ("due_date", serde_json::json!("2026-08-06")),
-                    ("recurrence_rule", serde_json::json!("monthly")),
-                    ("recurrence_anchor_day", serde_json::json!(0)),
-                ],
-            ),
-            with_json_fields(
-                &baseline,
                 &[("recurrence_source_id", serde_json::json!(TASK_ID))],
-            ),
-            with_json_fields(
-                &baseline,
-                &[(
-                    "due_time",
-                    serde_json::json!({"time": "09:30:00", "time_zone": "invalid"}),
-                )],
             ),
             with_json_fields(
                 &baseline,
@@ -1885,7 +1918,11 @@ mod tests {
             }
             assert_eq!(
                 convert_active_plugin_event(EVENT_EPOCH, &cascade, &[subscription]).unwrap(),
-                PluginActiveEvent::Irrelevant
+                if event_type == EventType::TASK_COMPLETED {
+                    PluginActiveEvent::ResyncRequired
+                } else {
+                    PluginActiveEvent::Irrelevant
+                }
             );
             assert_eq!(
                 classify_plugin_resync_event(EVENT_EPOCH, &cascade, &[subscription]).unwrap(),
@@ -1905,7 +1942,7 @@ mod tests {
                 &[SubscriptionEventKind::TaskCompleted]
             )
             .unwrap(),
-            PluginActiveEvent::Irrelevant
+            PluginActiveEvent::ResyncRequired
         );
     }
 

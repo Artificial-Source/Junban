@@ -1,5 +1,5 @@
 /**
- * Frontend plugin operator types for Phase 7 Wave 4.
+ * Frontend types for the plugin operator UI.
  * Narrow structural types over generated DTOs; unknown shapes fail closed in parsers.
  */
 
@@ -30,6 +30,7 @@ export type InstalledPlugin = {
   nextRetryAt: string | null;
   installedAt: string;
   updatedAt: string;
+  provenance: "bundled" | "community";
   /** Bundled reference / first-party-origin packages listed under Built-in. */
   builtin: boolean;
   /** Optional presentation icon id from fixture or known reference packages. */
@@ -60,6 +61,39 @@ export type RegistryEntry = {
 
 export type PluginContributionKind = "command" | "view" | "panel" | "status" | string;
 
+const SCALAR_TAGS = {
+  string: "string-value",
+  integer: "integer-value",
+  boolean: "boolean-value",
+  date: "date-value",
+  timestamp: "timestamp-value",
+  "task-id": "task-id",
+  "project-id": "project-id",
+  "tag-id": "tag-id",
+  "plugin-id": "plugin-id",
+  "option-id": "option-id",
+} as const;
+export const commandScalarTags = Object.freeze(SCALAR_TAGS);
+export type CommandScalarKind = keyof typeof SCALAR_TAGS;
+export type CommandInputKind = CommandScalarKind | `${CommandScalarKind}-list`;
+export type CommandInput = {
+  id: string;
+  label: string;
+  description: string;
+  kind: CommandInputKind;
+  required: boolean;
+};
+export type CommandValue = {
+  name: string;
+  value:
+    | { tag: "scalar"; val: ScalarValue }
+    | { tag: `${CommandScalarKind}-list`; val: Array<string | number | boolean> };
+};
+
+export function isCommandInputKind(value: string): value is CommandInputKind {
+  return Object.hasOwn(SCALAR_TAGS, value.endsWith("-list") ? value.slice(0, -5) : value);
+}
+
 export type PluginContribution = {
   contributionId: string;
   pluginId: string;
@@ -69,6 +103,7 @@ export type PluginContribution = {
   description: string | null;
   location: string | null;
   actions: string[];
+  inputs?: CommandInput[];
   packageGeneration: number;
   activationEpoch: number;
   hostSessionId: string;

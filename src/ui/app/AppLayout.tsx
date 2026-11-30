@@ -19,6 +19,7 @@ import {
 } from "../hooks/useKeyboardShortcuts";
 import { useMultiSelect } from "../hooks/useMultiSelect";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskRecord } from "../hooks/useTaskDetail";
 import { useSmartNudges } from "../hooks/useSmartNudges";
 import { useReminderDelivery } from "../hooks/useReminderDelivery";
 import { Sidebar } from "../components/Sidebar";
@@ -35,10 +36,12 @@ import { CommandPalette, type Command } from "../components/CommandPalette";
 import {
   pluginCommandPaletteEntries,
   pluginNavItems,
+  PluginCommandDialog,
   PluginStatusBar,
   PluginViewHost,
 } from "../plugins/contributions";
 import { usePlugins } from "../plugins/PluginProvider";
+import type { PluginContribution } from "../plugins/types";
 import { SearchModal } from "../components/SearchModal";
 import { QuickAddModal } from "../components/QuickAddModal";
 import { AddProjectModal } from "../components/AddProjectModal";
@@ -62,9 +65,7 @@ import { Stats } from "../views/Stats";
 import { DopamineMenu } from "../views/DopamineMenu";
 import { Timeblocking } from "../views/Timeblocking";
 import { SettingsDialog } from "../views/settings/SettingsDialog";
-import type { TaskDto } from "../api/client";
 import { getTask, hasStoredToken } from "../api/client";
-import { detailRefreshFromEvent } from "./detailRefresh";
 import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "./shellIsolation";
 import { shouldEnableAppShortcuts } from "./shortcutGate";
 import { isVisualFixture } from "../lib/visualFixture";
@@ -84,22 +85,26 @@ export function AppLayout() {
   // Route-backed overlays replace the pathname and query. Pin explicit fixture
   // identity for this app mount so a visual scene cannot start background work
   // after opening Settings.
-  const visualFixtureSearch = useRef(window.location.search).current;
-  const phase2VisualFixture = isVisualFixture(visualFixtureSearch, "phase-2");
-  const phase3VisualFixture = isVisualFixture(visualFixtureSearch, "phase-3");
-  const phase4VisualFixture = isVisualFixture(visualFixtureSearch, "phase-4");
-  const anyVisualFixture = new URLSearchParams(visualFixtureSearch).has("visual-fixture");
-  const visualFixtureParams = new URLSearchParams(visualFixtureSearch);
+  const [visualFixtureSearch] = useState(() => (__JUNBAN_QA__ ? window.location.search : ""));
+  const phase2VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-2");
+  const phase3VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-3");
+  const phase4VisualFixture = __JUNBAN_QA__ && isVisualFixture(visualFixtureSearch, "phase-4");
+  const visualFixtureParams = __JUNBAN_QA__ ? new URLSearchParams(visualFixtureSearch) : null;
+  const anyVisualFixture = __JUNBAN_QA__ && visualFixtureParams?.has("visual-fixture") === true;
   const phase2TaskDetailVisualFixture =
-    phase2VisualFixture && visualFixtureParams.get("phase2-detail-fixture") === "1";
+    __JUNBAN_QA__ &&
+    phase2VisualFixture &&
+    visualFixtureParams?.get("phase2-detail-fixture") === "1";
   const phase2DetailVisualFixture =
+    __JUNBAN_QA__ &&
     phase2VisualFixture &&
     (phase2TaskDetailVisualFixture ||
-      visualFixtureParams.get("phase2-legacy-today-fixture") === "1");
+      visualFixtureParams?.get("phase2-legacy-today-fixture") === "1");
   const {
     route,
     view,
     navigate,
+    closeTask,
     settings: settingsLocation,
     settingsOpen,
     closeSettings,
@@ -110,19 +115,21 @@ export function AppLayout() {
   const {
     catalog,
     catalogLoading,
-    refreshCatalog,
     toasts,
     showToast,
     dismissToast,
     undo,
     redo,
     sseError,
+    retrySync,
     registerTaskEventHandler,
     settings,
   } = useWorkspace();
   const {
     contributions: pluginContributions,
-    invokeCommand: invokePluginCommand,
+    loading: pluginContributionsLoading,
+    error: pluginContributionsError,
+    refreshContributions,
     handlePluginEvent,
   } = usePlugins();
   const features = settings?.features;
@@ -169,18 +176,25 @@ export function AppLayout() {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pluginCommand, setPluginCommand] = useState<PluginContribution | null>(null);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [planMyDayOpen, setPlanMyDayOpen] = useState(false);
   const [endOfDayOpen, setEndOfDayOpen] = useState(false);
   const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
-  const [detailTask, setDetailTask] = useState<TaskDto | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const {
+    task: detailTask,
+    authorityEpoch: detailEpoch,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useTaskRecord(selectedTaskId);
   const [focusStartTaskId, setFocusStartTaskId] = useState<string | null>(null);
   const [, setFocusMutationPending] = useState(false);
   const focusMutationPendingRef = useRef(false);
   const multiSelect = useMultiSelect();
   const selectedTaskIdRef = useRef<string | null>(null);
   const taskDetailOpenerRef = useRef<HTMLElement | null>(null);
+  const searchOpenerRef = useRef<HTMLElement | null>(null);
   const settingsOpenerRef = useRef<HTMLElement | null>(null);
   const settingsWasOpenRef = useRef(settingsOpen);
   selectedTaskIdRef.current = selectedTaskId;
@@ -199,12 +213,14 @@ export function AppLayout() {
 
   // Isolate only while a real detail overlay/loading cover is up — a bare
   // selectedTaskId after a rejected getTask must not leave the shell locked.
-  const taskDetailActive = isTaskDetailLayerActive(selectedTaskId, detailTask, detailLoading);
+  const taskDetailActive =
+    isTaskDetailLayerActive(selectedTaskId, detailTask, detailLoading) ||
+    Boolean(selectedTaskId && detailError);
   const blockingLayerOpen = isShellBlocking({
     drawerOpen,
     quickAddOpen,
     searchOpen,
-    paletteOpen,
+    paletteOpen: paletteOpen || pluginCommand !== null,
     projectModalOpen,
     taskDetailActive,
     planMyDayOpen,
@@ -233,7 +249,8 @@ export function AppLayout() {
   // Visual fixtures never emit audio.
   useEffect(() => {
     if (anyVisualFixture || !notifications) return;
-    return registerTaskEventHandler((event) => {
+    return registerTaskEventHandler((event, provisional) => {
+      if (provisional) return;
       const soundEvent = soundEventForTaskEvent(event.event_type);
       if (!soundEvent) return;
       if (
@@ -297,57 +314,6 @@ export function AppLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
 
-  const loadDetail = useCallback(async (taskId: string, opts?: { showLoading?: boolean }) => {
-    if (opts?.showLoading) setDetailLoading(true);
-    try {
-      const task = await getTask(taskId);
-      if (selectedTaskIdRef.current === taskId) {
-        setDetailTask(task);
-      }
-    } catch {
-      // Clear selection so the shell never stays locked with no overlay.
-      if (selectedTaskIdRef.current === taskId) {
-        setDetailTask(null);
-        setSelectedTaskId(null);
-      }
-    } finally {
-      if (selectedTaskIdRef.current === taskId) {
-        setDetailLoading(false);
-      }
-    }
-  }, []);
-
-  // Load detail when the selected task identity changes. Do not tie this to the
-  // global revision — that unmounted the panel and wiped unsaved drafts.
-  useEffect(() => {
-    if (!selectedTaskId) {
-      setDetailTask(null);
-      setDetailLoading(false);
-      return;
-    }
-    setDetailTask((prev) => (prev?.id === selectedTaskId ? prev : null));
-    void loadDetail(selectedTaskId, { showLoading: true });
-  }, [selectedTaskId, loadDetail]);
-
-  // Refresh the open detail only when a task event actually affects it.
-  // Catalog-only revisions are ignored so the panel stays mounted with its draft.
-  useEffect(() => {
-    return registerTaskEventHandler((event) => {
-      const action = detailRefreshFromEvent(selectedTaskIdRef.current, event);
-      if (action.kind === "snapshot") {
-        setDetailTask(action.task);
-        setDetailLoading(false);
-      } else if (action.kind === "refetch") {
-        const id = selectedTaskIdRef.current;
-        if (id) void loadDetail(id, { showLoading: false });
-      } else if (action.kind === "close") {
-        setSelectedTaskId(null);
-        setDetailTask(null);
-        setDetailLoading(false);
-      }
-    });
-  }, [registerTaskEventHandler, loadDetail]);
-
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
       if (typeof target === "object" && target.name === "settings") {
@@ -364,7 +330,6 @@ export function AppLayout() {
   const handleAskAi = useCallback(
     (taskId: string) => {
       setSelectedTaskId(null);
-      setDetailTask(null);
       handleNavigate("ai-chat");
       window.history.replaceState(null, "", aiChatFocusedTaskUrl(taskId));
     },
@@ -380,8 +345,21 @@ export function AppLayout() {
   }, [isMobile]);
 
   const handleSelectTask = useCallback((id: string) => {
+    const focused = document.activeElement;
     taskDetailOpenerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    setSelectedTaskId(id);
+  }, []);
+
+  const openSearch = useCallback(() => {
+    const focused = document.activeElement;
+    searchOpenerRef.current =
+      focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    setSearchOpen(true);
+  }, []);
+
+  const handleSearchResult = useCallback((id: string) => {
+    taskDetailOpenerRef.current = searchOpenerRef.current;
     setSelectedTaskId(id);
   }, []);
 
@@ -482,7 +460,7 @@ export function AppLayout() {
       id: "search",
       description: "Search",
       binding: shortcut("search", "cmd+k"),
-      action: () => setSearchOpen(true),
+      action: openSearch,
     },
     {
       id: "command-palette",
@@ -597,7 +575,7 @@ export function AppLayout() {
     shouldEnableAppShortcuts({
       quickAddOpen,
       searchOpen,
-      paletteOpen,
+      paletteOpen: paletteOpen || pluginCommand !== null,
       selectedTaskId,
       projectModalOpen,
       drawerOpen,
@@ -620,7 +598,7 @@ export function AppLayout() {
     {
       id: "search",
       name: "Search Tasks",
-      callback: () => setSearchOpen(true),
+      callback: openSearch,
       hotkey: formatShortcutBinding(shortcut("search", "cmd+k")),
     },
     {
@@ -720,7 +698,7 @@ export function AppLayout() {
             name: "Go to Extensions",
             callback: () => handleNavigate({ name: "settings", tab: "plugins" }),
           },
-          ...pluginCommandPaletteEntries(pluginContributions, invokePluginCommand),
+          ...pluginCommandPaletteEntries(pluginContributions, setPluginCommand),
           ...pluginNavItems(pluginContributions).map((item) => ({
             id: item.id,
             name: `Go to ${item.label} (plugin)`,
@@ -762,7 +740,7 @@ export function AppLayout() {
           className="bg-warning/10 border-b border-warning/30 px-4 py-2 text-sm text-on-warning"
         >
           {sseError}{" "}
-          <button onClick={() => void refreshCatalog()} className="underline">
+          <button type="button" onClick={retrySync} className="underline">
             Retry
           </button>
         </div>
@@ -781,7 +759,7 @@ export function AppLayout() {
               currentRoute={route}
               onNavigate={handleNavigate}
               onAddTask={handleAddTask}
-              onSearch={() => setSearchOpen(true)}
+              onSearch={openSearch}
               collapsed={sidebarCollapsed}
               onToggleCollapsed={() => setSidebarCollapsed(!sidebarCollapsed)}
               catalog={catalog}
@@ -909,6 +887,7 @@ export function AppLayout() {
                 {route.name === "project" && currentProject && route.layout !== "calendar" && (
                   <Project
                     project={currentProject}
+                    forceBoard={route.layout === "board"}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
                     selectedTaskIds={multiSelect.selectedIds}
@@ -923,7 +902,15 @@ export function AppLayout() {
                   </div>
                 )}
                 {route.name === "project" && catalogLoading && <ViewSkeleton />}
-                {route.name === "task" && <TaskPage />}
+                {route.name === "task" && <TaskPage taskId={route.taskId} onClose={closeTask} />}
+                {route.name === "search" && (
+                  <SearchModal
+                    page
+                    isOpen
+                    onClose={() => navigate("today")}
+                    onSelectTask={handleSelectTask}
+                  />
+                )}
                 {route.name === "calendar" && (
                   <Calendar onSelectTask={handleSelectTask} onToggleTask={handleToggleTask} />
                 )}
@@ -956,30 +943,41 @@ export function AppLayout() {
                     />
                   </Suspense>
                 )}
-                {route.name === "plugin-view" && (
-                  <PluginViewHost
-                    contribution={
-                      pluginContributions.find(
-                        (c) =>
-                          c.kind === "view" &&
-                          c.pluginId === route.pluginId &&
-                          c.localId === route.surfaceId,
-                      ) ?? {
-                        contributionId: `${route.pluginId}:${route.surfaceId}`,
-                        pluginId: route.pluginId,
-                        localId: route.surfaceId,
-                        kind: "view",
-                        title: route.surfaceId,
-                        description: null,
-                        location: "workspace",
-                        actions: [],
-                        packageGeneration: 0,
-                        activationEpoch: 0,
-                        hostSessionId: "",
-                      }
-                    }
-                  />
-                )}
+                {route.name === "plugin-view" &&
+                  (() => {
+                    const contribution = pluginContributions.find(
+                      (entry) =>
+                        entry.kind === "view" &&
+                        entry.pluginId === route.pluginId &&
+                        entry.localId === route.surfaceId,
+                    );
+                    if (contribution) return <PluginViewHost contribution={contribution} />;
+                    return (
+                      <section className="mx-auto w-full max-w-lg px-6 py-12">
+                        <h1 className="text-lg font-semibold text-on-surface">Plugin view</h1>
+                        {pluginContributionsLoading ? (
+                          <p role="status">Loading plugin view…</p>
+                        ) : pluginContributionsError ? (
+                          <>
+                            <p role="alert" className="mt-2 text-sm text-error">
+                              Could not load plugin views.
+                            </p>
+                            <button
+                              type="button"
+                              className="mt-3 underline"
+                              onClick={() => void refreshContributions()}
+                            >
+                              Retry
+                            </button>
+                          </>
+                        ) : (
+                          <p className="mt-2 text-sm text-on-surface-secondary">
+                            This plugin view is unavailable.
+                          </p>
+                        )}
+                      </section>
+                    );
+                  })()}
               </div>
             </ErrorBoundary>
           </div>
@@ -1007,10 +1005,9 @@ export function AppLayout() {
               }}
               onSearch={() => {
                 setDrawerOpen(false);
-                setSearchOpen(true);
+                openSearch();
               }}
               collapsed={false}
-              onToggleCollapsed={() => {}}
               catalog={catalog}
               onOpenProjectModal={() => {
                 setDrawerOpen(false);
@@ -1048,17 +1045,20 @@ export function AppLayout() {
         {selectedTaskId &&
           detailTask &&
           detailTask.id === selectedTaskId &&
-          (phase2TaskDetailVisualFixture ? (
+          (__JUNBAN_QA__ && phase2TaskDetailVisualFixture ? (
             <Phase2TaskDetailVisualFixture
               task={detailTask}
               onClose={() => setSelectedTaskId(null)}
             />
           ) : (
             <TaskDetailPanel
+              key={detailTask.id}
               task={detailTask}
+              authorityEpoch={detailEpoch}
               onClose={() => setSelectedTaskId(null)}
               onOpenFullPage={handleOpenFullPage}
               returnFocusTo={taskDetailOpenerRef.current}
+              returnFocusFallback={mainRef.current}
               onEnterFocusMode={
                 focusModeEnabled ? (taskId) => handleEnterFocusMode(taskId) : undefined
               }
@@ -1077,6 +1077,31 @@ export function AppLayout() {
             </p>
           </div>
         )}
+        {selectedTaskId && !detailTask && detailError && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/50">
+            <div role="alert" className="space-y-3 rounded-lg bg-surface p-4">
+              <p>{detailError}</p>
+              <div className="flex gap-4">
+                <button type="button" onClick={retryDetail} className="underline">
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTaskId(null);
+                    queueMicrotask(() => {
+                      const opener = taskDetailOpenerRef.current;
+                      (opener?.isConnected ? opener : mainRef.current)?.focus();
+                    });
+                  }}
+                  className="underline"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modals */}
@@ -1089,13 +1114,20 @@ export function AppLayout() {
         <SearchModal
           isOpen={searchOpen}
           onClose={() => setSearchOpen(false)}
-          onSelectTask={handleSelectTask}
+          onSelectTask={handleSearchResult}
         />
         <CommandPalette
           commands={paletteCommands}
           isOpen={paletteOpen}
           onClose={() => setPaletteOpen(false)}
         />
+        {pluginCommand && (
+          <PluginCommandDialog
+            contribution={pluginCommand}
+            onClose={() => setPluginCommand(null)}
+            returnFocusTo={mainRef.current}
+          />
+        )}
         <AddProjectModal open={projectModalOpen} onClose={() => setProjectModalOpen(false)} />
         <DailyPlanningModal
           open={planMyDayOpen && dailyPlanningEnabled}

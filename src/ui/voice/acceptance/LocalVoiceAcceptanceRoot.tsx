@@ -1,9 +1,8 @@
 /**
  * Opt-in Phase 6 Wave 5 local-voice acceptance surface.
  *
- * Mounted only when `acceptance=phase-6-local-voice`. Lazy-loaded from App so
- * ordinary startup never imports local engines, workers, or this module.
- * Non-secret, allowlisted, inaccessible from normal navigation chrome.
+ * Mounted only from the authenticated QA entry with explicit acceptance opt-in.
+ * Local engines and workers stay lazy until Run.
  */
 
 import { useCallback, useEffect, useState } from "react";

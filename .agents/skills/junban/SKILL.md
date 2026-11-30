@@ -17,7 +17,7 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 - Create a scoped file credential: `junban auth create --name agent --scope read --scope write --write-token ./agent.token`
 - Add `--scope data` only when export/backup is required.
 - Point MCP/CLI at `--credential-file` / `JUNBAN_CREDENTIAL_FILE`. Never put tokens in chat, argv logs, tool args, or commits.
-- Local MCP without `--server` may use the operator token only for instance-matched loopback owners.
+- Local MCP without `--server` verifies each connection against the key in private owner metadata before sending a bearer. A public instance ID is not sufficient.
 
 ## Read path
 
@@ -33,9 +33,10 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 - Destructive catalog tools require the documented `confirm` value (`delete`, `restore`, `revoke`, `clear`, `rotate-token`).
 - Prefer idempotent tools when retries are likely. Do not blindly retry restore.
 - Operator-only tools (restore, token rotation, credential admin, hosts, diagnostics) are CLI-only and never listed over MCP.
+- For MCP backups/exports the host must configure `--export-dir`; send only a bare output filename inside that dedicated directory. Do not use a tool argument to choose the root.
 
 ## Errors and revocation
 
-- Structured tool errors use `{ "error": { "code", "message", ... } }`.
+- For an MCP result with `isError:true`, read the JSON text block in `content`: `{ "error": { "code", "message", ... } }`. Do not expect the successful result's `structuredContent`.
 - After credential revoke, the next MCP list/call fails closed. Recreate a credential; do not cache authority.
 - Keep stdout protocol-only for MCP. Never echo bearer material.

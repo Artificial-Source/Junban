@@ -1,11 +1,12 @@
 import { defineConfig } from "vitest/config";
-import viteConfig from "./vite.config.ts";
+import { sharedViteConfig } from "./vite.config.ts";
 
 export default defineConfig({
   // Reuse Vite aliases (same-origin ORT asset paths) and browser resolve conditions.
-  ...viteConfig,
+  ...sharedViteConfig,
+  define: { __JUNBAN_QA__: "true" },
   resolve: {
-    ...viteConfig.resolve,
+    ...sharedViteConfig.resolve,
     conditions: ["browser", "module", "import"],
   },
   test: {

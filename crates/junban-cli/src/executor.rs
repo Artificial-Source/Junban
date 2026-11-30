@@ -1,12 +1,16 @@
 //! Bounded HTTP request plans for catalog and operator commands.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt};
 use futures_util::StreamExt;
-use junban_server::MAX_BACKUP_BODY_BYTES;
+use junban_server::{MAX_BACKUP_BODY_BYTES, redact_secrets};
 use reqwest::{Body, Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -48,7 +52,15 @@ pub enum RequestBody {
 pub enum PlannedResponse {
     Json,
     Empty,
-    Download { path: PathBuf, overwrite: bool },
+    Download {
+        path: PathBuf,
+        overwrite: bool,
+    },
+    ConfinedDownload {
+        directory: Arc<ExportDirectory>,
+        filename: PathBuf,
+        overwrite: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +77,251 @@ pub struct ExecutionResult {
     pub operation_id: Option<String>,
 }
 
+pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
+pub(crate) const SMALL_JSON_BODY_LIMIT: usize = 256 * 1024;
+/// Catalog collections, planning reports, and import previews can be larger.
+const CATALOG_JSON_BODY_LIMIT: usize = 8 * 1024 * 1024;
+
+/// A dedicated host-selected directory, held open for the lifetime of the MCP session.
+/// All model-selected names are resolved relative to this handle, never the host path.
+#[derive(Debug)]
+pub struct ExportDirectory {
+    dir: Dir,
+    #[cfg(unix)]
+    sync_handle: fs::File,
+}
+
+impl ExportDirectory {
+    /// Open an existing dedicated directory. Do not follow a terminal link or junction.
+    pub fn open(path: &Path) -> Result<Self, CliError> {
+        let invalid = |_| {
+            CliError::usage(
+                "export_directory_invalid",
+                "--export-dir must name an existing, owner-private, dedicated directory (not a link)",
+            )
+        };
+        #[cfg(unix)]
+        {
+            let file = crate::discovery::open_owned_directory(path, 0o077).map_err(invalid)?;
+            let sync_handle = file.try_clone().map_err(invalid)?;
+            Ok(Self {
+                dir: Dir::from_std_file(file),
+                sync_handle,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows_sys::Win32::{
+                Foundation::GENERIC_READ,
+                Storage::FileSystem::{
+                    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+                    FILE_SHARE_WRITE, WRITE_DAC,
+                },
+            };
+            let path = path.components().collect::<PathBuf>();
+            let mut options = fs::OpenOptions::new();
+            options
+                .access_mode(GENERIC_READ | WRITE_DAC)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+            let file = options.open(path).map_err(invalid)?;
+            let metadata = file.metadata().map_err(invalid)?;
+            crate::discovery::reject_windows_reparse_point(&metadata).map_err(invalid)?;
+            if !metadata.is_dir() {
+                return Err(invalid(io::ErrorKind::InvalidInput.into()));
+            }
+            junban_storage::protect_file_owner_only(&file).map_err(invalid)?;
+            Ok(Self {
+                dir: Dir::from_std_file(file),
+            })
+        }
+    }
+
+    fn check_destination(&self, filename: &Path, overwrite: bool) -> Result<(), CliError> {
+        match self.dir.symlink_metadata(filename) {
+            Ok(metadata) if !regular_output(&metadata) => Err(CliError::usage(
+                "output_not_regular",
+                "MCP output cannot replace a link, directory, or special file",
+            )),
+            Ok(_) if !overwrite => Err(CliError::usage(
+                "output_exists",
+                "refusing to overwrite an existing output file (pass overwrite=true)",
+            )),
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(CliError::runtime(
+                "output_check_failed",
+                "could not check output in the host export directory",
+            )),
+        }
+    }
+
+    async fn download(
+        &self,
+        response: reqwest::Response,
+        filename: &Path,
+        overwrite: bool,
+    ) -> Result<u64, CliError> {
+        self.check_destination(filename, overwrite)?;
+        let temp = format!(".junban-{}.part", Uuid::now_v7());
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{
+                Foundation::{GENERIC_READ, GENERIC_WRITE},
+                Storage::FileSystem::{FILE_SHARE_DELETE, WRITE_DAC},
+            };
+            // Deny read/write sharing until the private DACL is installed.
+            // Delete sharing permits cancellation cleanup during a blocking write.
+            options
+                .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC)
+                .share_mode(FILE_SHARE_DELETE);
+        }
+        let temp_error = |_| {
+            CliError::runtime(
+                "output_temp_failed",
+                "could not create a private MCP download",
+            )
+        };
+        let file = self
+            .dir
+            .open_with(&temp, &options)
+            .map_err(temp_error)?
+            .into_std();
+        let cleanup = ConfinedTemp {
+            dir: &self.dir,
+            name: &temp,
+        };
+        if let Err(error) = junban_storage::protect_file_owner_only(&file) {
+            drop(file);
+            return Err(temp_error(error));
+        }
+        let bytes = write_download_body(response, file).await?;
+        self.check_destination(filename, overwrite)?;
+        // Rename replaces a directory entry, not what a subsequently swapped link
+        // points to. No-clobber publication atomically refuses every existing entry.
+        if overwrite {
+            self.dir
+                .rename(&temp, &self.dir, filename)
+                .map_err(|error| map_download_publish_error(error, true))?;
+        } else {
+            self.dir
+                .hard_link(&temp, &self.dir, filename)
+                .map_err(|error| map_download_publish_error(error, false))?;
+            self.dir
+                .remove_file(&temp)
+                .map_err(|_| confined_durability_uncertain())?;
+        }
+        std::mem::forget(cleanup);
+        #[cfg(unix)]
+        self.sync_handle
+            .sync_all()
+            .map_err(|_| confined_durability_uncertain())?;
+        Ok(bytes)
+    }
+}
+
+struct ConfinedTemp<'a> {
+    dir: &'a Dir,
+    name: &'a str,
+}
+
+impl Drop for ConfinedTemp<'_> {
+    fn drop(&mut self) {
+        let _ = self.dir.remove_file(self.name);
+    }
+}
+
+fn confined_durability_uncertain() -> CliError {
+    CliError::runtime(
+        "output_durability_uncertain",
+        "the export file was published, but cleanup or directory durability could not be confirmed; check the destination before retrying",
+    )
+}
+
+fn regular_output(metadata: &cap_std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        if metadata.nlink() != 1 {
+            return false;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    metadata.is_file()
+}
+
+impl RequestPlan {
+    /// Replace ambient CLI output authority with a directory capability before dispatch.
+    pub fn confine_download(
+        &mut self,
+        directory: Option<&Arc<ExportDirectory>>,
+    ) -> Result<(), CliError> {
+        let PlannedResponse::Download { path, overwrite } = &mut self.response else {
+            return Ok(());
+        };
+        let directory = directory.ok_or_else(|| {
+            CliError::usage(
+                "output_disabled",
+                "the MCP host has not configured an export directory",
+            )
+        })?;
+        if !path.to_str().is_some_and(is_export_filename) {
+            return Err(CliError::usage(
+                "invalid_output_filename",
+                "output_path must be one relative filename (letters, digits, dots, hyphens, underscores)",
+            ));
+        }
+        directory.check_destination(path, *overwrite)?;
+        self.response = PlannedResponse::ConfinedDownload {
+            directory: Arc::clone(directory),
+            filename: std::mem::take(path),
+            overwrite: *overwrite,
+        };
+        Ok(())
+    }
+}
+
+fn is_export_filename(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() > 128
+        || !bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+        || bytes.last() == Some(&b'.')
+    {
+        return false;
+    }
+    // Portable names also exclude Windows device aliases, even with an extension.
+    #[cfg(windows)]
+    {
+        let stem = name.split('.').next().unwrap_or_default().as_bytes();
+        if [b"CON", b"PRN", b"AUX", b"NUL"]
+            .iter()
+            .any(|device| stem.eq_ignore_ascii_case(*device))
+            || (stem.len() == 4
+                && stem[3].is_ascii_digit()
+                && (stem[..3].eq_ignore_ascii_case(b"COM")
+                    || stem[..3].eq_ignore_ascii_case(b"LPT")))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 const TOKEN_ROTATION_PENDING_VERSION: u8 = 1;
 const TOKEN_ROTATION_PENDING_SUFFIX: &str = ".junban-token-rotation.pending.json";
 
@@ -77,7 +334,7 @@ struct PendingTokenRotation {
 
 #[derive(Debug)]
 enum RotationPreparation {
-    Dispatch,
+    Dispatch { resumed: bool },
     AlreadyFinalized(ExecutionResult),
 }
 
@@ -265,7 +522,7 @@ fn tool_confirm_value(tool: &ToolDefinition) -> Option<&'static str> {
                 Some("delete")
             }
         }
-        Some(WrapperKind::BulkTasks) => Some("delete"),
+        Some(WrapperKind::BulkTasks | WrapperKind::ReplanTimeBlocks) => Some("delete"),
         _ => None,
     }
 }
@@ -303,15 +560,15 @@ impl Session {
         &mut self,
         mut plan: RequestPlan,
     ) -> Result<ExecutionResult, CliError> {
-        if matches!(
-            plan.post_success,
-            Some(PostSuccessAction::WriteRotatedToken { .. })
-        ) {
+        self.ensure_attached().await?;
+        let rotation_resumed = if plan.post_success.is_some() {
             match prepare_token_rotation(&mut plan)? {
-                RotationPreparation::Dispatch => {}
+                RotationPreparation::Dispatch { resumed } => resumed,
                 RotationPreparation::AlreadyFinalized(result) => return Ok(result),
             }
-        }
+        } else {
+            false
+        };
 
         let attempts = if plan.never_retry { 1 } else { 2 };
         let mut last_ambiguous = None;
@@ -321,7 +578,9 @@ impl Session {
             match self.execute_plan_once(&plan).await {
                 Ok(result) => return Ok(result),
                 Err(PlanFailure::Rejected(error)) => {
-                    cleanup_rejected_rotation(&plan);
+                    if !rotation_resumed && attempt == 0 {
+                        cleanup_rejected_rotation(&plan);
+                    }
                     return Err(error);
                 }
                 Err(PlanFailure::ConnectFailed(error)) => {
@@ -411,108 +670,135 @@ impl Session {
         if response.status().is_redirection() {
             return Err(PlanFailure::Ambiguous(CliError::runtime(
                 "redirect_rejected",
-                format!("refusing to follow HTTP redirect from {}", response.url()),
+                "refusing to follow HTTP redirect",
             )));
         }
 
         let status = response.status();
-        match &plan.response {
+        if !status.is_success() {
+            let bytes = read_bounded_body(response, ERROR_BODY_LIMIT).await;
+            let error = match bytes {
+                Ok(bytes) => map_error_envelope_for_bearer(
+                    status,
+                    &bytes,
+                    plan.method.as_str(),
+                    &plan.path,
+                    self.bearer_str().map_err(PlanFailure::Local)?,
+                ),
+                Err(error) => error,
+            };
+            return Err(if status.is_server_error() {
+                PlanFailure::Ambiguous(error)
+            } else {
+                PlanFailure::Rejected(error)
+            });
+        }
+
+        let value = match &plan.response {
             PlannedResponse::Download { path, overwrite } => {
-                if !status.is_success() {
-                    let bytes = response.bytes().await.map_err(|_| {
-                        PlanFailure::Ambiguous(CliError::runtime(
-                            "http_body_failed",
-                            "failed to read error body",
-                        ))
-                    })?;
-                    return Err(classify_error_status(
-                        status,
-                        &bytes,
-                        plan.method.as_str(),
-                        &plan.path,
-                        plan.never_retry,
-                    ));
-                }
-                stream_download(response, path, *overwrite)
+                let bytes = stream_download(response, path, *overwrite)
                     .await
                     .map_err(PlanFailure::Local)?;
-                let bytes_written = tokio::fs::metadata(path)
+                json!({"output_path": path.display().to_string(), "bytes_written": bytes})
+            }
+            PlannedResponse::ConfinedDownload {
+                directory,
+                filename,
+                overwrite,
+            } => {
+                let bytes = directory
+                    .download(response, filename, *overwrite)
                     .await
-                    .map(|meta| meta.len())
-                    .unwrap_or(0);
-                Ok(ExecutionResult {
-                    value: json!({
-                        "output_path": path.display().to_string(),
-                        "bytes_written": bytes_written,
-                    }),
-                    status: status.as_u16(),
-                    operation_id: plan.operation_id.clone(),
-                })
+                    .map_err(PlanFailure::Local)?;
+                json!({"output_path": filename, "bytes_written": bytes})
             }
             PlannedResponse::Json | PlannedResponse::Empty => {
-                let bytes = response.bytes().await.map_err(|_| {
-                    PlanFailure::Ambiguous(CliError::runtime(
-                        "http_body_failed",
-                        "failed to read response body",
-                    ))
-                })?;
-                if status.is_server_error() {
-                    return Err(PlanFailure::Ambiguous(map_error_envelope(
-                        status,
-                        &bytes,
-                        plan.method.as_str(),
-                        &plan.path,
-                    )));
-                }
-                if !status.is_success() {
-                    return Err(PlanFailure::Rejected(map_error_envelope(
-                        status,
-                        &bytes,
-                        plan.method.as_str(),
-                        &plan.path,
-                    )));
-                }
-                if matches!(plan.response, PlannedResponse::Empty)
-                    || status == StatusCode::NO_CONTENT
-                    || bytes.is_empty()
-                {
-                    return Ok(ExecutionResult {
-                        value: empty_success_value(),
-                        status: status.as_u16(),
-                        operation_id: plan.operation_id.clone(),
-                    });
-                }
-                let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
-                    PlanFailure::Ambiguous(CliError::runtime(
-                        "http_decode_failed",
-                        "response JSON decode failed",
-                    ))
+                let empty = matches!(plan.response, PlannedResponse::Empty)
+                    || status == StatusCode::NO_CONTENT;
+                let limit = if empty || plan.post_success.is_some() {
+                    SMALL_JSON_BODY_LIMIT
+                } else {
+                    CATALOG_JSON_BODY_LIMIT
+                };
+                let bytes = read_bounded_body(response, limit).await.map_err(|error| {
+                    if error.code() == "response_too_large"
+                        && plan.post_success.is_none()
+                        && !plan.never_retry
+                    {
+                        // An oversized response is not a transient transport failure.
+                        PlanFailure::Local(error)
+                    } else {
+                        PlanFailure::Ambiguous(error)
+                    }
                 })?;
                 if let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success {
+                    let value: Value = decode_response_json(&bytes)?;
                     let token = value
                         .get("token")
                         .and_then(Value::as_str)
                         .ok_or_else(|| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
-                    finalize_token_rotation(path, token)
-                        .map_err(|_| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
-                    return Ok(ExecutionResult {
-                        value: json!({ "token_path": path.display().to_string() }),
-                        status: status.as_u16(),
-                        operation_id: plan.operation_id.clone(),
-                    });
+                    finalize_token_rotation(path, token).map_err(PlanFailure::Local)?;
+                    json!({"token_path": path.display().to_string()})
+                } else if empty || bytes.is_empty() {
+                    empty_success_value()
+                } else {
+                    decode_response_json(&bytes)?
                 }
-                Ok(ExecutionResult {
-                    value,
-                    status: status.as_u16(),
-                    operation_id: plan.operation_id.clone(),
-                })
             }
-        }
+        };
+        Ok(ExecutionResult {
+            value,
+            status: status.as_u16(),
+            operation_id: plan.operation_id.clone(),
+        })
     }
 }
 
+fn decode_response_json(bytes: &[u8]) -> Result<Value, PlanFailure> {
+    serde_json::from_slice(bytes).map_err(|_| {
+        PlanFailure::Ambiguous(CliError::runtime(
+            "http_decode_failed",
+            "response JSON decode failed",
+        ))
+    })
+}
+
+/// Enforce the ceiling before appending each chunk, including for chunked HTTP bodies.
+pub(crate) async fn read_bounded_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, CliError> {
+    let too_large = || {
+        CliError::runtime(
+            "response_too_large",
+            format!("HTTP response body exceeds {limit} bytes"),
+        )
+    };
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| CliError::runtime("http_body_failed", "failed to read HTTP response body"))?
+    {
+        if chunk.len() > limit - bytes.len() {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 fn token_rotation_pending_path(path: &Path) -> Result<PathBuf, CliError> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let mut name = path
         .file_name()
         .ok_or_else(|| {
@@ -527,8 +813,17 @@ fn token_rotation_pending_path(path: &Path) -> Result<PathBuf, CliError> {
 }
 
 fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation, CliError> {
+    prepare_token_rotation_with(plan, |path, bytes| {
+        junban_storage::atomic_publish_private_bytes(path, bytes, false)
+    })
+}
+
+fn prepare_token_rotation_with(
+    plan: &mut RequestPlan,
+    publish_pending: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<RotationPreparation, CliError> {
     let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success else {
-        return Ok(RotationPreparation::Dispatch);
+        return Ok(RotationPreparation::Dispatch { resumed: false });
     };
     crate::auth::prepare_private_output_parent(path)?;
     let pending_path = token_rotation_pending_path(path)?;
@@ -571,17 +866,20 @@ fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation,
                     ));
                 }
             }
-            plan.operation_id = Some(pending.operation_id.clone());
+            // The pending file or the issued token may be visible after a failed
+            // directory sync. Make both entries durable before dispatch or cleanup.
+            junban_storage::sync_private_file_parent(path)
+                .map_err(|_| token_rotation_durability_uncertain())?;
             if metadata.len() > 0 {
-                junban_storage::remove_private_file_durable(&pending_path)
-                    .map_err(|_| token_rotation_outcome_unknown())?;
+                remove_finalized_rotation_state(&pending_path)?;
                 return Ok(RotationPreparation::AlreadyFinalized(ExecutionResult {
                     value: json!({ "token_path": path.display().to_string() }),
                     status: StatusCode::OK.as_u16(),
                     operation_id: Some(pending.operation_id),
                 }));
             }
-            Ok(RotationPreparation::Dispatch)
+            plan.operation_id = Some(pending.operation_id);
+            Ok(RotationPreparation::Dispatch { resumed: true })
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if fs::symlink_metadata(path).is_ok() {
@@ -590,12 +888,23 @@ fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation,
                     "refusing to rotate into an existing destination without matching pending state",
                 ));
             }
-            let operation_id = plan.operation_id.clone().ok_or_else(|| {
+            let operation_id = plan.operation_id.as_ref().ok_or_else(|| {
                 CliError::runtime(
                     "catalog_operation_id_missing",
                     "token rotation requires an operation id",
                 )
             })?;
+            let pending = PendingTokenRotation {
+                version: TOKEN_ROTATION_PENDING_VERSION,
+                operation_id: operation_id.clone(),
+            };
+            let mut bytes = serde_json::to_vec(&pending).map_err(|_| {
+                CliError::runtime(
+                    "token_rotation_state_failed",
+                    "could not encode token rotation pending state",
+                )
+            })?;
+            bytes.push(b'\n');
             let reserved = junban_storage::create_owner_private_file(path).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
                     CliError::usage(
@@ -611,32 +920,26 @@ fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation,
             })?;
             if reserved.sync_all().is_err() {
                 drop(reserved);
-                let _ = fs::remove_file(path);
+                let _ = junban_storage::remove_private_file_durable(path);
                 return Err(CliError::runtime(
                     "token_rotation_reserve_failed",
                     "could not sync the reserved token destination",
                 ));
             }
             drop(reserved);
-            let pending = PendingTokenRotation {
-                version: TOKEN_ROTATION_PENDING_VERSION,
-                operation_id,
-            };
-            let mut bytes = serde_json::to_vec(&pending).map_err(|_| {
-                CliError::runtime(
-                    "token_rotation_state_failed",
-                    "could not encode token rotation pending state",
-                )
-            })?;
-            bytes.push(b'\n');
-            if junban_storage::atomic_publish_private_bytes(&pending_path, &bytes, false).is_err() {
+            // Both names share a parent: publishing and syncing the pending state
+            // also makes the empty reservation durable before any POST is dispatched.
+            if let Err(error) = publish_pending(&pending_path, &bytes) {
+                if junban_storage::durability_uncertain(&error) {
+                    return Err(token_rotation_durability_uncertain());
+                }
                 let _ = junban_storage::remove_private_file_durable(path);
                 return Err(CliError::runtime(
                     "token_rotation_state_failed",
                     "could not durably persist token rotation pending state",
                 ));
             }
-            Ok(RotationPreparation::Dispatch)
+            Ok(RotationPreparation::Dispatch { resumed: false })
         }
         Err(_) => Err(CliError::runtime(
             "token_rotation_state_invalid",
@@ -645,7 +948,7 @@ fn prepare_token_rotation(plan: &mut RequestPlan) -> Result<RotationPreparation,
     }
 }
 
-fn finalize_token_rotation(path: &Path, token: &str) -> std::io::Result<()> {
+fn finalize_token_rotation(path: &Path, token: &str) -> Result<(), CliError> {
     finalize_token_rotation_with(path, token, |destination, contents| {
         junban_storage::atomic_publish_private_bytes(destination, contents, true)
     })
@@ -655,26 +958,63 @@ fn finalize_token_rotation_with(
     path: &Path,
     token: &str,
     publish: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let mut contents = token.as_bytes().to_vec();
+) -> Result<(), CliError> {
+    let pending_path = token_rotation_pending_path(path)?;
+    let mut contents = Vec::with_capacity(token.len() + 1);
+    contents.extend_from_slice(token.as_bytes());
     contents.push(b'\n');
-    publish(path, &contents)?;
-    junban_storage::remove_private_file_durable(
-        &token_rotation_pending_path(path)
-            .map_err(|error| std::io::Error::other(error.to_string()))?,
-    )
+    publish(path, &contents).map_err(|error| {
+        if junban_storage::durability_uncertain(&error) {
+            token_rotation_durability_uncertain()
+        } else {
+            token_rotation_outcome_unknown()
+        }
+    })?;
+    remove_finalized_rotation_state(&pending_path)
+}
+
+fn remove_finalized_rotation_state(pending_path: &Path) -> Result<(), CliError> {
+    junban_storage::remove_private_file_durable(pending_path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                junban_storage::sync_private_file_parent(pending_path)
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| {
+            if junban_storage::durability_uncertain(&error) {
+                CliError::runtime(
+                    "token_rotation_cleanup_durability_uncertain",
+                    "the rotated token was saved, but pending-state removal could not be synced; use the saved token, do not rotate again",
+                )
+            } else {
+                CliError::runtime(
+                    "token_rotation_cleanup_failed",
+                    "the rotated token was saved, but pending state could not be removed; rerun the same command with the same destination to finish cleanup",
+                )
+            }
+        })
 }
 
 fn cleanup_rejected_rotation(plan: &RequestPlan) {
     let Some(PostSuccessAction::WriteRotatedToken { path }) = &plan.post_success else {
         return;
     };
-    if fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0) {
-        let _ = fs::remove_file(path);
+    if fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_file() && metadata.len() == 0)
+        && let Ok(pending) = token_rotation_pending_path(path)
+        && junban_storage::remove_private_file_durable(&pending).is_ok()
+    {
+        let _ = junban_storage::remove_private_file_durable(path);
     }
-    if let Ok(pending) = token_rotation_pending_path(path) {
-        let _ = junban_storage::remove_private_file_durable(&pending);
-    }
+}
+
+fn token_rotation_durability_uncertain() -> CliError {
+    CliError::runtime(
+        "token_rotation_durability_uncertain",
+        "the rotation files were retained, but their directory update could not be synced. Rerun the same command with the same destination to resume",
+    )
 }
 
 fn token_rotation_outcome_unknown() -> CliError {
@@ -720,54 +1060,42 @@ fn is_definitive_connect_failure(is_connect: bool, is_timeout: bool) -> bool {
     is_connect && !is_timeout
 }
 
-fn classify_error_status(
-    status: StatusCode,
-    bytes: &[u8],
-    method: &str,
-    path: &str,
-    never_retry: bool,
-) -> PlanFailure {
-    let error = map_error_envelope(status, bytes, method, path);
-    if status.is_server_error() && !never_retry {
-        PlanFailure::Ambiguous(error)
-    } else {
-        PlanFailure::Rejected(error)
-    }
-}
-
 async fn stream_download(
     response: reqwest::Response,
     path: &Path,
     overwrite: bool,
-) -> Result<(), CliError> {
+) -> Result<u64, CliError> {
     if path.exists() && !overwrite {
         return Err(CliError::usage(
             "output_exists",
             "refusing to overwrite an existing output path (pass overwrite=true)",
         ));
     }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        tokio::fs::create_dir_all(parent).await.map_err(|_| {
-            CliError::runtime(
-                "output_parent_failed",
-                "could not create the output parent directory",
-            )
-        })?;
-    }
+    junban_storage::ensure_private_file_parent(path).map_err(|_| {
+        CliError::runtime(
+            "output_parent_failed",
+            "could not prepare the private output parent directory",
+        )
+    })?;
 
-    // The std helper opens with 0600 on Unix and WRITE_DAC + a protected
-    // owner-only DACL on Windows before any response bytes are consumed.
     let (file, temp_path) = junban_storage::create_private_artifact_temp(path).map_err(|_| {
         CliError::runtime(
             "output_temp_failed",
             "could not create an owner-private temporary download",
         )
     })?;
-    let cleanup = TempPath(temp_path.clone());
+    let mut cleanup = TempPath(Some(temp_path));
+    let bytes_written = write_download_body(response, file).await?;
+    junban_storage::publish_private_artifact(cleanup.path(), path, overwrite)
+        .map_err(|error| map_download_publish_error(error, overwrite))?;
+    cleanup.0 = None;
+    Ok(bytes_written)
+}
+
+async fn write_download_body(response: reqwest::Response, file: fs::File) -> Result<u64, CliError> {
     let mut file = tokio::fs::File::from_std(file);
 
+    let mut bytes_written = 0;
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk
@@ -775,6 +1103,7 @@ async fn stream_download(
         file.write_all(&chunk)
             .await
             .map_err(|_| CliError::runtime("download_write_failed", "could not write download"))?;
+        bytes_written += chunk.len() as u64;
     }
     file.flush()
         .await
@@ -782,36 +1111,41 @@ async fn stream_download(
     file.sync_all()
         .await
         .map_err(|_| CliError::runtime("download_sync_failed", "could not sync download"))?;
-    drop(file);
-
-    junban_storage::publish_private_artifact(&temp_path, path, overwrite).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists && !overwrite {
-            CliError::usage(
-                "output_exists",
-                "output path appeared before publication; existing bytes were preserved",
-            )
-        } else {
-            CliError::runtime(
-                "output_finalize_failed",
-                "could not atomically finalize the download; existing bytes were preserved",
-            )
-        }
-    })?;
-    cleanup.defuse();
-    Ok(())
+    Ok(bytes_written)
 }
 
-struct TempPath(PathBuf);
+fn map_download_publish_error(error: std::io::Error, overwrite: bool) -> CliError {
+    if junban_storage::durability_uncertain(&error) {
+        CliError::runtime(
+            "output_durability_uncertain",
+            "the download was published, but its directory update could not be synced; check the destination before retrying",
+        )
+    } else if error.kind() == std::io::ErrorKind::AlreadyExists && !overwrite {
+        CliError::usage(
+            "output_exists",
+            "output path appeared before publication; existing bytes were preserved",
+        )
+    } else {
+        CliError::runtime(
+            "output_finalize_failed",
+            "could not atomically finalize the download; existing bytes were preserved",
+        )
+    }
+}
+
+struct TempPath(Option<PathBuf>);
 
 impl TempPath {
-    fn defuse(self) {
-        std::mem::forget(self);
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("temporary path is active")
     }
 }
 
 impl Drop for TempPath {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -870,32 +1204,47 @@ struct ServerErrorBody {
     fields: Option<BTreeMap<String, String>>,
 }
 
-pub(crate) fn map_error_envelope(
+pub(crate) fn map_error_envelope_for_bearer(
     status: StatusCode,
     bytes: &[u8],
     method: &str,
     path: &str,
+    bearer: &str,
 ) -> CliError {
     if let Ok(envelope) = serde_json::from_slice::<ServerErrorEnvelope>(bytes) {
-        let code = leak_stable_code(&envelope.error.code);
-        let message = envelope.error.message;
-        let details = envelope.error.fields.map(|fields| {
-            let mut map = serde_json::Map::new();
-            for (key, value) in fields {
-                map.insert(key, Value::String(value));
-            }
-            Value::Object(map)
+        let ServerErrorEnvelope { error, request_id } = envelope;
+        let code = if safe_server_identifier(&error.code, bearer)
+            && error
+                .code
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_lowercase)
+        {
+            Cow::Owned(error.code)
+        } else {
+            Cow::Borrowed("http_status")
+        };
+        let message = redact_secrets(&error.message, bearer);
+        let details = error.fields.map(|fields| {
+            Value::Object(
+                fields
+                    .into_iter()
+                    .filter_map(|(key, value)| {
+                        safe_server_identifier(&key, bearer)
+                            .then(|| (key, Value::String(redact_secrets(&value, bearer))))
+                    })
+                    .collect(),
+            )
         });
         let base = match status {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => CliError::auth(code, message),
-            StatusCode::CONFLICT => CliError::runtime(code, message),
             StatusCode::UNPROCESSABLE_ENTITY | StatusCode::BAD_REQUEST => {
                 CliError::usage(code, message)
             }
-            StatusCode::NOT_FOUND => CliError::runtime(code, message),
             _ => CliError::runtime(code, message),
         };
-        return base.with_server_fields(envelope.request_id, envelope.error.retryable, details);
+        let request_id = request_id.filter(|id| safe_server_identifier(id, bearer));
+        return base.with_server_fields(request_id, error.retryable, details);
     }
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => CliError::auth(
@@ -909,26 +1258,14 @@ pub(crate) fn map_error_envelope(
     }
 }
 
-fn leak_stable_code(code: &str) -> &'static str {
-    match code {
-        "authentication_required" => "authentication_required",
-        "auth_rate_limited" => "auth_rate_limited",
-        "operator_required" => "operator_required",
-        "insufficient_scope" => "insufficient_scope",
-        "credential_conflict" => "credential_conflict",
-        "credential_bound_exceeded" => "credential_bound_exceeded",
-        "credential_persist_failed" => "credential_persist_failed",
-        "validation_error" => "validation_error",
-        "invalid_json" => "invalid_json",
-        "body_too_large" => "body_too_large",
-        "not_found" => "not_found",
-        "conflict" => "conflict",
-        "restart_required" => "restart_required",
-        "maintenance_active" => "maintenance_active",
-        "staged_artifact_conflict" => "staged_artifact_conflict",
-        "profile_busy" => "profile_busy",
-        other => Box::leak(other.to_owned().into_boxed_str()),
-    }
+fn safe_server_identifier(value: &str, bearer: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with("jba_")
+        && (bearer.is_empty() || !value.contains(bearer))
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
 }
 
 #[cfg(test)]
@@ -943,6 +1280,28 @@ mod tests {
         assert!(!is_definitive_connect_failure(true, true));
         assert!(!is_definitive_connect_failure(false, false));
         assert!(!is_definitive_connect_failure(false, true));
+    }
+
+    #[test]
+    fn routine_server_error_codes_are_owned_and_credential_echo_is_redacted() {
+        let body = br#"{"request_id":"request-7","error":{"code":"routine_fixture_error","message":"sent fixture-bearer","retryable":true,"fields":{"title":"sent fixture-bearer","fixture-bearer":"not a safe key"}}}"#;
+        for _ in 0..8 {
+            let error = map_error_envelope_for_bearer(
+                StatusCode::CONFLICT,
+                body,
+                "GET",
+                "/api/v1/profile",
+                "fixture-bearer",
+            );
+            assert_eq!(error.request_id(), Some("request-7"));
+            assert_eq!(error.retryable(), Some(true));
+            assert!(!error.to_string().contains("fixture-bearer"));
+            assert_eq!(error.details(), Some(&json!({"title": "sent [REDACTED]"})));
+            assert!(matches!(
+                error,
+                CliError::Runtime { code: Cow::Owned(code), .. } if code == "routine_fixture_error"
+            ));
+        }
     }
 
     #[test]
@@ -1116,7 +1475,7 @@ mod tests {
         let mut first = rotation_plan(&path);
         assert!(matches!(
             prepare_token_rotation(&mut first).unwrap(),
-            RotationPreparation::Dispatch
+            RotationPreparation::Dispatch { resumed: false }
         ));
         let operation_id = first.operation_id.clone().unwrap();
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
@@ -1124,7 +1483,7 @@ mod tests {
         let mut resumed = rotation_plan(&path);
         assert!(matches!(
             prepare_token_rotation(&mut resumed).unwrap(),
-            RotationPreparation::Dispatch
+            RotationPreparation::Dispatch { resumed: true }
         ));
         assert_eq!(resumed.operation_id.as_deref(), Some(operation_id.as_str()));
 
@@ -1144,7 +1503,7 @@ mod tests {
             Err(std::io::Error::other("injected token write failure"))
         })
         .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(error.code(), "token_rotation_outcome_unknown");
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
         assert!(token_rotation_pending_path(&path).unwrap().is_file());
 
@@ -1153,6 +1512,78 @@ mod tests {
         assert_eq!(resumed.operation_id, operation_id);
         cleanup_rejected_rotation(&resumed);
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_rotation_keeps_both_files_when_pending_publication_is_uncertain() {
+        let path = rotation_path("pending-sync");
+        let mut plan = rotation_plan(&path);
+        let operation_id = plan.operation_id.clone();
+        let error = prepare_token_rotation_with(&mut plan, |pending, bytes| {
+            junban_storage::atomic_publish_private_bytes(pending, bytes, false)?;
+            // Report the typed outcome of a failed directory sync after publication.
+            junban_storage::sync_private_file_parent(&path.join("missing-dir/output"))
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), "token_rotation_durability_uncertain");
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        let pending = token_rotation_pending_path(&path).unwrap();
+        assert!(pending.is_file());
+
+        let mut resumed = rotation_plan(&path);
+        assert!(matches!(
+            prepare_token_rotation(&mut resumed).unwrap(),
+            RotationPreparation::Dispatch { resumed: true }
+        ));
+        assert_eq!(resumed.operation_id, operation_id);
+        finalize_token_rotation(&path, "receipt-fixture").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"receipt-fixture\n");
+        assert!(!pending.exists());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_rotation_resumes_locally_when_issued_token_publication_is_uncertain() {
+        let path = rotation_path("token-sync");
+        let mut plan = rotation_plan(&path);
+        prepare_token_rotation(&mut plan).unwrap();
+        let error = finalize_token_rotation_with(&path, "receipt-fixture", |destination, bytes| {
+            junban_storage::atomic_publish_private_bytes(destination, bytes, true)?;
+            junban_storage::sync_private_file_parent(&destination.join("missing-dir/output"))
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), "token_rotation_durability_uncertain");
+        let pending = token_rotation_pending_path(&path).unwrap();
+        assert!(pending.is_file());
+        assert_eq!(fs::read(&path).unwrap(), b"receipt-fixture\n");
+
+        let mut resumed = rotation_plan(&path);
+        let RotationPreparation::AlreadyFinalized(result) =
+            prepare_token_rotation(&mut resumed).unwrap()
+        else {
+            panic!("already-published token must not trigger another POST");
+        };
+        assert_eq!(result.operation_id, plan.operation_id);
+        assert_eq!(fs::read(&path).unwrap(), b"receipt-fixture\n");
+        assert!(!pending.exists());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_uncertainty_does_not_claim_existing_bytes_were_preserved() {
+        let path = rotation_path("download-sync");
+        fs::write(&path, b"old backup").unwrap();
+        junban_storage::atomic_publish_private_bytes(&path, b"new backup", true).unwrap();
+        let sync_error =
+            junban_storage::sync_private_file_parent(&path.join("missing-dir/output")).unwrap_err();
+        let error = map_download_publish_error(sync_error, true);
+        assert_eq!(error.code(), "output_durability_uncertain");
+        assert!(!error.to_string().contains("preserved"));
+        assert_eq!(fs::read(&path).unwrap(), b"new backup");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

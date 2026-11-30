@@ -5,7 +5,7 @@
  * Filters & Labels and Quick Wins remain reachable via routes/command palette; they are
  * omitted from the primary tool strip so the Phase 3 visual authority chrome matches.
  */
-import { useState, useMemo, type ComponentType } from "react";
+import { useState, useMemo, type ComponentType, type MouseEvent } from "react";
 import {
   Inbox,
   CalendarDays,
@@ -17,6 +17,10 @@ import {
   Plus,
   Search,
   CalendarRange,
+  Archive,
+  CircleCheck,
+  CircleX,
+  Zap,
   Compass,
   BarChart3,
   MessageSquare,
@@ -24,34 +28,49 @@ import {
   GripVertical,
   Puzzle,
 } from "lucide-react";
-import type { View, AppRoute, NavigateTarget } from "../hooks/useRouting";
+import { routeToPath, type View, type AppRoute, type NavigateTarget } from "../hooks/useRouting";
 import type { CatalogResponse, ProjectDto, SavedFilterDto } from "../api/client";
 import { PluginSidebarPanels } from "../plugins/contributions";
 
 interface NavItem {
-  id: View;
+  route: AppRoute;
   label: string;
-  icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
+  icon: ComponentType<{
+    size?: number;
+    strokeWidth?: number;
+    "aria-hidden"?: boolean;
+  }>;
   countKey?: "inbox" | "today";
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "inbox", label: "Inbox", icon: Inbox, countKey: "inbox" },
-  { id: "today", label: "Today", icon: CalendarDays, countKey: "today" },
-  { id: "upcoming", label: "Upcoming", icon: Clock },
+  { route: { name: "inbox" }, label: "Inbox", icon: Inbox, countKey: "inbox" },
+  { route: { name: "today" }, label: "Today", icon: CalendarDays, countKey: "today" },
+  { route: { name: "upcoming" }, label: "Upcoming", icon: Clock },
 ];
 
-const PHASE_2_NAV_ITEMS: NavItem[] = [
-  ...NAV_ITEMS,
-  { id: "filters-labels", label: "Filters & Labels", icon: SlidersHorizontal },
+const FILTERS_NAV_ITEM: NavItem = {
+  route: { name: "filters-labels" },
+  label: "Filters & Labels",
+  icon: SlidersHorizontal,
+};
+
+const PHASE_2_NAV_ITEMS = [...NAV_ITEMS, FILTERS_NAV_ITEM];
+
+const MORE_NAV_ITEMS: NavItem[] = [
+  FILTERS_NAV_ITEM,
+  { route: { name: "someday" }, label: "Someday / Maybe", icon: Archive },
+  { route: { name: "completed" }, label: "Completed", icon: CircleCheck },
+  { route: { name: "cancelled" }, label: "Cancelled", icon: CircleX },
+  { route: { name: "dopamine-menu" }, label: "Quick Wins", icon: Zap },
 ];
 
 /** First-party Phase 3 tools — after projects, matching legacy plugin slot order. */
 const TOOL_NAV_ITEMS: NavItem[] = [
-  { id: "calendar", label: "Calendar", icon: CalendarRange },
-  { id: "matrix", label: "Matrix", icon: Compass },
-  { id: "stats", label: "Stats", icon: BarChart3 },
-  { id: "timeblocking", label: "Timeblocking", icon: CalendarDays },
+  { route: { name: "calendar" }, label: "Calendar", icon: CalendarRange },
+  { route: { name: "matrix" }, label: "Matrix", icon: Compass },
+  { route: { name: "stats" }, label: "Stats", icon: BarChart3 },
+  { route: { name: "timeblocking" }, label: "Timeblocking", icon: CalendarDays },
 ];
 
 interface SidebarProps {
@@ -61,7 +80,7 @@ interface SidebarProps {
   onAddTask: () => void;
   onSearch: () => void;
   collapsed: boolean;
-  onToggleCollapsed: () => void;
+  onToggleCollapsed?: () => void;
   catalog: CatalogResponse | null;
   /** Omit when a real count is unavailable — never pass a fabricated zero. */
   inboxCount?: number;
@@ -92,10 +111,12 @@ export function Sidebar({
   inboxCount,
   todayCount,
   onOpenProjectModal,
-  phase2VisualFixture = false,
-  phase3VisualFixture = false,
+  phase2VisualFixture: qaPhase2 = false,
+  phase3VisualFixture: qaPhase3 = false,
   pluginTools = [],
 }: SidebarProps) {
+  const phase2VisualFixture = __JUNBAN_QA__ && qaPhase2;
+  const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   // Labels only — matching accelerator lives in useChord (Meta on Apple, Control elsewhere).
@@ -133,6 +154,70 @@ export function Sidebar({
     return byParent;
   }, [projects]);
 
+  function followRoute(event: MouseEvent<HTMLAnchorElement>, target: NavigateTarget) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onNavigate(target);
+  }
+
+  function renderNavItem(item: NavItem, touch = false) {
+    const { route, label, icon: Icon, countKey } = item;
+    const isActive = currentView === route.name;
+    const count = countKey
+      ? (countMap[countKey] ??
+        (phase3VisualFixture ? { inbox: 2, today: 11 }[countKey] : undefined))
+      : undefined;
+    const legacyGutter = phase3VisualFixture && !collapsed && !touch;
+
+    return (
+      <a
+        key={route.name}
+        href={routeToPath(route)}
+        onClick={(event) => followRoute(event, route.name)}
+        aria-current={isActive ? "page" : undefined}
+        aria-label={collapsed ? label : undefined}
+        className={`group relative text-left px-3 py-1.5 rounded-md text-sm flex items-center transition-colors ${
+          legacyGutter ? "ml-[26px] w-[calc(100%-26px)]" : "w-full"
+        } ${touch ? "min-h-11" : ""} ${collapsed ? "justify-center" : "gap-3"} ${
+          isActive
+            ? "bg-accent-action/10 text-accent-foreground font-medium"
+            : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
+        }`}
+        title={collapsed ? label : undefined}
+      >
+        {legacyGutter && (
+          <GripVertical
+            aria-hidden="true"
+            size={12}
+            className="absolute -left-6 text-on-surface-muted/55"
+          />
+        )}
+        <Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden={true} />
+        {!collapsed && <span className="flex-1">{label}</span>}
+        {!collapsed && typeof count === "number" && count > 0 && (
+          <span className="text-xs tabular-nums text-on-surface-muted">{count}</span>
+        )}
+        {collapsed && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+          >
+            {label}
+          </span>
+        )}
+      </a>
+    );
+  }
+
   function renderProjectNode(project: ProjectDto, depth: number): React.ReactNode {
     const isActive = currentRoute.name === "project" && currentRoute.projectId === project.id;
     const children = projectTree.get(project.id) ?? [];
@@ -144,22 +229,18 @@ export function Sidebar({
             Community: { count: 5, ratio: 0 },
           }[project.name]
         : undefined;
+    const route: AppRoute = {
+      name: "project",
+      projectId: project.id,
+      layout: project.view === "board" || project.view === "calendar" ? project.view : "list",
+    };
 
     return (
       <li key={project.id}>
-        <button
-          onClick={() =>
-            onNavigate({
-              name: "project",
-              projectId: project.id,
-              layout:
-                project.view === "board"
-                  ? "board"
-                  : project.view === "calendar"
-                    ? "calendar"
-                    : "list",
-            })
-          }
+        <a
+          href={routeToPath(route)}
+          onClick={(event) => followRoute(event, route)}
+          aria-label={collapsed ? project.name : undefined}
           aria-current={isActive ? "page" : undefined}
           className={`group relative w-full text-left py-1.5 rounded-md text-sm flex items-center transition-colors ${
             collapsed ? "justify-center px-2" : "gap-2 px-3"
@@ -209,11 +290,14 @@ export function Sidebar({
             </span>
           )}
           {collapsed && (
-            <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+            >
               {project.name}
             </span>
           )}
-        </button>
+        </a>
         {children.length > 0 && !collapsed && (
           <ul className="space-y-0.5">
             {children.map((child) => renderProjectNode(child, depth + 1))}
@@ -255,9 +339,9 @@ export function Sidebar({
             <button
               onClick={onToggleCollapsed}
               aria-label="Collapse sidebar"
-              className="p-1.5 rounded-md text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="hidden md:inline-flex p-1.5 rounded-md text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
-              <ChevronLeft size={16} />
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
           )}
           {onToggleCollapsed && collapsed && (
@@ -266,30 +350,35 @@ export function Sidebar({
               aria-label="Expand sidebar"
               className="mt-2 p-1.5 rounded-md text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
-              <ChevronRight size={16} />
+              <ChevronRight size={16} aria-hidden="true" />
             </button>
           )}
         </div>
         <button
           onClick={onAddTask}
+          aria-label="Add task"
           className={`mt-3 w-full flex items-center rounded-lg bg-accent-action text-on-accent-action font-medium text-sm transition-colors hover:bg-accent-action-hover ${
             collapsed ? "justify-center p-2" : "gap-2 px-3 py-2"
           }`}
         >
-          <Plus size={18} />
+          <Plus size={18} aria-hidden="true" />
           {!collapsed && "Add task"}
         </button>
         <button
           onClick={onSearch}
+          aria-label={collapsed ? "Search" : undefined}
           className={`mt-2 w-full flex items-center rounded-md text-sm text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors ${
             collapsed ? "justify-center p-2" : "gap-2 px-3 py-1.5"
           }`}
         >
-          <Search size={16} />
+          <Search size={16} aria-hidden="true" />
           {!collapsed && (
             <>
               <span className="flex-1 text-left">Search</span>
-              <kbd className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50">
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50"
+              >
                 {isMac ? "\u2318K" : "Ctrl+K"}
               </kbd>
             </>
@@ -302,48 +391,20 @@ export function Sidebar({
         className={`flex-1 shrink-0 flex flex-col ${collapsed ? "px-2" : "px-3"}`}
       >
         <div className="flex-1 shrink-0 scrollbar-hide space-y-0.5">
-          {(phase2VisualFixture ? PHASE_2_NAV_ITEMS : NAV_ITEMS).map((item) => {
-            const Icon = item.icon;
-            const isActive = currentView === item.id;
-            const count = item.countKey
-              ? (countMap[item.countKey] ??
-                (phase3VisualFixture ? { inbox: 2, today: 11 }[item.countKey] : undefined))
-              : undefined;
-            const showCount = typeof count === "number" && count > 0;
-            return (
-              <button
-                key={item.id}
-                onClick={() => onNavigate(item.id)}
-                aria-current={isActive ? "page" : undefined}
-                className={`group relative text-left px-3 py-1.5 rounded-md text-sm flex items-center transition-colors ${
-                  phase3VisualFixture && !collapsed ? "ml-[26px] w-[calc(100%-26px)]" : "w-full"
-                } ${collapsed ? "justify-center" : "gap-3"} ${
-                  isActive
-                    ? "bg-accent-action/10 text-accent-foreground font-medium"
-                    : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                }`}
-                title={collapsed ? item.label : undefined}
-              >
-                {phase3VisualFixture && !collapsed && (
-                  <GripVertical
-                    aria-hidden="true"
-                    size={12}
-                    className="absolute -left-6 text-on-surface-muted/55"
-                  />
-                )}
-                <Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
-                {!collapsed && <span className="flex-1">{item.label}</span>}
-                {!collapsed && showCount && (
-                  <span className="text-xs tabular-nums text-on-surface-muted">{count}</span>
-                )}
-                {collapsed && (
-                  <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100">
-                    {item.label}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {(phase2VisualFixture ? PHASE_2_NAV_ITEMS : NAV_ITEMS).map((item) => renderNavItem(item))}
+
+          {!phase2VisualFixture && !collapsed && (
+            <div className="mt-5 md:hidden">
+              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                More views
+              </h3>
+              <ul className="space-y-0.5">
+                {MORE_NAV_ITEMS.map((item) => (
+                  <li key={item.route.name}>{renderNavItem(item, true)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* My Projects section */}
           {!collapsed && (
@@ -372,7 +433,7 @@ export function Sidebar({
                   title="New project"
                   className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
-                  <Plus size={14} />
+                  <Plus size={14} aria-hidden="true" />
                 </button>
               </div>
               {projectsExpanded && (
@@ -390,56 +451,23 @@ export function Sidebar({
           {/* Phase 3 first-party tools (after projects, matching legacy placement) */}
           {!phase2VisualFixture && (
             <div className={`${collapsed ? "" : "mt-5"} space-y-0.5`}>
-              {TOOL_NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => onNavigate(item.id)}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`group relative text-left px-3 py-1.5 rounded-md text-sm flex items-center transition-colors ${
-                      phase3VisualFixture && !collapsed ? "ml-[26px] w-[calc(100%-26px)]" : "w-full"
-                    } ${collapsed ? "justify-center" : "gap-3"} ${
-                      isActive
-                        ? "bg-accent-action/10 text-accent-foreground font-medium"
-                        : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                    }`}
-                    title={collapsed ? item.label : undefined}
-                  >
-                    {phase3VisualFixture && !collapsed && (
-                      <GripVertical
-                        aria-hidden="true"
-                        size={12}
-                        className="absolute -left-6 text-on-surface-muted/55"
-                      />
-                    )}
-                    <Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
-                    {!collapsed && <span className="flex-1">{item.label}</span>}
-                    {collapsed && (
-                      <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100">
-                        {item.label}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {TOOL_NAV_ITEMS.map((item) => renderNavItem(item))}
               {pluginTools.map((item) => {
+                const route: AppRoute = {
+                  name: "plugin-view",
+                  pluginId: item.pluginId,
+                  surfaceId: item.surfaceId,
+                };
                 const isActive =
                   currentRoute.name === "plugin-view" &&
                   currentRoute.pluginId === item.pluginId &&
                   currentRoute.surfaceId === item.surfaceId;
                 return (
-                  <button
+                  <a
                     key={item.id}
-                    type="button"
-                    onClick={() =>
-                      onNavigate({
-                        name: "plugin-view",
-                        pluginId: item.pluginId,
-                        surfaceId: item.surfaceId,
-                      })
-                    }
+                    href={routeToPath(route)}
+                    onClick={(event) => followRoute(event, route)}
+                    aria-label={collapsed ? item.label : undefined}
                     aria-current={isActive ? "page" : undefined}
                     className={`group relative text-left px-3 py-1.5 rounded-md text-sm flex items-center transition-colors ${
                       phase3VisualFixture && !collapsed ? "ml-[26px] w-[calc(100%-26px)]" : "w-full"
@@ -450,9 +478,9 @@ export function Sidebar({
                     }`}
                     title={collapsed ? item.label : undefined}
                   >
-                    <Puzzle size={18} strokeWidth={isActive ? 2.25 : 1.75} />
+                    <Puzzle size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />
                     {!collapsed && <span className="flex-1">{item.label}</span>}
-                  </button>
+                  </a>
                 );
               })}
             </div>
@@ -485,10 +513,12 @@ export function Sidebar({
                   {savedFilters.map((filter: SavedFilterDto) => {
                     const isActive =
                       currentRoute.name === "saved-filter" && currentRoute.filterId === filter.id;
+                    const route: AppRoute = { name: "saved-filter", filterId: filter.id };
                     return (
                       <li key={filter.id}>
-                        <button
-                          onClick={() => onNavigate({ name: "saved-filter", filterId: filter.id })}
+                        <a
+                          href={routeToPath(route)}
+                          onClick={(event) => followRoute(event, route)}
                           aria-current={isActive ? "page" : undefined}
                           className={`w-full text-left px-3 py-1.5 rounded-md text-sm flex items-center gap-2 transition-colors ${
                             isActive
@@ -504,7 +534,7 @@ export function Sidebar({
                             />
                           )}
                           <span className="flex-1 truncate">{filter.name}</span>
-                        </button>
+                        </a>
                       </li>
                     );
                   })}
@@ -526,10 +556,11 @@ export function Sidebar({
             )}
             <ul className="space-y-0.5">
               <li>
-                <button
-                  type="button"
+                <a
+                  href={routeToPath({ name: "ai-chat" })}
+                  aria-label={collapsed ? "AI Chat" : undefined}
                   title={collapsed ? "AI Chat" : undefined}
-                  onClick={() => onNavigate("ai-chat")}
+                  onClick={(event) => followRoute(event, "ai-chat")}
                   aria-current={currentView === "ai-chat" ? "page" : undefined}
                   className={`group relative flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
                     collapsed ? "justify-center" : "gap-3"
@@ -546,15 +577,19 @@ export function Sidebar({
                   />
                   {!collapsed && <span>AI Chat</span>}
                   {collapsed && (
-                    <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+                    >
                       AI Chat
                     </span>
                   )}
-                </button>
+                </a>
               </li>
               <li>
                 <button
                   type="button"
+                  aria-label={collapsed ? "Settings" : undefined}
                   title={collapsed ? "Settings" : undefined}
                   onClick={() => onNavigate({ name: "settings" })}
                   className={`group relative flex w-full items-center rounded-md px-3 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${

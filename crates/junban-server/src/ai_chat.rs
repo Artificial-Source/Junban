@@ -1,4 +1,4 @@
-//! One-round authenticated POST-response SSE chat orchestration.
+//! Authenticated POST-response SSE chat orchestration.
 
 use std::{
     convert::Infallible,
@@ -37,17 +37,20 @@ use crate::{
     },
     ai_identity::AiResponseIdentity,
     ai_tool_executor::{ToolExecContext, execute_tool},
-    ai_tool_registry::{ToolEffect, ToolResultEnvelope, tool_specs, validate_tool_call},
+    ai_tool_registry::{
+        ToolEffect, ToolResultEnvelope, ValidatedToolAction, tool_specs, validate_tool_call,
+    },
     ai_tool_transcript::bound_chat_read_result,
     error::{ApiError, validation_error},
     routes_ai::CreateAiResponseRequest,
-    sse::SseConnectionPermit,
+    sse::{ChannelStream, SseConnectionPermit, StreamAuthority},
 };
 
 pub const AI_RESPONSE_CHANNEL_CAPACITY: usize = 64;
 pub(crate) const RUN_GENERATION: u64 = 1;
 const STATIC_FAILED_CODE: &str = "ai_run_failed";
 const MAX_PROVIDER_ROUNDS: u8 = 8;
+const MAX_GEMINI_CALLS_PER_ROUND: usize = 8;
 const MAX_PROVIDER_CALL_ID_BYTES: usize = 256;
 const AUTO_SCHEDULE_PREVIEW_TOOL: &str = "auto_schedule_day";
 const AUTO_SCHEDULE_APPLY_TOOL: &str = "apply_auto_schedule_day";
@@ -84,9 +87,62 @@ pub enum AiRunEventType {
 
 pub type AiSse = Sse<KeepAliveStream<AiResponseStream>>;
 
+pub(crate) struct AiStreamPermit {
+    connection: SseConnectionPermit,
+    authority: StreamAuthority,
+}
+
+impl AiStreamPermit {
+    pub(crate) async fn acquire(
+        state: &ServerState,
+        request_id: &RequestId,
+        authority: StreamAuthority,
+    ) -> Result<(Self, tokio::sync::OwnedMutexGuard<()>), ApiError> {
+        let connection = crate::routes::stream_permit(state, request_id)?;
+        let serial = authority
+            .until_cancelled(Arc::clone(&state.ai_reconfigure).lock_owned())
+            .await
+            .ok_or_else(|| crate::routes::stream_ended(request_id))?;
+        Ok((
+            Self {
+                connection,
+                authority,
+            },
+            serial,
+        ))
+    }
+
+    fn channel(&self) -> (AiOutput, mpsc::Receiver<Result<SseEvent, Infallible>>) {
+        let (queue, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+        (
+            AiOutput {
+                queue,
+                authority: self.authority.clone(),
+            },
+            receiver,
+        )
+    }
+
+    fn response(
+        self,
+        receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
+        cancel: Option<(Arc<AiRuntimeSupervisor>, AiRunId)>,
+    ) -> AiSse {
+        Sse::new(AiResponseStream {
+            events: self.authority.bind(receiver, self.connection),
+            cancel,
+        })
+        .keep_alive(chat_keep_alive())
+    }
+}
+
+struct AiOutput {
+    queue: mpsc::Sender<Result<SseEvent, Infallible>>,
+    authority: StreamAuthority,
+}
+
 pub struct AiResponseStream {
-    receiver: mpsc::Receiver<Result<SseEvent, Infallible>>,
-    _permit: SseConnectionPermit,
+    events: ChannelStream,
     cancel: Option<(Arc<AiRuntimeSupervisor>, AiRunId)>,
 }
 
@@ -94,7 +150,7 @@ impl Stream for AiResponseStream {
     type Item = Result<SseEvent, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.receiver.poll_recv(context)
+        Pin::new(&mut self.events).poll_next(context)
     }
 }
 
@@ -249,7 +305,7 @@ pub(crate) async fn start_prepared_response<F>(
     state: ServerState,
     request_id: RequestId,
     identity: AiResponseIdentity,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     prepared_provider: PreparedProviderResponse,
     prepare: F,
@@ -257,7 +313,7 @@ pub(crate) async fn start_prepared_response<F>(
 where
     F: std::future::Future<Output = Result<PreparedAiResponse, AppError>> + Send + 'static,
 {
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     let (ready_sender, ready_receiver) = tokio::sync::oneshot::channel();
     let setup_state = state.clone();
     let setup_request_id = request_id.clone();
@@ -349,9 +405,8 @@ where
                 running,
             },
             guard,
-            prepared_provider.endpoint,
-            prepared_provider.request,
-            prepared_provider.metadata,
+            prepared_provider,
+            Arc::clone(setup_state.ai_runtime()),
             sender,
         )
         .await;
@@ -366,20 +421,19 @@ where
             &request_id,
         )
     })??;
-    Ok(sse(AiResponseStream {
+    Ok(permit.response(
         receiver,
-        _permit: permit,
-        cancel: Some((Arc::clone(state.ai_runtime()), identity.run_id)),
-    }))
+        Some((Arc::clone(state.ai_runtime()), identity.run_id)),
+    ))
 }
 
-pub async fn start_response(
+pub(crate) async fn start_response(
     state: ServerState,
     request_id: &RequestId,
     session_id: AiSessionId,
     operation_id: OperationId,
     body: CreateAiResponseRequest,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<AiSse, ApiError> {
     validate_user_message(&body.message, request_id)?;
@@ -504,9 +558,9 @@ pub async fn start_response(
             return replay_response(&state, identity, run, permit, serial, request_id).await;
         }
     };
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     let runtime = Arc::clone(state.ai_runtime());
-    let cancel = Some((runtime, identity.run_id));
+    let cancel = Some((Arc::clone(&runtime), identity.run_id));
     let durable = DurableRun {
         service: state.service.clone(),
         identity,
@@ -515,20 +569,9 @@ pub async fn start_response(
     // Generation cannot start until the full preflight/persistence/admission
     // sequence releases the same permit used by AI reconfiguration.
     drop(serial);
-    tokio::spawn(orchestrate(
-        durable,
-        guard,
-        provider.endpoint,
-        provider.request,
-        provider.metadata,
-        sender,
-    ));
+    tokio::spawn(orchestrate(durable, guard, provider, runtime, sender));
 
-    Ok(sse(AiResponseStream {
-        receiver,
-        _permit: permit,
-        cancel,
-    }))
+    Ok(permit.response(receiver, cancel))
 }
 
 async fn verify_user_receipt(
@@ -674,7 +717,7 @@ pub(crate) async fn resume_prepared_response(
     state: &ServerState,
     identity: AiResponseIdentity,
     mut run: AiRunState,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
 ) -> Result<Sse<KeepAliveStream<AiResponseStream>>, ApiError> {
@@ -696,7 +739,7 @@ async fn replay_response(
     state: &ServerState,
     identity: AiResponseIdentity,
     run: AiRunState,
-    permit: SseConnectionPermit,
+    permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
 ) -> Result<Sse<KeepAliveStream<AiResponseStream>>, ApiError> {
@@ -713,7 +756,7 @@ async fn replay_response(
         .await
         .map_err(|_| replay_unavailable(request_id))?;
     validate_replay_message(&assistant, &run, identity, request_id)?;
-    let (sender, receiver) = mpsc::channel(AI_RESPONSE_CHANNEL_CAPACITY);
+    let (sender, receiver) = permit.channel();
     drop(serial);
     tokio::spawn(async move {
         let mut sequence = 1;
@@ -789,11 +832,7 @@ async fn replay_response(
         )
         .await;
     });
-    Ok(sse(AiResponseStream {
-        receiver,
-        _permit: permit,
-        cancel: None,
-    }))
+    Ok(permit.response(receiver, None))
 }
 
 fn validate_replay_message(
@@ -835,9 +874,10 @@ struct LastTool {
     result_json: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct ProposedTool {
-    provider_call_id: String,
+    call_id: String,
+    provider_call_id: Option<String>,
     name: String,
     arguments: String,
 }
@@ -846,16 +886,42 @@ struct ProposedTool {
 struct RoundSnapshot {
     completed: bool,
     text: String,
-    proposed: Option<ProposedTool>,
+    proposed: Vec<ProposedTool>,
 }
 
 async fn orchestrate(
     durable: DurableRun,
     guard: AiRunGuard,
+    provider: PreparedProviderResponse,
+    runtime: Arc<AiRuntimeSupervisor>,
+    sender: AiOutput,
+) {
+    let run_id = guard.run_id();
+    let authority = sender.authority.clone();
+    let work = run_provider(
+        durable,
+        guard,
+        provider.endpoint,
+        provider.request,
+        provider.metadata,
+        sender,
+    );
+    tokio::pin!(work);
+    if authority.until_cancelled(&mut work).await.is_none() {
+        // Don't drop the run future: cancellation still has to terminalize its
+        // durable message and any pending approval, just as on disconnect.
+        let _ = runtime.cancel_run(run_id);
+        work.await;
+    }
+}
+
+async fn run_provider(
+    durable: DurableRun,
+    guard: AiRunGuard,
     endpoint: ProviderEndpoint,
     mut request: ProviderChatRequest,
     metadata: AiContextMetadata,
-    sender: mpsc::Sender<Result<SseEvent, Infallible>>,
+    sender: AiOutput,
 ) {
     let started = envelope(
         durable.identity.run_id,
@@ -874,7 +940,7 @@ async fn orchestrate(
     let mut terminal_operation_id = durable.identity.finish_operation_id;
     let mut dispatched_terminal: Option<(AiTerminalOutcome, String)> = None;
 
-    for round in 1..=MAX_PROVIDER_ROUNDS {
+    'rounds: for round in 1..=MAX_PROVIDER_ROUNDS {
         {
             accumulator
                 .lock()
@@ -889,13 +955,13 @@ async fn orchestrate(
 
         let result = guard
             .chat_stream(&endpoint, &request, |event| {
-                let sender = sender.clone();
+                let queue = &sender.queue;
                 let guard = &guard;
                 let accumulator = &accumulator;
                 async move {
                     let permit = tokio::select! {
                         () = guard.wait_cancelled() => return Err(ProviderError::Cancelled),
-                        permit = sender.reserve_owned() => permit.map_err(|_| ProviderError::Cancelled)?,
+                        permit = queue.reserve() => permit.map_err(|_| ProviderError::Cancelled)?,
                     };
                     guard
                         .commit_provider_output(|| {
@@ -920,7 +986,7 @@ async fn orchestrate(
         let snapshot = accumulator
             .lock()
             .expect("AI stream accumulator poisoned")
-            .round_snapshot();
+            .take_round();
         match result {
             Err(ProviderError::Cancelled) => {
                 terminal = Some(AiTerminalOutcome::Cancelled);
@@ -937,82 +1003,116 @@ async fn orchestrate(
             Ok(()) => {}
         }
 
-        let Some(proposed) = snapshot.proposed else {
+        if snapshot.proposed.is_empty() {
             terminal = Some(AiTerminalOutcome::Completed);
             break;
-        };
-        let (action, canonical_arguments) =
-            match validate_tool_call(&proposed.name, &proposed.arguments) {
-                Ok(validated) => validated,
-                Err(_) => {
-                    terminal = Some(AiTerminalOutcome::Failed);
-                    break;
-                }
-            };
+        }
 
-        let automatic_result = if action.effect() == ToolEffect::Read {
-            let settings = match durable.service.get_settings().await {
-                Ok(settings) => settings,
-                Err(_) => {
-                    terminal = Some(AiTerminalOutcome::Failed);
-                    break;
-                }
-            };
-            let context =
-                ToolExecContext::with_confirmed_settings(jiff::ZonedDateTime::now(), &settings);
-            Some(bound_chat_read_result(
-                execute_tool(&durable.service, &action, &context, None).await,
-            ))
-        } else if action.name() == AUTO_SCHEDULE_APPLY_TOOL
-            && !matches_immediate_auto_schedule_preview(last_tool.as_ref(), &canonical_arguments)
-        {
-            Some(bound_chat_read_result(ToolResultEnvelope::error(
-                AUTO_SCHEDULE_APPLY_TOOL,
-                PREVIEW_REQUIRED_CODE,
-                PREVIEW_REQUIRED_MESSAGE,
-            )))
-        } else {
-            None
-        };
-
-        if let Some(tool_result) = automatic_result {
-            if tool_result.operation_id.is_some() || tool_result.revision.is_some() {
+        // Validate the complete batch before any read, approval, or checkpoint.
+        let mut validated = Vec::with_capacity(snapshot.proposed.len());
+        for proposed in snapshot.proposed {
+            let Ok((action, canonical_arguments)) =
+                validate_tool_call(&proposed.name, &proposed.arguments)
+            else {
                 terminal = Some(AiTerminalOutcome::Failed);
-                break;
+                break 'rounds;
+            };
+            if canonical_arguments != proposed.arguments
+                && !tool_arguments_are_safe(&accumulator, &canonical_arguments)
+            {
+                terminal = Some(AiTerminalOutcome::Failed);
+                break 'rounds;
             }
-            let result_json = match serde_json::to_string(&tool_result) {
-                Ok(value) => value,
-                Err(_) => {
+            validated.push((proposed, action, canonical_arguments));
+        }
+        let all_reads = validated
+            .iter()
+            .all(|(_, action, _)| action.effect() == ToolEffect::Read);
+        if !all_reads && validated.len() != 1 {
+            terminal = Some(AiTerminalOutcome::Failed);
+            break;
+        }
+        let (_, first_action, first_arguments) = &validated[0];
+        let preview_required = first_action.name() == AUTO_SCHEDULE_APPLY_TOOL
+            && !matches_immediate_auto_schedule_preview(last_tool.as_ref(), first_arguments);
+
+        if all_reads || preview_required {
+            let read_context = if all_reads {
+                let Ok(settings) = durable.service.get_settings().await else {
                     terminal = Some(AiTerminalOutcome::Failed);
                     break;
-                }
+                };
+                Some(ToolExecContext::with_confirmed_settings(
+                    jiff::ZonedDateTime::now(),
+                    &settings,
+                ))
+            } else {
+                None
             };
-            let result_value = serde_json::to_value(&tool_result).unwrap_or_else(|_| json!({}));
-            let result_event = match durable_tool_event(
-                &accumulator,
-                AiToolEventType::ToolResult,
-                result_value.clone(),
-            ) {
-                Ok(event) => event,
-                Err(_) => {
+            let call_count = validated.len();
+            let mut calls = Vec::with_capacity(call_count);
+            let mut responses = Vec::with_capacity(call_count);
+            let mut round_events = Vec::with_capacity(call_count);
+            let mut read_tool = None;
+            for (proposed, action, canonical_arguments) in validated {
+                if !guard.is_live() {
+                    terminal = Some(AiTerminalOutcome::Cancelled);
+                    break 'rounds;
+                }
+                let result = if let Some(context) = &read_context {
+                    execute_tool(&durable.service, &action, context, None).await
+                } else {
+                    ToolResultEnvelope::error(
+                        AUTO_SCHEDULE_APPLY_TOOL,
+                        PREVIEW_REQUIRED_CODE,
+                        PREVIEW_REQUIRED_MESSAGE,
+                    )
+                };
+                let result = bound_chat_read_result(result);
+                if result.operation_id.is_some() || result.revision.is_some() {
                     terminal = Some(AiTerminalOutcome::Failed);
-                    break;
+                    break 'rounds;
                 }
-            };
-            tool_events.push(result_event);
-            last_tool = Some(LastTool {
-                name: action.name().to_owned(),
-                canonical_arguments: canonical_arguments.clone(),
-                result_json: Some(result_json.clone()),
-            });
+                let Ok(result_value) = serde_json::to_value(result) else {
+                    terminal = Some(AiTerminalOutcome::Failed);
+                    break 'rounds;
+                };
+                let result_json = result_value.to_string();
+                if !accumulator
+                    .lock()
+                    .expect("AI stream accumulator poisoned")
+                    .reflection
+                    .accepts_serialized_value(&result_json, &result_value)
+                {
+                    terminal = Some(AiTerminalOutcome::Failed);
+                    break 'rounds;
+                }
+                let Ok(result_event) =
+                    durable_tool_event(&accumulator, AiToolEventType::ToolResult, result_value)
+                else {
+                    terminal = Some(AiTerminalOutcome::Failed);
+                    break 'rounds;
+                };
+                if calls.len() + 1 == call_count {
+                    read_tool = Some(LastTool {
+                        name: action.name().to_owned(),
+                        canonical_arguments: canonical_arguments.clone(),
+                        result_json: Some(result_json.clone()),
+                    });
+                }
+                round_events.push(result_event);
+                let (call, response) = tool_exchange(proposed, canonical_arguments, result_json);
+                calls.push(call);
+                responses.push(response);
+            }
             let read_content = assistant_content(
                 accumulator
                     .lock()
                     .expect("AI stream accumulator poisoned")
                     .assistant
                     .clone(),
-                last_tool.clone(),
-                tool_events.clone(),
+                read_tool.clone(),
+                tool_events.iter().chain(&round_events).cloned().collect(),
             );
             if durable
                 .service
@@ -1032,35 +1132,61 @@ async fn orchestrate(
                 )
                 .await
                 .is_err()
-                || !send_guarded_event(
+            {
+                terminal = Some(AiTerminalOutcome::Failed);
+                break;
+            }
+            last_tool = read_tool;
+            let first_event = tool_events.len();
+            tool_events.extend(round_events);
+            for event in &tool_events[first_event..] {
+                if !send_guarded_event(
                     &guard,
                     &sender,
                     &accumulator,
                     AiRunEventType::ToolResult,
-                    result_value,
+                    event.payload.clone(),
                 )
                 .await
-            {
-                terminal = Some(if guard.is_live() {
-                    AiTerminalOutcome::Failed
-                } else {
-                    AiTerminalOutcome::Cancelled
-                });
-                break;
+                {
+                    terminal = Some(AiTerminalOutcome::Cancelled);
+                    break 'rounds;
+                }
             }
-            append_tool_exchange(
-                &mut request,
-                snapshot.text,
-                proposed.provider_call_id,
-                action.name(),
-                canonical_arguments,
-                result_json,
-            );
+            append_tool_exchange(&mut request, snapshot.text, calls, responses);
             if round == MAX_PROVIDER_ROUNDS {
                 terminal = Some(AiTerminalOutcome::Failed);
                 break;
             }
             continue;
+        }
+        let (proposed, action, provider_arguments) = validated.pop().expect("one write call");
+
+        // Snapshot calendar authority before constructing any durable or streamed proposal.
+        // Continuation on rejection still uses only the provider's original arguments.
+        let reviewed_arguments = if let ValidatedToolAction::TimeblockingReplanDay(intent) = &action
+        {
+            let preview = match durable.service.preview_replan_past_blocks().await {
+                Ok(preview) => preview,
+                Err(_) => {
+                    terminal = Some(AiTerminalOutcome::Failed);
+                    break;
+                }
+            };
+            match intent.review(preview) {
+                Ok(arguments) => Some(arguments),
+                Err(_) => {
+                    terminal = Some(AiTerminalOutcome::Failed);
+                    break;
+                }
+            }
+        } else {
+            None
+        };
+        let canonical_arguments = reviewed_arguments.as_deref().unwrap_or(&provider_arguments);
+        if !tool_arguments_are_safe(&accumulator, canonical_arguments) {
+            terminal = Some(AiTerminalOutcome::Failed);
+            break;
         }
 
         let round_identity = durable.identity.round(round);
@@ -1069,7 +1195,7 @@ async fn orchestrate(
                 terminal = Some(AiTerminalOutcome::Cancelled);
                 break;
             }
-            permit = sender.clone().reserve_owned() => match permit {
+            permit = sender.queue.reserve() => match permit {
                 Ok(permit) => permit,
                 Err(_) => {
                     guard.cancel();
@@ -1080,7 +1206,7 @@ async fn orchestrate(
         };
         let pending_tool = LastTool {
             name: action.name().to_owned(),
-            canonical_arguments: canonical_arguments.clone(),
+            canonical_arguments: canonical_arguments.to_owned(),
             result_json: None,
         };
         last_tool = Some(pending_tool.clone());
@@ -1109,7 +1235,7 @@ async fn orchestrate(
                     run_id: durable.running.run_id,
                     generation: durable.running.generation,
                     tool_name: action.name().to_owned(),
-                    arguments_json: canonical_arguments.clone(),
+                    arguments_json: canonical_arguments.to_owned(),
                     assistant_content: proposal_content,
                 },
             )
@@ -1246,17 +1372,11 @@ async fn orchestrate(
                 tool_events = persisted_assistant.content.tool_events;
                 last_tool = Some(LastTool {
                     name: action.name().to_owned(),
-                    canonical_arguments: canonical_arguments.clone(),
+                    canonical_arguments: canonical_arguments.to_owned(),
                     result_json: Some(result_json.clone()),
                 });
-                append_tool_exchange(
-                    &mut request,
-                    snapshot.text,
-                    proposed.provider_call_id,
-                    action.name(),
-                    canonical_arguments,
-                    result_json,
-                );
+                let (call, response) = tool_exchange(proposed, provider_arguments, result_json);
+                append_tool_exchange(&mut request, snapshot.text, vec![call], [response]);
                 if round == MAX_PROVIDER_ROUNDS {
                     terminal = Some(AiTerminalOutcome::Failed);
                     break;
@@ -1432,27 +1552,42 @@ fn matches_immediate_auto_schedule_preview(
         .is_ok_and(|(_, expected_canonical)| expected_canonical == canonical_apply_arguments)
 }
 
+fn tool_exchange(
+    proposed: ProposedTool,
+    arguments: String,
+    result_json: String,
+) -> (ToolCall, ChatMessage) {
+    let result = ChatMessage::tool_result(proposed.call_id.clone(), result_json);
+    let call = ToolCall {
+        call_id: proposed.call_id,
+        provider_call_id: proposed.provider_call_id,
+        name: proposed.name,
+        arguments,
+    };
+    (call, result)
+}
+
 fn append_tool_exchange(
     request: &mut ProviderChatRequest,
     round_text: String,
-    provider_call_id: String,
-    tool_name: &str,
-    canonical_arguments: String,
-    result_json: String,
+    tool_calls: Vec<ToolCall>,
+    responses: impl IntoIterator<Item = ChatMessage>,
 ) {
     request.messages.push(ChatMessage {
         role: ChatRole::Assistant,
         content: round_text,
         tool_call_id: None,
-        tool_calls: vec![ToolCall {
-            call_id: provider_call_id.clone(),
-            name: tool_name.to_owned(),
-            arguments: canonical_arguments,
-        }],
+        tool_calls,
     });
-    request
-        .messages
-        .push(ChatMessage::tool_result(provider_call_id, result_json));
+    request.messages.extend(responses);
+}
+
+fn tool_arguments_are_safe(accumulator: &Mutex<StreamAccumulator<'_>>, arguments: &str) -> bool {
+    accumulator
+        .lock()
+        .expect("AI stream accumulator poisoned")
+        .reflection
+        .accepts_json(arguments)
 }
 
 fn assistant_content(
@@ -1471,7 +1606,7 @@ fn assistant_content(
 }
 
 fn durable_tool_event(
-    accumulator: &Mutex<StreamAccumulator>,
+    accumulator: &Mutex<StreamAccumulator<'_>>,
     event_type: AiToolEventType,
     payload: Value,
 ) -> Result<AiToolEvent, junban_domain::ValidationError> {
@@ -1490,14 +1625,14 @@ fn duration_until(expires_at: Timestamp) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
-fn next_sequence(accumulator: &Mutex<StreamAccumulator>) -> u64 {
+fn next_sequence(accumulator: &Mutex<StreamAccumulator<'_>>) -> u64 {
     let mut accumulator = accumulator.lock().expect("AI stream accumulator poisoned");
     accumulator.sequence += 1;
     accumulator.sequence
 }
 
 fn next_envelope(
-    accumulator: &Mutex<StreamAccumulator>,
+    accumulator: &Mutex<StreamAccumulator<'_>>,
     event_type: AiRunEventType,
     payload: Value,
 ) -> AiRunSseEnvelope {
@@ -1510,14 +1645,14 @@ fn next_envelope(
 
 async fn send_guarded_event(
     guard: &AiRunGuard,
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
-    accumulator: &Mutex<StreamAccumulator>,
+    sender: &AiOutput,
+    accumulator: &Mutex<StreamAccumulator<'_>>,
     event_type: AiRunEventType,
     payload: Value,
 ) -> bool {
     let permit = tokio::select! {
         () = guard.wait_cancelled() => return false,
-        permit = sender.clone().reserve_owned() => match permit {
+        permit = sender.queue.reserve() => match permit {
             Ok(permit) => permit,
             Err(_) => {
                 guard.cancel();
@@ -1654,7 +1789,7 @@ fn terminal_event(
 }
 
 async fn send_static_failed(
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
+    sender: &AiOutput,
     run_id: AiRunId,
     sequence: &mut u64,
     assistant_message_id: Option<junban_domain::AiMessageId>,
@@ -1671,19 +1806,20 @@ async fn send_static_failed(
     .await;
 }
 
-struct StreamAccumulator {
+struct StreamAccumulator<'a> {
     run_id: AiRunId,
     sequence: u64,
     assistant: String,
-    reflection: SecretReflectionGuard,
-    round_text: String,
-    proposed: Option<ProposedTool>,
+    reflection: SecretReflectionGuard<'a>,
+    round_start: usize,
+    proposed: Vec<ProposedTool>,
     completed: bool,
     allow_name_call_id_fallback: bool,
+    gemini: bool,
 }
 
-impl StreamAccumulator {
-    fn new(run_id: AiRunId, endpoint: &ProviderEndpoint) -> Self {
+impl<'a> StreamAccumulator<'a> {
+    fn new(run_id: AiRunId, endpoint: &'a ProviderEndpoint) -> Self {
         Self {
             run_id,
             sequence: 1,
@@ -1691,27 +1827,39 @@ impl StreamAccumulator {
             reflection: SecretReflectionGuard::new(
                 endpoint.credential.as_ref().map(SecretString::expose),
             ),
-            round_text: String::new(),
-            proposed: None,
+            round_start: 0,
+            proposed: Vec::new(),
             completed: false,
-            allow_name_call_id_fallback: endpoint.descriptor.kind
-                == ProviderKind::GeminiGenerateContent
-                || endpoint.descriptor.preset.as_str() == "ollama",
+            allow_name_call_id_fallback: endpoint.descriptor.preset.as_str() == "ollama",
+            gemini: endpoint.descriptor.kind == ProviderKind::GeminiGenerateContent,
         }
     }
 
     fn begin_round(&mut self) {
-        self.round_text.clear();
-        self.proposed = None;
+        self.round_start = self.assistant.len();
         self.completed = false;
     }
 
-    fn round_snapshot(&self) -> RoundSnapshot {
+    fn take_round(&mut self) -> RoundSnapshot {
+        let proposed = std::mem::take(&mut self.proposed);
+        let text = if proposed.is_empty() {
+            String::new()
+        } else {
+            self.assistant[self.round_start..].to_owned()
+        };
         RoundSnapshot {
             completed: self.completed,
-            text: self.round_text.clone(),
-            proposed: self.proposed.clone(),
+            text,
+            proposed,
         }
+    }
+
+    fn publish_text(&mut self, text: String) -> Option<(AiRunEventType, Value)> {
+        if text.is_empty() {
+            return None;
+        }
+        self.assistant.push_str(&text);
+        Some((AiRunEventType::TextDelta, json!({"text": text})))
     }
 
     fn accept(
@@ -1721,17 +1869,16 @@ impl StreamAccumulator {
         let outbound = match event {
             NormalizedStreamEvent::RunStarted => None,
             NormalizedStreamEvent::TextDelta { text } => {
-                if !self.reflection.accepts(&text)
-                    || self.assistant.len().saturating_add(text.len()) > AI_ASSISTANT_TEXT_BYTES_MAX
+                if self.assistant.len() + self.reflection.matched + text.len()
+                    > AI_ASSISTANT_TEXT_BYTES_MAX
                 {
                     return Err(ProviderError::stream("provider output rejected"));
                 }
-                self.assistant.push_str(&text);
-                self.round_text.push_str(&text);
-                Some((AiRunEventType::TextDelta, json!({"text": text})))
+                let text = self.reflection.accept_text(text)?;
+                self.publish_text(text)
             }
             NormalizedStreamEvent::ReasoningStatus { label } => {
-                if !self.reflection.accepts(&label) {
+                if !self.reflection.accepts_field(&label) {
                     return Err(ProviderError::stream("provider output rejected"));
                 }
                 Some((AiRunEventType::ReasoningStatus, json!({"status": label})))
@@ -1745,28 +1892,50 @@ impl StreamAccumulator {
             )),
             NormalizedStreamEvent::Completed => {
                 self.completed = true;
-                None
+                if self.proposed.is_empty() {
+                    let tail = self.reflection.take_text_tail();
+                    self.publish_text(tail)
+                } else {
+                    None
+                }
             }
             NormalizedStreamEvent::ToolProposed {
                 mut call_id,
+                provider_call_id,
                 name,
                 arguments,
             } => {
-                if call_id.is_empty() && self.allow_name_call_id_fallback {
+                let max_calls = if self.gemini {
+                    MAX_GEMINI_CALLS_PER_ROUND
+                } else {
+                    1
+                };
+                if self.gemini {
+                    // This correlation is local to a single request turn. Gemini receives
+                    // only the optional wire ID, not an invented ID for an ID-less call.
+                    call_id = format!("gemini_{}", self.proposed.len());
+                } else if call_id.is_empty() && self.allow_name_call_id_fallback {
                     call_id.clone_from(&name);
                 }
-                if self.proposed.is_some()
-                    || call_id.is_empty()
-                    || call_id.len() > MAX_PROVIDER_CALL_ID_BYTES
-                    || call_id.chars().any(char::is_control)
-                    || !self.reflection.accepts(&call_id)
-                    || !self.reflection.accepts(&name)
-                    || !self.reflection.accepts(&arguments)
+                if self.proposed.len() >= max_calls
+                    || !valid_call_id(&call_id)
+                    || !self.reflection.accepts_field(&call_id)
+                    || provider_call_id.as_deref().is_some_and(|id| {
+                        !valid_call_id(id)
+                            || !self.reflection.accepts_field(id)
+                            || self
+                                .proposed
+                                .iter()
+                                .any(|call| call.provider_call_id.as_deref() == Some(id))
+                    })
+                    || !self.reflection.accepts_field(&name)
+                    || !self.reflection.accepts_json(&arguments)
                 {
                     return Err(ProviderError::stream("provider tool call rejected"));
                 }
-                self.proposed = Some(ProposedTool {
-                    provider_call_id: call_id,
+                self.proposed.push(ProposedTool {
+                    call_id,
+                    provider_call_id,
                     name,
                     arguments,
                 });
@@ -1784,42 +1953,101 @@ impl StreamAccumulator {
     }
 }
 
-struct SecretReflectionGuard {
-    secret: Option<String>,
-    rolling_public: String,
+fn valid_call_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_PROVIDER_CALL_ID_BYTES && !id.chars().any(char::is_control)
 }
 
-impl SecretReflectionGuard {
-    fn new(secret: Option<&str>) -> Self {
+struct SecretReflectionGuard<'a> {
+    secret: &'a str,
+    prefix_lengths: Vec<usize>,
+    matched: usize,
+}
+
+impl<'a> SecretReflectionGuard<'a> {
+    fn new(secret: Option<&'a str>) -> Self {
+        let secret = secret.unwrap_or_default();
+        // A prefix table keeps run-wide text matching linear, even for a key
+        // with a long repeated prefix and a provider sending tiny fragments.
+        let mut prefix_lengths = vec![0; secret.len()];
+        let pattern = secret.as_bytes();
+        let mut matched = 0;
+        for index in 1..pattern.len() {
+            matched = next_prefix(pattern, &prefix_lengths, matched, pattern[index]);
+            prefix_lengths[index] = matched;
+        }
         Self {
-            secret: secret.map(str::to_owned),
-            rolling_public: String::new(),
+            secret,
+            prefix_lengths,
+            matched: 0,
         }
     }
 
-    fn accepts(&mut self, candidate: &str) -> bool {
-        let Some(secret) = self.secret.as_deref() else {
-            return true;
-        };
-        let combined = format!("{}{}", self.rolling_public, candidate);
-        if combined.contains(secret) {
-            return false;
+    fn accept_text(&mut self, mut text: String) -> Result<String, ProviderError> {
+        if self.secret.is_empty() {
+            return Ok(text);
         }
-        let keep = secret.len().saturating_sub(1);
-        self.rolling_public = utf8_tail(&combined, keep).to_owned();
-        true
+        let pattern = self.secret.as_bytes();
+        let previous = self.matched;
+        let mut matched = previous;
+        for &byte in text.as_bytes() {
+            matched = next_prefix(pattern, &self.prefix_lengths, matched, byte);
+            if matched == pattern.len() {
+                return Err(ProviderError::stream("provider output rejected"));
+            }
+        }
+        self.matched = matched;
+        let safe_bytes = previous + text.len() - matched;
+        if previous == 0 {
+            text.truncate(safe_bytes);
+            Ok(text)
+        } else {
+            // Both the input and secret are valid UTF-8: a matched suffix
+            // starts at a scalar boundary, so the retained split does too.
+            let prefix_bytes = safe_bytes.min(previous);
+            let mut safe = String::with_capacity(safe_bytes);
+            safe.push_str(&self.secret[..prefix_bytes]);
+            safe.push_str(&text[..safe_bytes - prefix_bytes]);
+            Ok(safe)
+        }
+    }
+
+    fn take_text_tail(&mut self) -> String {
+        let matched = std::mem::take(&mut self.matched);
+        self.secret[..matched].to_owned()
+    }
+
+    fn accepts_field(&self, candidate: &str) -> bool {
+        self.secret.is_empty() || !candidate.contains(self.secret)
+    }
+
+    fn accepts_serialized_value(&self, serialized: &str, value: &Value) -> bool {
+        self.secret.is_empty() || (self.accepts_field(serialized) && self.accepts_decoded(value))
+    }
+
+    fn accepts_json(&self, candidate: &str) -> bool {
+        self.secret.is_empty()
+            || (self.accepts_field(candidate)
+                && serde_json::from_str::<Value>(candidate)
+                    .is_ok_and(|value| self.accepts_decoded(&value)))
+    }
+
+    fn accepts_decoded(&self, value: &Value) -> bool {
+        match value {
+            Value::String(value) => self.accepts_field(value),
+            Value::Array(values) => values.iter().all(|value| self.accepts_decoded(value)),
+            Value::Object(fields) => fields
+                .iter()
+                .all(|(key, value)| self.accepts_field(key) && self.accepts_decoded(value)),
+            _ => true,
+        }
     }
 }
 
-fn utf8_tail(value: &str, max_bytes: usize) -> &str {
-    if value.len() <= max_bytes {
-        return value;
+fn next_prefix(pattern: &[u8], prefix_lengths: &[usize], mut matched: usize, byte: u8) -> usize {
+    while matched > 0 && byte != pattern[matched] {
+        matched = prefix_lengths[matched - 1];
     }
-    let mut start = value.len() - max_bytes;
-    while start < value.len() && !value.is_char_boundary(start) {
-        start += 1;
-    }
-    &value[start..]
+    matched + usize::from(byte == pattern[matched])
 }
 
 fn envelope(
@@ -1844,24 +2072,23 @@ fn encode_envelope(envelope: AiRunSseEnvelope) -> Option<SseEvent> {
         .map(|data| SseEvent::default().data(data))
 }
 
-async fn send_envelope(
-    sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
-    envelope: AiRunSseEnvelope,
-) -> bool {
+async fn send_envelope(sender: &AiOutput, envelope: AiRunSseEnvelope) -> bool {
     let Some(event) = encode_envelope(envelope) else {
         return false;
     };
-    sender.send(Ok(event)).await.is_ok()
+    matches!(
+        sender
+            .authority
+            .until_cancelled(sender.queue.send(Ok(event)))
+            .await,
+        Some(Ok(()))
+    )
 }
 
 fn chat_keep_alive() -> KeepAlive {
     KeepAlive::new()
         .interval(Duration::from_secs(15))
         .text("keepalive")
-}
-
-fn sse(stream: AiResponseStream) -> Sse<KeepAliveStream<AiResponseStream>> {
-    Sse::new(stream).keep_alive(chat_keep_alive())
 }
 
 fn validate_user_message(message: &str, request_id: &RequestId) -> Result<(), ApiError> {
@@ -1946,6 +2173,64 @@ fn replay_unavailable(request_id: &RequestId) -> ApiError {
     )
 }
 
+// Use an in-process fixture to exercise the real orchestration against local Gemini
+// framing without making production fixed-cloud endpoints overridable.
+#[cfg(test)]
+pub(crate) async fn run_provider_fixture(
+    state: &ServerState,
+    session_id: AiSessionId,
+    operation: OperationId,
+    endpoint: ProviderEndpoint,
+    message: &str,
+) -> AiSse {
+    let identity = AiResponseIdentity::derive(operation);
+    let prepared = preflight_prepared_response(
+        state,
+        &RequestId("fixture".into()),
+        session_id,
+        &[],
+        PreparedPrompt::User {
+            message,
+            focused_task_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    persist_user(state, identity, session_id, message, None)
+        .await
+        .unwrap();
+    persist_assistant_placeholder(state, identity, session_id)
+        .await
+        .unwrap();
+    let running = persist_running(state, identity, session_id).await.unwrap();
+    let guard = state
+        .ai_runtime()
+        .admit_run(identity.run_id, RUN_GENERATION)
+        .unwrap();
+    let permit = AiStreamPermit {
+        connection: state.try_acquire_sse().unwrap(),
+        authority: StreamAuthority::new(Default::default(), Default::default(), None),
+    };
+    let (sender, receiver) = permit.channel();
+    tokio::spawn(orchestrate(
+        DurableRun {
+            service: state.service.clone(),
+            identity,
+            running,
+        },
+        guard,
+        PreparedProviderResponse {
+            endpoint,
+            ..prepared
+        },
+        Arc::clone(state.ai_runtime()),
+        sender,
+    ));
+    permit.response(
+        receiver,
+        Some((Arc::clone(state.ai_runtime()), identity.run_id)),
+    )
+}
 #[cfg(test)]
 mod tests {
     use axum::response::IntoResponse;
@@ -2126,7 +2411,7 @@ mod tests {
             production_chat.contains("pub type AiSse = Sse<KeepAliveStream<AiResponseStream>>;")
         );
         assert!(!production_chat.contains("routes_ai_turns"));
-        assert!(actions.contains("AiSse, PreparedPrompt"));
+        assert!(actions.contains("Result<AiSse, ApiError>"));
         assert!(!actions.contains("crate::routes_ai_turns::AiSse"));
         assert!(!routes.contains("pub type AiSse"));
     }
@@ -2142,15 +2427,43 @@ mod tests {
     }
 
     #[test]
-    fn whole_and_split_credential_reflection_is_rejected_before_completing_fragment() {
-        let mut whole = SecretReflectionGuard::new(Some("secret-marker"));
-        assert!(!whole.accepts("secret-marker"));
-        assert!(whole.rolling_public.is_empty());
+    fn text_reflection_retains_prefix_across_status_and_rounds() {
+        let endpoint = ProviderEndpoint::resolve(
+            descriptor(ProviderPreset::Custom),
+            Some("http://127.0.0.1:11434/v1"),
+            Some(SecretString::new("sëcret-marker")),
+        )
+        .unwrap();
+        let mut accumulator = StreamAccumulator::new(AiRunId::new(), &endpoint);
+        let public = accumulator
+            .accept(NormalizedStreamEvent::TextDelta {
+                text: "prefix sëcret-".into(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(public.payload, json!({"text": "prefix "}));
+        accumulator
+            .accept(NormalizedStreamEvent::ReasoningStatus {
+                label: "reasoning".into(),
+            })
+            .unwrap();
+        accumulator.begin_round();
+        assert!(
+            accumulator
+                .accept(NormalizedStreamEvent::TextDelta {
+                    text: "marker suffix".into()
+                })
+                .is_err()
+        );
+        assert_eq!(accumulator.assistant, "prefix ");
+    }
 
-        let mut split = SecretReflectionGuard::new(Some("secret-marker"));
-        assert!(split.accepts("prefix secret-"));
-        assert!(!split.accepts("marker suffix"));
-        assert!(!split.rolling_public.contains("secret-marker"));
+    #[test]
+    fn reflection_checks_decoded_json_names_and_strings_independently() {
+        let guard = SecretReflectionGuard::new(Some("synthetic-canary"));
+        assert!(guard.accepts_json(r#"{"synthetic":"canary"}"#));
+        assert!(!guard.accepts_json(r#"{"\u0073ynthetic-canary":true}"#));
+        assert!(!guard.accepts_json(r#"{"messages":[{"text":"\u0073ynthetic-canary"}]}"#));
     }
 
     #[test]
@@ -2166,6 +2479,7 @@ mod tests {
             accumulator
                 .accept(NormalizedStreamEvent::ToolProposed {
                     call_id: "vendor".into(),
+                    provider_call_id: None,
                     name: "unsafe".into(),
                     arguments: "{}".into(),
                 })
@@ -2175,6 +2489,7 @@ mod tests {
         let error = accumulator
             .accept(NormalizedStreamEvent::ToolProposed {
                 call_id: "vendor-2".into(),
+                provider_call_id: None,
                 name: "unsafe".into(),
                 arguments: "{}".into(),
             })

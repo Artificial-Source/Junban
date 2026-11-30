@@ -11,6 +11,8 @@ import {
   UI_SURFACE_BYTES_MAX,
   UI_TEXT_MAX,
   type CommunityPolicy,
+  isCommandInputKind,
+  type CommandInput,
   type ContributionFence,
   type InstalledPlugin,
   type PluginCapability,
@@ -79,14 +81,6 @@ const PLUGIN_HTTP_METHODS = new Set(["DELETE", "GET", "PATCH", "POST", "PUT"]);
 const UI_TONES = new Set(["neutral", "accent", "positive", "warning", "danger"]);
 const UI_SIZES = new Set(["small", "medium", "large"]);
 const UI_ALIGNS = new Set(["start", "center", "end", "stretch"]);
-
-const BUNDLED_BUILTIN_IDS = new Set([
-  "pomodoro",
-  "pomodoro-rust",
-  "junban-pomodoro",
-  "automation-rust",
-  "import-typescript",
-]);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -189,18 +183,14 @@ function parsePermissions(raw: unknown): PluginPermission[] {
   return raw.map(parsePermission);
 }
 
-/** True when the package is a bundled/reference plugin shown under Built-in. */
-export function isBuiltinPluginId(pluginId: string, publisherKeyId?: string): boolean {
-  if (BUNDLED_BUILTIN_IDS.has(pluginId)) return true;
-  if (pluginId.startsWith("junban.")) return true;
-  if (publisherKeyId && publisherKeyId.startsWith("junban-builtin")) return true;
-  return false;
-}
-
 export function parseInstalledPlugin(raw: unknown): InstalledPlugin {
   if (!isObject(raw)) throw new Error("invalid installed plugin");
   const pluginId = requireString(raw.plugin_id, "plugin_id");
   const publisherKeyId = requireString(raw.publisher_key_id, "publisher_key_id");
+  const provenance = raw.provenance;
+  if (provenance !== "bundled" && provenance !== "community") {
+    throw new Error("invalid installed plugin provenance");
+  }
   return {
     pluginId,
     name: requireString(raw.name, "name"),
@@ -224,7 +214,8 @@ export function parseInstalledPlugin(raw: unknown): InstalledPlugin {
     nextRetryAt: optionalString(raw.next_retry_at),
     installedAt: requireString(raw.installed_at, "installed_at"),
     updatedAt: requireString(raw.updated_at, "updated_at"),
-    builtin: isBuiltinPluginId(pluginId, publisherKeyId),
+    provenance,
+    builtin: provenance === "bundled",
   };
 }
 
@@ -271,6 +262,26 @@ export function parseRegistryList(raw: unknown): { indexSha256: string; entries:
   };
 }
 
+function parseCommandInputs(raw: unknown): CommandInput[] {
+  if (!Array.isArray(raw)) throw new Error("invalid command inputs");
+  const seen = new Set<string>();
+  return raw.map((item: unknown) => {
+    if (!isObject(item)) throw new Error("invalid command input");
+    const id = requireString(item.id, "input id");
+    const kind = requireString(item.kind, "input kind");
+    if (seen.has(id) || !isCommandInputKind(kind))
+      throw new Error("invalid command input declaration");
+    seen.add(id);
+    return {
+      id,
+      kind,
+      label: requireString(item.label, "input label"),
+      description: typeof item.description === "string" ? item.description : "",
+      required: requireBool(item.required, "required input"),
+    };
+  });
+}
+
 export function parseContribution(raw: unknown): PluginContribution {
   if (!isObject(raw)) throw new Error("invalid contribution");
   const pluginId = requireString(raw.plugin_id, "plugin_id");
@@ -300,6 +311,7 @@ export function parseContribution(raw: unknown): PluginContribution {
     description: optionalString(raw.description),
     location: optionalString(raw.location),
     actions: Array.isArray(raw.actions) ? raw.actions.map((a) => requireString(a, "action")) : [],
+    inputs: kind === "command" ? parseCommandInputs(raw.inputs) : undefined,
     packageGeneration: requireInt(raw.package_generation, "package_generation"),
     activationEpoch: requireInt(raw.activation_epoch, "activation_epoch"),
     hostSessionId: requireString(raw.host_session_id, "host_session_id"),

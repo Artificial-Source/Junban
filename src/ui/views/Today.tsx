@@ -6,6 +6,7 @@
  */
 import { useMemo } from "react";
 import { TaskInput } from "../components/TaskInput";
+import { TaskPagination } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
 import { TodayHeader } from "./today/TodayHeader";
 import { TodayTaskList } from "./today/TodayTaskList";
@@ -46,12 +47,13 @@ export function Today({
 }: TodayProps) {
   const today = useToday();
   const { parseQuickEntry, createFromQuickEntry, patchTask } = useTaskMutations();
-  const { tasks, loading, error, reload, asOfDate } = useViewTasks({ view: "today", limit: 100 });
+  const query = useViewTasks({ view: "today", status: "pending", limit: 100 });
+  const { tasks, loading, error, reload, asOfDate, nextCursor } = query;
 
   // Use server as_of_date if available, otherwise browser local date
   const effectiveToday = asOfDate ?? today;
 
-  const showingPhase2DetailFixture = phase2DetailVisualFixture;
+  const showingPhase2DetailFixture = __JUNBAN_QA__ && phase2DetailVisualFixture;
   const overdueTasks = useMemo(
     () =>
       showingPhase2DetailFixture
@@ -135,7 +137,7 @@ export function Today({
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load tasks: {error}</p>
@@ -159,6 +161,11 @@ export function Today({
         onEndOfDay={onEndOfDay}
         onWeeklyReview={onWeeklyReview}
       />
+      {nextCursor && (
+        <p className="mb-2 text-xs text-on-surface-muted">
+          Counts and workload reflect loaded tasks.
+        </p>
+      )}
 
       {workloadMinutes > 0 && (
         <p className="mb-2 text-xs text-on-surface-muted" aria-live="polite">
@@ -183,6 +190,7 @@ export function Today({
       <TodayTaskList
         todayTasks={todayTasks}
         overdueTasks={overdueTasks}
+        partial={Boolean(nextCursor)}
         onToggleTask={onToggleTask}
         onSelectTask={onSelectTask}
         selectedTaskId={selectedTaskId}
@@ -190,6 +198,7 @@ export function Today({
         onMultiSelect={onMultiSelect}
         todayKey={effectiveToday}
       />
+      <TaskPagination query={query} />
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { constants } from "node:fs";
+import { access, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 
 export interface ServerContext {
   baseUrl: string;
@@ -17,8 +18,8 @@ export interface ServerContext {
 }
 
 const HOST = "127.0.0.1";
-const PORT = 4299;
-const TOKEN = "test-deterministic-token-for-phase-1-visual-baseline-verification";
+const TOKEN = "test-only-browser-fixture-token-not-for-production-no-real-secrets";
+const STARTUP_TIMEOUT_MS = 5_000;
 const SHUTDOWN_TIMEOUT_MS = 5_000;
 
 function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
@@ -38,7 +39,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 }
 
 async function stopServer(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
 
   child.kill("SIGINT");
   if (await waitForExit(child, SHUTDOWN_TIMEOUT_MS)) return;
@@ -53,55 +54,87 @@ async function stopServer(child: ChildProcess | undefined): Promise<void> {
  * Start the optimized Rust server with a private temp profile and deterministic token.
  * Seeds the five documented tasks via the real API before returning.
  */
-export async function startServer(options: { seed?: boolean } = {}): Promise<ServerContext> {
-  const dataDir = await mkdtemp(join(tmpdir(), `junban-e2e-${randomUUID()}-`));
-  const distDir = join(process.cwd(), "dist");
-
-  if (!existsSync(join(distDir, "index.html"))) {
-    throw new Error("dist/index.html not found — run `pnpm build` first");
+export async function startServer(
+  options: { artifact?: "production" | "qa"; seed?: boolean } = {},
+): Promise<ServerContext> {
+  const qa = options.artifact === "qa";
+  const artifactDir = qa ? "target/qa-web" : "dist";
+  const buildCommand = qa ? "pnpm build:qa" : "pnpm build";
+  const webDir = join(process.cwd(), artifactDir);
+  const index = await stat(join(webDir, "index.html")).catch(() => null);
+  if (!index?.isFile()) {
+    throw new Error(`${artifactDir}/index.html not found — run ${buildCommand} first`);
   }
 
-  const binaryPath = join(process.cwd(), "target", "release", "junban-server");
-  if (!existsSync(binaryPath)) {
+  const bin = process.platform === "win32" ? "junban-server.exe" : "junban-server";
+  const binaryPath = join(process.cwd(), "target", "release", bin);
+  const binary = await stat(binaryPath).catch(() => null);
+  if (!binary?.isFile()) {
     throw new Error("junban-server release binary not found — run `cargo build --release` first");
   }
+  await access(binaryPath, constants.X_OK);
 
-  await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
+  const dataDir = await mkdtemp(join(tmpdir(), "junban-e2e-"));
 
-  const baseUrl = `http://${HOST}:${PORT}`;
+  let port = 0;
   let child: ChildProcess | undefined;
 
   const launch = async () => {
-    child = spawn(
+    const launched = spawn(
       binaryPath,
-      ["--bind", `${HOST}:${PORT}`, "--data-dir", dataDir, "--web-dir", distDir],
+      ["--bind", `${HOST}:${port}`, "--data-dir", dataDir, "--web-dir", webDir],
       {
         stdio: ["pipe", "pipe", "pipe"],
         env: { ...process.env, RUST_LOG: "warn" },
       },
     );
+    child = launched;
 
     let stderr = "";
-    child.stderr?.on("data", (data: Buffer) => {
+    launched.stderr?.on("data", (data: Buffer) => {
       stderr += data.toString();
     });
+    await once(launched, "spawn");
 
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (launched.exitCode !== null || launched.signalCode !== null) break;
       try {
-        const response = await fetch(`${baseUrl}/api/v1/health`);
-        if (response.ok) return;
+        const metadata = JSON.parse(await readFile(join(dataDir, "runtime.json"), "utf8")) as {
+          address: string;
+          pid: number;
+          instance_id: string;
+        };
+        const address = new URL(`http://${metadata.address}`);
+        if (metadata.pid === launched.pid && address.hostname === HOST && metadata.instance_id) {
+          const response = await fetch(`${address.origin}/api/v1/health`, {
+            redirect: "error",
+            signal: AbortSignal.timeout(500),
+          });
+          if (response.ok) {
+            const health = (await response.json()) as { status: string; instance_id: string };
+            if (health.status === "ok" && health.instance_id === metadata.instance_id) {
+              // Existing pages must retain the same origin across a fixture restart.
+              port = Number(address.port);
+              return address.origin;
+            }
+          }
+        }
       } catch {
-        // The process has not bound its listener yet.
+        // Metadata and a responding listener are not necessarily ready together.
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
 
-    await stopServer(child);
+    await stopServer(launched);
     throw new Error(`Server failed to start. stderr: ${stderr}`);
   };
 
+  let baseUrl: string;
+
   try {
-    await launch();
+    await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
+    baseUrl = await launch();
     if (options.seed !== false) {
       await seedTasks(baseUrl, TOKEN);
     }
@@ -152,7 +185,7 @@ async function seedTasks(baseUrl: string, token: string): Promise<void> {
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
-    Origin: `http://${HOST}:${PORT}`,
+    Origin: baseUrl,
   };
 
   const tasks = [

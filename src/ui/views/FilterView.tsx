@@ -3,11 +3,11 @@
  */
 import { useState, useMemo, useEffect } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import type { TaskListParams } from "../api/client";
+import type { ParsedFilterResponse, TaskListParams } from "../api/client";
 import { parseFilter } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { TaskList } from "../components/TaskList";
+import { TaskList, TaskPagination } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 
@@ -33,43 +33,50 @@ export function FilterView({
   onToggleTask,
 }: FilterViewProps) {
   const { catalog } = useWorkspace();
-  const today = useToday();
-  const [parseError, setParseError] = useState<string | null>(null);
 
   const savedFilter = useMemo(
     () => catalog?.saved_filters.find((f) => f.id === filterId) ?? null,
     [catalog, filterId],
   );
 
-  const [queryParams, setQueryParams] = useState<TaskListParams | undefined>(undefined);
+  const filterQuery = savedFilter?.query;
+  const [parsed, setParsed] = useState<{
+    filterId: string;
+    query: string;
+    result?: ParsedFilterResponse;
+    error?: string;
+  }>();
+  const current = parsed?.filterId === filterId && parsed.query === filterQuery ? parsed : null;
+  const resolved = useMemo(
+    () =>
+      current?.result && catalog
+        ? taskListParamsFromParsedFilter(current.result.filter, catalog)
+        : null,
+    [current, catalog],
+  );
+  const parseError = current?.error ?? (resolved?.ok === false ? resolved.error : null);
 
   useEffect(() => {
-    if (!savedFilter || !catalog) return;
-    setParseError(null);
-    setQueryParams(undefined);
+    if (filterQuery === undefined) return;
     let cancelled = false;
-    void parseFilter({ input: savedFilter.query })
-      .then((result) => {
-        if (cancelled) return;
-        const resolved = taskListParamsFromParsedFilter(result.filter, catalog);
-        if (!resolved.ok) {
-          setParseError(resolved.error);
-          setQueryParams(undefined);
-          return;
+    void parseFilter({ input: filterQuery }).then(
+      (result) => {
+        if (!cancelled) setParsed({ filterId, query: filterQuery, result });
+      },
+      (error: unknown) => {
+        if (!cancelled) {
+          setParsed({
+            filterId,
+            query: filterQuery,
+            error: error instanceof Error ? error.message : "Invalid filter query.",
+          });
         }
-        setQueryParams(resolved.params);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setParseError(err instanceof Error ? err.message : "Invalid filter query.");
-        setQueryParams(undefined);
-      });
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [savedFilter, catalog]);
-
-  const { tasks, loading, error } = useViewTasks(queryParams);
+  }, [filterId, filterQuery]);
 
   if (!savedFilter) {
     return (
@@ -96,15 +103,52 @@ export function FilterView({
         </p>
       )}
 
-      {!parseError && loading ? (
+      {resolved?.ok ? (
+        <FilterResults
+          params={resolved.params}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
+        />
+      ) : !parseError ? (
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
         </p>
-      ) : !parseError && error ? (
-        <p role="alert" className="text-sm text-error">
-          {error}
+      ) : null}
+    </div>
+  );
+}
+
+export function FilterResults({
+  params,
+  showCount,
+  onToggleTask,
+  onSelectTask,
+  selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
+}: Omit<FilterViewProps, "filterId"> & { params: TaskListParams; showCount?: boolean }) {
+  const today = useToday();
+  const query = useViewTasks(params);
+  const { tasks, loading, error, nextCursor } = query;
+  const initialError = error && !nextCursor;
+
+  return (
+    <>
+      {showCount && (
+        <h2 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
+          {loading || initialError
+            ? "Results"
+            : `Results (${tasks.length}${nextCursor ? " loaded" : ""})`}
+        </h2>
+      )}
+      {loading ? (
+        <p className="text-sm text-on-surface-muted" role="status">
+          Loading…
         </p>
-      ) : !parseError ? (
+      ) : !initialError ? (
         <TaskList
           tasks={tasks}
           onToggle={onToggleTask}
@@ -116,6 +160,7 @@ export function FilterView({
           todayKey={today}
         />
       ) : null}
-    </div>
+      <TaskPagination query={query} showInitialError />
+    </>
   );
 }

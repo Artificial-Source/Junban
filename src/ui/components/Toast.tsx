@@ -87,7 +87,7 @@ export function ToastContainer({ toasts, onDismiss, onUndo }: ToastContainerProp
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="pointer-events-none fixed bottom-4 left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16"
+      className="pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+1rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16"
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} onUndo={onUndo} />
@@ -119,12 +119,11 @@ function ToastItem({
 
   const Icon =
     toast.kind === "success" ? CheckCircle2 : toast.kind === "error" ? AlertCircle : Info;
-  const iconColor = inverted
-    ? "text-surface"
-    : toast.kind === "success"
-      ? "text-success"
+  const iconColor =
+    toast.kind === "success"
+      ? "text-(color:--color-success)"
       : toast.kind === "error"
-        ? "text-error"
+        ? "text-(color:--color-error)"
         : "text-on-surface-muted";
 
   return (

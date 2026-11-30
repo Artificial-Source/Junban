@@ -48,7 +48,9 @@ export const ChatHistory = memo(function ChatHistory({
       <div
         className={`overflow-auto ${isView ? "flex-1" : "max-h-48"} p-1.5 space-y-0.5 ${
           // Conversation captures froze a trailing rule under the panel history list.
-          !isView && readPhase6VisualScene() !== null ? "border-b border-border" : ""
+          __JUNBAN_QA__ && !isView && readPhase6VisualScene() !== null
+            ? "border-b border-border"
+            : ""
         }`}
       >
         {sessions.map((session) => (
@@ -141,11 +143,13 @@ function SessionEntry({
     );
   }
 
-  const phase6 = readPhase6VisualScene() !== null;
+  const scene = __JUNBAN_QA__ ? readPhase6VisualScene() : null;
+  const phase6 = scene !== null;
   // Conversation captures froze session titles toward the trailing action cluster.
   const phase6Conversation =
-    readPhase6VisualScene() === "ai-conversation-tools-desktop-light" ||
-    readPhase6VisualScene() === "focused-task-launch-desktop-light";
+    __JUNBAN_QA__ &&
+    (scene === "ai-conversation-tools-desktop-light" ||
+      scene === "focused-task-launch-desktop-light");
 
   return (
     <div

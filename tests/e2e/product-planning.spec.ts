@@ -56,7 +56,7 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await expect(page.getByText("Task updated", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Complete task: Close the month", exact: true }).click();
   await expect.poll(async () => (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ due_date }) => due_date)).toEqual(["2027-03-31"]);
-  const completion = page.getByRole("status").filter({ hasText: "Task completed" });
+  const completion = page.getByText("Task completed", { exact: true }).locator("..");
   await completion.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(async () => (await owner<TaskDto>(`/tasks/${february.id}`)).status).toBe("pending");
   expect((await owner<TaskDto>(`/tasks/${february.id}`)).title).toBe("Close the month");

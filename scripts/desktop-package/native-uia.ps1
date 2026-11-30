@@ -39,16 +39,32 @@ public static class JunbanNativeClick {
 '@
 }
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-$walk = [System.Windows.Automation.TreeWalker]::RawViewWalker
-$nodes = [System.Collections.Generic.Queue[System.Windows.Automation.AutomationElement]]::new()
-$nodes.Enqueue($root)
-for ($seen = 0; $nodes.Count -gt 0 -and $seen -lt 20000; $seen++) {
-    $node = $nodes.Dequeue()
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
+$prefix = $env:JUNBAN_UI_MATCH -eq 'prefix'
+try {
+    if ($prefix) {
+        # Fetch names in one request rather than making a UIA RPC for each
+        # property and sibling in WebView2's tree.
+        $cache = [System.Windows.Automation.CacheRequest]::new()
+        $cache.Add($nameProperty)
+        $active = $cache.Activate()
+        try {
+            $nodes = $root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition)
+        } finally {
+            $active.Dispose()
+        }
+    } else {
+        $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, $env:JUNBAN_UI_TEXT)
+        $nodes = $root.FindAll($scope, $condition)
+    }
+} catch [System.Windows.Automation.ElementNotAvailableException] { exit 3 }
+foreach ($node in $nodes) {
     try {
-        $name = $node.Current.Name
-        $match = if ($env:JUNBAN_UI_MATCH -eq 'prefix') {
+        $match = if ($prefix) {
+            $name = $node.Cached.Name
             $name -and $name.StartsWith($env:JUNBAN_UI_TEXT, [StringComparison]::Ordinal)
-        } else { $name -ceq $env:JUNBAN_UI_TEXT }
+        } else { $node.Current.Name -ceq $env:JUNBAN_UI_TEXT }
         if ($match) {
             if ($env:JUNBAN_UI_ACTION -eq 'observe') {
                 if (-not $node.Current.IsOffscreen) { exit 0 }
@@ -61,11 +77,6 @@ for ($seen = 0; $nodes.Count -gt 0 -and $seen -lt 20000; $seen++) {
                 if ($node.TryGetClickablePoint([ref]$point) -and
                     [JunbanNativeClick]::Press($p.MainWindowHandle, [int]$point.X, [int]$point.Y)) { exit 0 }
             }
-        }
-        $child = $walk.GetFirstChild($node)
-        while ($null -ne $child) {
-            $nodes.Enqueue($child)
-            $child = $walk.GetNextSibling($child)
         }
     } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
 }

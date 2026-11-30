@@ -88,13 +88,18 @@ foreach ($node in $nodes) {
                     }
                     continue
                 }
+                if ($node.Current.IsOffscreen) {
+                    Trace 'matched button is offscreen after scrolling'
+                    continue
+                }
                 Trace 'resolving visible physical click point'
                 $point = [System.Windows.Point]::new(0.0, 0.0)
-                if (-not $node.Current.IsOffscreen -and $node.TryGetClickablePoint([ref]$point)) {
+                if ($node.TryGetClickablePoint([ref]$point)) {
                     [Console]::WriteLine(('{0} {1} {2} {3}' -f $handle.ToInt64(),
                         [int]$point.X, [int]$point.Y, [Environment]::TickCount))
                     exit 0
                 }
+                Trace 'visible enabled button has no UIA clickable point'
             }
         }
     } catch [System.Windows.Automation.ElementNotAvailableException] { continue }

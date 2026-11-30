@@ -145,16 +145,17 @@ def verify_downloads(feed, *hits):
         raise RuntimeError(f"updater request sequence {feed.hits()} != {list(hits)}")
 
 
-def select_offer(ui, pid, version):
-    ui.click(pid, "Check for updates")
+def select_offer(ui, pid, version, feed):
+    ui.navigate(pid, "Check for updates")
     ui.observe(pid, f"Junban {version} is available")
     ui.observe(pid, "Junban ephemeral CI update")
     ui.click(pid, "Install update", prefix=True)
     ui.observe(pid, "Install and restart Junban?")
+    verify_downloads(feed, "/update")
 
 
-def start_download(ui, pid, version):
-    select_offer(ui, pid, version)
+def start_download(ui, pid, version, feed):
+    select_offer(ui, pid, version, feed)
     ui.click(pid, "Install and restart")
 
 
@@ -180,15 +181,15 @@ def test_preinstall(owner, ui, feed, offer, old, task, matrix, result):
     for case, state, message, download in matrix:
         feed.set(state)
         if download:
-            start_download(ui, owner.pid, state.version)
+            start_download(ui, owner.pid, state.version, feed)
         else:
-            ui.click(owner.pid, "Check for updates")
+            ui.navigate(owner.pid, "Check for updates")
         ui.observe(owner.pid, message, prefix=True)
         verify_downloads(feed, "/update", *(["/artifact"] if download else []))
         same_version(owner, old, task)
         result[case] = {"request_paths": feed.hits(), "data_and_both_binaries_unchanged": True}
     feed.set(offer)
-    select_offer(ui, owner.pid, offer.version)
+    select_offer(ui, owner.pid, offer.version, feed)
     ui.click(owner.pid, "Cancel")
     verify_downloads(feed, "/update")
     same_version(owner, old, task)
@@ -301,7 +302,7 @@ def run_cases(directory, target, bundles, production, result):
             if opened.wait(timeout=15) != 0:
                 raise RuntimeError("native second invocation did not open the existing hidden owner")
             feed.set(offer)
-            start_download(ui, old_pid, B)
+            start_download(ui, old_pid, B, feed)
             tests["valid_upgrade"] = run_successor(owner, ui, instance, old_pid, new, task, dist)
             tests["valid_upgrade"]["hidden_owner_opened_before_consent"] = True
             verify_downloads(feed, "/update", "/artifact")
@@ -313,7 +314,7 @@ def run_cases(directory, target, bundles, production, result):
                   installed_stage("elevation_failure_retry", owner, ui, feed, result)):
                 ui.about(owner.pid)
                 feed.set(offer)
-                start_download(ui, owner.pid, B)
+                start_download(ui, owner.pid, B, feed)
                 ui.observe(owner.pid, "Installation failed:", prefix=True)
                 if (hash_file(binary) != bin_hash(old, binary)
                         or hash_file(owner.host) != bin_hash(old, owner.host)):
@@ -328,7 +329,7 @@ def run_cases(directory, target, bundles, production, result):
                 old_pid, instance = owner.pid, owner.instance
                 ui.about(old_pid)
                 feed.set(restart_offer)
-                start_download(ui, old_pid, B)
+                start_download(ui, old_pid, B, feed)
                 try:
                     ui.observe(old_pid, "Could not open installed Junban:", prefix=True)
                     if hash_file(binary) != bin_hash(new, binary):

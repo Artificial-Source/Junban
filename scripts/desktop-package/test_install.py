@@ -58,6 +58,39 @@ class WindowsPowerShellTest(unittest.TestCase):
             ("Install and restart", {"press": True, "prefix": False}),
         ])
 
+    def test_click_failure_keeps_mouse_refusal_when_later_query_has_no_point(self):
+        def run(args, **kwargs):
+            kwargs["stderr"].write(b"uia-stage: 100ms searching exact name candidates\n")
+            return next(attempts)
+
+        attempts = iter([subprocess.CompletedProcess([], 0, b"point"),
+                         subprocess.CompletedProcess([], 3, b"")])
+        with (patch("native_ui.platform.system", return_value="Windows"),
+              patch("native_ui.subprocess.run", side_effect=run),
+              patch("native_ui.click_windows", return_value="foreground activation denied"),
+              patch("smoke.time.monotonic", side_effect=[0, 0, 0, 0.1, 0.2, 0.2, 0.3, 1.1]),
+              patch("smoke.time.sleep")):
+            ui = NativeUi(None)
+            with self.assertRaisesRegex(RuntimeError, "Win32 refused native mouse input: foreground activation denied"):
+                ui.click(321, "Install and restart", seconds=1)
+
+    def test_download_does_not_consent_when_artifact_was_requested_early(self):
+        from update import start_download
+
+        with patch("native_ui.platform.system", return_value="Windows"):
+            ui = NativeUi(None)
+        feed = type("PrematureFeed", (), {"hits": lambda _: ["/update", "/artifact"]})()
+        with patch.object(ui, "query", return_value=True) as query:
+            with self.assertRaisesRegex(RuntimeError, "updater request sequence"):
+                start_download(ui, 321, "0.1.91", feed)
+        self.assertEqual([(call.args[1], call.kwargs) for call in query.call_args_list], [
+            ("Check for updates", {"invoke": True}),
+            ("Junban 0.1.91 is available", {"prefix": False}),
+            ("Junban ephemeral CI update", {"prefix": False}),
+            ("Install update", {"press": True, "prefix": True}),
+            ("Install and restart Junban?", {"prefix": False}),
+        ])
+
     def test_weak_fixture_restores_the_original_file_even_on_failure(self):
         for fail_grant in (False, True):
             with self.subTest(fail_grant=fail_grant), TemporaryDirectory() as directory:

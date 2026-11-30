@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import type { CreateTaskRequest, MutationResponse } from "../../src/ui/api/types";
+import type { CreateTaskRequest, MutationResponse, TaskListResponse } from "../../src/ui/api/types";
 import type { components } from "../../src/ui/api/generated";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
@@ -27,21 +27,31 @@ type SeedBodies = {
   ]: components["schemas"]["RescheduleReminderRequest"];
 };
 
-async function create<Path extends keyof SeedBodies>(path: Path, body: SeedBodies[Path]) {
-  const response = await fetch(`${workspace.baseUrl}/api/v1${path}`, {
-    method: "POST",
+async function fixtureRequest(server: ServerContext, path: string, method = "GET", body?: unknown) {
+  const response = await fetch(`${server.baseUrl}/api/v1${path}`, {
+    method,
     headers: {
-      Authorization: `Bearer ${workspace.token}`,
-      Origin: workspace.baseUrl,
-      "Content-Type": "application/json",
-      "Idempotency-Key": randomUUID(),
+      Authorization: `Bearer ${server.token}`,
+      Origin: server.baseUrl,
+      ...(body === undefined
+        ? {}
+        : { "Content-Type": "application/json", "Idempotency-Key": randomUUID() }),
     },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`Seed ${path}: HTTP ${response.status}: ${detail.slice(0, 512)}`);
+    throw new Error(`Fixture ${method} ${path}: HTTP ${response.status}: ${detail.slice(0, 512)}`);
   }
+  return response;
+}
+
+async function create<Path extends keyof SeedBodies>(
+  path: Path,
+  body: SeedBodies[Path],
+  server = workspace,
+) {
+  const response = await fixtureRequest(server, path, "POST", body);
   return ((await response.json()) as MutationResponse).event.snapshot;
 }
 
@@ -82,19 +92,56 @@ async function open(
   page: Page,
   theme: Theme,
   path: string,
-  server: ServerContext | null = workspace,
+  {
+    server = workspace,
+    showNudge = false,
+    liveDate,
+  }: {
+    server?: ServerContext | null;
+    showNudge?: boolean;
+    liveDate?: string;
+  } = {},
 ) {
-  await page.clock.setFixedTime(CLOCK);
-  await page.addInitScript((value) => localStorage.setItem("junban-theme", value), theme);
+  await page.clock.setFixedTime(liveDate ? new Date(`${liveDate}T10:30:00Z`) : CLOCK);
+  if (server) {
+    const response = await fixtureRequest(server, "/settings");
+    const settings = (await response.json()) as components["schemas"]["AppSettingsResponse"];
+    const patch: components["schemas"]["PatchSettingsRequest"] = {
+      appearance: { ...settings.appearance, theme },
+      features: { ...settings.features, nudges_enabled: showNudge },
+    };
+    await fixtureRequest(server, "/settings", "PATCH", patch);
+  }
   // The QA captures must not depend on network fonts, providers, or remote docs.
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === (server ?? workspace).baseUrl
       ? route.continue()
       : route.abort(),
   );
+  if (path === "/today" && !liveDate) {
+    // Only fix the date caption in the empty Today comparators. Keep the real
+    // task selection, and never intercept the seeded production README scene.
+    await page.route("**/api/v1/tasks?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== "GET" || url.searchParams.get("view") !== "today") {
+        await route.fallback();
+        return;
+      }
+      const response = await route.fetch();
+      const json = (await response.json()) as TaskListResponse;
+      expect(json.tasks).toHaveLength(0);
+      await route.fulfill({
+        response,
+        json: { ...json, as_of_date: CLOCK.toISOString().slice(0, 10) },
+      });
+    });
+  }
   await page.goto(
     server ? appUrlWithToken(server.baseUrl, server.token, path) : workspace.baseUrl + path,
   );
+  if (theme !== "light") {
+    await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${theme}\\b`));
+  }
 }
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -132,7 +179,7 @@ async function settings(page: Page, label: string) {
 }
 
 test("connection instructions collapsed then expanded by keyboard", async ({ page }, info) => {
-  await open(page, "light", "/", null);
+  await open(page, "light", "/", { server: null });
   const selfHosted = page.getByText("Running Junban yourself?", { exact: true });
   const placeholder = page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true });
   await expect(selfHosted).toBeVisible();
@@ -147,7 +194,7 @@ test("connection instructions collapsed then expanded by keyboard", async ({ pag
 test("a pristine Today teaches inline entry without opening a modal", async ({ page }, info) => {
   const pristine = await startServer({ artifact: "qa", seed: false });
   try {
-    await open(page, "light", "/today", pristine);
+    await open(page, "light", "/today", { server: pristine });
     const card = main(page).getByText("Start with one task", { exact: true });
     const example = main(page).getByRole("button", { name: "Return library books tomorrow p2" });
     await expect(card).toBeVisible();
@@ -159,6 +206,49 @@ test("a pristine Today teaches inline entry without opening a modal", async ({ p
     await expect(page.getByRole("dialog")).toHaveCount(0);
   } finally {
     await pristine.cleanup();
+  }
+});
+
+test("seeded production Today shows the tasks for a real project day", async ({ page }, info) => {
+  test.skip(process.env.CAPTURE_PRODUCT_VISUAL !== "1", "Dated README capture, not a golden");
+  const production = await startServer({ artifact: "production", seed: false });
+  try {
+    const response = await fixtureRequest(production, "/tasks?view=today&limit=1");
+    const { as_of_date: today } = (await response.json()) as TaskListResponse;
+    const project = await create(
+      "/projects",
+      { name: FIXTURE_PROJECT, color: "#2D6A4F" },
+      production,
+    );
+    if (project?.resource_type !== "project") throw new Error("Project seed omitted its snapshot");
+    const tasks: CreateTaskRequest[] = [
+      {
+        title: "Confirm pickup with the tool library",
+        priority: 1,
+        due_time: { time: "11:00", time_zone: "UTC" },
+        estimated_minutes: 15,
+      },
+      { title: "Send the workday agenda to volunteers", priority: 2, estimated_minutes: 25 },
+      { title: "Mark accessible paths on the garden map", priority: 2, estimated_minutes: 40 },
+      { title: "Buy labels for the seed trays", priority: 3, estimated_minutes: 20 },
+      { title: "Check which beds need watering", estimated_minutes: 15 },
+    ];
+    for (const task of tasks) {
+      await create(
+        "/tasks",
+        { ...task, project_id: project.project.id, due_date: today },
+        production,
+      );
+    }
+    await open(page, "light", "/today", { server: production, liveDate: today });
+    for (const { title } of tasks) {
+      await expect(main(page).getByText(title, { exact: true })).toBeInViewport();
+    }
+    await expect(page.getByText("Nothing scheduled for today", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Start with one task", { exact: true })).toHaveCount(0);
+    await capture(page, info, "today-desktop-light-readme");
+  } finally {
+    await production.cleanup();
   }
 });
 
@@ -292,6 +382,20 @@ test.describe("phone", () => {
     await capture(page, info, "save-unconfirmed-mobile-dark");
   });
 
+  test("a real nudge fits above the five mobile navigation targets", async ({ page }, info) => {
+    await open(page, "dark", "/inbox", { showNudge: true });
+    const toast = page.getByRole("alert").filter({ hasText: "Nothing scheduled for today" });
+    const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+    await expect(toast).toBeInViewport();
+    await expect(nav.getByRole("link").or(nav.getByRole("button"))).toHaveCount(5);
+    const toastBox = await toast.boundingBox();
+    const navBox = await nav.boundingBox();
+    expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(navBox!.y);
+    await capture(page, info, "nudge-above-navigation-mobile-dark");
+    await toast.getByRole("button", { name: "Dismiss", exact: true }).tap();
+    await expect(toast).toBeHidden();
+  });
+
   test("More opens in the phone menu while projects stay reachable", async ({ page }, info) => {
     await open(page, "dark", "/inbox");
     await page.getByRole("button", { name: /open navigation menu/i }).tap();
@@ -371,8 +475,9 @@ test.describe("320px phone and forced colors", () => {
   });
 
   test("connection details stay reachable on a short narrow phone", async ({ page }, info) => {
-    await open(page, "light", "/", null);
-    await page.getByText("Running Junban yourself?", { exact: true }).tap();
+    await open(page, "light", "/", { server: null });
+    const disclosure = page.getByText("Running Junban yourself?", { exact: true });
+    await disclosure.tap();
     const link = page.getByRole("link", { name: "Find your data folder" });
     await link.scrollIntoViewIfNeeded();
     await expect(link).toBeInViewport();
@@ -380,6 +485,30 @@ test.describe("320px phone and forced colors", () => {
       page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true }),
     ).toBeVisible();
     await noPageOverflow(page);
+    if (process.env.CAPTURE_PRODUCT_VISUAL === "1") {
+      // Chromium paints tap highlights in a compositor layer, not in these
+      // computed styles. Review this immediate touch image as well as keyboard.
+      console.log(
+        "Forced-colors disclosure:",
+        await disclosure.evaluate((element) => {
+          const css = getComputedStyle(element);
+          return {
+            color: css.color,
+            background: css.backgroundColor,
+            tapHighlight: css.getPropertyValue("-webkit-tap-highlight-color"),
+          };
+        }),
+      );
+      await page.screenshot({
+        ...OPTIONS,
+        path: info.outputPath("connection-expanded-mobile-forced-colors-touch.png"),
+      });
+    }
+    await disclosure.focus();
+    await page.keyboard.press("Enter");
+    await expect(link).toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(link).toBeInViewport();
     await capture(page, info, "connection-expanded-mobile-forced-colors");
   });
 });

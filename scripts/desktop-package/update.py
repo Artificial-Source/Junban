@@ -257,11 +257,12 @@ def run_cases(directory, target, bundles, production, result):
             key.unlink()
             without_elevation = directory / "without-elevation"
             restricted = directory / "native-tools"
-            # dpkg-deb --field itself uses tar through PATH. Keep package
+            # dpkg-deb --field uses tar and rm through PATH. Keep package
             # validation working in both fixtures; only elevation should vary.
             for tools in (restricted, without_elevation):
                 tools.mkdir()
                 (tools / "tar").symlink_to("/usr/bin/tar")
+                (tools / "rm").symlink_to("/usr/bin/rm")
             (restricted / "sudo").symlink_to("/usr/bin/sudo")
             restricted_path = str(restricted)
             feed_failure = "Could not check the update feed."

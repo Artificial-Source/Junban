@@ -38,7 +38,15 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test --locked --workspace --all-features
+        shell: bash
+        run: |
+          # The retry deadline includes cold-starting a real plugin host. Keep
+          # its five-second bound, but don't time it against parallel recovery IO.
+          retry_test=tests::plugin_worker_retries_a_due_plugin_without_an_unrelated_event
+          cargo test --locked --workspace --all-features -- --skip "$retry_test"
+          cargo test --locked -p junban-server --all-features --lib "$retry_test" -- --exact --color never \
+            | tee "$RUNNER_TEMP/plugin-retry-test.log"
+          grep -Fx "test $retry_test ... ok" "$RUNNER_TEMP/plugin-retry-test.log"
 
       - name: Release build
         run: cargo build --locked --release -p junban-server

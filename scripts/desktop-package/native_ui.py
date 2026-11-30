@@ -114,8 +114,10 @@ class NativeUi:
                    lambda: self.query(pid, text, invoke=True), 25)
 
     def about(self, pid, *, configured=True):
-        self.click(pid, "Settings")
-        self.click(pid, "About")
+        self.navigate(pid, "Settings")
+        if self.system == "Windows":
+            self.observe(pid, "Close settings")
+        self.navigate(pid, "About")
         self.observe(pid, "Check for updates" if configured
                      else "Updates are not configured for this installation.")
 

@@ -42,7 +42,7 @@ class WindowsMouseTest(unittest.TestCase):
         self.assertEqual(Input.data.offset, 8 if wide else 4)
         self.assertEqual(Mouse.extra.offset, 24 if wide else 20)
         self.assertEqual(c.sizeof(Input), 40 if wide else 28)
-        self.assertTrue(click(self.pid, self.frame))
+        self.assertIsNone(click(self.pid, self.frame))
         self.assertEqual(self.events, [(0, 2), (0, 4)])
         self.user.GetAncestor.assert_called_once_with(9001, 2)
         self.assertEqual(self.user.GetWindowThreadProcessId.call_count, 2)
@@ -51,22 +51,22 @@ class WindowsMouseTest(unittest.TestCase):
     def test_refuses_stale_point_before_input(self):
         # Valid at the initial focus check, but stale immediately before SendInput.
         self.clock.side_effect = [20, 1001]
-        self.assertFalse(click(self.pid, self.frame))
+        self.assertEqual(click(self.pid, self.frame), "point became stale: age_ms=1002")
         self.user.SendInput.assert_not_called()
 
     def test_refuses_other_top_level_window_or_pid(self):
         self.user.GetAncestor.return_value = 44
-        self.assertFalse(click(self.pid, self.frame))
+        self.assertIn("physical hit target differs", click(self.pid, self.frame))
         self.user.GetAncestor.return_value = self.hwnd
-        self.assertFalse(click(self.pid + 1, self.frame))
+        self.assertIn("point window owner mismatch", click(self.pid + 1, self.frame))
         self.user.SendInput.assert_not_called()
 
     def test_refuses_approximate_or_nonforeground_click(self):
         self.user.GetPhysicalCursorPos.side_effect = lambda out: True  # cursor did not reach the requested point
-        self.assertFalse(click(self.pid, self.frame))
+        self.assertEqual(click(self.pid, self.frame), "physical cursor is not at the point")
         self.user.GetPhysicalCursorPos.side_effect = self.cursor
         self.user.GetForegroundWindow.side_effect = [self.hwnd, 44]
-        self.assertFalse(click(self.pid, self.frame))
+        self.assertIn("foreground changed", click(self.pid, self.frame))
         self.user.SendInput.assert_not_called()
 
     def test_refuses_bad_frame_and_fails_on_partial_event_delivery(self):

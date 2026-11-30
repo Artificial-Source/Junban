@@ -61,23 +61,35 @@ def send_click(pid, hwnd, point, tick):
     send = user.SendInput
     send.argtypes, send.restype = (c.c_uint32, c.POINTER(Input), c.c_int), c.c_uint32
 
-    def fresh():
+    def age():
         # The Windows millisecond clock is shared across processes and wraps at 32 bits.
-        return ((get_tick() - tick) & 0xffffffff) <= 1000
+        return (get_tick() - tick) & 0xffffffff
 
     measured_pid = c.c_uint32()
-    if not fresh() or not owner(hwnd, c.byref(measured_pid)) or measured_pid.value != pid:
-        return False
+    if (elapsed := age()) > 1000:
+        return f"point already stale: age_ms={elapsed}"
+    if not owner(hwnd, c.byref(measured_pid)) or measured_pid.value != pid:
+        return f"point window owner mismatch: expected_pid={pid} actual_pid={measured_pid.value}"
     focus(hwnd)
-    if foreground() != hwnd or not move(point.x, point.y):
-        return False
+    if (active := foreground()) != hwnd:
+        return f"foreground activation denied: target_hwnd={hwnd} foreground_hwnd={active}"
+    if not move(point.x, point.y):
+        return "physical cursor move failed"
     actual = Point()
     events = (Input * 2)(Input(0, InputData(mouse=Mouse(flags=2))),
                          Input(0, InputData(mouse=Mouse(flags=4))))
-    if (not cursor(c.byref(actual)) or (actual.x, actual.y) != (point.x, point.y)
-            or not owner(hwnd, c.byref(measured_pid)) or measured_pid.value != pid or foreground() != hwnd
-            or not fresh() or not (window := hit(point)) or root(window, 2) != hwnd):
-        return False
+    if not cursor(c.byref(actual)) or (actual.x, actual.y) != (point.x, point.y):
+        return "physical cursor is not at the point"
+    measured_pid.value = 0
+    if not owner(hwnd, c.byref(measured_pid)) or measured_pid.value != pid:
+        return f"point window owner changed: expected_pid={pid} actual_pid={measured_pid.value}"
+    if (active := foreground()) != hwnd:
+        return f"foreground changed: target_hwnd={hwnd} foreground_hwnd={active}"
+    if (elapsed := age()) > 1000:
+        return f"point became stale: age_ms={elapsed}"
+    window = hit(point)
+    ancestor = root(window, 2) if window else None
+    if ancestor != hwnd:
+        return f"physical hit target differs: target_hwnd={hwnd} hit_hwnd={window} root_hwnd={ancestor}"
     if send(len(events), events, c.sizeof(Input)) != len(events):
         raise RuntimeError("Win32 SendInput did not send both mouse events")
-    return True

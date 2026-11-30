@@ -341,22 +341,38 @@ def witness(owner, artifact, revision, title, output):
 
 
 @contextlib.contextmanager
-def weakened_sibling(host, scratch):
+def weakened_sibling(host):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("changing a package ACL requires a disposable hosted runner")
     if os.name == "nt":
-        snapshot = scratch / "plugin-host.dacl"
-
-        def acl(*args):
-            subprocess.run(["icacls.exe", *args], cwd=host.parent, check=True, timeout=15)
-
-        acl(host.name, "/save", snapshot)
+        original = host.stat()
+        digest = hash_file(host)
+        stem = host.with_name(f".{host.name}.{uuid.uuid4().hex}")
+        preserved = stem.with_suffix(".original")
+        fixture = stem.with_suffix(".fixture")
+        # Editing and restoring the DACL can normalize inherited ACEs.
+        # Keep a link to the original NTFS object and weaken a byte-identical copy.
+        os.link(host, preserved)
+        replaced = False
         try:
-            # Authenticated Users is not an install owner or administrator.
-            acl(host.name, "/grant", "*S-1-5-11:(W)")
+            shutil.copyfile(host, fixture)
+            if hash_file(fixture) != digest:
+                raise RuntimeError("the weak placement fixture differs from the installed host executable")
+            subprocess.run(["icacls.exe", fixture.name, "/grant", "*S-1-5-11:(W)"],
+                           cwd=host.parent, check=True, timeout=15)
+            os.replace(fixture, host)
+            replaced = True
             yield
         finally:
-            acl(".", "/restore", snapshot)
+            if replaced:
+                os.replace(preserved, host)
+                if not os.path.samestat(original, host.stat()):
+                    raise RuntimeError("the original installed host file was not restored")
+                if hash_file(host) != digest:
+                    raise RuntimeError("the restored installed host executable changed")
+            else:
+                preserved.unlink()
+                fixture.unlink(missing_ok=True)
     else:
         original = stat.S_IMODE(host.stat().st_mode)
         host.chmod(original | stat.S_IWOTH)
@@ -371,7 +387,7 @@ def test_sibling_denial(binary, profile, cwd, temp):
 
     host = binary.with_name("junban-plugin-host" + binary.suffix)
     original = installed_acl((host,))
-    with weakened_sibling(host, temp):
+    with weakened_sibling(host):
         weak_acl = installed_acl((host,))[str(host)]
         with Owner(binary, profile, cwd) as owner:
             error = owner.request("GET", PLUGIN_API, status=503)["error"]["code"]

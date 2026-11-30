@@ -1,10 +1,13 @@
+import os
 import subprocess
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from install import windows_powershell
 from native_ui import NativeUi
+from smoke import weakened_sibling
 
 
 class WindowsPowerShellTest(unittest.TestCase):
@@ -39,3 +42,28 @@ class WindowsPowerShellTest(unittest.TestCase):
         self.assertNotIn("unstructured", detail)
         self.assertNotIn("synthetic fixture title", detail)
         self.assertEqual(subprocess_run.call_args.kwargs["timeout"], 15)
+
+    def test_weak_fixture_restores_the_original_file_even_on_failure(self):
+        for fail_grant in (False, True):
+            with self.subTest(fail_grant=fail_grant), TemporaryDirectory() as directory:
+                host = Path(directory) / "junban-plugin-host.exe"
+                host.write_bytes(b"installed executable")
+                original = host.stat()
+
+                def grant(args, **kwargs):
+                    fixture = host.parent / args[1]
+                    self.assertEqual(kwargs["cwd"], host.parent)
+                    self.assertFalse(os.path.samestat(fixture.stat(), original))
+                    if fail_grant:
+                        raise ValueError("grant failed")
+
+                with (patch.dict(os.environ, RUNNER_ENVIRONMENT="github-hosted"),
+                      patch("smoke.os.name", "nt"),
+                      patch("smoke.subprocess.run", side_effect=grant)):
+                    with self.assertRaisesRegex(ValueError, "grant failed" if fail_grant else "probe failed"):
+                        with weakened_sibling(host):
+                            self.assertFalse(os.path.samestat(host.stat(), original))
+                            self.assertEqual(host.read_bytes(), b"installed executable")
+                            raise ValueError("probe failed")
+                self.assertTrue(os.path.samestat(original, host.stat()))
+                self.assertEqual(list(host.parent.iterdir()), [host])

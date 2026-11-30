@@ -35,6 +35,8 @@ Earlier screen or storage regressions are not counted as new product features; u
 
 On `6b9775ab9b` with Tauri JS API 2.13.0, `pnpm check` passed: formatting, lint (with warnings), type checking, **741 tests in 140 files**, the production build, release graph, checked OpenAPI/TypeScript contracts, documentation links, runtime and local voice boundaries, historical AI/plugin visual manifests, and strict signed reference checks. The production manifest SHA-256 was `1097f0adc0012164caea5b975e1256ab7e5b0a4a270560b07901a1914086b354`. The visual manifest checks verify the reference files; they do not replace a rendered pixel comparison.
 
+The headless workspace passed strict all-targets/all-features Clippy, formatting and the generated plugin transport check. The SDK signing tests passed with a private `TMPDIR` outside `.cache`, where the signing-key policy intentionally refuses keys. Of 505 runnable server library tests, 502 passed in the parallel run; two real Pomodoro activation cases failed under concurrent load, and one cold retry case was reserved for the isolated CI step. All three passed serially with their original deadlines and the same test executable. Storage passed 383/383; the server integration and workspace doc tests passed. This is split-run evidence, not an uninterrupted green parallel workspace run.
+
 ## Focused verification before the release run
 
 - The integration checkout passed 50 shared client tests and 15 plugin/AI transport tests. Both app and tooling TypeScript checks passed at `bea4481`; documentation link and runtime-boundary checks passed separately.

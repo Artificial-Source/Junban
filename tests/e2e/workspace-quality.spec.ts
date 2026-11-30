@@ -121,6 +121,7 @@ test("verified signed plugin command opens by keyboard, validates IDs, and repor
   });
   await open(page, "/today");
   await expect(main(page).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await expect(main(page)).toBeFocused();
   await palette(page, "Bulk complete tasks");
   const dialog = page.getByRole("dialog", { name: "Bulk complete tasks" });
   await dialog.getByRole("button", { name: "Run command" }).click();

@@ -1161,14 +1161,14 @@ async fn restore_waits_for_owned_reconfigure_commit_then_permanently_drains() {
         },
         "voice": default_voice_config()
     });
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let config_request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     let config = tokio::spawn(async move { app.oneshot(config_request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
 
     let app = context.app.clone();
     let restore = tokio::spawn(async move {
@@ -1192,7 +1192,7 @@ async fn restore_waits_for_owned_reconfigure_commit_then_permanently_drains() {
     assert!(!config.is_finished());
     assert!(!context.state.ai_runtime().is_accepting());
 
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     assert_eq!(config.await.unwrap().status(), StatusCode::OK);
     assert_eq!(restore.await.unwrap().status(), StatusCode::OK);
     assert!(!context.state.ai_runtime().is_accepting());

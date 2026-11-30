@@ -364,7 +364,7 @@ async fn prepared_response_setup_survives_receiver_drop_at_every_barrier() {
         crate::AiResponseSetupStage::AfterCommit,
         crate::AiResponseSetupStage::AfterAdmission,
     ] {
-        context.state.ai_response_setup_test_gate.arm(stage);
+        context.state.test_hooks.ai_response_setup.arm(stage);
         let operation = Uuid::now_v7().to_string();
         let identity =
             crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
@@ -377,12 +377,13 @@ async fn prepared_response_setup_survives_receiver_drop_at_every_barrier() {
         let handler = tokio::spawn(async move { app.oneshot(request).await });
         context
             .state
-            .ai_response_setup_test_gate
+            .test_hooks
+            .ai_response_setup
             .wait_reached()
             .await;
         handler.abort();
         let _ = handler.await;
-        context.state.ai_response_setup_test_gate.release();
+        context.state.test_hooks.ai_response_setup.release();
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let run = loop {

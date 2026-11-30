@@ -7468,14 +7468,14 @@ async fn cancelled_handler_after_storage_result_does_not_cancel_reconfigure_work
         },
         "voice": default_voice_config()
     });
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
     assert!(
         context
             .state
@@ -7492,7 +7492,7 @@ async fn cancelled_handler_after_storage_result_does_not_cancel_reconfigure_work
     assert!(handler.await.unwrap_err().is_cancelled());
     assert!(!context.state.ai_runtime().is_accepting());
 
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     tokio::time::timeout(Duration::from_secs(1), async {
         while !context.state.ai_runtime().is_accepting() {
             tokio::task::yield_now().await;
@@ -7588,17 +7588,17 @@ async fn shutdown_invalidates_inflight_epoch_after_commit_and_never_resumes() {
         },
         "voice": default_voice_config()
     });
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
     assert!(!context.state.ai_runtime().is_accepting());
     context.state.begin_ai_shutdown();
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     let response = handler.await.unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
@@ -8106,14 +8106,14 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
     let context = TestContext::new();
 
     // --- create holds ai_reconfigure through post-commit fetch ---
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let create_request = operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({"title":"serialized-create"}).to_string()))
         .unwrap();
     let create_handle = tokio::spawn(async move { app.oneshot(create_request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
 
     let listed = context
         .state
@@ -8149,7 +8149,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
         "delete must not interleave between create commit and canonical fetch"
     );
 
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     let created = create_handle.await.unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
     let created_body = json(created).await;
@@ -8182,7 +8182,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
         .unwrap()
         .to_owned();
 
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let rename_request = operation_header(authenticated(
         Method::PATCH,
@@ -8192,7 +8192,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
     .body(Body::from(json!({"title":"after-rename"}).to_string()))
     .unwrap();
     let rename_handle = tokio::spawn(async move { app.oneshot(rename_request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
 
     let app = context.app.clone();
     let delete_rename_request = operation_header(authenticated(
@@ -8216,7 +8216,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
         "delete must not interleave between rename commit and canonical fetch"
     );
 
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     let renamed = rename_handle.await.unwrap();
     assert_eq!(renamed.status(), StatusCode::OK);
     let renamed_body = json(renamed).await;
@@ -8508,14 +8508,14 @@ async fn ai_session_delete_timeout_leaves_durable_state_unchanged() {
 #[tokio::test]
 async fn cancelled_ai_memory_mutation_still_completes_owned_worker() {
     let context = TestContext::new();
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let request = operation_header(authenticated(Method::POST, "/api/v1/ai/memories"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({"content":"detached-memory"}).to_string()))
         .unwrap();
     let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
     let listed = context
         .state
         .service
@@ -8530,7 +8530,7 @@ async fn cancelled_ai_memory_mutation_still_completes_owned_worker() {
     assert!(!context.state.ai_runtime().is_accepting());
     handler.abort();
     assert!(handler.await.unwrap_err().is_cancelled());
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     tokio::time::timeout(Duration::from_secs(1), async {
         while !context.state.ai_runtime().is_accepting() {
             tokio::task::yield_now().await;

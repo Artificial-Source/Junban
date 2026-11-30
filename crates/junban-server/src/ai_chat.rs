@@ -320,7 +320,8 @@ where
     tokio::spawn(async move {
         #[cfg(test)]
         setup_state
-            .ai_response_setup_test_gate
+            .test_hooks
+            .ai_response_setup
             .pause(crate::AiResponseSetupStage::BeforeCommit)
             .await;
         let prepared = match prepare.await {
@@ -346,7 +347,8 @@ where
         let running = prepared.run;
         #[cfg(test)]
         setup_state
-            .ai_response_setup_test_gate
+            .test_hooks
+            .ai_response_setup
             .pause(crate::AiResponseSetupStage::AfterCommit)
             .await;
         let guard = match setup_state
@@ -393,7 +395,8 @@ where
         };
         #[cfg(test)]
         setup_state
-            .ai_response_setup_test_gate
+            .test_hooks
+            .ai_response_setup
             .pause(crate::AiResponseSetupStage::AfterAdmission)
             .await;
         let _ = ready_sender.send(Ok(permit));

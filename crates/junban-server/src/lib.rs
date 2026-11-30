@@ -592,30 +592,29 @@ pub struct ServerState {
     /// Durable event wake driver; absent until the graph first leaves Dormant.
     #[cfg(feature = "plugin-sdk")]
     plugin_event_worker: Arc<Mutex<Option<RunningPluginEventWorker>>>,
-    /// Counts durable event workers spawned by this state (tests only).
-    #[cfg(all(feature = "plugin-sdk", test))]
-    plugin_event_worker_starts: Arc<AtomicUsize>,
-    /// Counts event-driven runtime reconciliations (tests only).
-    #[cfg(all(feature = "plugin-sdk", test))]
-    plugin_event_reconciliations: Arc<AtomicUsize>,
-    #[cfg(all(feature = "plugin-sdk", test))]
-    plugin_event_reconciled: Arc<Notify>,
     /// Serializes atomic AI/speech lifecycle transitions against shutdown.
     ai_speech_transition: Arc<Mutex<()>>,
     /// Serializes confirmed AI/voice reconfiguration and consistent config reads.
     pub(crate) ai_reconfigure: Arc<AsyncMutex<()>>,
     #[cfg(test)]
-    pub(crate) ai_reconfigure_test_gate: Arc<AiReconfigureTestGate>,
-    #[cfg(test)]
-    pub(crate) ai_response_setup_test_gate: Arc<AiResponseSetupTestGate>,
-    /// Counts successful post-drop allocator reclaim hooks (tests only).
-    #[cfg(test)]
-    pub(crate) allocator_reclaim_calls: Arc<AtomicUsize>,
-    /// Counts successful post-commit SQLite pager release hooks (tests only).
-    #[cfg(test)]
-    pub(crate) pager_release_calls: Arc<AtomicUsize>,
+    test_hooks: Arc<ServerTestHooks>,
     /// Random per-process instance id shared with runtime metadata and health.
     instance_id: Arc<str>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct ServerTestHooks {
+    ai_reconfigure: AiReconfigureTestGate,
+    ai_response_setup: AiResponseSetupTestGate,
+    allocator_reclaim_calls: AtomicUsize,
+    pager_release_calls: AtomicUsize,
+    #[cfg(feature = "plugin-sdk")]
+    plugin_event_worker_starts: AtomicUsize,
+    #[cfg(feature = "plugin-sdk")]
+    plugin_event_reconciliations: AtomicUsize,
+    #[cfg(feature = "plugin-sdk")]
+    plugin_event_reconciled: Notify,
 }
 
 struct RunningReminderCoordinator {
@@ -722,22 +721,10 @@ impl ServerState {
             plugin_reconfigure: Arc::new(AsyncMutex::new(())),
             #[cfg(feature = "plugin-sdk")]
             plugin_event_worker: Arc::new(Mutex::new(None)),
-            #[cfg(all(feature = "plugin-sdk", test))]
-            plugin_event_worker_starts: Arc::new(AtomicUsize::new(0)),
-            #[cfg(all(feature = "plugin-sdk", test))]
-            plugin_event_reconciliations: Arc::new(AtomicUsize::new(0)),
-            #[cfg(all(feature = "plugin-sdk", test))]
-            plugin_event_reconciled: Arc::new(Notify::new()),
             ai_speech_transition: Arc::new(Mutex::new(())),
             ai_reconfigure: Arc::new(AsyncMutex::new(())),
             #[cfg(test)]
-            ai_reconfigure_test_gate: Arc::new(AiReconfigureTestGate::default()),
-            #[cfg(test)]
-            ai_response_setup_test_gate: Arc::new(AiResponseSetupTestGate::default()),
-            #[cfg(test)]
-            allocator_reclaim_calls: Arc::new(AtomicUsize::new(0)),
-            #[cfg(test)]
-            pager_release_calls: Arc::new(AtomicUsize::new(0)),
+            test_hooks: Arc::default(),
             instance_id: Arc::from(generate_instance_id()),
         })
     }
@@ -834,7 +821,9 @@ impl ServerState {
         // Outside `ai_speech_transition`: glibc heap walks must not stall permanent drain.
         reclaim_allocator_after_runtime_drop();
         #[cfg(test)]
-        self.allocator_reclaim_calls.fetch_add(1, Ordering::SeqCst);
+        self.test_hooks
+            .allocator_reclaim_calls
+            .fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -874,20 +863,24 @@ impl ServerState {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn allocator_reclaim_calls(&self) -> usize {
-        self.allocator_reclaim_calls.load(Ordering::SeqCst)
+        self.test_hooks
+            .allocator_reclaim_calls
+            .load(Ordering::SeqCst)
     }
 
     /// Test-only observation of successful post-commit SQLite pager release hooks.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn pager_release_calls(&self) -> usize {
-        self.pager_release_calls.load(Ordering::SeqCst)
+        self.test_hooks.pager_release_calls.load(Ordering::SeqCst)
     }
 
     /// Test-only counter for a successful `release_cached_memory` after reconfigure commit.
     #[cfg(test)]
     pub(crate) fn record_pager_release_success(&self) {
-        self.pager_release_calls.fetch_add(1, Ordering::SeqCst);
+        self.test_hooks
+            .pager_release_calls
+            .fetch_add(1, Ordering::SeqCst);
     }
 
     /// Recover every exact consumed mutation approval before any normal service starts.
@@ -1230,9 +1223,7 @@ impl ServerState {
         let worker_cancel = cancel.clone();
         let (retry, mut deadlines) = tokio::sync::watch::channel(next_retry);
         #[cfg(test)]
-        let reconciliations = Arc::clone(&self.plugin_event_reconciliations);
-        #[cfg(test)]
-        let reconciled = Arc::clone(&self.plugin_event_reconciled);
+        let hooks = Arc::clone(&self.test_hooks);
         let handle = tokio::spawn(async move {
             let mut next_retry = next_retry;
             loop {
@@ -1280,8 +1271,10 @@ impl ServerState {
                 }
                 #[cfg(test)]
                 {
-                    reconciliations.fetch_add(1, Ordering::SeqCst);
-                    reconciled.notify_waiters();
+                    hooks
+                        .plugin_event_reconciliations
+                        .fetch_add(1, Ordering::SeqCst);
+                    hooks.plugin_event_reconciled.notify_waiters();
                 }
             }
         });
@@ -1291,7 +1284,8 @@ impl ServerState {
             handle,
         });
         #[cfg(test)]
-        self.plugin_event_worker_starts
+        self.test_hooks
+            .plugin_event_worker_starts
             .fetch_add(1, Ordering::SeqCst);
     }
 
@@ -1309,15 +1303,17 @@ impl ServerState {
     #[cfg(all(feature = "plugin-sdk", test))]
     #[must_use]
     pub(crate) fn plugin_event_worker_starts(&self) -> usize {
-        self.plugin_event_worker_starts.load(Ordering::SeqCst)
+        self.test_hooks
+            .plugin_event_worker_starts
+            .load(Ordering::SeqCst)
     }
 
     /// Wait until the event worker completes another reconciliation (tests only).
     #[cfg(all(feature = "plugin-sdk", test))]
     pub(crate) async fn wait_for_plugin_event_reconciliation(&self, after: usize) {
         loop {
-            let notified = self.plugin_event_reconciled.notified();
-            if self.plugin_event_reconciliations.load(Ordering::SeqCst) > after {
+            let notified = self.test_hooks.plugin_event_reconciled.notified();
+            if self.plugin_event_reconciliations() > after {
                 return;
             }
             notified.await;
@@ -1328,7 +1324,9 @@ impl ServerState {
     #[cfg(all(feature = "plugin-sdk", test))]
     #[must_use]
     pub(crate) fn plugin_event_reconciliations(&self) -> usize {
-        self.plugin_event_reconciliations.load(Ordering::SeqCst)
+        self.test_hooks
+            .plugin_event_reconciliations
+            .load(Ordering::SeqCst)
     }
 
     /// Drain the plugin graph and join its event driver. Safe for repeated calls.

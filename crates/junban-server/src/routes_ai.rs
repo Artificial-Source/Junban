@@ -1529,7 +1529,7 @@ pub async fn create_ai_session(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
-    state.ai_reconfigure_test_gate.pause_after_commit().await;
+    state.test_hooks.ai_reconfigure.pause_after_commit().await;
     let response = session_mutation_response(&state, mutation, &request_id).await?;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -1611,7 +1611,7 @@ pub async fn patch_ai_session(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
-    state.ai_reconfigure_test_gate.pause_after_commit().await;
+    state.test_hooks.ai_reconfigure.pause_after_commit().await;
     Ok(Json(
         session_mutation_response(&state, mutation, &request_id).await?,
     ))
@@ -2100,7 +2100,8 @@ where
         let result = commit.await;
         #[cfg(test)]
         worker_state
-            .ai_reconfigure_test_gate
+            .test_hooks
+            .ai_reconfigure
             .pause_after_commit()
             .await;
         // After runtime drop + durable commit: best-effort pager reclaim. Must not

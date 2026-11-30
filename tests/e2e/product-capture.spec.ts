@@ -3,8 +3,12 @@ import type { TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
-test.beforeEach(async () => { server = await startServer({ seed: false }); });
-test.afterEach(async () => { await server?.cleanup(); });
+test.beforeEach(async () => {
+  server = await startServer({ seed: false });
+});
+test.afterEach(async () => {
+  await server?.cleanup();
+});
 
 async function open(page: Page, path: string) {
   await page.goto(appUrlWithToken(server.baseUrl, server.token, path));
@@ -19,7 +23,9 @@ async function tasks() {
   return result.tasks;
 }
 
-test("Today shows defaults and one destination toast; Show preserves receipt Undo", async ({ page }) => {
+test("Today shows defaults and one destination toast; Show preserves receipt Undo", async ({
+  page,
+}) => {
   await open(page, "/today");
   const main = page.getByRole("main");
   const input = main.getByRole("textbox", { name: "Task", exact: true });
@@ -42,7 +48,9 @@ test("Today shows defaults and one destination toast; Show preserves receipt Und
   expect((await tasks()).map(({ title }) => title)).toEqual(["Take out recycling"]);
 });
 
-test("discarded tag and task replies replay the exact original key and resolved body", async ({ page }) => {
+test("discarded tag and task replies replay the exact original key and resolved body", async ({
+  page,
+}) => {
   const calls: Array<{ path: string; key: string | undefined; body: string | null }> = [];
   const recordLostFirstReply = async (path: "tags" | "tasks") => {
     await page.route(`**/api/v1/${path}`, async (route) => {
@@ -90,13 +98,19 @@ test("discarded tag and task replies replay the exact original key and resolved 
 
 test.describe("phone capture", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  test("inline and modal correction return focus to the source without submitting", async ({ page }) => {
+  test("inline and modal correction return focus to the source without submitting", async ({
+    page,
+  }) => {
     await open(page, "/inbox");
     const main = page.getByRole("main");
     const field = main.getByRole("textbox", { name: "Task", exact: true });
     await field.fill("📚 Read p1 p2");
     await main.getByRole("button", { name: /P2.*select p2/i }).tap();
-    expect(await field.evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart!, input.selectionEnd!))).toBe("p2");
+    expect(
+      await field.evaluate((input: HTMLInputElement) =>
+        input.value.slice(input.selectionStart!, input.selectionEnd!),
+      ),
+    ).toBe("p2");
     await main.getByRole("button", { name: 'Keep "p1", "p2" as text' }).press("Space");
     await expect(field).toBeFocused();
     await expect(field).toHaveValue("📚 Read \\p1 \\p2");
@@ -105,7 +119,9 @@ test.describe("phone capture", () => {
     await expect(main.getByText("📚 Read p1 p2", { exact: true })).toBeVisible();
 
     await open(page, "/calendar");
-    const opener = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Add task" });
+    const opener = page
+      .getByRole("navigation", { name: "Mobile navigation" })
+      .getByRole("button", { name: "Add task" });
     await opener.focus();
     await opener.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Quick Add" });

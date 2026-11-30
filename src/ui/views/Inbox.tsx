@@ -68,7 +68,12 @@ export function Inbox({
           </span>
         )}
       </div>
-      <TaskInput origin={{ name: "inbox" }} ownerDate={asOfDate} firstRun autoFocusTrigger={autoFocusTrigger} />
+      <TaskInput
+        origin={{ name: "inbox" }}
+        ownerDate={asOfDate}
+        firstRun
+        autoFocusTrigger={autoFocusTrigger}
+      />
       <TaskViewResults query={query}>
         <TaskList
           tasks={inboxTasks}
@@ -78,7 +83,11 @@ export function Inbox({
           selectedTaskIds={selectedTaskIds}
           onMultiSelect={onMultiSelect}
           emptyMessage={nextCursor || error ? null : "Your inbox is empty."}
-          emptyDescription={showGettingStarted ? undefined : "Add a task above to keep it here until you choose a project."}
+          emptyDescription={
+            showGettingStarted
+              ? undefined
+              : "Add a task above to keep it here until you choose a project."
+          }
           todayKey={today}
           tagMap={tagMap}
           onIndent={indent}

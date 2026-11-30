@@ -10,16 +10,25 @@ const parse = vi.fn();
 const prepare = vi.fn();
 const save = vi.fn();
 const refreshTaskViews = vi.fn().mockResolvedValue(undefined);
-const taskQuery = { tasks: [], loading: false, error: null as string | null, asOfDate: "2026-11-25", nextCursor: null, loadingMore: false };
+const taskQuery = {
+  tasks: [],
+  loading: false,
+  error: null as string | null,
+  asOfDate: "2026-11-25",
+  nextCursor: null,
+  loadingMore: false,
+};
 vi.mock("../hooks/useViewTasks", () => ({
   useViewTasks: () => ({ ...taskQuery, reload: vi.fn(), loadMore: vi.fn() }),
 }));
 vi.mock("../hooks/useHierarchyActions", () => ({ useHierarchyActions: () => ({}) }));
 vi.mock("../api/client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../api/client")>(),
+  ...(await importOriginal<typeof import("../api/client")>()),
   parseQuickEntry: (...args: unknown[]) => parse(...args),
 }));
-vi.mock("../hooks/useTaskMutations", () => ({ useTaskMutations: () => ({ prepareCapture: prepare }) }));
+vi.mock("../hooks/useTaskMutations", () => ({
+  useTaskMutations: () => ({ prepareCapture: prepare }),
+}));
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
     catalog: { projects: [], tags: [] },
@@ -39,7 +48,9 @@ function edit(text: string) {
 }
 
 function submit() {
-  container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  container
+    .querySelector("form")!
+    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 }
 
 beforeEach(() => {
@@ -64,7 +75,11 @@ afterEach(() => {
 
 it("shows pending metadata before submitting and restores all duplicate source words literally", async () => {
   parse.mockResolvedValue({
-    title: "📚 Read", someday: false, tag_names: [], priority: 2, due_date: "2026-11-25",
+    title: "📚 Read",
+    someday: false,
+    tag_names: [],
+    priority: 2,
+    due_date: "2026-11-25",
     tokens: [
       { field: "priority", start: 8, end: 10 },
       { field: "due_date", start: 11, end: 19 },
@@ -87,9 +102,15 @@ it("shows pending metadata before submitting and restores all duplicate source w
 });
 
 it("submits a plain Today title on the first Enter and uses the confirmed date", async () => {
-  act(() => root.render(createElement(TaskInput, {
-    origin: { name: "today" }, todayDefault: true, ownerDate: "2026-11-25",
-  })));
+  act(() =>
+    root.render(
+      createElement(TaskInput, {
+        origin: { name: "today" },
+        todayDefault: true,
+        ownerDate: "2026-11-25",
+      }),
+    ),
+  );
   parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
   act(() => edit("Read"));
   await act(async () => submit());
@@ -115,14 +136,26 @@ it("does not parse or submit during text composition", async () => {
 
 it("keeps previous chips disabled and ignores an older reply after editing", async () => {
   let resolveOld!: (reply: unknown) => void;
-  parse.mockResolvedValueOnce({
-    title: "Read", someday: false, tag_names: [], priority: 2,
-    tokens: [{ field: "priority", start: 5, end: 7 }],
-  }).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+  parse
+    .mockResolvedValueOnce({
+      title: "Read",
+      someday: false,
+      tag_names: [],
+      priority: 2,
+      tokens: [{ field: "priority", start: 5, end: 7 }],
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        }),
+    )
     .mockResolvedValueOnce({ title: "New title", someday: false, tag_names: [], tokens: [] });
   act(() => edit("Read p2"));
   await act(async () => vi.advanceTimersByTimeAsync(200));
-  const p2 = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("P2"))!;
+  const p2 = [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("P2"),
+  )!;
   act(() => edit("First draft"));
   expect(p2.disabled).toBe(true);
   await act(async () => vi.advanceTimersByTimeAsync(200));
@@ -140,12 +173,16 @@ it("keeps an unconfirmed draft locked and replays without parsing or preparing a
   await act(async () => submit());
   expect(input.value).toBe("Read");
   expect(input.readOnly).toBe(true);
-  const checkList = [...container.querySelectorAll("button")].find((btn) => btn.textContent === "Check the list")!;
+  const checkList = [...container.querySelectorAll("button")].find(
+    (btn) => btn.textContent === "Check the list",
+  )!;
   await act(async () => checkList.click());
   expect(refreshTaskViews).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("Read");
   expect(input.readOnly).toBe(true);
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t confirm the save");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn’t confirm the save",
+  );
   await act(async () => submit());
   expect(save).toHaveBeenCalledTimes(2);
   expect(prepare).toHaveBeenCalledTimes(1);

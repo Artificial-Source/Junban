@@ -81,7 +81,11 @@ export function Board({
       aria-describedby={hasMoreColumns ? hintId : undefined}
       tabIndex={hasMoreColumns ? 0 : undefined}
     >
-      {hasMoreColumns && <p id={hintId} className="sr-only">Scroll for more columns.</p>}
+      {hasMoreColumns && (
+        <p id={hintId} className="sr-only">
+          Scroll for more columns.
+        </p>
+      )}
       <BoardColumn
         columnId="none"
         title="No Section"
@@ -168,9 +172,7 @@ function BoardColumn({
       }}
       className={`flex shrink-0 flex-col rounded-lg bg-surface-secondary p-3 md:w-full md:min-w-[280px] md:max-w-[320px] ${
         columns.length > 1 ? "w-[calc(100%-3rem)] snap-start last:snap-end" : "w-full"
-      } ${
-        isDragOver ? "ring-2 ring-accent-action/40" : ""
-      }`}
+      } ${isDragOver ? "ring-2 ring-accent-action/40" : ""}`}
     >
       <h3 className="mb-2 text-sm font-semibold text-on-surface-secondary">
         {title}
@@ -195,7 +197,11 @@ function BoardColumn({
           <EmptyState
             compact
             title="No tasks in this column."
-            description={columns.length > 1 ? "Move a task here from another column." : "Add a task to this project to get started."}
+            description={
+              columns.length > 1
+                ? "Move a task here from another column."
+                : "Add a task to this project to get started."
+            }
           />
         )}
       </div>

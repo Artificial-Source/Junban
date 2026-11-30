@@ -55,7 +55,11 @@ export function TaskViewResults({
   children: ReactNode;
 }) {
   if (query.loading) {
-    return <p className="text-sm text-on-surface-muted" role="status">Loading tasks…</p>;
+    return (
+      <p className="text-sm text-on-surface-muted" role="status">
+        Loading tasks…
+      </p>
+    );
   }
   return (
     <>

@@ -116,8 +116,15 @@ function taskMutation(): MutationResponse {
       snapshot: {
         resource_type: "task",
         task: {
-          id: "task-1", title: "Buy milk", description: "", status: "pending", someday: false,
-          tag_ids: [], sort_order: 0, revision: 3, created_at: "2026-07-28T00:00:00Z",
+          id: "task-1",
+          title: "Buy milk",
+          description: "",
+          status: "pending",
+          someday: false,
+          tag_ids: [],
+          sort_order: 0,
+          revision: 3,
+          created_at: "2026-07-28T00:00:00Z",
           updated_at: "2026-07-28T00:00:00Z",
         },
       },
@@ -137,23 +144,33 @@ describe("useTaskMutations", () => {
     root = createRoot(container);
     runMutation.mockReset();
     let sequence = 0;
-    submitMutation.mockReset().mockImplementation(async (
-      execute: (operationId: string, epoch: string) => Promise<MutationResponse>,
-    ) => {
-      const operationId = `operation-${++sequence}`;
-      try {
-        return { status: "confirmed", operationId, receipt: await execute(operationId, "epoch-1") };
-      } catch (error) {
-        if (error instanceof NetworkError) {
-          retryMutation.mockImplementationOnce(async (id: string) => {
-            expect(id).toBe(operationId);
-            return { status: "confirmed", operationId, receipt: await execute(operationId, "epoch-1") };
-          });
-          return { status: "outcome-unknown", operationId };
-        }
-        return { status: "rejected", operationId, error };
-      }
-    });
+    submitMutation
+      .mockReset()
+      .mockImplementation(
+        async (execute: (operationId: string, epoch: string) => Promise<MutationResponse>) => {
+          const operationId = `operation-${++sequence}`;
+          try {
+            return {
+              status: "confirmed",
+              operationId,
+              receipt: await execute(operationId, "epoch-1"),
+            };
+          } catch (error) {
+            if (error instanceof NetworkError) {
+              retryMutation.mockImplementationOnce(async (id: string) => {
+                expect(id).toBe(operationId);
+                return {
+                  status: "confirmed",
+                  operationId,
+                  receipt: await execute(operationId, "epoch-1"),
+                };
+              });
+              return { status: "outcome-unknown", operationId };
+            }
+            return { status: "rejected", operationId, error };
+          }
+        },
+      );
     retryMutation.mockReset();
     forgetMutation.mockReset();
     refreshCatalog.mockReset();
@@ -217,24 +234,25 @@ describe("useTaskMutations", () => {
       );
     });
 
-
     await act(async () => {
-      const outcome = await api.prepareCapture(
-        quickEntry({
-          title: "Buy milk",
-          priority: 2,
-          due_date: "2026-07-29",
-          someday: false,
-          estimated_minutes: 15,
-          dread: 3,
-          recurrence_rule: "weekly",
-          tag_names: ["groceries"],
-          project_name: "home",
-        }),
-        { description: "from-view" },
-        null,
-        null,
-      ).save();
+      const outcome = await api
+        .prepareCapture(
+          quickEntry({
+            title: "Buy milk",
+            priority: 2,
+            due_date: "2026-07-29",
+            someday: false,
+            estimated_minutes: 15,
+            dread: 3,
+            recurrence_rule: "weekly",
+            tag_names: ["groceries"],
+            project_name: "home",
+          }),
+          { description: "from-view" },
+          null,
+          null,
+        )
+        .save();
       expect(outcome.status).toBe("confirmed");
     });
 
@@ -276,7 +294,11 @@ describe("useTaskMutations", () => {
       await api.prepareCapture(quickEntry({ tag_names: ["errands"] }), {}, null, null).save();
     });
 
-    expect(createTagApi).toHaveBeenCalledWith({ name: "errands", color: "#8a2be2" }, "operation-1", "epoch-1");
+    expect(createTagApi).toHaveBeenCalledWith(
+      { name: "errands", color: "#8a2be2" },
+      "operation-1",
+      "epoch-1",
+    );
     const [body] = createTaskApi.mock.calls[0] as [Record<string, unknown>, string];
     expect(body.tag_ids).toEqual(["tag-new"]);
   });
@@ -293,9 +315,14 @@ describe("useTaskMutations", () => {
     });
     const raced = makeTag("tag-raced", "shared");
 
-    createTagApi.mockRejectedValueOnce(new ApiError("tag already exists", {
-      status: 409, code: "conflict", retryable: false, requestId: "test",
-    }));
+    createTagApi.mockRejectedValueOnce(
+      new ApiError("tag already exists", {
+        status: 409,
+        code: "conflict",
+        retryable: false,
+        requestId: "test",
+      }),
+    );
     getCatalog.mockResolvedValue(makeCatalog({ tags: [raced], revision: 9 }));
 
     await act(async () => {
@@ -322,8 +349,13 @@ describe("useTaskMutations", () => {
       );
     });
 
-    const ambiguous = await api.prepareCapture(quickEntry({ project_name: "Work" }), {}, null, null).save();
-    expect(ambiguous).toMatchObject({ status: "rejected", error: expect.objectContaining({ message: expect.stringMatching(/Ambiguous project/) }) });
+    const ambiguous = await api
+      .prepareCapture(quickEntry({ project_name: "Work" }), {}, null, null)
+      .save();
+    expect(ambiguous).toMatchObject({
+      status: "rejected",
+      error: expect.objectContaining({ message: expect.stringMatching(/Ambiguous project/) }),
+    });
     expect(createTaskApi).not.toHaveBeenCalled();
 
     catalogState = makeCatalog({ projects: [] });
@@ -335,8 +367,13 @@ describe("useTaskMutations", () => {
         }),
       );
     });
-    const missing = await api.prepareCapture(quickEntry({ project_name: "Missing" }), {}, null, null).save();
-    expect(missing).toMatchObject({ status: "rejected", error: expect.objectContaining({ message: expect.stringMatching(/Unknown project/) }) });
+    const missing = await api
+      .prepareCapture(quickEntry({ project_name: "Missing" }), {}, null, null)
+      .save();
+    expect(missing).toMatchObject({
+      status: "rejected",
+      error: expect.objectContaining({ message: expect.stringMatching(/Unknown project/) }),
+    });
     expect(createTaskApi).not.toHaveBeenCalled();
   });
 
@@ -348,7 +385,12 @@ describe("useTaskMutations", () => {
       return result;
     });
     createTaskApi.mockRejectedValueOnce(new NetworkError("task response lost"));
-    const frozen = api.prepareCapture(quickEntry({ tag_names: ["errands"] }), {}, { name: "inbox" }, null);
+    const frozen = api.prepareCapture(
+      quickEntry({ tag_names: ["errands"] }),
+      {},
+      { name: "inbox" },
+      null,
+    );
     expect(await frozen.save()).toEqual({ status: "unconfirmed", operationId: "operation-1" });
     expect(createTaskApi).not.toHaveBeenCalled();
     expect(await frozen.save()).toEqual({ status: "unconfirmed", operationId: "operation-2" });

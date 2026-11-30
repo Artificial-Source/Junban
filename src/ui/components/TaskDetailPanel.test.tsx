@@ -24,7 +24,9 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
 }
 
 const patchTask =
-  vi.fn<(taskId: string, body: unknown, operationId: string, epoch: string) => Promise<MutationResponse>>();
+  vi.fn<
+    (taskId: string, body: unknown, operationId: string, epoch: string) => Promise<MutationResponse>
+  >();
 const deleteTask = vi.fn<(taskId: string) => Promise<MutationResponse | null>>();
 const completeTask = vi.fn();
 const uncompleteTask = vi.fn();
@@ -130,7 +132,9 @@ vi.mock("../api/client", async () => {
     listTaskReminders: (...args: unknown[]) => listTaskReminders(...args),
     rescheduleReminder: (...args: unknown[]) => rescheduleReminder(...args),
     dismissReminder: (...args: unknown[]) => dismissReminder(...args),
-    previewTaskRecurrence: vi.fn().mockResolvedValue({ base_revision: 1, as_of_date: "2026-07-23", occurrences: [] }),
+    previewTaskRecurrence: vi
+      .fn()
+      .mockResolvedValue({ base_revision: 1, as_of_date: "2026-07-23", occurrences: [] }),
     generateOperationId: () => "op-retry",
   };
 });
@@ -612,7 +616,11 @@ describe("TaskDetailPanel", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Edit reminder"]')!.click(),
     );
     const start = Date.now();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Snooze reminder"] > button')!.click());
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Snooze reminder"] > button')!
+        .click(),
+    );
     const snoozed = Date.parse(rescheduleReminder.mock.calls[0]?.[1]?.remind_at);
     expect(snoozed).toBeGreaterThanOrEqual(start + 3_600_000);
     expect(snoozed).toBeLessThanOrEqual(Date.now() + 3_600_000);

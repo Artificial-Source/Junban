@@ -66,43 +66,48 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
   const projects = catalog?.projects ?? [];
   const tags = catalog?.tags ?? [];
 
-  const load = useCallback(async (background = false) => {
-    const seq = ++requestSeq.current;
-    if (!background) setLoading(true);
-    setError(null);
-    try {
-      const response = await listCalendarTasks({
-        from: range.from,
-        to: range.to,
-        ...(projectId ? { project_id: projectId } : {}),
-      });
-      if (seq !== requestSeq.current) return;
-      setHasLoaded(true);
-      setTasks(
-        [...response.tasks].sort(
-          (left, right) =>
-            (left.priority ?? 5) - (right.priority ?? 5) ||
-            left.sort_order - right.sort_order ||
-            left.id.localeCompare(right.id),
-        ),
-      );
-    } catch (caught) {
-      if (seq !== requestSeq.current) return;
-      if (caught instanceof ApiError) {
-        setError(caught.message);
-      } else {
-        setError("Could not load calendar tasks.");
+  const load = useCallback(
+    async (background = false) => {
+      const seq = ++requestSeq.current;
+      if (!background) setLoading(true);
+      setError(null);
+      try {
+        const response = await listCalendarTasks({
+          from: range.from,
+          to: range.to,
+          ...(projectId ? { project_id: projectId } : {}),
+        });
+        if (seq !== requestSeq.current) return;
+        setHasLoaded(true);
+        setTasks(
+          [...response.tasks].sort(
+            (left, right) =>
+              (left.priority ?? 5) - (right.priority ?? 5) ||
+              left.sort_order - right.sort_order ||
+              left.id.localeCompare(right.id),
+          ),
+        );
+      } catch (caught) {
+        if (seq !== requestSeq.current) return;
+        if (caught instanceof ApiError) {
+          setError(caught.message);
+        } else {
+          setError("Could not load calendar tasks.");
+        }
+        if (!background) setTasks([]);
+      } finally {
+        if (seq === requestSeq.current) setLoading(false);
       }
-      if (!background) setTasks([]);
-    } finally {
-      if (seq === requestSeq.current) setLoading(false);
-    }
-  }, [range.from, range.to, projectId]);
+    },
+    [range.from, range.to, projectId],
+  );
 
   useEffect(() => {
     setHasLoaded(false);
     void load();
-    return () => { requestSeq.current++; };
+    return () => {
+      requestSeq.current++;
+    };
   }, [load]);
 
   const taskCount = useMemo(() => {

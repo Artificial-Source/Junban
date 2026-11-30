@@ -4,8 +4,12 @@ import type { MutationResponse, TaskDto, TaskListResponse } from "../../src/ui/a
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
-test.beforeEach(async () => { server = await startServer({ seed: false }); });
-test.afterEach(async () => { await server?.cleanup(); });
+test.beforeEach(async () => {
+  server = await startServer({ seed: false });
+});
+test.afterEach(async () => {
+  await server?.cleanup();
+});
 
 async function owner<T>(path: string, method = "GET", body?: object): Promise<T> {
   const response = await fetch(`${server.baseUrl}/api/v1${path}`, {
@@ -32,8 +36,14 @@ async function open(page: Page, path: string) {
   await page.goto(appUrlWithToken(server.baseUrl, server.token, path));
 }
 
-test("the short-month successor keeps its anchor through edit, completion and Undo", async ({ page }) => {
-  const first = await createTask({ title: "Close the books", due_date: "2027-01-31", recurrence_rule: "monthly" });
+test("the short-month successor keeps its anchor through edit, completion and Undo", async ({
+  page,
+}) => {
+  const first = await createTask({
+    title: "Close the books",
+    due_date: "2027-01-31",
+    recurrence_rule: "monthly",
+  });
   await owner<MutationResponse>(`/tasks/${first.id}/complete`, "POST");
   const list = await owner<TaskListResponse>("/tasks?status=pending");
   const february = list.tasks.find((task) => task.due_date === "2027-02-28")!;
@@ -41,9 +51,14 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await open(page, `/tasks/${february.id}`);
   const recurrence = page.getByRole("button", { name: "Recurrence", exact: true });
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
-  await expect(page.locator('[aria-label^="Next possible dates:"]')).toHaveAttribute("aria-label", /Mar 31.*Apr 30.*May 31/);
+  await expect(page.locator('[aria-label^="Next possible dates:"]')).toHaveAttribute(
+    "aria-label",
+    /Mar 31.*Apr 30.*May 31/,
+  );
   expect((await owner<TaskDto>(`/tasks/${february.id}`)).revision).toBe(february.revision);
-  expect((await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id)).toEqual([february.id]);
+  expect(
+    (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id),
+  ).toEqual([february.id]);
   await recurrence.press("Enter");
   const picker = page.getByRole("dialog", { name: "Recurrence", exact: true });
   await expect(picker).toBeVisible();
@@ -55,18 +70,35 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Task updated", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Complete task: Close the month", exact: true }).click();
-  await expect.poll(async () => (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ due_date }) => due_date)).toEqual(["2027-03-31"]);
+  await expect
+    .poll(async () =>
+      (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(
+        ({ due_date }) => due_date,
+      ),
+    )
+    .toEqual(["2027-03-31"]);
   const completion = page.getByText("Task completed", { exact: true }).locator("..");
   await completion.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect.poll(async () => (await owner<TaskDto>(`/tasks/${february.id}`)).status).toBe("pending");
+  await expect
+    .poll(async () => (await owner<TaskDto>(`/tasks/${february.id}`)).status)
+    .toBe("pending");
   expect((await owner<TaskDto>(`/tasks/${february.id}`)).title).toBe("Close the month");
-  expect((await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id)).toEqual([february.id]);
+  expect(
+    (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id),
+  ).toEqual([february.id]);
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
 });
 
 test.describe("local reminder", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: "America/New_York" });
-  test("tomorrow snoozes to 09:00 across spring DST without changing the due date", async ({ page }) => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    timezoneId: "America/New_York",
+  });
+  test("tomorrow snoozes to 09:00 across spring DST without changing the due date", async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date("2026-03-07T17:00:00Z"));
     const task = await createTask({ title: "Move the reminder only", due_date: "2026-03-05" });
     await owner<MutationResponse>(`/tasks/${task.id}/reminders/reschedule`, "POST", {
@@ -94,11 +126,13 @@ async function swipeToNext(page: Page, track: Locator) {
   const client = await page.context().newCDPSession(page);
   try {
     await client.send("Input.dispatchTouchEvent", {
-      type: "touchStart", touchPoints: [{ x: x + width - 15, y: y + 75 }],
+      type: "touchStart",
+      touchPoints: [{ x: x + width - 15, y: y + 75 }],
     });
     for (let i = 1; i <= 8; i++) {
       await client.send("Input.dispatchTouchEvent", {
-        type: "touchMove", touchPoints: [{ x: x + width - 15 - (width - 30) * i / 8, y: y + 75 }],
+        type: "touchMove",
+        touchPoints: [{ x: x + width - 15 - ((width - 30) * i) / 8, y: y + 75 }],
       });
     }
     await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -108,10 +142,18 @@ async function swipeToNext(page: Page, track: Locator) {
 }
 
 test.describe("phone planning lanes", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: "UTC" });
-  test("Week starts at selected Wednesday across a year boundary and can reach its last day", async ({ page }) => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    timezoneId: "UTC",
+  });
+  test("Week starts at selected Wednesday across a year boundary and can reach its last day", async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date("2026-12-30T12:00:00Z"));
-    const title = "A long ordinary task title that should wrap comfortably inside the narrow calendar day";
+    const title =
+      "A long ordinary task title that should wrap comfortably inside the narrow calendar day";
     await createTask({ title, due_date: "2026-12-30" });
     await page.setViewportSize({ width: 320, height: 780 });
     let refuseRange = true;
@@ -121,7 +163,10 @@ test.describe("phone planning lanes", () => {
       refuseRange = false;
       await route.fulfill({
         status: 503,
-        json: { request_id: "test-range", error: { code: "unavailable", message: "Calendar range unavailable", retryable: false } },
+        json: {
+          request_id: "test-range",
+          error: { code: "unavailable", message: "Calendar range unavailable", retryable: false },
+        },
       });
     });
     await open(page, "/calendar");
@@ -154,12 +199,25 @@ test.describe("phone planning lanes", () => {
     await expect(page.getByRole("heading", { name: /Jan.*2027/ })).toBeVisible();
   });
 
-  test("Board peeks at the next column, stays scrolled after a live edit and can move to the empty lane", async ({ page }) => {
-    const project = await owner<MutationResponse>("/projects", "POST", { name: "Packing", color: "#3366ff", view: "board" });
+  test("Board peeks at the next column, stays scrolled after a live edit and can move to the empty lane", async ({
+    page,
+  }) => {
+    const project = await owner<MutationResponse>("/projects", "POST", {
+      name: "Packing",
+      color: "#3366ff",
+      view: "board",
+    });
     const projectId = project.event.affected.project_ids![0]!;
-    const section = await owner<MutationResponse>("/sections", "POST", { name: "Ready", project_id: projectId });
+    const section = await owner<MutationResponse>("/sections", "POST", {
+      name: "Ready",
+      project_id: projectId,
+    });
     const sectionId = section.event.affected.section_ids![0]!;
-    const task = await createTask({ title: "Pack an umbrella", section_id: sectionId, project_id: projectId });
+    const task = await createTask({
+      title: "Pack an umbrella",
+      section_id: sectionId,
+      project_id: projectId,
+    });
     await open(page, `/projects/${projectId}/board`);
     const board = page.getByRole("region", { name: "Packing board" });
     const noSection = board.getByRole("region", { name: "No Section board column" });
@@ -177,11 +235,19 @@ test.describe("phone planning lanes", () => {
     expect(await board.evaluate((node) => node.scrollLeft)).toBe(scrolled);
     await move.tap();
     await page.getByRole("menuitem", { name: "No Section", exact: true }).tap();
-    await expect(noSection.getByRole("button", { name: "Open task: Pack two umbrellas" })).toBeVisible();
-    await expect(noSection.getByRole("button", { name: "Move task Pack two umbrellas" })).toBeFocused();
+    await expect(
+      noSection.getByRole("button", { name: "Open task: Pack two umbrellas" }),
+    ).toBeVisible();
+    await expect(
+      noSection.getByRole("button", { name: "Move task Pack two umbrellas" }),
+    ).toBeFocused();
     expect((await owner<TaskDto>(`/tasks/${task.id}`)).section_id ?? null).toBeNull();
 
-    const single = await owner<MutationResponse>("/projects", "POST", { name: "Single", color: "#3366ff", view: "board" });
+    const single = await owner<MutationResponse>("/projects", "POST", {
+      name: "Single",
+      color: "#3366ff",
+      view: "board",
+    });
     await page.setViewportSize({ width: 320, height: 780 });
     await open(page, `/projects/${single.event.affected.project_ids![0]}/board`);
     const onlyBoard = page.getByRole("region", { name: "Single board" });

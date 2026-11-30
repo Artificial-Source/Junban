@@ -14,14 +14,18 @@ foreach ($assembly in @('UIAutomationTypes', 'UIAutomationClient')) {
     $loaded = [Reflection.Assembly]::Load("$assembly, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35")
     Trace "loaded $($loaded.GetName().Name)"
 }
-Trace 'checking interactive session'
-if (-not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
-    [Console]::Error.WriteLine('Windows runner has no interactive desktop in this session')
-    exit 77
+Trace 'checking interactive window station'
+if (-not [Environment]::UserInteractive) { exit 77 }
+Trace 'checking observer session ID'
+if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { exit 77 }
+Trace 'looking up target process'
+try {
+    $p = [Diagnostics.Process]::GetProcessById([int]$env:JUNBAN_UI_PID)
+} catch [ArgumentException] {
+    Trace 'process unavailable'
+    exit 3
 }
-Trace 'looking up process and main window'
-$p = Get-Process -Id ([int]$env:JUNBAN_UI_PID) -ErrorAction SilentlyContinue
-if ($null -eq $p) { Trace 'process unavailable'; exit 3 }
+Trace 'looking up target main window'
 $handle = $p.MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { Trace 'main window unavailable'; exit 3 }
 Trace "selected hwnd=$($handle.ToInt64())"

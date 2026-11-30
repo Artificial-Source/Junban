@@ -66,8 +66,8 @@ class NativeUi:
         if result.returncode:
             raise RuntimeError(f"{self.system} native UI probe exited {result.returncode}: {detail}")
         if self.system == "Windows" and press and not invoke:
-            if not click_windows(pid, result.stdout):
-                self.last_windows_trace += "\nWin32 refused a stale or non-foreground click point"
+            if refusal := click_windows(pid, result.stdout):
+                self.last_windows_trace += f"\nWin32 refused native mouse input: {refusal}"
                 return False
         return True
 

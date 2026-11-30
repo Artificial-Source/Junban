@@ -1,9 +1,11 @@
 """Drive existing updater controls through the OS accessibility tree, never IPC."""
 from __future__ import annotations
 
-import os
 import platform
+import re
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 from install import windows_powershell
@@ -19,6 +21,8 @@ class HostedUiUnavailable(RuntimeError):
 class NativeUi:
     def __init__(self, scratch):
         self.system = platform.system()
+        self.last_windows_trace = ""
+        self.task_window = {}
         if self.system == "Darwin":
             self.driver = scratch / "native-ax"
             subprocess.run(["swiftc", "-o", self.driver, HERE / "native-ax.swift"], check=True, timeout=60)
@@ -27,38 +31,89 @@ class NativeUi:
         if self.system == "Linux":
             return linux(pid, text, press, prefix)
         flags = ("invoke" if invoke else "press" if press else "observe", "prefix" if prefix else "exact")
-        env = os.environ.copy()
-        if self.system == "Darwin":
-            args = [self.driver, str(pid), text, *flags]
-        else:
-            windows_args, env = windows_powershell(env)
+        if self.system == "Windows":
+            windows_args, env = windows_powershell()
             args = [*windows_args, "-MTA", "-File", HERE / "native-uia.ps1"]
-        env.update({"JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
-                    "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]})
-        result = subprocess.run(args, capture_output=True, text=True, env=env, timeout=15)
+            env.update({"JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
+                        "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]})
+            # A file retains flushed milestones even when Windows's pipe
+            # reader has not reached EOF at the subprocess deadline.
+            started = time.monotonic()
+            with tempfile.TemporaryFile() as trace:
+                try:
+                    result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=trace, env=env, timeout=15)
+                except subprocess.TimeoutExpired as error:
+                    self._read_windows_trace(trace, pid, started)
+                    raise RuntimeError(f"Windows UIA {flags[0]} timed out: {self.last_windows_trace}") from error
+                except OSError as error:
+                    self._read_windows_trace(trace, pid, started)
+                    code = getattr(error, "winerror", error.errno)
+                    raise RuntimeError(f"Windows UIA {flags[0]} could not launch PowerShell (OS error {code}): "
+                                       f"{self.last_windows_trace}") from None
+                self._read_windows_trace(trace, pid, started)
+            detail = self.last_windows_trace
+        else:
+            result = subprocess.run([self.driver, str(pid), text, *flags], capture_output=True, text=True, timeout=15)
+            detail = (result.stderr or result.stdout).strip()
         if result.returncode == 77:
-            raise HostedUiUnavailable(result.stderr.strip() or result.stdout.strip())
+            if self.system == "Windows":
+                detail = f"Windows runner has no interactive desktop in this session\n{detail}"
+            raise HostedUiUnavailable(detail)
         if result.returncode == 3:
             return False
         if result.returncode:
-            detail = (result.stderr or result.stdout).strip()
             raise RuntimeError(f"{self.system} native UI probe exited {result.returncode}: {detail}")
         return True
 
+    def _read_windows_trace(self, trace, pid, started):
+        trace.seek(0)
+        detail = "\n".join(line.removeprefix("uia-stage: ") for line in
+                           trace.read(4096).decode("utf-8", errors="replace").splitlines()
+                           if line.startswith("uia-stage: "))
+        match = re.search(r" selected hwnd=(\d+)", detail)
+        selected = int(match[1]) if match else None
+        task_window = self.task_window.get(pid)
+        same = selected == task_window if selected and task_window else "unknown"
+        self.last_windows_trace = (
+            f"PID={pid} task_witness_hwnd={task_window or 'unavailable'} same_hwnd={same} "
+            f"elapsed_ms={int((time.monotonic() - started) * 1000)}\n"
+            f"{detail or 'PowerShell emitted no startup milestone'}"
+        )
+
+    def witness_task_window(self, pid, title):
+        if self.system != "Windows":
+            return
+        # Use the task witness's shell independently of the package
+        # driver's explicit System32 PowerShell and MTA selection.
+        args = ["powershell", "-NoProfile", "-NonInteractive"]
+        driver = HERE.parent / "desktop-qa" / "workspace-uia.ps1"
+        try:
+            result = subprocess.run([*args, "-File", driver, "-AppPid", str(pid), "-TaskTitle", title],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        witness = result.stdout.strip()
+        if result.returncode == 0 and re.fullmatch(r"[1-9][0-9]*", witness):
+            self.task_window[pid] = int(witness)
+
+    def _wait(self, label, condition, seconds):
+        self.last_windows_trace = ""
+        wait_for(label, condition, seconds, failure_detail=lambda: self.last_windows_trace)
+
     def observe(self, pid, text, *, prefix=False, seconds=40):
-        wait_for(f"visible accessibility element {text!r} (PID {pid})",
-                 lambda: self.query(pid, text, prefix=prefix), seconds)
+        self._wait(f"visible accessibility element {text!r} (PID {pid})",
+                   lambda: self.query(pid, text, prefix=prefix), seconds)
 
     def click(self, pid, text, *, prefix=False, seconds=25):
-        wait_for(f"working native control {text!r} (PID {pid})",
-                 lambda: self.query(pid, text, press=True, prefix=prefix), seconds)
+        self._wait(f"working native control {text!r} (PID {pid})",
+                   lambda: self.query(pid, text, press=True, prefix=prefix), seconds)
 
     def navigate(self, pid, text):
         if self.system != "Windows":
             return self.click(pid, text)
         # Ordinary navigation does not require a trusted mouse gesture.
-        wait_for(f"working native navigation control {text!r} (PID {pid})",
-                 lambda: self.query(pid, text, invoke=True), 25)
+        self._wait(f"working native navigation control {text!r} (PID {pid})",
+                   lambda: self.query(pid, text, invoke=True), 25)
 
     def about(self, pid, *, configured=True):
         self.click(pid, "Settings")

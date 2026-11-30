@@ -201,6 +201,7 @@ def run_successor(owner, ui, before, previous_pid, expected, task, expected_asse
     try:
         if owner.instance == before or old.wait(timeout=15) != 0:
             raise RuntimeError("previous owner did not exit after admitting a distinct replacement")
+        ui.witness_task_window(pid, TITLE)
         ui.observe(pid, "Settings")
         same_version(owner, expected, task)
         if asset_manifest(expected_assets) != expected["assets_sha256"]:
@@ -285,6 +286,7 @@ def run_cases(directory, target, bundles, production, result):
             opener = owner.launch()
             task = add_task(owner, TITLE)
             tests["pre_update_handshake"] = activate(owner)
+            ui.witness_task_window(owner.pid, TITLE)
             ui.observe(owner.pid, "Settings")
             opener.wait(timeout=15)
             test_preinstall(owner, ui, feed, offer, old, task, faults, tests)
@@ -294,6 +296,7 @@ def run_cases(directory, target, bundles, production, result):
             if ui.query(old_pid, "Settings"):
                 raise RuntimeError("hidden updater fixture already had a visible workspace")
             opened = owner.launch()
+            ui.witness_task_window(old_pid, TITLE)
             ui.about(old_pid)
             if opened.wait(timeout=15) != 0:
                 raise RuntimeError("native second invocation did not open the existing hidden owner")

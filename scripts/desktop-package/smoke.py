@@ -38,13 +38,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
 
-def wait_for(label, condition, seconds=45):
+def wait_for(label, condition, seconds=45, *, failure_detail=None):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if result := condition():
             return result
         time.sleep(0.2)
-    raise RuntimeError(f"timed out waiting for {label}")
+    detail = failure_detail() if failure_detail else None
+    raise RuntimeError(f"timed out waiting for {label}" + (f": {detail}" if detail else ""))
 
 
 def process_table():
@@ -386,6 +387,7 @@ def test_sibling_denial(binary, profile, cwd, temp):
             tree = capture_tree(owner.pid, host, 0)
             try:
                 ui = NativeUi(temp)
+                ui.witness_task_window(owner.pid, title)
                 warning = "Plugins cannot run from this installation."
                 ui.observe(owner.pid, warning, prefix=True)
                 ui.navigate(owner.pid, "Settings")
@@ -468,7 +470,9 @@ def run_smoke(binary, expected_hash, temp, checks, artifact, revision, output, p
         if os.environ.get("GITHUB_ACTIONS") == "true" and artifact:
             from native_ui import HostedUiUnavailable, NativeUi
             try:
-                NativeUi(temp).about(owner.pid, configured=False)
+                ui = NativeUi(temp)
+                ui.witness_task_window(owner.pid, title)
+                ui.about(owner.pid, configured=False)
                 checks["production_updates"] = {"classification": "real", "configured": False}
             except HostedUiUnavailable as unavailable:
                 checks["production_updates"] = {"classification": "absent", "reason": str(unavailable)}

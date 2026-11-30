@@ -96,14 +96,16 @@ async function open(
     server = workspace,
     showNudge = false,
     liveDate,
+    pristine = false,
   }: {
     server?: ServerContext | null;
     showNudge?: boolean;
     liveDate?: string;
+    pristine?: boolean;
   } = {},
 ) {
   await page.clock.setFixedTime(liveDate ? new Date(`${liveDate}T10:30:00Z`) : CLOCK);
-  if (server) {
+  if (server && !pristine) {
     const response = await fixtureRequest(server, "/settings");
     const settings = (await response.json()) as components["schemas"]["AppSettingsResponse"];
     const patch: components["schemas"]["PatchSettingsRequest"] = {
@@ -194,10 +196,14 @@ test("connection instructions collapsed then expanded by keyboard", async ({ pag
 test("a pristine Today teaches inline entry without opening a modal", async ({ page }, info) => {
   const pristine = await startServer({ artifact: "qa", seed: false });
   try {
-    await open(page, "light", "/today", { server: pristine });
+    await open(page, "light", "/today", { server: pristine, pristine: true });
     const card = main(page).getByText("Start with one task", { exact: true });
     const example = main(page).getByRole("button", { name: "Return library books tomorrow p2" });
     await expect(card).toBeVisible();
+    // Changing settings would advance the pristine profile's catalog revision.
+    const toast = page.getByRole("alert").filter({ hasText: "Nothing scheduled for today" });
+    await toast.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(toast).toBeHidden();
     await capture(page, info, "pristine-today-desktop-light");
     await example.focus();
     await page.keyboard.press("Enter");
@@ -387,10 +393,22 @@ test.describe("phone", () => {
     const toast = page.getByRole("alert").filter({ hasText: "Nothing scheduled for today" });
     const nav = page.getByRole("navigation", { name: "Mobile navigation" });
     await expect(toast).toBeInViewport();
-    await expect(nav.getByRole("link").or(nav.getByRole("button"))).toHaveCount(5);
-    const toastBox = await toast.boundingBox();
-    const navBox = await nav.boundingBox();
-    expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(navBox!.y);
+    const targets = nav.getByRole("link").or(nav.getByRole("button"));
+    expect(
+      await targets.evaluateAll((elements) =>
+        elements.map((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }),
+      ),
+    ).toEqual([true, true, true, true, true]);
+    await expect
+      .poll(async () => {
+        const toastBox = await toast.boundingBox();
+        const navBox = await nav.boundingBox();
+        return toastBox && navBox ? toastBox.y + toastBox.height - navBox.y : Infinity;
+      })
+      .toBeLessThanOrEqual(0);
     await capture(page, info, "nudge-above-navigation-mobile-dark");
     await toast.getByRole("button", { name: "Dismiss", exact: true }).tap();
     await expect(toast).toBeHidden();

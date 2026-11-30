@@ -51,6 +51,30 @@ mask, pixel threshold, or tolerance was changed.
   were journey failures before screenshot, not pixel deviations. The lead owns the corrected
   historical journeys and approval.
 
+## Provisional production candidate: theme and forced colors
+
+The corrected capture ran on `8786cd709e94ed1ccdd303e3de3033d649f31281`. The optimized server,
+production manifest and QA manifest hashes were checked before the run.
+
+- **320×640 forced colors:** Chromium reported black text, a white background, and a transparent
+  tap highlight. Both actual PNGs show the readable disclosure label and native open marker.
+  The keyboard PNG also shows a distinct focus outline. Unlike the prior touch capture, the
+  disclosure is not obscured by a black rectangle.
+- **390×844 Calendar Week:** the authenticated Light and Dark captures are distinct after the
+  real application settings update (329,144 of 329,160 pixels differ under exact equality).
+  The 720×450 reflow journey also confirmed that Nord was applied.
+- **1440×900 production Today:** the five API-seeded Community garden tasks and the 1h 55m
+  estimated workload are visible; no credentials, fixture overlay, or nudge appear. The original
+  `today-desktop-light-readme.png` has SHA-256
+  `38de602ac9e922705993a3297507179e08dca92e2a3ba1df019449bcef006251`. This is a candidate for the
+  lead, not an approved README image or comparison authority.
+- **Pristine Today and phone toast:** 15 of 17 provisional journeys passed on the first run.
+  A fixture Settings write had made the empty profile non-pristine, and the toast geometry was
+  read before the entrance motion finished. Both focused journeys passed on the same artifact
+  hashes after fixing those fixtures. The five nav centers were hit-testable before waiting for
+  settled geometry, and the final 390×844 PNG has a visible gap above navigation. The separate
+  pristine capture shows the starter card above the composer, with no toast covering either.
+
 ## Signed starter production evidence
 
 The author team's real Chromium operator-review journey rendered `Pending Task Preview` and

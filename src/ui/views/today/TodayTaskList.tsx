@@ -8,6 +8,7 @@ interface TodayTaskListProps {
   todayTasks: TaskDto[];
   overdueTasks: TaskDto[];
   partial?: boolean;
+  firstRun?: boolean;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
@@ -24,6 +25,7 @@ export function TodayTaskList({
   todayTasks,
   overdueTasks,
   partial,
+  firstRun,
   onToggleTask,
   onSelectTask,
   selectedTaskId,
@@ -50,11 +52,12 @@ export function TodayTaskList({
         onMultiSelect={onMultiSelect}
         emptyMessage={
           partial
-            ? "No tasks due today loaded yet."
+            ? null
             : overdueTasks.length === 0
-              ? "No tasks for today. Add one above to get started!"
+              ? "Nothing due today."
               : "Nothing else due today."
         }
+        emptyDescription={firstRun ? undefined : "Tasks dated today show up here."}
         todayKey={todayKey}
       />
     </div>

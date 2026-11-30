@@ -1,12 +1,12 @@
 /**
  * Phase 2 TaskList with multiselect support and optional drag-and-drop reorder.
  */
-import { useState, useRef, useCallback, useMemo } from "react";
+import { useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { ClipboardList } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
 import { depthsFromParentGraph } from "../lib/taskHierarchy";
 import { TaskItem } from "./TaskItem";
-import { EmptyState } from "./Skeleton";
+import { EmptyState } from "./EmptyState";
 
 interface TaskPaginationProps {
   query: {
@@ -46,6 +46,25 @@ export function TaskPagination({ query, showInitialError }: TaskPaginationProps)
   );
 }
 
+/** Keep read failures and refreshes below the independently mounted composer. */
+export function TaskViewResults({
+  query,
+  children,
+}: {
+  query: TaskPaginationProps["query"] & { loading: boolean };
+  children: ReactNode;
+}) {
+  if (query.loading) {
+    return <p className="text-sm text-on-surface-muted" role="status">Loading tasks…</p>;
+  }
+  return (
+    <>
+      {(!query.error || query.nextCursor) && children}
+      <TaskPagination query={query} showInitialError />
+    </>
+  );
+}
+
 function siblingIds(tasks: TaskDto[], id: string): string[] {
   const task = tasks.find((row) => row.id === id);
   if (!task) return [];
@@ -70,7 +89,7 @@ interface TaskListProps {
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
     orderedIds: string[],
   ) => void;
-  emptyMessage: string;
+  emptyMessage: string | null;
   emptyDescription?: string;
   todayKey: string;
   projectName?: (taskId: string) => string | null;
@@ -151,6 +170,7 @@ export function TaskList({
   const depthById = useMemo(() => depthsFromParentGraph(tasks), [tasks]);
 
   if (tasks.length === 0) {
+    if (!emptyMessage) return null;
     return (
       <EmptyState
         icon={<ClipboardList size={40} strokeWidth={1.25} />}

@@ -7,11 +7,13 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Calendar, GripVertical } from "lucide-react";
 import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
+import { EmptyState } from "../components/EmptyState";
 
 interface BoardProps {
   project: ProjectDto;
   tasks: TaskDto[];
   sections: SectionDto[];
+  partial?: boolean;
   onMoveTask: (taskId: string, sectionId: string | null) => Promise<boolean>;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
@@ -39,6 +41,7 @@ export function Board({
   project: _project,
   tasks,
   sections,
+  partial = false,
   onMoveTask,
   onToggleTask,
   onSelectTask,
@@ -65,34 +68,35 @@ export function Board({
     [draggingId, onMoveTask],
   );
 
-  // Group tasks by section
   const unsectioned = tasks.filter((t) => !t.section_id);
-  // Always show No Section column so keyboard movers can target it even when empty.
-  const showUnsectioned = unsectioned.length > 0 || sections.length > 0;
+  const hasMoreColumns = sections.length > 0;
+  const hintId = useId();
 
   return (
     <div
-      className="flex gap-4 overflow-x-auto pb-4"
+      className={`flex min-w-0 gap-4 overflow-x-auto overscroll-x-contain pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${hasMoreColumns ? "snap-x snap-mandatory md:snap-none" : ""}`}
       onDragOver={(e) => e.preventDefault()}
       role="region"
       aria-label={`${_project.name} board`}
+      aria-describedby={hasMoreColumns ? hintId : undefined}
+      tabIndex={hasMoreColumns ? 0 : undefined}
     >
-      {showUnsectioned && (
-        <BoardColumn
-          columnId="none"
-          title="No Section"
-          tasks={unsectioned}
-          columns={columns}
-          onToggle={onToggleTask}
-          onSelect={onSelectTask}
-          selectedTaskId={selectedTaskId}
-          onDragStart={handleDragStart}
-          onDrop={() => handleDrop(null)}
-          onMoveTask={onMoveTask}
-          tagMap={tagMap}
-          todayKey={today}
-        />
-      )}
+      {hasMoreColumns && <p id={hintId} className="sr-only">Scroll for more columns.</p>}
+      <BoardColumn
+        columnId="none"
+        title="No Section"
+        tasks={unsectioned}
+        partial={partial}
+        columns={columns}
+        onToggle={onToggleTask}
+        onSelect={onSelectTask}
+        selectedTaskId={selectedTaskId}
+        onDragStart={handleDragStart}
+        onDrop={() => handleDrop(null)}
+        onMoveTask={onMoveTask}
+        tagMap={tagMap}
+        todayKey={today}
+      />
 
       {sections.map((section) => (
         <BoardColumn
@@ -100,6 +104,7 @@ export function Board({
           columnId={section.id}
           title={section.name}
           tasks={tasks.filter((t) => t.section_id === section.id)}
+          partial={partial}
           columns={columns}
           onToggle={onToggleTask}
           onSelect={onSelectTask}
@@ -119,6 +124,7 @@ interface BoardColumnProps {
   columnId: string;
   title: string;
   tasks: TaskDto[];
+  partial: boolean;
   columns: BoardColumnOption[];
   onToggle: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
@@ -134,6 +140,7 @@ function BoardColumn({
   columnId: _columnId,
   title,
   tasks,
+  partial,
   columns,
   onToggle,
   onSelect,
@@ -159,7 +166,9 @@ function BoardColumn({
         setIsDragOver(false);
         onDrop();
       }}
-      className={`flex w-full flex-shrink-0 flex-col rounded-lg bg-surface-secondary p-3 transition-colors duration-150 md:min-w-[280px] md:max-w-[320px] ${
+      className={`flex shrink-0 flex-col rounded-lg bg-surface-secondary p-3 md:w-full md:min-w-[280px] md:max-w-[320px] ${
+        columns.length > 1 ? "w-[calc(100%-3rem)] snap-start last:snap-end" : "w-full"
+      } ${
         isDragOver ? "ring-2 ring-accent-action/40" : ""
       }`}
     >
@@ -182,10 +191,12 @@ function BoardColumn({
             todayKey={todayKey}
           />
         ))}
-        {tasks.length === 0 && (
-          <div className="rounded-md border border-dashed border-border p-4 text-center text-xs text-on-surface-muted">
-            Drop tasks here
-          </div>
+        {tasks.length === 0 && !partial && (
+          <EmptyState
+            compact
+            title="No tasks in this column."
+            description={columns.length > 1 ? "Move a task here from another column." : "Add a task to this project to get started."}
+          />
         )}
       </div>
     </section>
@@ -258,7 +269,7 @@ function BoardCard({
   const closeMenu = (restoreFocus = true) => {
     setMenuOpen(false);
     if (restoreFocus) {
-      requestAnimationFrame(() => triggerRef.current?.focus());
+      requestAnimationFrame(() => document.getElementById(`board-move-${task.id}`)?.focus());
     }
   };
 
@@ -292,6 +303,7 @@ function BoardCard({
       <div className="flex items-start gap-2">
         <div className="relative flex-shrink-0">
           <button
+            id={`board-move-${task.id}`}
             ref={triggerRef}
             type="button"
             aria-label={`Move task ${task.title}`}
@@ -319,66 +331,10 @@ function BoardCard({
                 closeMenu();
               }
             }}
-            className="mt-0.5 flex h-6 w-6 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            className="flex size-11 cursor-grab items-center justify-center rounded text-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:mt-0.5 md:size-6 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
           >
             <GripVertical size={14} aria-hidden="true" />
           </button>
-          {menuOpen && (
-            <div
-              ref={menuRef}
-              id={menuId}
-              role="menu"
-              aria-label={`Move ${task.title} to section`}
-              className="absolute left-0 top-full z-20 mt-1 min-w-[10rem] rounded-md border border-border bg-surface py-1 shadow-lg"
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeMenu();
-                  return;
-                }
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActiveIndex((index) => (index + 1) % destinations.length);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActiveIndex(
-                    (index) => (index - 1 + destinations.length) % destinations.length,
-                  );
-                } else if (e.key === "Home") {
-                  e.preventDefault();
-                  setActiveIndex(0);
-                } else if (e.key === "End") {
-                  e.preventDefault();
-                  setActiveIndex(destinations.length - 1);
-                }
-              }}
-            >
-              {destinations.map((column, index) => (
-                <button
-                  key={column.id ?? "none"}
-                  type="button"
-                  role="menuitem"
-                  data-board-move-index={index}
-                  tabIndex={index === activeIndex ? 0 : -1}
-                  disabled={pending}
-                  className={`flex w-full px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
-                    index === activeIndex ? "bg-surface-secondary" : ""
-                  }`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => void commitMove(column.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      void commitMove(column.id);
-                    }
-                  }}
-                >
-                  {column.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
         <button
           type="button"
@@ -393,7 +349,7 @@ function BoardCard({
           aria-label={
             isCompleted ? `Mark task incomplete: ${task.title}` : `Complete task: ${task.title}`
           }
-          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-60 ${
+          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-60 max-md:h-11 max-md:w-11 ${
             isCompleted ? "bg-success border-success" : "border-accent-action"
           }`}
         >
@@ -420,13 +376,67 @@ function BoardCard({
           type="button"
           onClick={() => onSelect(task.id)}
           aria-label={`Open task: ${task.title}`}
-          className={`min-h-6 min-w-0 flex-1 rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+          className={`min-h-[44px] min-w-0 flex-1 rounded text-left text-sm wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-6 ${
             isCompleted ? "line-through text-on-surface-muted" : "text-on-surface"
           }`}
         >
           {task.title}
         </button>
       </div>
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label={`Move ${task.title} to section`}
+          className="mt-2 max-h-56 overflow-y-auto rounded-md border border-border bg-surface py-1"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeMenu();
+              return;
+            }
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIndex((index) => (index + 1) % destinations.length);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIndex((index) => (index - 1 + destinations.length) % destinations.length);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              setActiveIndex(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              setActiveIndex(destinations.length - 1);
+            }
+          }}
+        >
+          {destinations.map((column, index) => (
+            <button
+              key={column.id ?? "none"}
+              type="button"
+              role="menuitem"
+              data-board-move-index={index}
+              tabIndex={index === activeIndex ? 0 : -1}
+              disabled={pending}
+              className={`flex min-h-11 w-full items-center px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 md:min-h-0 ${
+                index === activeIndex ? "bg-surface-secondary" : ""
+              }`}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => void commitMove(column.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void commitMove(column.id);
+                }
+              }}
+            >
+              {column.label}
+            </button>
+          ))}
+        </div>
+      )}
       {(task.tag_ids.length > 0 || task.due_date) && (
         <div className="ml-8 mt-2 flex flex-wrap items-center gap-1.5">
           {task.tag_ids.length > 0 &&

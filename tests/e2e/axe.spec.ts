@@ -167,7 +167,7 @@ test("keyboard: task input is focusable and operable", async ({ page }) => {
   await authenticate(page, "/today");
 
   // Tab to find the task input
-  const input = page.getByPlaceholder("Add a task for today...");
+  const input = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
   await input.focus();
   await expect(input).toBeFocused();
 

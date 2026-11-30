@@ -37,6 +37,8 @@ On `6b9775ab9b` with Tauri JS API 2.13.0, `pnpm check` passed: formatting, lint 
 
 The headless workspace passed strict all-targets/all-features Clippy, formatting and the generated plugin transport check. The SDK signing tests passed with a private `TMPDIR` outside `.cache`, where the signing-key policy intentionally refuses keys. Of 505 runnable server library tests, 502 passed in the parallel run; two real Pomodoro activation cases failed under concurrent load, and one cold retry case was reserved for the isolated CI step. All three passed serially with their original deadlines and the same test executable. Storage passed 383/383; the server integration and workspace doc tests passed. This is split-run evidence, not an uninterrupted green parallel workspace run.
 
+The release functional, accessibility, voice and deferred-network projects ran 144 browser journeys on the matched builds. Initially 138 passed. Five tests used superseded Settings or ritual locators; a sixth still expected implicit retries on lost desktop-capture writes. After updating the assertions, all six passed in a focused rerun (`ecb7f34d7c`). Desktop capture now explicitly checks no second write before an operator retry, identical retry keys and bytes, and one durable tag/task, while preserving theme, focus and draft. No production desktop code was changed.
+
 ## Focused verification before the release run
 
 - The integration checkout passed 50 shared client tests and 15 plugin/AI transport tests. Both app and tooling TypeScript checks passed at `bea4481`; documentation link and runtime-boundary checks passed separately.

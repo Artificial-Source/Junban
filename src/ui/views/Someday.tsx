@@ -4,7 +4,7 @@
  */
 import { useMemo } from "react";
 import { Lightbulb } from "lucide-react";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";

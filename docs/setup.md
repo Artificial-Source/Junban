@@ -142,6 +142,16 @@ junban auth revoke <credential-id> --confirm revoke
 
 Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
 
+### Make and check a backup
+
+Open **Settings → Data → Create backup** and keep the `.junban-backup` file private. It can contain notes and chat as well as tasks, settings, and plugin data. It excludes credentials, diagnostics, and plugin files; keep the plugin files separately. In a browser, look in your browser’s downloads.
+
+Choose **Check a backup…**, then select the downloaded file. Junban runs the same preparation as a restore on the computer running Junban, then discards the prepared copy. A check doesn’t change your live profile or require a restart. It checks compatibility with the running version, not with older or future versions.
+
+The check requires an operator connection and a normally running Junban; it’s not available to scoped automation credentials or in recovery mode.
+
+Use **Restore a backup…** only when you want to replace your current tasks and settings. You’ll be asked to confirm before uploading. Junban checks the file again before replacing anything and requires a restart after replacement. To rehearse the replacement itself, use a separate disposable profile. After a restore, review your plugins before turning them on again. If a restore result is unclear, check whether Junban needs a restart and inspect your tasks before trying again.
+
 ### Upgrading or repairing a profile
 
 Before changing an existing schema, Junban saves and verifies a private, standalone SQLite copy in `<profile>/backups/pre-migration/`. If the upgrade fails, keep the original and the path reported by the error. Do not point an older binary at the upgraded profile. For diagnosis, stop the owner and work on a separate copy; a pre-migration `.sqlite3` is not a `.junban-backup` import.

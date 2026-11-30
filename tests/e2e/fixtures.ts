@@ -158,7 +158,8 @@ export async function startServer(
         "import json, sqlite3, sys",
         "connection = sqlite3.connect(sys.argv[1])",
         "updates = json.loads(sys.argv[2])",
-        "connection.executemany('UPDATE tasks SET completed_at = ?, updated_at = ? WHERE id = ?', [(item['completedAt'], item['completedAt'], item['taskId']) for item in updates])",
+        // Backdating a completion must not place it before the task was created.
+        "connection.executemany('UPDATE tasks SET created_at = CASE WHEN julianday(created_at) < julianday(:completedAt) THEN created_at ELSE :completedAt END, completed_at = :completedAt, updated_at = :completedAt WHERE id = :taskId', updates)",
         "connection.commit()",
         "connection.close()",
       ].join("\n");

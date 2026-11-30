@@ -288,7 +288,9 @@ test.describe("Production artifact", () => {
       const { baseUrl, token } = server;
       const probe = collectRequests(page);
       await page.goto(baseUrl + path);
-      await expect(page.getByText(/No access token found/)).toBeVisible();
+      await expect(
+        page.getByText("Open the connection link from the person running Junban.", { exact: true }),
+      ).toBeVisible();
       expect(probe.urls().some((url) => assetName(url).startsWith("/api/v1/"))).toBe(false);
       await expectNoQaUi(page);
 

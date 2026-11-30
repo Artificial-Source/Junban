@@ -28,9 +28,12 @@ export function RecurrencePicker({
   const ref = useRef<HTMLDivElement>(null);
   const busy = pending || localPending;
 
-  const requestClose = useCallback((restoreFocus: boolean) => {
-    if (!pendingRef.current) onClose(restoreFocus);
-  }, [onClose]);
+  const requestClose = useCallback(
+    (restoreFocus: boolean) => {
+      if (!pendingRef.current) onClose(restoreFocus);
+    },
+    [onClose],
+  );
 
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
@@ -39,7 +42,8 @@ export function RecurrencePicker({
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) return;
-      if (!ref.current?.contains(event.target) && !trigger.current?.contains(event.target)) requestClose(false);
+      if (!ref.current?.contains(event.target) && !trigger.current?.contains(event.target))
+        requestClose(false);
     };
     document.addEventListener("mousedown", onPointer);
     return () => document.removeEventListener("mousedown", onPointer);

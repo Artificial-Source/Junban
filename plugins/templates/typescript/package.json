@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.13.1", "npm": "11.18.0" },
+  "engines": {
+    "node": "24.13.1",
+    "npm": "11.18.0"
+  },
   "scripts": {
     "bindings": "jco guest-types wit -n starter-command -o generated --strict --quiet",
     "check": "npm run bindings && tsc --project tsconfig.json",

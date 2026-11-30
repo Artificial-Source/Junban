@@ -172,7 +172,8 @@ export function Upcoming({
           {formatMonthHeader(effectiveToday)}
         </h2>
         {dateGroups.length === 0 ? (
-          !nextCursor && !error && (
+          !nextCursor &&
+          !error && (
             <EmptyState
               icon={<Clock size={40} strokeWidth={1.25} />}
               title="No upcoming tasks."

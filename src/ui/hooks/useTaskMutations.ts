@@ -71,7 +71,9 @@ function captureConfirmation(
     (origin?.name === "inbox" && inbox) ||
     (origin?.name === "upcoming" && due && asOfDate && due !== asOfDate) ||
     (origin?.name === "someday" && task.someday) ||
-    (origin?.name === "project" && origin.layout !== "calendar" && origin.projectId === task.project_id)
+    (origin?.name === "project" &&
+      origin.layout !== "calendar" &&
+      origin.projectId === task.project_id)
   ) {
     return { message: "Task added" };
   }
@@ -98,15 +100,16 @@ function captureConfirmation(
     label = "Inbox";
     destination = { name: "inbox" };
   }
-  const date = due && destination.name === "upcoming"
-    ? new Intl.DateTimeFormat(undefined, {
-        timeZone: "UTC",
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        ...(due.slice(0, 4) === asOfDate?.slice(0, 4) ? {} : { year: "numeric" }),
-      }).format(new Date(`${due}T12:00:00Z`))
-    : null;
+  const date =
+    due && destination.name === "upcoming"
+      ? new Intl.DateTimeFormat(undefined, {
+          timeZone: "UTC",
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+          ...(due.slice(0, 4) === asOfDate?.slice(0, 4) ? {} : { year: "numeric" }),
+        }).format(new Date(`${due}T12:00:00Z`))
+      : null;
   return {
     message: `Added to ${label}${date ? ` · ${date}` : ""}`,
     href: appHref(routeToPath(destination)),
@@ -116,8 +119,14 @@ function captureConfirmation(
 
 export function useTaskMutations() {
   const {
-    runMutation, catalog, refreshCatalog, showToast,
-    getMutationScope, submitMutation, retryMutation, forgetMutation,
+    runMutation,
+    catalog,
+    refreshCatalog,
+    showToast,
+    getMutationScope,
+    submitMutation,
+    retryMutation,
+    forgetMutation,
   } = useWorkspace();
 
   const createTask = useCallback(
@@ -173,13 +182,19 @@ export function useTaskMutations() {
           try {
             const outcome = pendingOperationId
               ? await retryMutation(pendingOperationId)
-              : await submitMutation(async (operationId, epoch) => {
-                  const receipt = await createTagApi(tagBody, operationId, epoch);
-                  if (receipt.event.operation_id !== operationId || !tagFromReceipt(receipt)?.id) {
-                    throw new NetworkError("The tag receipt could not be verified.");
-                  }
-                  return receipt;
-                }, { scope, replay: true });
+              : await submitMutation(
+                  async (operationId, epoch) => {
+                    const receipt = await createTagApi(tagBody, operationId, epoch);
+                    if (
+                      receipt.event.operation_id !== operationId ||
+                      !tagFromReceipt(receipt)?.id
+                    ) {
+                      throw new NetworkError("The tag receipt could not be verified.");
+                    }
+                    return receipt;
+                  },
+                  { scope, replay: true },
+                );
             const tag = tagFromReceipt(confirm(outcome));
             if (!tag) throw new Error("Couldn’t confirm the new tag.");
             id = tag.id;
@@ -203,22 +218,38 @@ export function useTaskMutations() {
       return {
         async save() {
           try {
-            const frozen = body ??= await prepareQuickEntry(parsed, projects, resolveTag, defaults);
+            const frozen = (body ??= await prepareQuickEntry(
+              parsed,
+              projects,
+              resolveTag,
+              defaults,
+            ));
             const outcome = pendingOperationId
               ? await retryMutation(pendingOperationId)
-              : await submitMutation(async (operationId, epoch) => {
-                  const receipt = await createTaskApi(frozen, operationId, epoch);
-                  if (receipt.event.operation_id !== operationId || !taskFromCommittedEvent(receipt.event)?.id) {
-                    throw new NetworkError("The task receipt could not be verified.");
-                  }
-                  return receipt;
-                }, {
-                  scope: scope ?? undefined,
-                  replay: true,
-                  undoLabel: "Add task",
-                  successToast: (receipt) =>
-                    captureConfirmation(taskFromCommittedEvent(receipt.event)!, origin, asOfDate, projects),
-                });
+              : await submitMutation(
+                  async (operationId, epoch) => {
+                    const receipt = await createTaskApi(frozen, operationId, epoch);
+                    if (
+                      receipt.event.operation_id !== operationId ||
+                      !taskFromCommittedEvent(receipt.event)?.id
+                    ) {
+                      throw new NetworkError("The task receipt could not be verified.");
+                    }
+                    return receipt;
+                  },
+                  {
+                    scope: scope ?? undefined,
+                    replay: true,
+                    undoLabel: "Add task",
+                    successToast: (receipt) =>
+                      captureConfirmation(
+                        taskFromCommittedEvent(receipt.event)!,
+                        origin,
+                        asOfDate,
+                        projects,
+                      ),
+                  },
+                );
             confirm(outcome);
             return { status: "confirmed" };
           } catch (error) {

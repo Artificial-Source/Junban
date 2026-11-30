@@ -43,10 +43,9 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id("junban")
         .menu(&menu)
         .tooltip("Junban")
-        .icon_as_template(cfg!(target_os = "macos"))
         .show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+        tray = tray.icon_templated(icon.clone());
     }
     tray.on_menu_event(|app, event| match event.id().as_ref() {
         "show" => activate(app, Launch::Main),

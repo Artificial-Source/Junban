@@ -340,22 +340,22 @@ def witness(owner, artifact, revision, title, output):
 
 
 @contextlib.contextmanager
-def weakened_sibling(host):
+def weakened_sibling(host, scratch):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("changing a package ACL requires a disposable hosted runner")
     if os.name == "nt":
-        env = {**os.environ, "JUNBAN_TEST_HOST": str(host)}
-        original = powershell("(Get-Acl -LiteralPath $env:JUNBAN_TEST_HOST).Sddl", env)
-        # Authenticated Users is not an install owner or administrator.
-        subprocess.run(["icacls.exe", host, "/grant", "*S-1-5-11:(W)"], check=True, timeout=15)
+        snapshot = scratch / "plugin-host.dacl"
+
+        def acl(*args):
+            subprocess.run(["icacls.exe", *args], cwd=host.parent, check=True, timeout=15)
+
+        acl(host.name, "/save", snapshot)
         try:
+            # Authenticated Users is not an install owner or administrator.
+            acl(host.name, "/grant", "*S-1-5-11:(W)")
             yield
         finally:
-            powershell("$a=Get-Acl -LiteralPath $env:JUNBAN_TEST_HOST; "
-                       "$a.SetSecurityDescriptorSddlForm($env:JUNBAN_TEST_DACL, "
-                       "[System.Security.AccessControl.AccessControlSections]::Access); "
-                       "Set-Acl -LiteralPath $env:JUNBAN_TEST_HOST -AclObject $a",
-                       {**env, "JUNBAN_TEST_DACL": original})
+            acl(".", "/restore", snapshot)
     else:
         original = stat.S_IMODE(host.stat().st_mode)
         host.chmod(original | stat.S_IWOTH)
@@ -370,7 +370,7 @@ def test_sibling_denial(binary, profile, cwd, temp):
 
     host = binary.with_name("junban-plugin-host" + binary.suffix)
     original = installed_acl((host,))
-    with weakened_sibling(host):
+    with weakened_sibling(host, temp):
         weak_acl = installed_acl((host,))[str(host)]
         with Owner(binary, profile, cwd) as owner:
             error = owner.request("GET", PLUGIN_API, status=503)["error"]["code"]
@@ -398,8 +398,11 @@ def test_sibling_denial(binary, profile, cwd, temp):
                 native = {"classification": "real", "observation": "warning visible before and after opening Extensions"}
             except HostedUiUnavailable as unavailable:
                 native = {"classification": "absent", "reason": str(unavailable)}
-    if installed_acl((host,)) != original:
-        raise RuntimeError("baseline install ACL was not restored")
+    restored = installed_acl((host,))
+    if restored != original:
+        changes = {path: {"before": original.get(path), "after": restored.get(path)}
+                   for path in original.keys() | restored.keys() if original.get(path) != restored.get(path)}
+        raise RuntimeError(f"baseline install ACL was not restored: {json.dumps(changes, sort_keys=True)}")
     with Owner(binary, profile, cwd) as owner:
         task_preserved(owner, task, title)
         repaired = handshake(owner)

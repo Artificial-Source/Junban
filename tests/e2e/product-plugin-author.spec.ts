@@ -241,7 +241,15 @@ test.describe("external signed plugins", () => {
       const card = page.getByTestId(`plugin-card-${pluginId}`);
       const toggle = card.getByRole("checkbox", { name: installed.name });
       await toggle.focus();
-      await page.keyboard.press("Space");
+      const [activation] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === `/api/v1${path}/enable`,
+        ),
+        page.keyboard.press("Space"),
+      ]);
+      expect(activation.status(), "the signed guest activation request").toBe(200);
       await expect(card.getByText("Active", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Close settings" }).click();
       const panel = pluginPanel(page, pluginId);

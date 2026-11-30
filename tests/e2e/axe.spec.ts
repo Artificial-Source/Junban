@@ -506,7 +506,7 @@ test("axe: Focus Mode open dialog has no serious/critical violations", async ({ 
 test("a11y: Settings desktop dialog isolates the shell and restores focus", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await authenticate(page, "/inbox");
-  const trigger = page.getByRole("button", { name: "Settings" });
+  const trigger = page.getByRole("link", { name: "Settings", exact: true });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expectDialogShellIsolation(page, dialog);

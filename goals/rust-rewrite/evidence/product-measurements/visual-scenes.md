@@ -4,18 +4,25 @@ The scene driver is [`tests/e2e/product-visual.spec.ts`](../../../../tests/e2e/p
 It uses the existing QA entry and disposable optimized server. The seed goes through the public
 HTTP API: one board project, an empty default lane, an adjacent section with one long-title calendar
 task, one monthly task anchored on January 31 with a reminder, and one Inbox task. The first-run
-scene has its own empty profile. The draw clock, timezone, locale, viewport, theme and pixel ratio
-are fixed; external requests are blocked. Screenshots wait for the real UI checkpoint and fonts,
-hide the caret and disable animations. Record actual browser and font versions with the captures.
+scene has its own empty profile. The QA draw clock, timezone, locale, viewport, theme and pixel
+ratio are fixed; Today caption dates are normalized only after the server returns the empty
+task list. Theme and nudge settings go through the same API as the Settings UI. External requests
+are blocked. Screenshots wait for the real UI checkpoint and fonts, hide the caret and disable
+animations. Record actual browser and font versions with the captures.
 
 - `connection-desktop-light`, `connection-expanded-desktop-light`: logo and centered shell retained;
   plain-language prompt, native disclosure, three steps and placeholder only.
 - `pristine-today-desktop-light`: small first-run card above the inline input, with suggestions that
   fill but do not submit.
+- `today-desktop-light-readme`: separate **production** entry and disposable profile; five real
+  Community garden tasks seeded for the owner's actual civil date, with priorities and workload.
+  No response rewrite, fixture overlay or nudge. Capture-only because the date is intentional.
 - `live-updates-paused-desktop-light`: one status banner above the planner; last Inbox rows still
   visible under a transport fault.
 - `save-unconfirmed-mobile-dark`: local uncertain-save feedback; draft retained; all five
   navigation targets visible. No simulated receipt.
+- `nudge-above-navigation-mobile-dark`: a real empty-day nudge above the navigation's full
+  bounds. The scene checks that the toast can be dismissed.
 - `more-views-mobile-dark`: expanded More in drawer, with projects and Calendar reachable.
 - `backup-checked-desktop-light`, `backup-restore-cancel-desktop-light`: Backup section first,
   successful check of the real downloaded file, and separate Cancel-focused restore confirmation.
@@ -30,8 +37,9 @@ hide the caret and disable animations. Record actual browser and font versions w
 - `extensions-author-guide-desktop-light`: plain guide link, without making an AI call or trusting
   or enabling a plugin.
 - `connection-expanded-mobile-forced-colors`, `inline-today-correction-nord-reflow`: reachable 320px
-  instructions in forced colors and Nord reflow at half the desktop CSS dimensions. The latter is
-  not a native zoom test.
+  instructions in forced colors and Nord reflow at half the desktop CSS dimensions. Review both the
+  private immediate-touch diagnostic and the keyboard checkpoint for legible disclosure text.
+  The reflow scene is not a native zoom test.
 
 Capture to a private directory on the composed revision; never run `--update-snapshots` against
 historical tests. The following command creates candidates, not approved expectations:

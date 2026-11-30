@@ -99,39 +99,44 @@ def disposable_server(bin_dir):
                         process.kill()
 
 
-def install_and_enable(request, package, public_key, plugin_id, expected_permissions):
-    """Review exact authority and opt in to trust, grants and activation on the test profile."""
+@contextmanager
+def smoke_plugin(bin_dir, package, public_key, plugin_id, expected_permissions):
+    """Run an automated install test; always starts its own empty loopback profile."""
     package = Path(package).read_bytes()
-    public_key_bytes = Path(public_key).read_bytes()
-    public_key = base64.b64encode(public_key_bytes).decode("ascii")
-    preview = request("POST", f"{PLUGINS}/packages/inspect", package)
-    if (preview["plugin_id"] != plugin_id or
-        preview["package_sha256"] != hashlib.sha256(package).hexdigest() or
-        preview["publisher_key_id"] != hashlib.sha256(public_key_bytes).hexdigest() or
-        preview["publisher_public_key_base64"] != public_key or
-        preview["permissions"] != expected_permissions or preview["dependencies"]):
-        raise RuntimeError("Unexpected plugin ID, digest, signer, permissions or dependencies in preview.")
-    print(json.dumps(preview, indent=2), flush=True)
+    key = Path(public_key).read_bytes()
+    if len(key) != 32:
+        raise ValueError("Supply the separate raw 32-byte publisher public key.")
+    public_key_base64 = base64.b64encode(key).decode("ascii")
+    with disposable_server(bin_dir) as request:
+        preview = request("POST", f"{PLUGINS}/packages/inspect", package)
+        if (preview["plugin_id"] != plugin_id or
+            preview["package_sha256"] != hashlib.sha256(package).hexdigest() or
+            preview["publisher_key_id"] != hashlib.sha256(key).hexdigest() or
+            preview["publisher_public_key_base64"] != public_key_base64 or
+            preview["permissions"] != expected_permissions or preview["dependencies"]):
+            raise RuntimeError("Unexpected plugin ID, digest, signer, permissions or dependencies in preview.")
+        print(json.dumps(preview, indent=2), flush=True)
 
-    key_id = preview["publisher_key_id"]
-    request("PUT", f"{PLUGINS}/community-policy", {"enabled": True})
-    request("PUT", f"{PLUGINS}/publishers/{key_id}", {"public_key_base64": public_key})
-    confirmations = {f"expected_{name}": preview[name] for name in (
-        "plugin_id", "version", "package_sha256", "publisher_key_id", "permission_hash",
-    )}
-    confirmations["expected_compatibility"] = preview["junban_compatibility"]
-    request("POST", f"{PLUGINS}/packages/install?{urlencode(confirmations)}", package)
-    path = f"{PLUGINS}/{plugin_id}"
-    installed = request("GET", path)
-    if installed["desired_enabled"] or installed["granted_permissions"]:
-        raise RuntimeError("Expected a newly installed, disabled plugin without grants.")
-    request("PUT", f"{path}/grants", {
-        "package_generation": installed["package_generation"], "permissions": expected_permissions,
-    })
-    request("POST", f"{path}/enable")
-    active = request("GET", path)
-    if not active["desired_enabled"] or active["runtime_state"] != "active":
-        raise RuntimeError(f"Plugin did not activate: {active['runtime_state']}")
+        key_id = preview["publisher_key_id"]
+        request("PUT", f"{PLUGINS}/community-policy", {"enabled": True})
+        request("PUT", f"{PLUGINS}/publishers/{key_id}", {"public_key_base64": public_key_base64})
+        confirmations = {f"expected_{name}": preview[name] for name in (
+            "plugin_id", "version", "package_sha256", "publisher_key_id", "permission_hash",
+        )}
+        confirmations["expected_compatibility"] = preview["junban_compatibility"]
+        request("POST", f"{PLUGINS}/packages/install?{urlencode(confirmations)}", package)
+        path = f"{PLUGINS}/{plugin_id}"
+        installed = request("GET", path)
+        if installed["desired_enabled"] or installed["granted_permissions"]:
+            raise RuntimeError("Expected a newly installed, disabled plugin without grants.")
+        request("PUT", f"{path}/grants", {
+            "package_generation": installed["package_generation"], "permissions": expected_permissions,
+        })
+        request("POST", f"{path}/enable")
+        active = request("GET", path)
+        if not active["desired_enabled"] or active["runtime_state"] != "active":
+            raise RuntimeError(f"Plugin did not activate: {active['runtime_state']}")
+        yield request
 
 
 def contribution_fence(request, plugin_id, local_id, kind):

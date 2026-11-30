@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ActualMinutes, DreadLevel, EstimatedMinutes, LocalDueTime, MarkdownText, MonthlyAnchorDay,
-    OperationId, Priority, ProjectId, RecurrenceRule, SectionId, SortOrder, TagId, TaskId,
-    TaskTitle, ValidationError, values::MAX_TAGS_PER_TASK,
+    NextOccurrence, NextOccurrenceRequest, OperationId, Priority, ProjectId, RecurrenceRule,
+    RecurrenceSource, SectionId, SortOrder, TagId, TaskId, TaskTitle, ValidationError,
+    next_occurrence, values::MAX_TAGS_PER_TASK,
 };
 
 /// Result of ordinary uncomplete when durable completion authority is consulted.
@@ -260,10 +261,55 @@ impl Task {
         self.updated_at = now;
     }
 
+    fn schedule_changed(
+        &self,
+        rule: Option<&RecurrenceRule>,
+        due_date: Option<Date>,
+        due_time: Option<&LocalDueTime>,
+    ) -> bool {
+        self.recurrence_rule.as_ref() != rule
+            || self.due_date != due_date
+            || self.due_time.as_ref() != due_time
+    }
+
+    /// Project the next three completions from an unsaved schedule without modifying this task.
+    pub fn preview_recurrence(
+        &self,
+        rule: RecurrenceRule,
+        due_date: Option<Date>,
+        due_time: Option<LocalDueTime>,
+        as_of_date: Date,
+    ) -> Result<[NextOccurrence; 3], ValidationError> {
+        let monthly_anchor = if self.schedule_changed(Some(&rule), due_date, due_time.as_ref()) {
+            resolve_recurrence_anchor(Some(&rule), due_date, None)
+        } else {
+            self.recurrence_anchor_day
+        };
+        let mut request = NextOccurrenceRequest {
+            source: RecurrenceSource {
+                rule,
+                due_date,
+                due_time,
+                monthly_anchor,
+            },
+            sampled_completion_date: as_of_date,
+        };
+        let first = next_occurrence(&request)?;
+        request.source.due_date = Some(first.due_date);
+        request.source.monthly_anchor = first.monthly_anchor;
+        let second = next_occurrence(&request)?;
+        request.source.due_date = Some(second.due_date);
+        request.source.monthly_anchor = second.monthly_anchor;
+        Ok([first, second, next_occurrence(&request)?])
+    }
+
     pub fn apply_draft(&mut self, draft: TaskDraft, now: Timestamp) -> Result<(), ValidationError> {
         draft.validate_for(self.id)?;
-        let due_changed = self.due_date != draft.due_date || self.due_time != draft.due_time;
-        let rule_changed = self.recurrence_rule != draft.recurrence_rule;
+        let schedule_changed = self.schedule_changed(
+            draft.recurrence_rule.as_ref(),
+            draft.due_date,
+            draft.due_time.as_ref(),
+        );
         self.title = draft.title;
         self.description = draft.description;
         self.priority = draft.priority;
@@ -281,7 +327,7 @@ impl Task {
         self.sort_order = draft.sort_order;
         self.recurrence_rule = draft.recurrence_rule;
         self.remind_at = draft.remind_at;
-        if due_changed || rule_changed {
+        if schedule_changed {
             // Manual due/rule edits reset the monthly/yearly anchor; lineage source stays.
             self.recurrence_anchor_day =
                 resolve_recurrence_anchor(self.recurrence_rule.as_ref(), self.due_date, None);

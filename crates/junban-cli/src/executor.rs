@@ -1068,7 +1068,7 @@ async fn stream_download(
     if path.exists() && !overwrite {
         return Err(CliError::usage(
             "output_exists",
-            "refusing to overwrite an existing output path (pass overwrite=true)",
+            "output file already exists; choose another path or explicitly use --overwrite (overwrite=true in JSON input)",
         ));
     }
     junban_storage::ensure_private_file_parent(path).map_err(|_| {
@@ -1123,7 +1123,7 @@ fn map_download_publish_error(error: std::io::Error, overwrite: bool) -> CliErro
     } else if error.kind() == std::io::ErrorKind::AlreadyExists && !overwrite {
         CliError::usage(
             "output_exists",
-            "output path appeared before publication; existing bytes were preserved",
+            "output path appeared before publication; existing bytes were preserved. Choose another destination or explicitly allow overwrite.",
         )
     } else {
         CliError::runtime(

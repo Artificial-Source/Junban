@@ -28,6 +28,10 @@ pub const HOST_COMPONENT_BODY_BYTES_MAX: usize = crate::package::COMPONENT_BYTES
 pub const HOST_REQUEST_BODY_BYTES_MAX: usize = 256 * 1024;
 pub const HOST_OUTCOME_BODY_BYTES_MAX: usize = 256 * 1024;
 pub const HOST_CALLBACK_BODY_BYTES_MAX: usize = 4 * 1024 * 1024;
+// A date window and aggregate count do not need the large shared callback
+// allowance. The reply also has room for a bounded, JSON-escaped host error.
+const COUNT_COMPLETED_REQUEST_BYTES_MAX: usize = 256;
+const COUNT_COMPLETED_REPLY_BYTES_MAX: usize = 4 * 1024;
 pub const HOST_CALLBACK_ID_MAX: u32 = 1_048_576;
 
 pub const RUST_LINEAR_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
@@ -102,6 +106,7 @@ pub enum InvocationMode {
 #[serde(rename_all = "snake_case")]
 pub enum HostCallKind {
     QueryTasks,
+    CountCompleted,
     QueryProjects,
     QueryTags,
     GetSettings,
@@ -116,6 +121,7 @@ pub enum HostCallKind {
 
 pub const HOST_CALL_KINDS: &[HostCallKind] = &[
     HostCallKind::QueryTasks,
+    HostCallKind::CountCompleted,
     HostCallKind::QueryProjects,
     HostCallKind::QueryTags,
     HostCallKind::GetSettings,
@@ -412,7 +418,7 @@ impl HostCallKind {
     #[must_use]
     pub const fn capability(self) -> Option<Capability> {
         match self {
-            Self::QueryTasks => Some(Capability::TasksRead),
+            Self::QueryTasks | Self::CountCompleted => Some(Capability::TasksRead),
             Self::QueryProjects => Some(Capability::ProjectsRead),
             Self::QueryTags => Some(Capability::TagsRead),
             Self::GetSettings => Some(Capability::Settings),
@@ -421,6 +427,20 @@ impl HostCallKind {
             Self::HttpRequest => Some(Capability::Http),
             Self::Log => Some(Capability::Logging),
             Self::CallService => Some(Capability::ServicesConsume),
+        }
+    }
+
+    pub(crate) const fn request_body_limit(self) -> usize {
+        match self {
+            Self::CountCompleted => COUNT_COMPLETED_REQUEST_BYTES_MAX,
+            _ => HOST_CALLBACK_BODY_BYTES_MAX,
+        }
+    }
+
+    pub(crate) const fn reply_body_limit(self) -> usize {
+        match self {
+            Self::CountCompleted => COUNT_COMPLETED_REPLY_BYTES_MAX,
+            _ => HOST_CALLBACK_BODY_BYTES_MAX,
         }
     }
 
@@ -754,7 +774,7 @@ pub fn validate_parent_frame(frame: &ParentFrame) -> Result<()> {
             validate_sized_hash(
                 response_sha256,
                 usize::try_from(*response_size).unwrap_or(usize::MAX),
-                HOST_CALLBACK_BODY_BYTES_MAX,
+                kind.reply_body_limit(),
                 *result == CapabilityReplyKind::Cancelled,
                 "response_size",
             )
@@ -807,15 +827,15 @@ pub fn validate_child_frame(frame: &ChildFrame) -> Result<()> {
         }
         ChildFrame::CapabilityRequest {
             callback,
+            kind,
             request_sha256,
             request_size,
-            ..
         } => {
             callback.validate()?;
             validate_sized_hash(
                 request_sha256,
                 usize::try_from(*request_size).unwrap_or(usize::MAX),
-                HOST_CALLBACK_BODY_BYTES_MAX,
+                kind.request_body_limit(),
                 false,
                 "callback_request_size",
             )

@@ -29,40 +29,6 @@ Trace 'looking up target main window'
 $handle = $p.MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { Trace 'main window unavailable'; exit 3 }
 Trace "selected hwnd=$($handle.ToInt64())"
-if ($env:JUNBAN_UI_ACTION -eq 'press') {
-    Trace 'compiling input driver'
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class JunbanNativeClick {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Mouse {
-        public int x, y;
-        public uint data, flags, timestamp;
-        public IntPtr extra;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Input {
-        public uint type;
-        public Mouse mouse;
-    }
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] inputs, int size);
-    public static bool Press(IntPtr target, int x, int y) {
-        SetForegroundWindow(target);
-        if (GetForegroundWindow() != target || !SetCursorPos(x, y)) return false;
-        var events = new Input[] {
-            new Input { mouse = new Mouse { flags = 2 } },
-            new Input { mouse = new Mouse { flags = 4 } }
-        };
-        return SendInput((uint)events.Length, events, Marshal.SizeOf(typeof(Input))) == events.Length;
-    }
-}
-'@
-}
-Trace 'input driver ready'
 Trace 'resolving UI Automation root'
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
 Trace 'resolved UI Automation root'
@@ -122,10 +88,13 @@ foreach ($node in $nodes) {
                     }
                     continue
                 }
-                Trace 'resolving click point and sending native mouse input'
+                Trace 'resolving visible physical click point'
                 $point = [System.Windows.Point]::new(0.0, 0.0)
-                if ($node.TryGetClickablePoint([ref]$point) -and
-                    [JunbanNativeClick]::Press($handle, [int]$point.X, [int]$point.Y)) { exit 0 }
+                if (-not $node.Current.IsOffscreen -and $node.TryGetClickablePoint([ref]$point)) {
+                    [Console]::WriteLine(('{0} {1} {2} {3}' -f $handle.ToInt64(),
+                        [int]$point.X, [int]$point.Y, [Environment]::TickCount))
+                    exit 0
+                }
             }
         }
     } catch [System.Windows.Automation.ElementNotAvailableException] { continue }

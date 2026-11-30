@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from smoke import wait_for
+from windows_mouse import click as click_windows
 
 HERE = Path(__file__).resolve().parent
 # Match desktop-qa's successful workspace UIA launch and inherited environment.
@@ -42,7 +43,7 @@ class NativeUi:
             started = time.monotonic()
             with tempfile.TemporaryFile() as trace:
                 try:
-                    result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=trace, env=env, timeout=15)
+                    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=trace, env=env, timeout=15)
                 except subprocess.TimeoutExpired as error:
                     self._read_windows_trace(trace, pid, started)
                     raise RuntimeError(f"Windows UIA {flags[0]} timed out: {self.last_windows_trace}") from error
@@ -64,6 +65,10 @@ class NativeUi:
             return False
         if result.returncode:
             raise RuntimeError(f"{self.system} native UI probe exited {result.returncode}: {detail}")
+        if self.system == "Windows" and press and not invoke:
+            if not click_windows(pid, result.stdout):
+                self.last_windows_trace += "\nWin32 refused a stale or non-foreground click point"
+                return False
         return True
 
     def _read_windows_trace(self, trace, pid, started):

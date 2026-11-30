@@ -255,8 +255,13 @@ def run_cases(directory, target, bundles, production, result):
         if linux:
             wrong_key, wrong_arch, restart_offer = linux_fixtures(directory, offer, key, binary)
             key.unlink()
+            without_elevation = directory / "without-elevation"
             restricted = directory / "native-tools"
-            restricted.mkdir()
+            # dpkg-deb --field itself uses tar through PATH. Keep package
+            # validation working in both fixtures; only elevation should vary.
+            for tools in (restricted, without_elevation):
+                tools.mkdir()
+                (tools / "tar").symlink_to("/usr/bin/tar")
             (restricted / "sudo").symlink_to("/usr/bin/sudo")
             restricted_path = str(restricted)
             feed_failure = "Could not check the update feed."
@@ -300,9 +305,7 @@ def run_cases(directory, target, bundles, production, result):
             # Restore A without touching the synthetic owner's profile, then
             # exercise the failure paths separately from the valid upgrade.
             subprocess.run(["sudo", "-n", "dpkg", "--install", a_package], check=True, timeout=120)
-            empty_path = directory / "without-elevation"
-            empty_path.mkdir()
-            with (Owner(binary, profile, cwd, path=str(empty_path)) as owner,
+            with (Owner(binary, profile, cwd, path=str(without_elevation)) as owner,
                   installed_stage("elevation_failure_retry", owner, ui, feed, result)):
                 ui.about(owner.pid)
                 feed.set(offer)

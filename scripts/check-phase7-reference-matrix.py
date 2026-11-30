@@ -33,7 +33,7 @@ NODE_NAMES = {"node", "node.exe"}
 TIMEOUT = 30.0
 BUILD_COMMANDS = (
     ("cargo", "clean", "--release"),
-    ("cargo", "build", "--locked", "--release", "--workspace", "--all-features"),
+    ("cargo", "build", "--locked", "--release", "--workspace", "--exclude", "junban-desktop", "--all-features"),
     ("pnpm", "build"),
 )
 RUST_REFERENCES = (
@@ -583,7 +583,7 @@ def self_check() -> None:
         raise AssertionError("runtime Node name authority drifted")
     if len(RUST_REFERENCES) != 2 or BUILD_COMMANDS != (
         ("cargo", "clean", "--release"),
-        ("cargo", "build", "--locked", "--release", "--workspace", "--all-features"),
+        ("cargo", "build", "--locked", "--release", "--workspace", "--exclude", "junban-desktop", "--all-features"),
         ("pnpm", "build"),
     ):
         raise AssertionError("reference matrix build plan drifted")

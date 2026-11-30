@@ -21,6 +21,7 @@ const NATIVE_ROOTS = ["crates", "src-tauri"];
 const WEBVIEW_SCRIPTS = new Set([
   path.join("src-tauri", "boot", "boot.js"),
   path.join("src-tauri", "src", "shell", "gestures.js"),
+  path.join("src-tauri", "src", "shell", "quit-key.js"),
   path.join("src-tauri", "tests", "webview-probe.js"),
 ]);
 

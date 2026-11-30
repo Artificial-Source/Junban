@@ -48,7 +48,7 @@ BASE_COMMIT = "6401108b31e7768048d154c8b14662bb3a2e9bb1"
 BASE_TREE = "13edb8869d2a01a3b8a33dc0f57a97bb64cdf94f"
 AUTHORITATIVE_BUILD_COMMANDS = (
     ("cargo", "clean", "--release"),
-    ("cargo", "build", "--locked", "--release", "--workspace", "--all-features"),
+    ("cargo", "build", "--locked", "--release", "--workspace", "--exclude", "junban-desktop", "--all-features"),
     ("pnpm", "build"),
 )
 REPORT_NAMES = {
@@ -3317,6 +3317,26 @@ def self_check() -> None:
         for key in ("commit", "tree", "index_tree", "working_state_sha256")
     }
     current_snapshot["clean"] = True
+    # A historical full-workspace build is not a current headless attestation.
+    attestation = {
+        "mode": "clean_in_place_rebuild",
+        "commands": [
+            "cargo clean --release",
+            "cargo build --locked --release --workspace --all-features",
+            "pnpm build",
+        ],
+        "source_before": current_snapshot,
+        "source_after": current_snapshot,
+    }
+    try:
+        validate_build_attestation(attestation, "authoritative")
+    except HarnessError:
+        pass
+    else:
+        raise AssertionError("current checker accepted a desktop-inclusive build")
+    attestation["commands"][1] = "cargo build --locked --release --workspace --exclude junban-desktop --all-features"
+    validate_build_attestation(attestation, "authoritative")
+
     current_artifacts = copy.deepcopy(reports["default"]["common"]["artifacts"])
     validate_current_binding(reports, current_snapshot, current_artifacts)
     dirty_snapshot = dict(current_snapshot)

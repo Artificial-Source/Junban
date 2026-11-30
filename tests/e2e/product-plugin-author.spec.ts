@@ -245,6 +245,8 @@ test.describe("external signed plugins", () => {
       // Cold component startup can outlast an ordinary DOM assertion. Wait for the
       // operator-visible state within the normal test deadline, regardless of transport.
       await card.getByText("Active", { exact: true }).waitFor({ state: "visible" });
+      await expect(page.getByText("Request timed out", { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/^Junban couldn't confirm the change\./)).toHaveCount(0);
       await page.getByRole("button", { name: "Close settings" }).click();
       const panel = pluginPanel(page, pluginId);
       await expect(

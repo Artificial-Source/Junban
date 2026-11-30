@@ -381,6 +381,45 @@ describe("PluginsTab", () => {
     expect(toggle.checked).toBe(false);
   });
 
+  it("reports a lost toggle reply as unconfirmed and clears it on authoritative state", async () => {
+    const plugin = {
+      ...fixtureInstalledPlugins().find((candidate) => candidate.pluginId === "sample-timer")!,
+      requestedPermissions: [],
+      grantedPermissions: [],
+      desiredEnabled: false,
+      runtimeState: "disabled" as const,
+    };
+    listPlugins.mockResolvedValue([plugin]);
+    getCommunityPolicy.mockResolvedValue({ enabled: true, updatedAt: "2026-08-04T15:00:00.000Z" });
+    enablePlugin.mockRejectedValue(new Error("Request timed out"));
+    await act(async () => {
+      root.render(
+        <PluginProvider>
+          <Tab />
+        </PluginProvider>,
+      );
+    });
+    const toggle = container.querySelector<HTMLInputElement>(
+      '[data-testid="plugin-card-sample-timer"] input[type="checkbox"]',
+    )!;
+    await act(async () => toggle.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Junban couldn't confirm the change. Check the extension's status before trying again.",
+    );
+    expect(listPlugins).toHaveBeenCalledTimes(2);
+    expect(listContributions).toHaveBeenCalledTimes(2);
+    expect(toggle.checked).toBe(false);
+
+    listPlugins.mockResolvedValue([{ ...plugin, desiredEnabled: true, runtimeState: "active" }]);
+    await act(async () => {
+      for (const handler of eventHandlers) handler(committedEvent("plugin.activated"));
+    });
+    expect(toggle.checked).toBe(true);
+    expect(container.textContent).toContain("Active");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(enablePlugin).toHaveBeenCalledOnce();
+  });
+
   it("confirms uninstall in a focus-trapped in-DOM dialog before transport", async () => {
     const plugin = fixtureInstalledPlugins().find(
       (candidate) => candidate.pluginId === "sample-timer",

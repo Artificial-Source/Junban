@@ -741,6 +741,37 @@ fn default_nudge_rules() -> Vec<NudgeRuleSettings> {
         .collect()
 }
 
+/// System-wide capture binding. Native notification preference uses the existing
+/// `notifications.channels` setting, not a second copy on the desktop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureShortcut {
+    pub enabled: bool,
+    pub accelerator: String,
+}
+impl Default for CaptureShortcut {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            accelerator: "CmdOrCtrl+Shift+Space".into(),
+        }
+    }
+}
+impl CaptureShortcut {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if self.accelerator.is_empty()
+            || self.accelerator.len() > 96
+            || !self.accelerator.bytes().all(|c| c.is_ascii_graphic())
+        {
+            return Err(ValidationError::Invalid {
+                field: "capture_shortcut.accelerator",
+                reason: "expected a printable accelerator of at most 96 bytes",
+            });
+        }
+        Ok(())
+    }
+}
+
 // ── Aggregate ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -752,6 +783,8 @@ pub struct AppSettings {
     pub notifications: NotificationSettings,
     pub features: FeatureSettings,
     pub planning: PlanningSettings,
+    #[serde(default)]
+    pub capture_shortcut: CaptureShortcut,
     pub keyboard_shortcuts: Vec<KeyboardShortcut>,
     /// Defaults leave cloud AI disabled when absent from older snapshots.
     #[serde(default)]
@@ -773,6 +806,7 @@ impl AppSettings {
             features: FeatureSettings::default_settings(),
             planning: PlanningSettings::default_settings(),
             keyboard_shortcuts: default_keyboard_shortcuts(),
+            capture_shortcut: CaptureShortcut::default(),
             ai: AiSettings::default_settings(),
             voice: VoiceSettings::default_settings(),
         }
@@ -785,6 +819,7 @@ impl AppSettings {
         self.notifications.validate()?;
         self.features.validate()?;
         self.planning.validate()?;
+        self.capture_shortcut.validate()?;
         validate_keyboard_shortcuts(&self.keyboard_shortcuts)?;
         self.ai.validate()?;
         self.voice.validate()?;
@@ -815,6 +850,9 @@ impl AppSettings {
         }
         if let Some(keyboard_shortcuts) = &patch.keyboard_shortcuts {
             next.keyboard_shortcuts = keyboard_shortcuts.clone();
+        }
+        if let Some(shortcut) = &patch.capture_shortcut {
+            next.capture_shortcut = shortcut.clone();
         }
         if let Some(ai) = &patch.ai {
             next.ai = ai.clone();
@@ -923,6 +961,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard_shortcuts: Option<Vec<KeyboardShortcut>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_shortcut: Option<CaptureShortcut>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceSettings>,
@@ -952,6 +992,9 @@ impl SettingsPatch {
         if let Some(shortcuts) = &self.keyboard_shortcuts {
             validate_keyboard_shortcuts(shortcuts)?;
         }
+        if let Some(shortcut) = &self.capture_shortcut {
+            shortcut.validate()?;
+        }
         if let Some(ai) = &self.ai {
             ai.validate()?;
         }
@@ -970,6 +1013,7 @@ impl SettingsPatch {
             && self.features.is_none()
             && self.planning.is_none()
             && self.keyboard_shortcuts.is_none()
+            && self.capture_shortcut.is_none()
             && self.ai.is_none()
             && self.voice.is_none()
     }

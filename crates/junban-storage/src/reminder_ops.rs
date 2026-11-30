@@ -816,14 +816,42 @@ pub(crate) fn acquire_reminder_lease(
     now: Timestamp,
     lease_secs: u64,
 ) -> Result<ReminderDeliveryLease, RepositoryError> {
+    acquire_lease(connection, now, lease_secs, false)
+}
+
+pub(crate) fn acquire_native_reminder_lease(
+    connection: &mut Connection,
+    now: Timestamp,
+    lease_secs: u64,
+) -> Result<ReminderDeliveryLease, RepositoryError> {
+    acquire_lease(connection, now, lease_secs, true)
+}
+
+fn acquire_lease(
+    connection: &mut Connection,
+    now: Timestamp,
+    lease_secs: u64,
+    native: bool,
+) -> Result<ReminderDeliveryLease, RepositoryError> {
     let lease_secs = validate_reminder_lease_secs(lease_secs).map_err(validation)?;
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
-    let current = read_lease(&tx)?;
-    if let Some(lease) = current
-        && lease.expires_at > now
-    {
+    // Native closes browser claim admission before entering here. It may
+    // replace an idle lease, but never an unexpired claim, even one that
+    // outlived its lease. Settles and the fence transfer serialize in SQLite.
+    let busy = if native {
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM reminder_occurrences
+                            WHERE state = 'claimed' AND claim_expires_at > ?1)",
+            [ts_text(now)],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(storage_error)?
+    } else {
+        read_lease(&tx)?.is_some_and(|lease| lease.expires_at > now)
+    };
+    if busy {
         return Err(RepositoryError::Conflict);
     }
     let lease = ReminderDeliveryLease {
@@ -862,13 +890,29 @@ pub(crate) fn release_reminder_lease(
     connection: &mut Connection,
     fence_term: ReminderFenceTerm,
     now: Timestamp,
+    return_claims: bool,
 ) -> Result<(), RepositoryError> {
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
-    let _ = require_current_term(&tx, &fence_term)?;
-    // Expire immediately. Still-claimed settlement requires an unexpired lease,
-    // so release fails closed for in-flight delivered/failed callbacks.
+    let current = require_current_term(&tx, &fence_term)?;
+    if return_claims && current.expires_at > now {
+        // The desktop renderer has stopped starting presentations and settled
+        // any accepted one. Unsent claims need no owner-loss timeout/backoff.
+        // Older/expired claims still follow the regular recovery protocol.
+        tx.execute(
+            "UPDATE reminder_occurrences AS r
+             SET state = 'pending', claim_term = NULL, claim_expires_at = NULL, updated_at = ?1
+             WHERE r.state = 'claimed' AND r.claim_term = ?2 AND r.claim_expires_at > ?1
+               AND EXISTS (
+                   SELECT 1 FROM tasks t
+                   WHERE t.id = r.task_id AND t.status = 'pending' AND t.remind_at = r.remind_at
+               )",
+            params![ts_text(now), fence_term.as_str()],
+        )
+        .map_err(storage_error)?;
+    }
+    // Expiring the lease fences out all subsequent claim/settle requests.
     let lease = ReminderDeliveryLease {
         fence_term,
         expires_at: now,
@@ -1041,7 +1085,12 @@ pub(crate) fn claim_due_reminders(
     Ok(claimed)
 }
 
-#[allow(clippy::too_many_arguments)]
+enum ClaimOutcome {
+    Delivered(ReminderChannel),
+    Failed(ReminderFailureCode),
+    Deferred { retry_immediately: bool },
+}
+
 fn settle_claimed(
     connection: &mut Connection,
     fence_term: &ReminderFenceTerm,
@@ -1049,15 +1098,38 @@ fn settle_claimed(
     remind_at: Timestamp,
     claim_attempt: u32,
     now: Timestamp,
-    state: ReminderOccurrenceState,
-    channel: Option<ReminderChannel>,
-    error: Option<ReminderFailureCode>,
+    outcome: ClaimOutcome,
 ) -> Result<(), RepositoryError> {
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
     let Some(existing) = load_reminder_occurrence(&tx, task_id, remind_at)? else {
         return Err(RepositoryError::NotFound);
+    };
+    let (state, channel, error, next_attempt_at) = match outcome {
+        ClaimOutcome::Delivered(channel) => (
+            ReminderOccurrenceState::Delivered,
+            Some(channel),
+            None,
+            None,
+        ),
+        ClaimOutcome::Failed(error) => (ReminderOccurrenceState::Failed, None, Some(error), None),
+        ClaimOutcome::Deferred { retry_immediately } => {
+            let retry = if retry_immediately {
+                None
+            } else {
+                Some(ts_text(add_secs(
+                    now,
+                    reminder_failure_backoff(claim_attempt).as_secs(),
+                )?))
+            };
+            (
+                ReminderOccurrenceState::Pending,
+                None,
+                Some(ReminderFailureCode::TemporarilyUnavailable),
+                retry,
+            )
+        }
     };
     match existing.state {
         ReminderOccurrenceState::Delivered => {
@@ -1120,8 +1192,9 @@ fn settle_claimed(
              SET state = ?1,
                  terminal_channel = ?2,
                  terminal_error_code = ?3,
+                 claim_term = CASE WHEN ?1 = 'pending' THEN NULL ELSE claim_term END,
                  claim_expires_at = NULL,
-                 next_attempt_at = NULL,
+                 next_attempt_at = ?9,
                  updated_at = ?4
              WHERE task_id = ?5
                AND remind_at = ?6
@@ -1143,6 +1216,7 @@ fn settle_claimed(
                 ts_text(remind_at),
                 fence_term.as_str(),
                 i64::from(claim_attempt),
+                next_attempt_at,
             ],
         )
         .map_err(storage_error)?;
@@ -1150,7 +1224,9 @@ fn settle_claimed(
         return Err(RepositoryError::Conflict);
     }
     // Bound terminal audit after control-plane settlement; same transaction.
-    compact_terminal_reminder_audit(&tx, now)?;
+    if state != ReminderOccurrenceState::Pending {
+        compact_terminal_reminder_audit(&tx, now)?;
+    }
     tx.commit().map_err(storage_error)?;
     Ok(())
 }
@@ -1171,9 +1247,7 @@ pub(crate) fn settle_reminder_delivered(
         remind_at,
         claim_attempt,
         now,
-        ReminderOccurrenceState::Delivered,
-        Some(channel),
-        None,
+        ClaimOutcome::Delivered(channel),
     )
 }
 
@@ -1200,9 +1274,24 @@ pub(crate) fn settle_reminder_failed(
         remind_at,
         claim_attempt,
         now,
-        ReminderOccurrenceState::Failed,
-        None,
-        Some(error),
+        ClaimOutcome::Failed(error),
+    )
+}
+
+pub(crate) fn defer_reminder(
+    connection: &mut Connection,
+    claim: ClaimedReminder,
+    now: Timestamp,
+    retry_immediately: bool,
+) -> Result<(), RepositoryError> {
+    settle_claimed(
+        connection,
+        &claim.claim_term,
+        claim.task_id,
+        claim.remind_at,
+        claim.claim_attempt,
+        now,
+        ClaimOutcome::Deferred { retry_immediately },
     )
 }
 
@@ -1465,6 +1554,119 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn native_handoff_waits_for_claim_expiry_even_after_browser_lease_expires() {
+        let mut connection = fixture();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        task_at(&mut connection, now, now);
+        let browser = acquire_reminder_lease(&mut connection, now, 1).unwrap();
+        let claim = claim_due_reminders(&mut connection, browser.fence_term.clone(), now, 1, 90)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(
+            acquire_native_reminder_lease(&mut connection, browser.expires_at, 90),
+            Err(RepositoryError::Conflict)
+        );
+        let native =
+            acquire_native_reminder_lease(&mut connection, claim.claim_expires_at, 90).unwrap();
+        assert_ne!(native.fence_term, browser.fence_term);
+        assert_eq!(
+            ack(&mut connection, &claim, claim.claim_expires_at),
+            Err(RepositoryError::Conflict)
+        );
+    }
+
+    #[test]
+    fn native_accept_before_ack_crash_retries_on_resume_with_a_new_fence() {
+        let profile =
+            std::env::temp_dir().join(format!("junban-reminder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&profile).unwrap();
+        let database = profile.join("test.sqlite3");
+        let mut connection = Connection::open(&database).unwrap();
+        migration::migrate(&mut connection, &profile).unwrap();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        let task = task_at(&mut connection, now, now);
+        let revision = global_revision(&connection).unwrap();
+        let native = acquire_native_reminder_lease(&mut connection, now, 90).unwrap();
+        let accepted = claim_due_reminders(&mut connection, native.fence_term.clone(), now, 1, 90)
+            .unwrap()
+            .pop()
+            .unwrap();
+        // Model acceptance followed by a crash without an acknowledgement.
+        // Reopen the database and move civil time past both TTLs on resume.
+        drop(connection);
+        let mut connection = Connection::open(&database).unwrap();
+        let resumed = now.checked_add(100.seconds()).unwrap();
+        let browser = acquire_reminder_lease(&mut connection, resumed, 90).unwrap();
+        let mut claim = |at| {
+            claim_due_reminders(&mut connection, browser.fence_term.clone(), at, 1, 90).unwrap()
+        };
+        assert!(claim(resumed).is_empty());
+        assert!(claim(resumed.checked_add(29.seconds()).unwrap()).is_empty());
+        let retry = resumed.checked_add(30.seconds()).unwrap();
+        let redelivery = claim(retry).pop().unwrap();
+        assert_eq!((redelivery.task_id, redelivery.claim_attempt), (task, 2));
+        assert_ne!(redelivery.claim_term, accepted.claim_term);
+        assert_eq!(
+            settle_reminder_delivered(
+                &mut connection,
+                accepted.claim_term,
+                task,
+                now,
+                1,
+                ReminderChannel::Native,
+                retry,
+            ),
+            Err(RepositoryError::Conflict)
+        );
+        ack(&mut connection, &redelivery, retry).unwrap();
+        assert_eq!(global_revision(&connection).unwrap(), revision);
+        drop(connection);
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn saturated_native_deferral_uses_bounded_backoff_and_fences_out_old_attempts() {
+        let mut connection = fixture();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        let task = task_at(&mut connection, now, now);
+        let mut current = now;
+        let mut old = None;
+        for (index, wait) in [30, 60, 120, 240, 480, 960, 1_920, 3_600, 3_600]
+            .into_iter()
+            .enumerate()
+        {
+            let native = acquire_native_reminder_lease(&mut connection, current, 90).unwrap();
+            let claim = claim_due_reminders(&mut connection, native.fence_term, current, 1, 90)
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert_eq!(usize::try_from(claim.claim_attempt).unwrap(), index + 1);
+            if let Some(old) = old {
+                assert_eq!(
+                    defer_reminder(&mut connection, old, current, true),
+                    Err(RepositoryError::Conflict)
+                );
+            }
+            defer_reminder(&mut connection, claim.clone(), current, false).unwrap();
+            let retry = current.checked_add(wait.seconds()).unwrap();
+            let row = list_task_reminders(&mut connection, task, current)
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert_eq!(row.state, ReminderOccurrenceState::Pending);
+            assert_eq!(row.terminal_channel, None);
+            assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(retry));
+            assert_eq!(
+                ack(&mut connection, &claim, current),
+                Err(RepositoryError::Conflict)
+            );
+            old = Some(claim);
+            current = retry;
+        }
     }
 
     #[test]

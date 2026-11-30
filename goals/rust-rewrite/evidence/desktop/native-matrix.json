@@ -1,0 +1,414 @@
+{
+  "schema": 1,
+  "scope": "installed native QA only; package/update/handshake and independent headless budget are separate",
+  "semantics": "real = installed native observation (Xvfb can host the app); stand_in = specifically simulated OS action; absent = no bound witness in these inputs, not an exemption",
+  "targets": {
+    "x86_64-unknown-linux-gnu": [
+      {
+        "artifact_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+        "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc",
+        "real": {
+          "workspace": {
+            "source": "linux-a5d63521-weak-placement.json"
+          },
+          "close_restore": {
+            "source": "linux-a5d63521-lifecycle.json"
+          },
+          "no_replace_export": {
+            "source": "linux-a5d63521-weak-placement.json"
+          },
+          "theme_screens": {
+            "source": "linux-a5d63521-lifecycle.json"
+          },
+          "os_registration": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "quit": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "capture": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "backup_download": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "warning": {
+            "source": "linux-a5d63521-weak-placement.json"
+          },
+          "no_host_at_checkpoint": {
+            "source": "linux-a5d63521-weak-placement.json"
+          },
+          "wayland_command_capture": {
+            "source": "linux-a5d63521-wayland.json"
+          },
+          "visual_comparison": {
+            "source": "linux-a5d63521-presentation.json"
+          },
+          "accessibility_probe": {
+            "source": "linux-a5d63521-presentation.json"
+          },
+          "capture_geometry": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "desktop_pss": {
+            "source": "linux-a5d63521-seeded-wayland.json",
+            "result": "over-budget"
+          }
+        },
+        "stand_in": {
+          "hidden_login_launch": {
+            "source": "linux-a5d63521-functional-recheck.json"
+          },
+          "x11_diagnostic_pss": {
+            "source": "linux-a5d63521-measure.json",
+            "result": "over-budget"
+          }
+        },
+        "sources": [
+          {
+            "file": "linux-a5d63521-lifecycle.json",
+            "verdict": "failed"
+          },
+          {
+            "file": "linux-a5d63521-measure.json",
+            "verdict": "over-budget"
+          },
+          {
+            "file": "linux-a5d63521-seat-measure.json",
+            "verdict": "failed"
+          },
+          {
+            "file": "linux-a5d63521-weak-placement.json",
+            "verdict": "passed"
+          },
+          {
+            "file": "linux-a5d63521-wayland.json",
+            "verdict": "failed"
+          },
+          {
+            "file": "linux-a5d63521-install-trust.json",
+            "verdict": "passed"
+          },
+          {
+            "file": "linux-a5d63521-presentation.json",
+            "verdict": "geometry mismatch"
+          },
+          {
+            "file": "linux-a5d63521-functional-recheck.json",
+            "verdict": "failed"
+          },
+          {
+            "file": "linux-a5d63521-seeded-wayland.json",
+            "verdict": "over-budget"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "gnome_banner_lifetime",
+          "mic_consent",
+          "reminder_banner",
+          "wayland_fallback"
+        ]
+      },
+      {
+        "artifact_sha256": "cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577",
+        "revision": "efa079b948f6962e76c1ef1593da73ff82360e76",
+        "real": {
+          "workspace": {
+            "source": "linux-efa079b9-lifecycle.json"
+          },
+          "close_restore": {
+            "source": "linux-efa079b9-lifecycle.json"
+          },
+          "theme_screens": {
+            "source": "linux-efa079b9-lifecycle.json"
+          },
+          "quit": {
+            "source": "linux-efa079b9-lifecycle.json"
+          }
+        },
+        "stand_in": {},
+        "sources": [
+          {
+            "file": "linux-efa079b9-lifecycle.json",
+            "verdict": "failed"
+          },
+          {
+            "file": "linux-efa079b9-calibrate.json",
+            "verdict": "passed"
+          },
+          {
+            "file": "linux-efa079b9-wayland.json",
+            "verdict": "failed"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "backup_download",
+          "capture",
+          "desktop_pss",
+          "gnome_banner_lifetime",
+          "hidden_login_launch",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "no_replace_export",
+          "os_registration",
+          "picker_restore_restart",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "wayland_fallback"
+        ]
+      },
+      {
+        "artifact_sha256": "b36c3463fa78b5707ebf907cb6888e1fbea6533db0a6abdc81edc88b2a69a290",
+        "revision": "ed76a4de7b7effe237eac159fc1d33bb7f2da04d",
+        "real": {
+          "workspace": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "close_restore": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "no_replace_export": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "theme_screens": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "capture_geometry": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "os_registration": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "quit": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "capture": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "backup_download": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          },
+          "titlebar_double_click": {
+            "source": "linux-ed76a4de-titlebar.json"
+          }
+        },
+        "stand_in": {
+          "hidden_login_launch": {
+            "source": "linux-ed76a4de-lifecycle.json"
+          }
+        },
+        "sources": [
+          {
+            "file": "linux-ed76a4de-lifecycle.json",
+            "verdict": "passed"
+          },
+          {
+            "file": "linux-ed76a4de-titlebar.json",
+            "verdict": "failed"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "desktop_pss",
+          "gnome_banner_lifetime",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "wayland_fallback"
+        ]
+      },
+      {
+        "artifact_sha256": "885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3",
+        "revision": "4066eca3d865219ea5d600ebf05d89944c41884b",
+        "real": {
+          "workspace": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "titlebar_double_click": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "close_restore": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "no_replace_export": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "theme_screens": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "capture_geometry": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "os_registration": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "quit": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "capture": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "backup_download": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "picker_restore_restart": {
+            "source": "linux-4066eca3-lifecycle.json"
+          },
+          "reminder_banner": {
+            "source": "linux-4066eca3-gnome-history.json"
+          },
+          "gnome_banner_lifetime": {
+            "source": "linux-4066eca3-gnome-history.json"
+          }
+        },
+        "stand_in": {
+          "hidden_login_launch": {
+            "source": "linux-4066eca3-lifecycle.json"
+          }
+        },
+        "sources": [
+          {
+            "file": "linux-4066eca3-lifecycle.json",
+            "verdict": "passed"
+          },
+          {
+            "file": "linux-4066eca3-gnome-history.json",
+            "verdict": "passed"
+          }
+        ],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "desktop_pss",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "visual_comparison",
+          "warning",
+          "wayland_fallback"
+        ]
+      }
+    ],
+    "x86_64-apple-darwin": [
+      {
+        "artifact_sha256": null,
+        "revision": null,
+        "real": {},
+        "stand_in": {},
+        "sources": [],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "backup_download",
+          "capture",
+          "close_restore",
+          "hidden_login_launch",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "no_replace_export",
+          "os_registration",
+          "picker_restore_restart",
+          "quit",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "workspace"
+        ]
+      }
+    ],
+    "aarch64-apple-darwin": [
+      {
+        "artifact_sha256": null,
+        "revision": null,
+        "real": {},
+        "stand_in": {},
+        "sources": [],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "backup_download",
+          "capture",
+          "close_restore",
+          "hidden_login_launch",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "no_replace_export",
+          "os_registration",
+          "picker_restore_restart",
+          "quit",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "workspace"
+        ]
+      }
+    ],
+    "x86_64-pc-windows-msvc": [
+      {
+        "artifact_sha256": null,
+        "revision": null,
+        "real": {},
+        "stand_in": {},
+        "sources": [],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "backup_download",
+          "capture",
+          "close_restore",
+          "hidden_login_launch",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "no_replace_export",
+          "os_registration",
+          "picker_restore_restart",
+          "quit",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "workspace"
+        ]
+      }
+    ],
+    "aarch64-pc-windows-msvc": [
+      {
+        "artifact_sha256": null,
+        "revision": null,
+        "real": {},
+        "stand_in": {},
+        "sources": [],
+        "absent": [
+          "accessibility",
+          "actual_os_login",
+          "backup_download",
+          "capture",
+          "close_restore",
+          "hidden_login_launch",
+          "mic_consent",
+          "no_host_at_checkpoint",
+          "no_replace_export",
+          "os_registration",
+          "picker_restore_restart",
+          "quit",
+          "reminder_banner",
+          "visual_comparison",
+          "warning",
+          "workspace"
+        ]
+      }
+    ]
+  }
+}

@@ -1,11 +1,13 @@
 /**
- * Real-path routing using the History API.
- * The URL fragment remains reserved for access-token bootstrap.
+ * Hosted browsers use real paths and reserve the fragment for token bootstrap.
+ * Desktop uses fragment routes to keep the native main document at `/`.
  *
  * Settings is a route-backed overlay: the prior non-settings route stays
  * rendered underneath while the pathname is `/settings` or `/settings/<tab>`.
  */
 
+import { isDesktop } from "../desktop/bridge";
+import { appHref, appPathname, appSearch } from "../lib/routeLocation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -22,7 +24,8 @@ export type SettingsTabId =
   | "plugins"
   | "data"
   | "hosted"
-  | "diagnostics";
+  | "diagnostics"
+  | "about";
 
 export const SETTINGS_TAB_IDS: readonly SettingsTabId[] = [
   "essentials",
@@ -101,23 +104,21 @@ function isUuid(value: string): boolean {
 }
 
 function isSettingsTabId(value: string): value is SettingsTabId {
-  return (SETTINGS_TAB_IDS as readonly string[]).includes(value);
+  return (
+    (SETTINGS_TAB_IDS as readonly string[]).includes(value) || (value === "about" && isDesktop())
+  );
 }
 
 /** Read the legacy-compatible Focus Mode query flag. */
-export function readFocusQuery(search: string = window.location.search): boolean {
+export function readFocusQuery(search: string = appSearch()): boolean {
   const params = new URLSearchParams(search.startsWith("?") ? search : `?${search}`);
   return params.get("focus") === "1";
 }
 
 /** Build a path that preserves the current route and sets/clears `?focus=1`. */
 export function pathWithFocus(focus: boolean, path?: string, search?: string): string {
-  const basePath = path ?? window.location.pathname;
-  const params = new URLSearchParams(
-    (search ?? window.location.search).startsWith("?")
-      ? (search ?? window.location.search)
-      : `?${search ?? ""}`,
-  );
+  const basePath = path ?? appPathname();
+  const params = new URLSearchParams(search ?? appSearch());
   if (focus) params.set("focus", "1");
   else params.delete("focus");
   const qs = params.toString();
@@ -342,7 +343,7 @@ function readHistoryState(): HistoryState {
 
 function resolveBackgroundRoute(settingsPath: boolean): AppRoute {
   if (!settingsPath) {
-    return parseRoute(window.location.pathname) ?? todayRoute();
+    return parseRoute(appPathname()) ?? todayRoute();
   }
   const fromState = readHistoryState()?.junbanBackground;
   if (fromState) {
@@ -353,7 +354,7 @@ function resolveBackgroundRoute(settingsPath: boolean): AppRoute {
 }
 
 function resolveSettingsLocation(): SettingsLocation {
-  return parseSettingsLocation(window.location.pathname) ?? { open: false };
+  return parseSettingsLocation(appPathname()) ?? { open: false };
 }
 
 function coerceTarget(
@@ -382,7 +383,7 @@ export function useRouting(): {
   setFocusModeOpen: (open: boolean) => void;
 } {
   const [route, setRoute] = useState<AppRoute>(() =>
-    resolveBackgroundRoute(parseSettingsLocation(window.location.pathname) !== null),
+    resolveBackgroundRoute(parseSettingsLocation(appPathname()) !== null),
   );
   const [settings, setSettings] = useState<SettingsLocation>(() => resolveSettingsLocation());
   const [focusModeOpen, setFocusModeOpenState] = useState(() => readFocusQuery());
@@ -400,30 +401,30 @@ export function useRouting(): {
 
   // Direct load of a settings URL: ensure history state carries a Today background.
   useEffect(() => {
-    const settingsLoc = parseSettingsLocation(window.location.pathname);
+    const settingsLoc = parseSettingsLocation(appPathname());
     if (!settingsLoc) return;
     if (readHistoryState()?.junbanBackground) return;
     const background = routeToPath(todayRoute());
     window.history.replaceState(
       { junbanBackground: background },
       "",
-      `${window.location.pathname}${window.location.search}`,
+      appHref(`${appPathname()}${appSearch()}`),
     );
   }, []);
 
   const openSettings = useCallback((tab: SettingsTabId | null = null) => {
-    const backgroundPath = parseSettingsLocation(window.location.pathname)
+    const backgroundPath = parseSettingsLocation(appPathname())
       ? (readHistoryState()?.junbanBackground ?? routeToPath(todayRoute()))
-      : `${window.location.pathname}${window.location.search}` || "/";
+      : `${appPathname()}${appSearch()}`;
     // Strip query from stored background path for route parsing; focus is not restored via settings.
     const backgroundRoutePath = backgroundPath.split("?")[0] || "/";
     const backgroundRoute = parseRoute(backgroundRoutePath) ?? todayRoute();
     const path = settingsToPath(tab);
     const state: HistoryState = { junbanBackground: routeToPath(backgroundRoute) };
-    if (window.location.pathname !== path) {
-      window.history.pushState(state, "", path);
+    if (appPathname() !== path) {
+      window.history.pushState(state, "", appHref(path));
     } else {
-      window.history.replaceState(state, "", path);
+      window.history.replaceState(state, "", appHref(path));
     }
     setRoute(backgroundRoute);
     setSettings({ open: true, tab });
@@ -434,10 +435,10 @@ export function useRouting(): {
     const backgroundPath = readHistoryState()?.junbanBackground ?? routeToPath(todayRoute());
     const backgroundRoute = parseRoute(backgroundPath) ?? todayRoute();
     const path = routeToPath(backgroundRoute);
-    if (`${window.location.pathname}` !== path) {
-      window.history.pushState(null, "", path);
+    if (appPathname() !== path) {
+      window.history.pushState(null, "", appHref(path));
     } else {
-      window.history.replaceState(null, "", path);
+      window.history.replaceState(null, "", appHref(path));
     }
     setRoute(backgroundRoute);
     setSettings({ open: false });
@@ -448,10 +449,10 @@ export function useRouting(): {
       readHistoryState()?.junbanBackground ?? routeToPath(resolveBackgroundRoute(true));
     const path = settingsToPath(tab);
     const state: HistoryState = { junbanBackground: background };
-    if (window.location.pathname !== path) {
-      window.history.pushState(state, "", path);
+    if (appPathname() !== path) {
+      window.history.pushState(state, "", appHref(path));
     } else {
-      window.history.replaceState(state, "", path);
+      window.history.replaceState(state, "", appHref(path));
     }
     setSettings({ open: true, tab });
   }, []);
@@ -466,10 +467,14 @@ export function useRouting(): {
       }
       const path = routeToPath(next);
       const url = readFocusQuery() ? pathWithFocus(true, path, "") : path;
-      if (`${window.location.pathname}${window.location.search}` !== url) {
-        const previous = parseRoute(window.location.pathname);
+      if (`${appPathname()}${appSearch()}` !== url) {
+        const previous = parseRoute(appPathname());
         const followsContent = next.name === "task" && previous && previous.name !== "task";
-        window.history.pushState(followsContent ? { junbanTaskReturn: true } : null, "", url);
+        window.history.pushState(
+          followsContent ? { junbanTaskReturn: true } : null,
+          "",
+          appHref(url),
+        );
       }
       setRoute(next);
       setSettings({ open: false });
@@ -482,7 +487,7 @@ export function useRouting(): {
     if (readHistoryState()?.junbanTaskReturn) {
       window.history.back();
     } else {
-      window.history.replaceState(null, "", "/today");
+      window.history.replaceState(null, "", appHref("/today"));
       setRoute(todayRoute());
       setFocusModeOpenState(false);
     }
@@ -490,8 +495,8 @@ export function useRouting(): {
 
   const setFocusModeOpen = useCallback((open: boolean) => {
     const url = pathWithFocus(open);
-    if (`${window.location.pathname}${window.location.search}` !== url) {
-      window.history.pushState(readHistoryState(), "", url);
+    if (`${appPathname()}${appSearch()}` !== url) {
+      window.history.pushState(readHistoryState(), "", appHref(url));
     }
     setFocusModeOpenState(open);
   }, []);

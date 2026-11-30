@@ -1,0 +1,6 @@
+{
+  "identifier": "startup",
+  "description": "Only the embedded startup page can retry or quit.",
+  "webviews": ["boot"],
+  "permissions": ["allow-retry-start", "allow-quit-startup"]
+}

@@ -383,6 +383,106 @@ fn extract_task_id(call: &Value) -> String {
 }
 
 #[test]
+fn desktop_owner_and_discovered_mcp_share_mutations_at_the_same_revision() {
+    let root = unique_temp("desktop");
+    let profile = root.join("profile");
+    let web = root.join("web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("index.html"), "Junban").unwrap();
+    let rt = runtime();
+    let owner = rt
+        .block_on(junban_server::HostedOwner::start(
+            junban_server::HostedConfig {
+                profile_dir: profile.clone(),
+                bind: ([127, 0, 0, 1], 0).into(),
+                web_dir: Some(web),
+                additional_hosts: vec![],
+                desktop: true,
+                presenter: None,
+            },
+        ))
+        .unwrap();
+    let origin = format!("http://{}", owner.address);
+    let bearer = owner.bootstrap("main", &origin).unwrap();
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    initialize(&mut stdin, &mut reader, deadline);
+    let mcp = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/call",
+        json!({"name":"create_task", "arguments":{"title":"from MCP"}}),
+    );
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let from_desktop = rt.block_on(async {
+        let client = reqwest::Client::new();
+        let head: Value = client
+            .get(format!("{origin}/api/v1/sync-state"))
+            .bearer_auth(bearer)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(head["revision"].is_u64());
+        assert_eq!(
+            head["revision"],
+            mcp["result"]["structuredContent"]["event"]["revision"]
+        );
+        client
+            .post(format!("{origin}/api/v1/tasks"))
+            .bearer_auth(bearer)
+            .header("Idempotency-Key", Uuid::new_v4().to_string())
+            .json(&json!({"title":"from desktop"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+    let sync = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        3,
+        "resources/read",
+        json!({"uri":"junban://sync"}),
+    );
+    let head: Value =
+        serde_json::from_str(sync["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(head["revision"], from_desktop["event"]["revision"]);
+    let list = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        4,
+        "tools/call",
+        json!({"name":"list_tasks", "arguments":{"search":"from desktop"}}),
+    );
+    assert_eq!(
+        list["result"]["structuredContent"]["tasks"][0]["title"],
+        "from desktop"
+    );
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert!(matches!(
+        junban_storage::ProfileOwner::open(&profile),
+        Err(junban_storage::OpenError::AlreadyOwned)
+    ));
+    rt.block_on(owner.shutdown()).unwrap();
+    assert_lock_acquirable(&profile);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn read_only_credential_without_server_never_starts_an_operator_session() {
     let root = unique_temp("read-only-without-server");
     let profile = root.join("profile");

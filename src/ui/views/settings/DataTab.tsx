@@ -8,6 +8,7 @@ import {
   applyImport,
   createBackup,
   exportTasks,
+  getHealth,
   previewImport,
   restoreBackup,
   type TransferFormatDto,
@@ -15,6 +16,8 @@ import {
 } from "../../api/client";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { isDesktop } from "../../desktop/bridge";
+import { downloadDesktopArtifact } from "../../desktop/download";
 import { SettingsStatusBanner } from "./settingsComponents";
 import { downloadBlob, primaryButtonClass, secondaryButtonClass } from "./settingsHelpers";
 
@@ -33,6 +36,7 @@ const EXPORT_FORMATS: { value: "json" | "csv" | "markdown"; label: string }[] = 
 
 export function DataTab() {
   const { runMutation, showToast, refreshCatalog, enterRestartRequired } = useWorkspace();
+  const native = isDesktop();
   const importInputRef = useRef<HTMLInputElement>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
 
@@ -155,33 +159,51 @@ export function DataTab() {
     setExportBusy(true);
     setExportMessage(null);
     try {
-      const artifact = await exportTasks({ format: exportFormat });
-      downloadBlob(artifact);
+      if (native) {
+        const extension = exportFormat === "markdown" ? "md" : exportFormat;
+        const saved = await downloadDesktopArtifact(`junban-tasks.${extension}`, () =>
+          exportTasks({ format: exportFormat }),
+        );
+        showToast("success", `Saved ${saved} to Downloads`);
+        return;
+      }
+      downloadBlob(await exportTasks({ format: exportFormat }));
       showToast("success", "Export downloaded");
     } catch (error) {
-      setExportMessage(error instanceof ApiError ? error.message : "Export failed.");
+      setExportMessage(
+        error instanceof Error && (native || error instanceof ApiError)
+          ? error.message
+          : "Export failed.",
+      );
     } finally {
       setExportBusy(false);
     }
-  }, [exportFormat, showToast]);
+  }, [exportFormat, native, showToast]);
 
   const handleBackup = useCallback(async () => {
     setBackupBusy(true);
     setBackupMessage(null);
     try {
-      const artifact = await createBackup();
-      downloadBlob(artifact);
+      if (native) {
+        const saved = await downloadDesktopArtifact("junban.junban-backup", createBackup);
+        setBackupMessage({ kind: "success", text: `Saved ${saved} to Downloads.` });
+        return;
+      }
+      downloadBlob(await createBackup());
       setBackupMessage({ kind: "success", text: "Backup downloaded." });
       showToast("success", "Backup downloaded");
     } catch (error) {
       setBackupMessage({
         kind: "error",
-        text: error instanceof ApiError ? error.message : "Backup failed.",
+        text:
+          error instanceof Error && (native || error instanceof ApiError)
+            ? error.message
+            : "Backup failed.",
       });
     } finally {
       setBackupBusy(false);
     }
-  }, [showToast]);
+  }, [native, showToast]);
 
   const stageRestoreFile = useCallback((file: File | null) => {
     if (!file) return;
@@ -210,6 +232,7 @@ export function DataTab() {
       // Suppress SSE terminal/retry banners only after the restore response confirms it.
       if (result.restart_required) {
         enterRestartRequired();
+        if (native) return;
       }
       setRestartRequired(true);
       setBackupMessage({
@@ -220,6 +243,16 @@ export function DataTab() {
       });
       showToast("info", "Restart required after restore");
     } catch (error) {
+      if (
+        native &&
+        (await getHealth().then(
+          (health) => health.restart_required,
+          () => false,
+        ))
+      ) {
+        enterRestartRequired();
+        return;
+      }
       setBackupMessage({
         kind: "error",
         text: error instanceof ApiError ? error.message : "Restore failed.",
@@ -230,7 +263,7 @@ export function DataTab() {
       setRestoreBusy(false);
       if (restoreInputRef.current) restoreInputRef.current.value = "";
     }
-  }, [stagedRestoreFile, restoreBusy, showToast, enterRestartRequired]);
+  }, [stagedRestoreFile, restoreBusy, showToast, enterRestartRequired, native]);
 
   return (
     <div className="space-y-8">
@@ -332,7 +365,8 @@ export function DataTab() {
         </label>
         <button
           type="button"
-          disabled={exportBusy}
+          data-desktop-download={native || undefined}
+          disabled={exportBusy || (native && (backupBusy || restoreBusy))}
           onClick={() => void handleExport()}
           className={primaryButtonClass(exportBusy)}
         >
@@ -349,7 +383,8 @@ export function DataTab() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={backupBusy || restoreBusy}
+            data-desktop-download={native || undefined}
+            disabled={backupBusy || restoreBusy || (native && exportBusy)}
             onClick={() => void handleBackup()}
             className={primaryButtonClass(backupBusy || restoreBusy)}
           >
@@ -357,7 +392,7 @@ export function DataTab() {
           </button>
           <button
             type="button"
-            disabled={backupBusy || restoreBusy}
+            disabled={backupBusy || restoreBusy || (native && exportBusy)}
             onClick={() => restoreInputRef.current?.click()}
             className={secondaryButtonClass(backupBusy || restoreBusy)}
           >
@@ -389,9 +424,11 @@ export function DataTab() {
         open={confirmRestoreOpen}
         title="Restore complete backup?"
         message={
-          stagedRestoreFile
-            ? `Restore from “${stagedRestoreFile.name}”? Cutover stops the service, replaces the live profile, and requires a server restart before you can continue.`
-            : "Restore this backup? Cutover stops the service and requires a server restart."
+          stagedRestoreFile && native
+            ? `Restore from “${stagedRestoreFile.name}”? This replaces the live profile. You’ll need to restart Junban before continuing.`
+            : stagedRestoreFile
+              ? `Restore from “${stagedRestoreFile.name}”? Cutover stops the service, replaces the live profile, and requires a server restart before you can continue.`
+              : "Restore this backup? Cutover stops the service and requires a server restart."
         }
         confirmLabel="Restore backup"
         cancelLabel="Cancel"

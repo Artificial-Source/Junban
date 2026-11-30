@@ -14,7 +14,7 @@ use std::{
     convert::Infallible,
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -24,12 +24,13 @@ use futures_core::Stream;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use tokio::{
-    sync::{Notify, broadcast, mpsc},
+    sync::{Mutex, Notify, broadcast, mpsc},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
+use crate::native_reminders::NativeAvailability;
 use crate::sse::{AppService, SseConnectionPermit, StreamAuthority, authorized_sse};
 
 /// After broadcasting a due wake, wait at least this long before rebroadcasting
@@ -57,6 +58,9 @@ pub struct ReminderWakeEventDto {
 pub struct ReminderWakeHub {
     sender: broadcast::Sender<ReminderWakeEventDto>,
     notify: Notify,
+    native_notify: Notify,
+    browser_handoff: AtomicBool,
+    pub(crate) native: Mutex<NativeAvailability>,
     sequence: AtomicU64,
 }
 
@@ -67,15 +71,30 @@ impl ReminderWakeHub {
         Self {
             sender,
             notify: Notify::new(),
+            native_notify: Notify::new(),
+            browser_handoff: AtomicBool::new(false),
+            native: Mutex::new(NativeAvailability::Absent),
             sequence: AtomicU64::new(0),
         }
     }
 
     /// Wake the coordinator so it re-reads the next wake instant.
     pub fn notify_recompute(&self) {
-        // There is exactly one coordinator. `notify_one` stores a permit when
-        // it is between polls, so a mutation cannot be lost in that window.
+        self.notify_coordinator();
+        self.native_notify.notify_one();
+    }
+
+    /// Native control writes already have a running participant, so only
+    /// recalculate the shared schedule; don't trigger its own recompute.
+    pub(crate) fn notify_coordinator(&self) {
+        // A single coordinator consumes this permit; it persists between polls.
         self.notify.notify_one();
+    }
+
+    /// A delivery handoff may need to wake browsers even before the next due row.
+    pub(crate) fn wake_browsers(&self) {
+        self.browser_handoff.store(true, Ordering::Release);
+        self.notify_coordinator();
     }
 
     /// Subscribe before work so concurrent publishes stay queued.
@@ -105,6 +124,7 @@ impl ReminderWakeHub {
             sequence,
             server_now: Timestamp::now(),
         };
+        self.native_notify.notify_one();
         // Zero subscribers is normal when no browser owns delivery.
         let _ = self.sender.send(wake.clone());
         wake
@@ -112,6 +132,10 @@ impl ReminderWakeHub {
 
     pub(crate) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
         self.notify.notified()
+    }
+
+    pub(crate) fn native_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.native_notify.notified()
     }
 }
 
@@ -181,9 +205,12 @@ pub(crate) async fn run_with_clock(
         }
 
         let now = now();
+        let overdue = next.is_some_and(|at| at <= now);
+        if hub.browser_handoff.swap(false, Ordering::AcqRel) || overdue {
+            hub.publish_due_wake();
+        }
         match next {
-            Some(wake_at) if wake_at <= now => {
-                hub.publish_due_wake();
+            Some(_) if overdue => {
                 tokio::select! {
                     biased;
                     () = shutdown.cancelled() => return,

@@ -29,6 +29,7 @@ import {
   Puzzle,
 } from "lucide-react";
 import { routeToPath, type View, type AppRoute, type NavigateTarget } from "../hooks/useRouting";
+import { appHref } from "../lib/routeLocation";
 import type { CatalogResponse, ProjectDto, SavedFilterDto } from "../api/client";
 import { PluginSidebarPanels } from "../plugins/contributions";
 
@@ -181,7 +182,7 @@ export function Sidebar({
     return (
       <a
         key={route.name}
-        href={routeToPath(route)}
+        href={appHref(routeToPath(route))}
         onClick={(event) => followRoute(event, route.name)}
         aria-current={isActive ? "page" : undefined}
         aria-label={collapsed ? label : undefined}
@@ -238,7 +239,7 @@ export function Sidebar({
     return (
       <li key={project.id}>
         <a
-          href={routeToPath(route)}
+          href={appHref(routeToPath(route))}
           onClick={(event) => followRoute(event, route)}
           aria-label={collapsed ? project.name : undefined}
           aria-current={isActive ? "page" : undefined}
@@ -465,7 +466,7 @@ export function Sidebar({
                 return (
                   <a
                     key={item.id}
-                    href={routeToPath(route)}
+                    href={appHref(routeToPath(route))}
                     onClick={(event) => followRoute(event, route)}
                     aria-label={collapsed ? item.label : undefined}
                     aria-current={isActive ? "page" : undefined}
@@ -517,7 +518,7 @@ export function Sidebar({
                     return (
                       <li key={filter.id}>
                         <a
-                          href={routeToPath(route)}
+                          href={appHref(routeToPath(route))}
                           onClick={(event) => followRoute(event, route)}
                           aria-current={isActive ? "page" : undefined}
                           className={`w-full text-left px-3 py-1.5 rounded-md text-sm flex items-center gap-2 transition-colors ${
@@ -557,7 +558,7 @@ export function Sidebar({
             <ul className="space-y-0.5">
               <li>
                 <a
-                  href={routeToPath({ name: "ai-chat" })}
+                  href={appHref(routeToPath({ name: "ai-chat" }))}
                   aria-label={collapsed ? "AI Chat" : undefined}
                   title={collapsed ? "AI Chat" : undefined}
                   onClick={(event) => followRoute(event, "ai-chat")}

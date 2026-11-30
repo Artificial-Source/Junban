@@ -8,6 +8,7 @@ import { Loader2, Puzzle, Search, ShieldAlert, ShieldCheck } from "lucide-react"
 import type { CommittedEventDto } from "../api/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { DesktopPluginWarning } from "../desktop/DesktopStatus";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { PluginCard } from "./components/PluginCard";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -377,6 +378,7 @@ function PluginsTabBody({
 
   return (
     <>
+      <DesktopPluginWarning />
       {isRestricted && (
         <div className="mb-4 rounded-lg border border-warning/30 bg-warning/5 p-4">
           <div className="flex items-start gap-3">

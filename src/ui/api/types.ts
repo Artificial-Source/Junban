@@ -194,6 +194,7 @@ export type ExportTasksParams = {
 export type HostListRequest = Schemas["HostListRequest"];
 export type HostListResponse = Schemas["HostListResponse"];
 export type TokenRotationResponse = Schemas["TokenRotationResponse"];
+export type CaptureShortcutDto = Schemas["CaptureShortcutDto"];
 
 export type DiagnosticsResponse = Schemas["DiagnosticsResponse"];
 export type DiagnosticEntry = Schemas["DiagnosticEntry"];

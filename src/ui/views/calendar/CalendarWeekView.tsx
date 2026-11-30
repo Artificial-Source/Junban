@@ -56,7 +56,8 @@ export function CalendarWeekView({
     const container = track.current;
     const lane = selectedLane.current;
     if (!container || !lane || !window.matchMedia(PHONE_WEEK_LAYOUT).matches) return;
-    container.scrollLeft += lane.getBoundingClientRect().left - container.getBoundingClientRect().left;
+    container.scrollLeft +=
+      lane.getBoundingClientRect().left - container.getBoundingClientRect().left;
   }, [selectedDate, weekStartDay]);
 
   const projectMap = useMemo(() => {
@@ -84,7 +85,9 @@ export function CalendarWeekView({
       tabIndex={0}
       className="relative flex min-h-0 min-w-0 flex-1 snap-x snap-mandatory gap-4 overflow-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus md:grid md:grid-cols-7 md:gap-0 md:snap-none"
     >
-      <p id={hintId} className="sr-only">Scroll for other days. Choose a date to see one day.</p>
+      <p id={hintId} className="sr-only">
+        Scroll for other days. Choose a date to see one day.
+      </p>
       {weekDays.map((day) => {
         const key = toCivilDateKey(day);
         const dayTasks = tasksByDay.get(key) ?? [];
@@ -101,7 +104,8 @@ export function CalendarWeekView({
                 !container ||
                 !event.target.matches(":focus-visible") ||
                 !window.matchMedia(PHONE_WEEK_LAYOUT).matches
-              ) return;
+              )
+                return;
               const lane = event.currentTarget;
               // Let native focus scrolling finish before adjusting the horizontal lane.
               requestAnimationFrame(() => {
@@ -136,7 +140,9 @@ export function CalendarWeekView({
               onClick={() => onDayClick(day)}
               aria-current={isToday ? "date" : undefined}
               className={`sticky top-0 z-10 flex min-h-[56px] w-full flex-col items-center border-b border-border bg-surface py-3 transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus md:min-h-0 md:py-2.5 ${
-                isToday ? "before:pointer-events-none before:absolute before:inset-0 before:bg-accent-action/5" : ""
+                isToday
+                  ? "before:pointer-events-none before:absolute before:inset-0 before:bg-accent-action/5"
+                  : ""
               }`}
             >
               <span

@@ -218,110 +218,110 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
           {showTemplates && (
             <div className="mt-2 rounded-lg border border-border bg-surface-secondary p-2">
               <fieldset disabled={busy}>
-              <p className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
-                Templates
-              </p>
-              {pendingTemplate ? (
-                <div className="space-y-3 px-1 py-1">
-                  <div>
-                    <p className="text-sm font-medium text-on-surface">{pendingTemplate.name}</p>
-                    <p className="text-xs text-on-surface-muted truncate">
-                      {pendingTemplate.title}
-                    </p>
-                  </div>
-                  <form
-                    id={variableFormId}
-                    className="space-y-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleApplyVariables();
-                    }}
-                  >
-                    {pendingVariables.map((name) => {
-                      const fieldId = `${variableFormId}-${name}`;
-                      return (
-                        <div key={name} className="space-y-1">
-                          <label
-                            htmlFor={fieldId}
-                            className="block text-xs font-medium text-on-surface-secondary"
-                          >
-                            {name}
-                          </label>
-                          <input
-                            id={fieldId}
-                            name={name}
-                            type="text"
-                            required
-                            autoComplete="off"
-                            value={variableValues[name] ?? ""}
-                            disabled={submitting}
-                            onChange={(e) => {
-                              setVariableValues((prev) => ({ ...prev, [name]: e.target.value }));
-                              if (variableError) setVariableError(null);
-                            }}
-                            className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
-                          />
-                        </div>
-                      );
-                    })}
-                  </form>
-                  {variableError && (
-                    <p role="alert" className="text-xs text-error">
-                      {variableError}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={resetVariableState}
-                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface disabled:opacity-50"
-                    >
-                      Back
-                    </button>
-                    <button
-                      type="submit"
-                      form={variableFormId}
-                      disabled={submitting || !variablesComplete}
-                      className="rounded-md bg-accent-action px-2.5 py-1 text-xs font-medium text-on-accent-action disabled:opacity-50"
-                    >
-                      Create task
-                    </button>
-                  </div>
-                </div>
-              ) : templates.length === 0 ? (
-                <div className="px-2 py-2 text-sm text-on-surface-muted">
-                  <p>No templates yet.</p>
-                  {onManageTemplates && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onManageTemplates();
+                <p className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
+                  Templates
+                </p>
+                {pendingTemplate ? (
+                  <div className="space-y-3 px-1 py-1">
+                    <div>
+                      <p className="text-sm font-medium text-on-surface">{pendingTemplate.name}</p>
+                      <p className="text-xs text-on-surface-muted truncate">
+                        {pendingTemplate.title}
+                      </p>
+                    </div>
+                    <form
+                      id={variableFormId}
+                      className="space-y-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleApplyVariables();
                       }}
-                      className="mt-1 text-xs text-accent-foreground hover:underline"
                     >
-                      Manage templates in Settings
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {templates.map((template) => (
-                    <button
-                      key={template.id}
-                      onClick={() => handleSelectTemplate(template)}
-                      disabled={submitting}
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-tertiary disabled:opacity-50"
-                    >
-                      <span className="flex-1">{template.name}</span>
-                      <span className="text-xs text-on-surface-muted truncate">
-                        {template.title}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                      {pendingVariables.map((name) => {
+                        const fieldId = `${variableFormId}-${name}`;
+                        return (
+                          <div key={name} className="space-y-1">
+                            <label
+                              htmlFor={fieldId}
+                              className="block text-xs font-medium text-on-surface-secondary"
+                            >
+                              {name}
+                            </label>
+                            <input
+                              id={fieldId}
+                              name={name}
+                              type="text"
+                              required
+                              autoComplete="off"
+                              value={variableValues[name] ?? ""}
+                              disabled={submitting}
+                              onChange={(e) => {
+                                setVariableValues((prev) => ({ ...prev, [name]: e.target.value }));
+                                if (variableError) setVariableError(null);
+                              }}
+                              className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
+                            />
+                          </div>
+                        );
+                      })}
+                    </form>
+                    {variableError && (
+                      <p role="alert" className="text-xs text-error">
+                        {variableError}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={resetVariableState}
+                        className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface disabled:opacity-50"
+                      >
+                        Back
+                      </button>
+                      <button
+                        type="submit"
+                        form={variableFormId}
+                        disabled={submitting || !variablesComplete}
+                        className="rounded-md bg-accent-action px-2.5 py-1 text-xs font-medium text-on-accent-action disabled:opacity-50"
+                      >
+                        Create task
+                      </button>
+                    </div>
+                  </div>
+                ) : templates.length === 0 ? (
+                  <div className="px-2 py-2 text-sm text-on-surface-muted">
+                    <p>No templates yet.</p>
+                    {onManageTemplates && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onManageTemplates();
+                        }}
+                        className="mt-1 text-xs text-accent-foreground hover:underline"
+                      >
+                        Manage templates in Settings
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {templates.map((template) => (
+                      <button
+                        key={template.id}
+                        onClick={() => handleSelectTemplate(template)}
+                        disabled={submitting}
+                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-tertiary disabled:opacity-50"
+                      >
+                        <span className="flex-1">{template.name}</span>
+                        <span className="text-xs text-on-surface-muted truncate">
+                          {template.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </fieldset>
             </div>
           )}

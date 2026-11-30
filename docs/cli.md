@@ -54,22 +54,22 @@ Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or 
 
 All of these reduce to the shared catalog/session:
 
-| Command                                                                                     | Notes                                               |
-| ------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `task list\|get\|add\|edit\|complete\|uncomplete\|cancel\|reopen\|delete\|bulk\|undo`       | Exact task UUIDs; civil dates `YYYY-MM-DD`          |
-| `project list\|add\|edit\|archive\|delete`                                                  | Exact project UUIDs                                 |
-| `tag list\|add\|edit\|delete`                                                               | Exact tag UUIDs                                     |
-| `reminder list\|snooze\|dismiss`                                                            | Requires `--task-id`; `snooze` sets the first or replaces an existing reminder without changing the due date |
-| `plan daily\|end-of-day\|weekly\|nudges\|eat-the-frog\|task-jar\|dopamine`                   | Optional `--date`                                   |
-| `plan calendar\|stats`                                                                     | Require inclusive `--from` and `--to` civil dates   |
-| `data export\|import-preview\|import\|backup\|restore`                                      | File paths for bodies/artifacts                     |
-| `status`                                                                                    | Owner connectivity                                  |
-| `auth create\|list\|revoke`                                                                 | Operator credential admin                           |
-| `server hosts get\|set`                                                                     | Host allowlist                                      |
-| `server rotate-token`                                                                       | Writes new operator token to `--write-token` only   |
-| `server diagnostics get\|clear`                                                             | Operator diagnostics ring                           |
-| `server maintenance`                                                                        | Maintenance/restart status                          |
-| `server recovery status`                                                                    | Recovery-mode probe                                 |
+| Command                                                                               | Notes                                                                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `task list\|get\|add\|edit\|complete\|uncomplete\|cancel\|reopen\|delete\|bulk\|undo` | Exact task UUIDs; civil dates `YYYY-MM-DD`                                                                   |
+| `project list\|add\|edit\|archive\|delete`                                            | Exact project UUIDs                                                                                          |
+| `tag list\|add\|edit\|delete`                                                         | Exact tag UUIDs                                                                                              |
+| `reminder list\|snooze\|dismiss`                                                      | Requires `--task-id`; `snooze` sets the first or replaces an existing reminder without changing the due date |
+| `plan daily\|end-of-day\|weekly\|nudges\|eat-the-frog\|task-jar\|dopamine`            | Optional `--date`                                                                                            |
+| `plan calendar\|stats`                                                                | Require inclusive `--from` and `--to` civil dates                                                            |
+| `data export\|import-preview\|import\|backup\|restore`                                | File paths for bodies/artifacts                                                                              |
+| `status`                                                                              | Owner connectivity                                                                                           |
+| `auth create\|list\|revoke`                                                           | Operator credential admin                                                                                    |
+| `server hosts get\|set`                                                               | Host allowlist                                                                                               |
+| `server rotate-token`                                                                 | Writes new operator token to `--write-token` only                                                            |
+| `server diagnostics get\|clear`                                                       | Operator diagnostics ring                                                                                    |
+| `server maintenance`                                                                  | Maintenance/restart status                                                                                   |
+| `server recovery status`                                                              | Recovery-mode probe                                                                                          |
 
 `server hosts get` distinguishes the effective allowlist (`hosts`), listener/command-line authorities (`cli_hosts`), and editable hostnames (`custom_hosts`). `server hosts set` replaces **only** the custom list. Enter hostnames, not URLs or `host:port` values; listener authorities stay effective without being copied into that list.
 

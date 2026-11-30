@@ -6,6 +6,7 @@ function Trace($stage) {
 }
 Trace ("ready arch=$env:PROCESSOR_ARCHITECTURE wow64=$env:PROCESSOR_ARCHITEW6432 " +
        "64bit=$([Environment]::Is64BitProcess) apartment=$([Threading.Thread]::CurrentThread.ApartmentState)")
+Trace "shell=$([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)"
 Trace 'loading UI Automation assemblies'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Trace 'checking interactive session'

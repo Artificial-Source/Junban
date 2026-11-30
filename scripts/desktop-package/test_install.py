@@ -22,7 +22,7 @@ class WindowsPowerShellTest(unittest.TestCase):
 
     def test_uia_timeout_retains_only_stage_metadata_and_correlates_hwnd(self):
         def run(args, **kwargs):
-            if args[0] == "powershell":
+            if args[4].name == "workspace-uia.ps1":
                 return subprocess.CompletedProcess(args, 0, stdout="2147549183\r\n")
             kwargs["stderr"].write(b"unstructured output not suitable for diagnostics\n"
                                    b"uia-stage: 81ms selected hwnd=2147549183\n"
@@ -30,7 +30,6 @@ class WindowsPowerShellTest(unittest.TestCase):
             raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
         with (patch("native_ui.platform.system", return_value="Windows"),
-              patch("native_ui.windows_powershell", return_value=(("system-powershell",), {})),
               patch("native_ui.subprocess.run", side_effect=run) as subprocess_run):
             ui = NativeUi(None)
             ui.witness_task_window(321, "synthetic fixture title")
@@ -42,6 +41,8 @@ class WindowsPowerShellTest(unittest.TestCase):
         self.assertNotIn("unstructured", detail)
         self.assertNotIn("synthetic fixture title", detail)
         self.assertEqual(subprocess_run.call_args.kwargs["timeout"], 15)
+        self.assertEqual({tuple(call.args[0][:4]) for call in subprocess_run.call_args_list},
+                         {("powershell", "-NoProfile", "-NonInteractive", "-File")})
 
     def test_weak_fixture_restores_the_original_file_even_on_failure(self):
         for fail_grant in (False, True):

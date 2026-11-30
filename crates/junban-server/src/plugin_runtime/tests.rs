@@ -454,6 +454,7 @@ struct MockState {
     fail_fence: bool,
     source_counter: u64,
     reserve_gate: Option<Arc<Semaphore>>,
+    source_gate: Option<(Arc<Semaphore>, Arc<Semaphore>)>,
     reap_pid_file: Option<PathBuf>,
     fence_saw_reaped: Vec<bool>,
 }
@@ -493,6 +494,7 @@ impl MockService {
                 fail_fence: false,
                 source_counter: 0,
                 reserve_gate: None,
+                source_gate: None,
                 reap_pid_file: None,
                 fence_saw_reaped: Vec::new(),
             })),
@@ -630,7 +632,14 @@ impl RuntimeServicePort for MockService {
     ) -> ServiceFuture<Vec<OpenedPluginComponentSource>> {
         let root = self.root.clone();
         let state = Arc::clone(&self.state);
-        Box::pin(async move { Self::open_fixture_sources(root, state, selected) })
+        let gate = self.lock().source_gate.take();
+        Box::pin(async move {
+            if let Some((entered, release)) = gate {
+                entered.add_permits(1);
+                release.acquire().await.expect("source gate open").forget();
+            }
+            Self::open_fixture_sources(root, state, selected)
+        })
     }
 
     fn reconcile_packages(&self, _now: Timestamp) -> ServiceFuture<PluginPackageReconciliation> {
@@ -2797,6 +2806,79 @@ async fn reconfigure_reaps_the_old_graph_before_spawning_its_replacement() {
     assert!(!fixture.violation_file.exists());
     supervisor.shutdown().await.unwrap();
     assert!(process_is_absent(pids[1]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queued_reconcile_after_cancelled_cold_activation_uses_current_authority() {
+    let fixture = HostFixture::new(
+        "cold-reconcile",
+        json!({"loads_by_launch": [1, 1], "shutdown": "graceful"}),
+    );
+    let service = MockService::new(
+        "cold-reconcile",
+        chain_profile(1, PluginRuntimeState::Starting),
+    );
+    let plugin_id = service.lock().profile.plugins[0].plugin_id.clone();
+    let entered = Arc::new(Semaphore::new(0));
+    let release = Arc::new(Semaphore::new(0));
+    service.lock().source_gate = Some((Arc::clone(&entered), Arc::clone(&release)));
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = Arc::new(PluginRuntimeSupervisor::for_test(
+        service.clone(),
+        fixture.policy(vec![session(42), session(43)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    ));
+    let caller = Arc::clone(&supervisor);
+    let enabling = tokio::spawn(async move { caller.reconcile().await });
+    tokio::time::timeout(Duration::from_secs(3), entered.acquire())
+        .await
+        .expect("actor is preparing the cold host")
+        .unwrap()
+        .forget();
+    enabling.abort();
+    assert!(enabling.await.unwrap_err().is_cancelled());
+
+    let mut queued = std::pin::pin!(supervisor.reconcile());
+    std::future::poll_fn(|cx| {
+        assert!(queued.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    release.add_permits(1);
+    let live = queued
+        .await
+        .expect("queued read must not try to activate twice");
+    assert_eq!(
+        live.host_session_id.unwrap().to_string(),
+        session(42).to_string()
+    );
+    assert_eq!(live.admitting_plugins, vec![plugin_id.clone()]);
+    assert_eq!(service.lock().counts.activations, 1);
+
+    let mut disabled = chain_profile(1, PluginRuntimeState::Disabled);
+    disabled.plugins[0].activation_epoch += 1;
+    disabled.plugins[0].desired_enabled = false;
+    service.update_profile(disabled);
+    assert_eq!(
+        supervisor.reconcile().await.unwrap(),
+        PluginRuntimeSnapshot::dormant()
+    );
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+
+    let mut replacement = chain_profile(1, PluginRuntimeState::Starting);
+    replacement.plugins[0].package_generation += 1;
+    replacement.plugins[0].activation_epoch += 2;
+    service.update_profile(replacement);
+    let live = supervisor.reconcile().await.unwrap();
+    assert_eq!(
+        live.host_session_id.unwrap().to_string(),
+        session(43).to_string()
+    );
+    assert_eq!(live.admitting_plugins, vec![plugin_id]);
+    assert_eq!(service.lock().counts.activations, 2);
+    assert!(!fixture.violation_file.exists());
+    supervisor.shutdown().await.unwrap();
 }
 
 #[cfg(unix)]

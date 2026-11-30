@@ -1,0 +1,6 @@
+package junban:starter-command@0.1.0;
+
+world starter-command {
+  include junban:plugin/plugin@0.1.0;
+  import junban:plugin/host-storage@0.1.0;
+}

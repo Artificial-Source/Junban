@@ -25,6 +25,7 @@ class NativeUi:
     def __init__(self, scratch):
         self.system = platform.system()
         self.last_windows_trace = ""
+        self.last_mouse_refusal = ""
         self.task_window = {}
         if self.system == "Darwin":
             self.driver = scratch / "native-ax"
@@ -67,7 +68,7 @@ class NativeUi:
             raise RuntimeError(f"{self.system} native UI probe exited {result.returncode}: {detail}")
         if self.system == "Windows" and press and not invoke:
             if refusal := click_windows(pid, result.stdout):
-                self.last_windows_trace += f"\nWin32 refused native mouse input: {refusal}"
+                self.last_mouse_refusal = f"Win32 refused native mouse input: {refusal}"
                 return False
         return True
 
@@ -101,7 +102,11 @@ class NativeUi:
 
     def _wait(self, label, condition, seconds):
         self.last_windows_trace = ""
-        wait_for(label, condition, seconds, failure_detail=lambda: self.last_windows_trace)
+        self.last_mouse_refusal = ""
+        wait_for(label, condition, seconds, failure_detail=self._failure_detail)
+
+    def _failure_detail(self):
+        return "\n".join(filter(None, (self.last_windows_trace, self.last_mouse_refusal)))
 
     def observe(self, pid, text, *, prefix=False, seconds=40):
         self._wait(f"visible accessibility element {text!r} (PID {pid})",
@@ -114,7 +119,7 @@ class NativeUi:
     def navigate(self, pid, text):
         if self.system != "Windows":
             return self.click(pid, text)
-        # Ordinary navigation does not require a trusted mouse gesture.
+        # Navigation and metadata queries do not require a trusted mouse gesture.
         self._wait(f"working native navigation control {text!r} (PID {pid})",
                    lambda: self.query(pid, text, invoke=True), 25)
 

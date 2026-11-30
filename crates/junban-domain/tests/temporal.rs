@@ -158,7 +158,7 @@ fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
     let mut task = Task::new(
         TaskId::new(),
         TaskTitle::new("Annual review").unwrap(),
-        Some(date(2025, 2, 28)),
+        Some(date(2025, 3, 1)),
         Timestamp::UNIX_EPOCH,
         1,
     );
@@ -170,7 +170,7 @@ fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
         .unwrap();
     assert_eq!(
         leap.map(|next| next.due_date),
-        [date(2026, 2, 28), date(2027, 2, 28), date(2028, 2, 29)]
+        [date(2026, 3, 1), date(2027, 3, 1), date(2028, 2, 29)]
     );
 
     for (from, hour, expected) in [

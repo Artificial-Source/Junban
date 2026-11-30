@@ -17,6 +17,8 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
+const PHONE_WEEK_LAYOUT = "(max-width: 767px)";
+
 interface CalendarWeekViewProps {
   selectedDate: Date;
   weekStartDay: number;
@@ -53,7 +55,7 @@ export function CalendarWeekView({
   useLayoutEffect(() => {
     const container = track.current;
     const lane = selectedLane.current;
-    if (!container || !lane || !window.matchMedia("(max-width: 767px)").matches) return;
+    if (!container || !lane || !window.matchMedia(PHONE_WEEK_LAYOUT).matches) return;
     container.scrollLeft += lane.getBoundingClientRect().left - container.getBoundingClientRect().left;
   }, [selectedDate, weekStartDay]);
 
@@ -93,6 +95,24 @@ export function CalendarWeekView({
             key={key}
             ref={key === selectedKey ? selectedLane : undefined}
             aria-label={fullDate}
+            onFocus={(event) => {
+              const container = track.current;
+              if (
+                !container ||
+                !event.target.matches(":focus-visible") ||
+                !window.matchMedia(PHONE_WEEK_LAYOUT).matches
+              ) return;
+              const lane = event.currentTarget;
+              // Let native focus scrolling finish before adjusting the horizontal lane.
+              requestAnimationFrame(() => {
+                if (!lane.contains(document.activeElement)) return;
+                const { left } = container.getBoundingClientRect();
+                const bounds = lane.getBoundingClientRect();
+                if (bounds.left < left || bounds.right > left + container.clientWidth) {
+                  container.scrollLeft += bounds.left - left;
+                }
+              });
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOverKey(key);

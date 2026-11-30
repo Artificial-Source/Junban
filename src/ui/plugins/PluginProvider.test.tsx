@@ -154,6 +154,61 @@ describe("PluginProvider command authority", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1 + PLUGIN_EVENT_TYPES.length);
   });
 
+  it("never publishes a delayed active snapshot after a later disable requests fresh authority", async () => {
+    let resolveOlder!: (value: Response) => void;
+    let resolveNewer!: (value: Response) => void;
+    const older = new Promise<Response>((resolve) => {
+      resolveOlder = resolve;
+    });
+    const newer = new Promise<Response>((resolve) => {
+      resolveNewer = resolve;
+    });
+    const empty = { contributions: [] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(empty))
+      .mockReturnValueOnce(older)
+      .mockReturnValueOnce(newer);
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(
+        <PluginProvider>
+          <CaptureContext />
+        </PluginProvider>,
+      );
+    });
+    act(() => {
+      void currentContext?.refreshContributions();
+      currentContext?.handlePluginEvent("plugin.disabled");
+    });
+    await act(async () => {
+      resolveOlder(
+        response({
+          contributions: [
+            {
+              contribution_id: "demo-plugin:panel",
+              plugin_id: "demo-plugin",
+              local_id: "panel",
+              kind: "panel",
+              title: "Not current",
+              location: "sidebar",
+              actions: [],
+              inputs: [],
+              package_generation: 1,
+              activation_epoch: 2,
+              host_session_id: "33333333-3333-4333-8333-333333333333",
+            },
+          ],
+        }),
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(currentContext?.contributions).toEqual([]);
+    await act(async () => resolveNewer(response(empty)));
+    expect(currentContext?.loading).toBe(false);
+    expect(currentContext?.contributions).toEqual([]);
+  });
+
   it("fails closed when a non-command contribution is passed", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

@@ -16,6 +16,7 @@ import type { CommunityPolicy, InstalledPlugin, PluginPermission } from "./types
 
 const listPlugins = vi.fn<(...args: unknown[]) => Promise<InstalledPlugin[]>>();
 const getCommunityPolicy = vi.fn<(...args: unknown[]) => Promise<CommunityPolicy>>();
+const listContributions = vi.fn(async () => []);
 const replaceGrants = vi.fn();
 const enablePlugin = vi.fn();
 const disablePlugin = vi.fn();
@@ -33,6 +34,7 @@ vi.mock("./transport", async () => {
   return {
     ...actual,
     listPlugins: (...args: unknown[]) => listPlugins(...args),
+    listContributions: () => listContributions(),
     getCommunityPolicy: (...args: unknown[]) => getCommunityPolicy(...args),
     replaceGrants: (...args: unknown[]) => replaceGrants(...args),
     enablePlugin: (...args: unknown[]) => enablePlugin(...args),
@@ -48,6 +50,7 @@ vi.mock("../context/WorkspaceContext", () => ({
   }),
 }));
 
+import { PluginProvider } from "./PluginProvider";
 import { PluginsTab, type PluginsTabProps } from "./PluginsTab";
 
 const Tab = PluginsTab as FunctionComponent<PluginsTabProps>;
@@ -87,6 +90,7 @@ describe("PluginsTab", () => {
     root = createRoot(container);
     listPlugins.mockReset();
     getCommunityPolicy.mockReset();
+    listContributions.mockClear();
     replaceGrants.mockReset();
     enablePlugin.mockReset();
     disablePlugin.mockReset();
@@ -329,6 +333,52 @@ describe("PluginsTab", () => {
     expect(grantOperationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(enableOperationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(enableOperationId).not.toBe(grantOperationId);
+  });
+
+  it("rediscovers contributions after cold activation and after disable", async () => {
+    const plugin = {
+      ...fixtureInstalledPlugins().find((candidate) => candidate.pluginId === "sample-timer")!,
+      requestedPermissions: [],
+      grantedPermissions: [],
+      desiredEnabled: false,
+      runtimeState: "disabled" as const,
+    };
+    listPlugins.mockResolvedValue([plugin]);
+    getCommunityPolicy.mockResolvedValue({ enabled: true, updatedAt: "2026-08-04T15:00:00.000Z" });
+    let finishActivation!: () => void;
+    const activation = new Promise<void>((resolve) => {
+      finishActivation = resolve;
+    });
+    enablePlugin.mockImplementation(async () => {
+      await activation;
+      listPlugins.mockResolvedValue([{ ...plugin, desiredEnabled: true, runtimeState: "active" }]);
+    });
+    disablePlugin.mockImplementation(async () => {
+      listPlugins.mockResolvedValue([plugin]);
+    });
+
+    await act(async () => {
+      root.render(
+        <PluginProvider>
+          <Tab />
+        </PluginProvider>,
+      );
+    });
+    const toggle = container.querySelector<HTMLInputElement>(
+      '[data-testid="plugin-card-sample-timer"] input[type="checkbox"]',
+    )!;
+    expect(listContributions).toHaveBeenCalledTimes(1);
+    await act(async () => toggle.click());
+    expect(enablePlugin).toHaveBeenCalledOnce();
+    expect(listContributions).toHaveBeenCalledTimes(1);
+    await act(async () => finishActivation());
+    expect(listContributions).toHaveBeenCalledTimes(2);
+    expect(toggle.checked).toBe(true);
+
+    await act(async () => toggle.click());
+    expect(disablePlugin).toHaveBeenCalledOnce();
+    expect(listContributions).toHaveBeenCalledTimes(3);
+    expect(toggle.checked).toBe(false);
   });
 
   it("confirms uninstall in a focus-trapped in-DOM dialog before transport", async () => {

@@ -829,7 +829,7 @@ test("hosted browser keeps fragment authentication and never offers native contr
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.goto(appUrlWithToken(server.baseUrl, server.token));
   await expect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(1);
-  await page.goto(`${server.baseUrl}/#/settings`);
+  await page.goto(`${server.baseUrl}/settings`);
   await page.getByRole("button", { name: "Hosted", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Allowed hosts" })).toBeVisible();
   await expect(page.getByRole("banner", { name: "Junban window controls" })).toHaveCount(0);

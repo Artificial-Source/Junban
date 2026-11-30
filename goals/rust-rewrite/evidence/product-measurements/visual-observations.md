@@ -15,6 +15,13 @@ The production release-graph check passed on these build artifacts: four JS file
 its static main closure; 51 JS files, 3,859,003 bytes across both release entry roots with dynamic
 imports. Those are release-graph check counts, not measured transfer or a matched delta.
 
+The collector's static-inventory step on that same production manifest found 887,447 raw /
+225,285 gzip bytes in the six-file main closure, and 53,226,619 raw / 19,944,712 gzip bytes in
+51 dynamic-only files. A separate filename inventory found 54,825,513 raw / 20,712,751 gzip
+bytes in 38 shipped voice artifacts. The two inventories overlap. Piper data and two separate
+ORT Wasm binaries dominate optional disk size; this is not evidence of a browser downloading them.
+`pnpm check:local-voice-assets` passed, independently checking the static voice boundary.
+
 ## Historical comparisons: inspected candidate differences
 
 The unmodified historical comparators ran on the composed QA artifacts. These are direct

@@ -1,5 +1,4 @@
 /**
- * Wave 4a: mobile center AI control navigates to the canonical ai-chat route.
  * @vitest-environment jsdom
  */
 import { act, createElement } from "react";
@@ -9,7 +8,7 @@ import { BottomNavBar } from "./BottomNavBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("BottomNavBar AI action", () => {
+describe("BottomNavBar", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -24,56 +23,35 @@ describe("BottomNavBar AI action", () => {
     container.remove();
   });
 
-  it("renders a live center AI control that navigates to ai-chat", () => {
+  it("offers all five targets, with Add as an action rather than a destination", () => {
     const onNavigate = vi.fn();
+    const onAddTask = vi.fn();
+    const onMenuOpen = vi.fn();
     act(() => {
       root.render(
         createElement(BottomNavBar, {
           currentView: "today",
           onNavigate,
-          onMenuOpen: () => {},
+          onAddTask,
+          onMenuOpen,
         }),
       );
     });
 
-    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
-    expect(aiLink?.getAttribute("href")).toBe("/ai-chat");
-    expect(aiLink?.getAttribute("aria-current")).toBeNull();
-
+    const targets = [
+      ...container.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>("a, button"),
+    ];
+    expect(
+      targets.map((target) => target.getAttribute("aria-label") ?? target.textContent),
+    ).toEqual(["Inbox", "Today", "Add task", "Upcoming", "Open navigation menu"]);
+    expect(targets[1]?.getAttribute("aria-current")).toBe("page");
+    expect(targets[2]?.tagName).toBe("BUTTON");
+    expect(targets[2]?.className).toContain("min-h-[44px]");
     act(() => {
-      aiLink?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      for (const target of targets) target.click();
     });
-    expect(onNavigate).toHaveBeenCalledWith("ai-chat");
-  });
-
-  it("marks the AI control current on the ai-chat view", () => {
-    act(() => {
-      root.render(
-        createElement(BottomNavBar, {
-          currentView: "ai-chat",
-          onNavigate: () => {},
-          onMenuOpen: () => {},
-        }),
-      );
-    });
-
-    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
-    expect(aiLink?.getAttribute("aria-current")).toBe("page");
-  });
-
-  it("keeps a minimum 44px touch target on the AI control", () => {
-    act(() => {
-      root.render(
-        createElement(BottomNavBar, {
-          currentView: "inbox",
-          onNavigate: () => {},
-          onMenuOpen: () => {},
-        }),
-      );
-    });
-
-    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
-    expect(aiLink?.className).toMatch(/w-12/);
-    expect(aiLink?.className).toMatch(/h-12/);
+    expect(onNavigate.mock.calls).toEqual([["inbox"], ["today"], ["upcoming"]]);
+    expect(onAddTask).toHaveBeenCalledOnce();
+    expect(onMenuOpen).toHaveBeenCalledOnce();
   });
 });

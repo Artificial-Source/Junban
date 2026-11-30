@@ -118,12 +118,14 @@ export function applyCatalogEvent(
 }
 
 export function useCatalog(): CatalogState & {
+  initialRevision: number | null;
   refresh: () => Promise<void>;
   applyEvent: (event: CommittedEventDto) => void | Promise<void>;
   requestResync: (resetEpoch?: boolean) => Promise<void>;
 } {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [revision, setRevision] = useState(0);
+  const [initialRevision, setInitialRevision] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -139,6 +141,7 @@ export function useCatalog(): CatalogState & {
     catalogRef.current = next;
     setCatalog(next);
     setRevision(next.revision);
+    setInitialRevision((initial) => initial ?? next.revision);
     return true;
   }, []);
 
@@ -210,6 +213,7 @@ export function useCatalog(): CatalogState & {
   return {
     catalog,
     revision,
+    initialRevision,
     loading,
     error,
     refresh: () => {

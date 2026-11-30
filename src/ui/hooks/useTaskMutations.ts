@@ -2,8 +2,7 @@
  * Task mutation helpers bound to the workspace context.
  * Each helper mints one operation ID, runs the mutation, and tracks undo.
  *
- * Quick-entry tag/project names are resolved against the live catalog here.
- * Domain parsing stays on the Rust side; this hook only maps names → IDs.
+ * Quick-entry parsing is read-only; a confirmed submission freezes all writes.
  */
 import { useCallback } from "react";
 import type {
@@ -14,9 +13,11 @@ import type {
   ReorderTasksRequest,
   BulkTasksRequest,
   QuickEntryDto,
-  TagDto,
+  TaskDto,
 } from "../api/client";
 import {
+  ApiError,
+  NetworkError,
   createTask as createTaskApi,
   createTag as createTagApi,
   getCatalog,
@@ -29,24 +30,95 @@ import {
   moveTask as moveTaskApi,
   reorderTasks as reorderTasksApi,
   bulkTasks as bulkTasksApi,
-  parseQuickEntry as parseQuickEntryApi,
+  taskFromCommittedEvent,
   applyTemplate as applyTemplateApi,
   addRelation as addRelationApi,
   removeRelation as removeRelationApi,
-  rescheduleReminder as rescheduleReminderApi,
-  dismissReminder as dismissReminderApi,
 } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  catalogNameKey,
   formatCatalogResolveError,
   resolveCatalogEntity,
   trimCatalogName,
 } from "../lib/catalogResolve";
+import { appHref } from "../lib/routeLocation";
+import { routeToPath, type AppRoute } from "./useRouting";
+import type { MutationOutcome } from "./useMutations";
 
 import { prepareQuickEntry, QUICK_ENTRY_TAG_COLOR, tagFromReceipt } from "./prepareQuickEntry";
 
+export type CaptureResult =
+  | { status: "confirmed" }
+  | { status: "unconfirmed"; operationId: string }
+  | { status: "rejected"; error: unknown };
+
+export type PreparedCapture = {
+  save: () => Promise<CaptureResult>;
+  forget: () => void;
+};
+
+function captureConfirmation(
+  task: TaskDto,
+  origin: AppRoute | null,
+  asOfDate: string | null,
+  projects: readonly { id: string; name: string }[],
+) {
+  const due = task.due_date;
+  const inbox = !task.project_id && !task.someday;
+  if (
+    (origin?.name === "today" && due && asOfDate && due <= asOfDate) ||
+    (origin?.name === "inbox" && inbox) ||
+    (origin?.name === "upcoming" && due && asOfDate && due !== asOfDate) ||
+    (origin?.name === "someday" && task.someday) ||
+    (origin?.name === "project" && origin.layout !== "calendar" && origin.projectId === task.project_id)
+  ) {
+    return { message: "Task added" };
+  }
+
+  let label: string;
+  let destination: AppRoute;
+  const exactTask: AppRoute = { name: "task", taskId: task.id };
+  if (task.project_id) {
+    label = projects.find(({ id }) => id === task.project_id)?.name ?? "your project";
+    // Project order, pagination or a calendar range can hide the new task.
+    destination = exactTask;
+  } else if (task.someday) {
+    label = "Someday / Maybe";
+    destination = { name: "someday" };
+  } else if (due && asOfDate && due <= asOfDate) {
+    label = "Today";
+    destination = { name: "today" };
+  } else if (due && asOfDate) {
+    label = "Upcoming";
+    destination = { name: "upcoming" };
+  } else if (due) {
+    return { message: "Task added", href: appHref(routeToPath(exactTask)), hrefLabel: "Show" };
+  } else {
+    label = "Inbox";
+    destination = { name: "inbox" };
+  }
+  const date = due && destination.name === "upcoming"
+    ? new Intl.DateTimeFormat(undefined, {
+        timeZone: "UTC",
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        ...(due.slice(0, 4) === asOfDate?.slice(0, 4) ? {} : { year: "numeric" }),
+      }).format(new Date(`${due}T12:00:00Z`))
+    : null;
+  return {
+    message: `Added to ${label}${date ? ` · ${date}` : ""}`,
+    href: appHref(routeToPath(destination)),
+    hrefLabel: "Show",
+  };
+}
+
 export function useTaskMutations() {
-  const { runMutation, catalog, refreshCatalog, showToast } = useWorkspace();
+  const {
+    runMutation, catalog, refreshCatalog, showToast,
+    getMutationScope, submitMutation, retryMutation, forgetMutation,
+  } = useWorkspace();
 
   const createTask = useCallback(
     async (body: CreateTaskRequest, undoLabel?: string) =>
@@ -57,63 +129,111 @@ export function useTaskMutations() {
     [runMutation],
   );
 
-  const resolveOrCreateTagId = useCallback(
-    async (name: string, workingTags: TagDto[]): Promise<string> => {
-      const existing = resolveCatalogEntity(workingTags, name);
-      if (existing.kind === "found") return existing.id;
-      if (existing.kind === "ambiguous") {
-        throw new Error(formatCatalogResolveError("tag", name, existing));
+  const prepareCapture = useCallback(
+    (
+      parsed: QuickEntryDto,
+      defaults: Partial<CreateTaskRequest>,
+      origin: AppRoute | null,
+      asOfDate: string | null,
+    ): PreparedCapture => {
+      const scope = getMutationScope();
+      const projects = catalog?.projects ?? [];
+      const tags = catalog?.tags ?? [];
+      const resolvedTagIds = new Map<string, string>();
+      let body: CreateTaskRequest | undefined;
+      let pendingOperationId: string | undefined;
+      let abandoned = false;
+
+      function confirm(outcome: MutationOutcome) {
+        if (outcome.status === "confirmed") {
+          pendingOperationId = undefined;
+          return outcome.receipt;
+        }
+        if (outcome.status === "outcome-unknown") {
+          pendingOperationId = outcome.operationId;
+          if (abandoned) forgetMutation(outcome.operationId);
+          throw new Error("Unconfirmed capture");
+        }
+        throw outcome.error;
       }
 
-      const created = await runMutation(
-        (opId) =>
-          createTagApi(
-            {
-              name: trimCatalogName(name),
-              color: QUICK_ENTRY_TAG_COLOR,
-            },
-            opId,
-          ),
-        {
-          // Receipt is still tracked for undo; avoid a separate toast before the task lands.
-          undoLabel: "Create tag",
+      async function resolveTag(name: string): Promise<string> {
+        const key = catalogNameKey(name);
+        const frozen = resolvedTagIds.get(key);
+        if (frozen) return frozen;
+        const existing = resolveCatalogEntity(tags, name);
+        let id: string;
+        if (existing.kind === "found") {
+          id = existing.id;
+        } else if (existing.kind === "ambiguous") {
+          throw new Error(formatCatalogResolveError("tag", name, existing));
+        } else {
+          if (!scope) throw new Error("Wait for Junban to reconnect before adding a new tag.");
+          const tagBody = { name: trimCatalogName(name), color: QUICK_ENTRY_TAG_COLOR };
+          try {
+            const outcome = pendingOperationId
+              ? await retryMutation(pendingOperationId)
+              : await submitMutation(async (operationId, epoch) => {
+                  const receipt = await createTagApi(tagBody, operationId, epoch);
+                  if (receipt.event.operation_id !== operationId || !tagFromReceipt(receipt)?.id) {
+                    throw new NetworkError("The tag receipt could not be verified.");
+                  }
+                  return receipt;
+                }, { scope, replay: true });
+            const tag = tagFromReceipt(confirm(outcome));
+            if (!tag) throw new Error("Couldn’t confirm the new tag.");
+            id = tag.id;
+          } catch (error) {
+            // Only a definitive collision permits using an independently created tag.
+            if (pendingOperationId || !(error instanceof ApiError) || error.code !== "conflict") {
+              throw error;
+            }
+            const found = resolveCatalogEntity((await getCatalog()).tags, name);
+            refreshCatalog();
+            if (found.kind !== "found") {
+              throw new Error(formatCatalogResolveError("tag", name, found));
+            }
+            id = found.id;
+          }
+        }
+        resolvedTagIds.set(key, id);
+        return id;
+      }
+
+      return {
+        async save() {
+          try {
+            const frozen = body ??= await prepareQuickEntry(parsed, projects, resolveTag, defaults);
+            const outcome = pendingOperationId
+              ? await retryMutation(pendingOperationId)
+              : await submitMutation(async (operationId, epoch) => {
+                  const receipt = await createTaskApi(frozen, operationId, epoch);
+                  if (receipt.event.operation_id !== operationId || !taskFromCommittedEvent(receipt.event)?.id) {
+                    throw new NetworkError("The task receipt could not be verified.");
+                  }
+                  return receipt;
+                }, {
+                  scope: scope ?? undefined,
+                  replay: true,
+                  undoLabel: "Add task",
+                  successToast: (receipt) =>
+                    captureConfirmation(taskFromCommittedEvent(receipt.event)!, origin, asOfDate, projects),
+                });
+            confirm(outcome);
+            return { status: "confirmed" };
+          } catch (error) {
+            return pendingOperationId
+              ? { status: "unconfirmed", operationId: pendingOperationId }
+              : { status: "rejected", error };
+          }
         },
-      );
-      const tag = tagFromReceipt(created);
-      if (tag) {
-        workingTags.push(tag);
-        return tag.id;
-      }
-
-      // Concurrent create or other failure: reload authoritative catalog and re-resolve.
-      const fresh = await getCatalog();
-      refreshCatalog();
-      workingTags.splice(0, workingTags.length, ...fresh.tags);
-      const retry = resolveCatalogEntity(fresh.tags, name);
-      if (retry.kind === "found") return retry.id;
-      if (retry.kind === "ambiguous") {
-        throw new Error(formatCatalogResolveError("tag", name, retry));
-      }
-      throw new Error(`Could not create or find tag "${trimCatalogName(name)}".`);
+        forget() {
+          abandoned = true;
+          if (pendingOperationId) forgetMutation(pendingOperationId);
+        },
+      };
     },
-    [runMutation, refreshCatalog],
-  );
-
-  const createFromQuickEntry = useCallback(
-    async (parsed: QuickEntryDto, defaults?: Partial<CreateTaskRequest>) => {
-      const workingTags = [...(catalog?.tags ?? [])];
-      const body = await prepareQuickEntry(
-        parsed,
-        catalog?.projects ?? [],
-        (name) => resolveOrCreateTagId(name, workingTags),
-        defaults,
-      );
-      return runMutation((opId) => createTaskApi(body, opId), {
-        undoLabel: "Create task",
-        successToast: "Task created",
-      });
-    },
-    [runMutation, catalog, resolveOrCreateTagId],
+    [getMutationScope, catalog, retryMutation, submitMutation, forgetMutation, refreshCatalog],
   );
 
   const patchTask = useCallback(
@@ -204,8 +324,6 @@ export function useTaskMutations() {
     [runMutation],
   );
 
-  const parseQuickEntry = useCallback((input: string) => parseQuickEntryApi({ input }), []);
-
   const applyTemplate = useCallback(
     async (templateId: string, variables?: Array<{ name: string; value: string }>) =>
       runMutation((opId) => applyTemplateApi({ template_id: templateId, variables }, opId), {
@@ -233,39 +351,18 @@ export function useTaskMutations() {
     [runMutation],
   );
 
-  const rescheduleReminder = useCallback(
-    async (taskId: string, remindAt: string, undoLabel?: string) =>
-      runMutation((opId) => rescheduleReminderApi(taskId, { remind_at: remindAt }, opId), {
-        undoLabel: undoLabel ?? "Schedule reminder",
-        successToast: "Reminder scheduled",
-      }),
-    [runMutation],
-  );
-
-  const dismissReminder = useCallback(
-    async (taskId: string) =>
-      runMutation((opId) => dismissReminderApi(taskId, opId), {
-        undoLabel: "Clear reminder",
-        successToast: "Reminder cleared",
-      }),
-    [runMutation],
-  );
-
   return {
     createTask,
-    createFromQuickEntry,
+    prepareCapture,
     patchTask,
     deleteTask,
     completeTask,
     uncompleteTask,
     cancelTask,
     reopenTask,
-    rescheduleReminder,
-    dismissReminder,
     moveTask,
     reorderTasks,
     bulkTasks,
-    parseQuickEntry,
     applyTemplate,
     addRelation,
     removeRelation,

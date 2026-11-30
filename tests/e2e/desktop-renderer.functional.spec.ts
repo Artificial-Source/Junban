@@ -471,17 +471,17 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   const download = await downloadPromise;
   const bytes = await readFile(await download.path());
   expect(bytes.length).toBeGreaterThan(0);
-  await expect(page.getByText("Saved junban (1).junban-backup to Downloads.")).toHaveCount(0);
+  await expect(page.getByText("Saved to Downloads: junban (1).junban-backup")).toHaveCount(0);
   const requests = await commands(page, "desktop_bind_download");
   expect(requests[0]).toMatchObject({
     filename: "junban.junban-backup",
     url: expect.stringMatching(/^blob:http:\/\/127\.0\.0\.1:/),
   });
   await page.evaluate(() => window.__desktopTest.finish());
-  await expect(page.getByText("Saved junban (1).junban-backup to Downloads.")).toBeVisible();
+  await expect(page.getByText("Saved to Downloads: junban (1).junban-backup")).toBeVisible();
   await add("Task created after backup");
   const fileChooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Restore backup…" }).click();
+  await page.getByRole("button", { name: "Restore a backup…" }).click();
   await (
     await fileChooser
   ).setFiles({
@@ -491,7 +491,7 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   });
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("complete.junban-backup");
-  await dialog.getByRole("button", { name: "Restore backup", exact: true }).click();
+  await dialog.getByRole("button", { name: "Replace tasks and settings", exact: true }).click();
   const restart = page.getByRole("button", { name: "Restart Junban", exact: true });
   await expect(restart).toBeVisible();
   await expect.poll(() => commands(page, "desktop_restart")).toHaveLength(0);

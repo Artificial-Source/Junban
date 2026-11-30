@@ -72,7 +72,7 @@ async function openSettings(
   if (viewport.width >= 768) {
     await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox?visual-fixture=phase-4"));
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible();
     if (tab !== "essentials") {

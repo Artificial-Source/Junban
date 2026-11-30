@@ -1,97 +1,253 @@
-/**
- * Quick-entry task input using the Rust parser.
- * Submits the raw text to /parse/quick-entry, then creates a task from the result.
- * Preserves the legacy input layout with explicit error feedback.
- */
-import { useState, useRef, useId } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { Plus } from "lucide-react";
+import type { ProjectDto } from "../api/types";
+import { useWorkspace } from "../context/WorkspaceContext";
+import { useQuickEntryPreview } from "../hooks/useQuickEntryPreview";
+import { useTaskMutations, type PreparedCapture } from "../hooks/useTaskMutations";
+import { formatMutationError, UNCONFIRMED_SAVE } from "../hooks/useMutations";
+import type { AppRoute } from "../hooks/useRouting";
+import { GettingStarted } from "./GettingStarted";
+import { keepQuickEntryWords, QuickEntryPreview, quickEntryCatalogError } from "./QuickEntryPreview";
 
 interface TaskInputProps {
-  onSubmit?: (title: string) => Promise<boolean>;
-  onParseAndCreate?: (input: string) => Promise<boolean>;
-  placeholder?: string;
+  origin?: AppRoute | null;
+  projectDefault?: ProjectDto | null;
+  ownerDate?: string | null;
+  todayDefault?: boolean;
   autoFocusTrigger?: number;
-  autoFocus?: boolean;
+  active?: boolean;
+  disabled?: boolean;
+  showExamples?: boolean;
+  firstRun?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  onAdded?: () => void;
+  onCheckList?: () => void;
 }
 
+const examples = ["Return library books tomorrow p2", "Water herbs every:weekly"];
+
 export function TaskInput({
-  onSubmit,
-  onParseAndCreate,
-  placeholder = 'Add a task... (e.g., "buy milk tomorrow p1 #groceries")',
-  autoFocusTrigger,
-  autoFocus,
+  origin = null, projectDefault = null, ownerDate = null, todayDefault = false, autoFocusTrigger,
+  active = true, disabled = false, showExamples = false, firstRun = false, onBusyChange, onAdded, onCheckList,
 }: TaskInputProps) {
+  const { catalog, mutationOperations, showGettingStarted, dismissGettingStarted, refreshTaskViews } = useWorkspace();
+  const { prepareCapture } = useTaskMutations();
   const [value, setValue] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const errorId = useId();
+  const textRef = useRef("");
+  const version = useRef(0);
+  const isComposing = useRef(false);
+  const submitting = useRef(false);
+  const prepared = useRef<PreparedCapture | null>(null);
+  const id = useId();
+  const { visible, read, invalidate } = useQuickEntryPreview(value, composing || !active || adding || !!unconfirmed);
+  const preview = visible && "parsed" in visible ? visible : null;
+  const current = preview?.input === value && !!value.trim() && !composing ? preview : null;
+  const projects = catalog?.projects ?? [];
+  const tags = catalog?.tags ?? [];
+  const canRetry = !!unconfirmed && mutationOperations[unconfirmed]?.canRetry === true;
+  const canChooseExample = !value && !adding && !unconfirmed && !disabled;
+  const catalogError = current ? quickEntryCatalogError(current.parsed, projects, tags, !!catalog) : null;
+  const previewError = !composing && visible?.input === value && "error" in visible ? visible.error : null;
+  const message = error ?? (unconfirmed ? UNCONFIRMED_SAVE : previewError ?? catalogError);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting || !value.trim()) return;
-
-    setSubmitting(true);
-    setError(null);
-    try {
-      if (onParseAndCreate) {
-        const success = await onParseAndCreate(value.trim());
-        if (success) setValue("");
-      } else if (onSubmit) {
-        const success = await onSubmit(value.trim());
-        if (success) setValue("");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The task could not be created.");
-    } finally {
-      setSubmitting(false);
+  useEffect(() => {
+    if (active && (autoFocusTrigger ?? 0) > 0) inputRef.current?.focus();
+  }, [active, autoFocusTrigger]);
+  useLayoutEffect(() => {
+    if (!active) {
+      version.current++;
+      invalidate();
     }
-  };
+  }, [active, invalidate]);
+  useEffect(() => () => prepared.current?.forget(), []);
+  useEffect(() => {
+    if (unconfirmed && !canRetry && !adding && mutationOperations[unconfirmed]?.status !== "pending") {
+      prepared.current?.forget();
+      prepared.current = null;
+    }
+  }, [adding, canRetry, mutationOperations, unconfirmed]);
 
-  // Focus on mount if autoFocus or autoFocusTrigger changes
-  if (
-    (autoFocus || (autoFocusTrigger && autoFocusTrigger > 0)) &&
-    inputRef.current &&
-    !submitting
-  ) {
-    inputRef.current.focus();
+  function update(text: string) {
+    if (textRef.current === text) return;
+    version.current++;
+    invalidate();
+    textRef.current = text;
+    setValue(text);
+    setError(null);
+  }
+
+  function fillExample(text: string) {
+    if (textRef.current || !canChooseExample) return;
+    update(text);
+    inputRef.current?.focus();
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!active || disabled || submitting.current || isComposing.current || !textRef.current.trim()) return;
+    if (unconfirmed && !canRetry) return;
+    submitting.current = true;
+    setError(null);
+    const requestedVersion = version.current;
+    const text = textRef.current;
+    try {
+      if (!prepared.current) {
+        const result = current ?? await read(text);
+        if (requestedVersion !== version.current || isComposing.current || !inputRef.current) return;
+        if ("error" in result) {
+          setError(result.error);
+          inputRef.current.focus();
+          return;
+        }
+        const parsed = result.parsed;
+        const asOf = ownerDate ?? parsed.as_of_date ?? null;
+        const effectiveDue = todayDefault ? asOf : null;
+        if (!current && parsed.tokens?.length) {
+          // The first gesture may fetch a preview, but must not save unreviewed metadata.
+          return;
+        }
+        const invalid = quickEntryCatalogError(parsed, projects, tags, !!catalog);
+        if (invalid) {
+          setError(invalid);
+          inputRef.current.focus();
+          return;
+        }
+        if (todayDefault && !parsed.due_date && !effectiveDue) {
+          setError("Couldn’t check today’s date. Try again when your tasks load.");
+          return;
+        }
+        prepared.current = prepareCapture(parsed, {
+          ...(projectDefault ? { project_id: projectDefault.id } : {}),
+          ...(!parsed.due_date && effectiveDue ? { due_date: effectiveDue } : {}),
+        }, origin, asOf);
+      }
+      setAdding(true);
+      onBusyChange?.(true);
+      const result = await prepared.current.save();
+      if (result.status === "unconfirmed") {
+        setUnconfirmed(result.operationId);
+      } else if (result.status === "rejected") {
+        setError(formatMutationError(result.error));
+        prepared.current = null;
+        setUnconfirmed(null);
+      } else {
+        prepared.current = null;
+        setUnconfirmed(null);
+        update("");
+        if (showGettingStarted) dismissGettingStarted();
+        if (onAdded) onAdded();
+        else inputRef.current?.focus();
+      }
+    } finally {
+      submitting.current = false;
+      setAdding(false);
+      onBusyChange?.(false);
+    }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mb-4" aria-busy={submitting || undefined}>
-      <div className="relative">
-        <div className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted">
-          <Plus size={18} aria-hidden="true" />
-        </div>
-        <input
-          ref={inputRef}
-          type="text"
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            if (error) setError(null);
+    <>
+      {firstRun && showGettingStarted && (
+        <GettingStarted
+          canChooseExample={canChooseExample}
+          onChooseExample={fillExample}
+          onDismiss={() => {
+            dismissGettingStarted();
+            inputRef.current?.focus();
           }}
-          disabled={submitting}
-          aria-describedby={error ? errorId : undefined}
-          placeholder={placeholder}
-          className="w-full pl-10 pr-4 py-2.5 border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-transparent transition-shadow"
         />
-      </div>
-      {error && (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-error">
-          {error}
-        </p>
       )}
-      {error && (
-        <button
-          type="button"
-          onClick={() => void handleSubmit({ preventDefault: () => {} } as React.FormEvent)}
-          disabled={submitting}
-          className="mt-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary disabled:opacity-50"
-        >
-          Retry add
-        </button>
-      )}
-    </form>
+      <form method="post" className="mb-4" onSubmit={(event) => void handleSubmit(event)} aria-label="Add a task">
+        <label htmlFor={id} className="mb-1 block text-xs font-medium text-on-surface-secondary">Task</label>
+        <div className="flex flex-wrap items-stretch gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Plus size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-on-surface-muted" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              id={id}
+              data-autofocus
+              name="task"
+              type="text"
+              autoComplete="off"
+              enterKeyHint="done"
+              value={value}
+              onChange={(event) => update(event.currentTarget.value)}
+              onCompositionStart={() => {
+                isComposing.current = true;
+                setComposing(true);
+                version.current++;
+                invalidate();
+              }}
+              onCompositionEnd={(event) => {
+                isComposing.current = false;
+                setComposing(false);
+                update(event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (isComposing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat)) event.preventDefault();
+              }}
+              readOnly={disabled || adding || !!unconfirmed}
+              aria-describedby={message ? `${id}-message` : undefined}
+              aria-invalid={previewError || catalogError ? true : undefined}
+              placeholder="What needs doing?"
+              className="w-full min-h-[44px] rounded-lg border border-border bg-surface py-2.5 ps-10 pe-3 text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
+            />
+          </div>
+          <button
+            type="submit"
+            aria-busy={adding || undefined}
+            disabled={disabled || adding || composing || !value.trim() || (!!unconfirmed && !canRetry)}
+            className="min-h-[44px] rounded-md bg-accent-action px-3 text-sm font-medium text-on-accent-action hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:opacity-50"
+          >
+            {adding ? "Adding…" : unconfirmed && canRetry ? "Retry same change" : "Add task"}
+          </button>
+        </div>
+        {preview && value.trim() && (
+          <QuickEntryPreview
+            input={preview.input}
+            parsed={preview.parsed}
+            dueDefault={todayDefault ? ownerDate ?? preview.parsed.as_of_date ?? null : null}
+            projectDefault={projectDefault}
+            projects={projects}
+            tags={tags}
+            catalogReady={!!catalog}
+            disabled={disabled || adding || !!unconfirmed}
+            stale={!current}
+            onSelect={({ start, end }) => {
+              inputRef.current?.focus();
+              inputRef.current?.setSelectionRange(start, end);
+            }}
+            onKeep={(tokens) => {
+              update(keepQuickEntryWords(textRef.current, tokens));
+              inputRef.current?.focus();
+            }}
+          />
+        )}
+        {message && <p id={`${id}-message`} role={error || unconfirmed ? "alert" : undefined} className="mt-2 text-xs text-error">{message}</p>}
+        {unconfirmed && (
+          <button type="button" className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8" disabled={adding} onClick={() => {
+            void refreshTaskViews().catch(() => setError("Couldn’t refresh the list. The save is still unconfirmed."));
+            onCheckList?.();
+          }}>
+            Check the list
+          </button>
+        )}
+        {showExamples && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {examples.map((example) => (
+              <button key={example} type="button" disabled={!canChooseExample} onClick={() => fillExample(example)} className="min-h-[44px] rounded-md border border-border bg-surface-secondary px-2 text-start font-mono text-xs text-on-surface-secondary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-7">
+                {example}
+              </button>
+            ))}
+          </div>
+        )}
+      </form>
+    </>
   );
 }

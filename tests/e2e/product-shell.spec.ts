@@ -250,7 +250,10 @@ test.describe("phone", () => {
       expect(visible).toBe(true);
     }
     await nav.getByRole("link", { name: "Today" }).tap();
-    await expect(page).toHaveURL(/\/today$/);
+    await expect(page).toHaveURL(`${server.baseUrl}/`);
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Today", exact: true }),
+    ).toBeVisible();
     await add.tap();
     await expect(taskComposer(page)).toBeFocused();
     await expect(page.getByRole("dialog")).toHaveCount(0);

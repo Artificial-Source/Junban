@@ -602,18 +602,25 @@ impl PluginRuntimeSupervisor {
             if self.fenced.load(Ordering::Acquire) {
                 return Err(PluginRuntimeError::Fenced);
             }
-            let plan = sanitize_profile(Arc::clone(&self.service), Timestamp::now()).await?;
-            let existing = self.actor_sender()?;
-            if plan.selected.is_empty() && existing.is_none() {
-                return Ok(PluginRuntimeSnapshot::dormant());
-            }
-            let commands = match existing {
+            let commands = match self.actor_sender()? {
                 Some(commands) => commands,
-                None => self.start_actor()?,
+                None => {
+                    // Keep empty profiles dormant. Never use this initial plan as
+                    // authority for a queued command.
+                    let plan =
+                        sanitize_profile(Arc::clone(&self.service), Timestamp::now()).await?;
+                    match self.actor_sender()? {
+                        Some(commands) => commands,
+                        None if plan.selected.is_empty() => {
+                            return Ok(PluginRuntimeSnapshot::dormant());
+                        }
+                        None => self.start_actor()?,
+                    }
+                }
             };
             let (reply, response) = oneshot::channel();
             if commands
-                .send(ActorCommand::Reconcile { plan, reply })
+                .send(ActorCommand::Reconcile { reply })
                 .await
                 .is_err()
             {
@@ -1164,7 +1171,6 @@ enum StopReason {
 
 enum ActorCommand {
     Reconcile {
-        plan: RuntimePlan,
         reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
     },
     Invoke {
@@ -1517,7 +1523,7 @@ impl RuntimeActor {
 
     async fn handle_command(&mut self, command: ActorCommand) {
         match command {
-            ActorCommand::Reconcile { plan, reply } => self.handle_reconcile(plan, reply).await,
+            ActorCommand::Reconcile { reply } => self.handle_reconcile(reply).await,
             ActorCommand::Invoke {
                 dispatch,
                 ancestry,
@@ -1576,7 +1582,6 @@ impl RuntimeActor {
 
     async fn handle_reconcile(
         &mut self,
-        plan: RuntimePlan,
         reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
     ) {
         if self.fenced.load(Ordering::Acquire) || self.lifecycle == PluginRuntimeLifecycle::Fenced {
@@ -1591,6 +1596,15 @@ impl RuntimeActor {
             let _ = reply.send(Err(PluginRuntimeError::Busy));
             return;
         }
+        // The preceding command may have finished a durable activation after
+        // this caller queued. Sample here, not from the caller's old profile.
+        let plan = match sanitize_profile(Arc::clone(&self.service), Timestamp::now()).await {
+            Ok(plan) => plan,
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
         if self.driver.is_some() && plan.exact_graph_matches(&self.nodes) {
             for node in self.nodes.values_mut() {
                 let Some(plugin) = plan

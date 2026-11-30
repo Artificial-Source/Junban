@@ -30,8 +30,16 @@ def observe(a):
     if not Path(actual).samefile(a.binary):
         raise ValueError('PID does not belong to specified installed executable')
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-    if p.returncode or p.stdout.strip() != 'observed workspace task control':
+    if p.returncode:
         raise RuntimeError((p.stderr or 'native task not observed').strip()[-550:])
+    witness = p.stdout.strip()
+    if sys.platform == 'win32':
+        if not (witness.isascii() and witness.isdecimal() and int(witness) > 0):
+            raise ValueError('task witness did not supply a valid window handle')
+        return {'window_handle': int(witness)}
+    if witness != 'observed workspace task control':
+        raise RuntimeError('native task not observed')
+    return {}
 
 
 def main():
@@ -46,7 +54,7 @@ def main():
                   revision=a.revision, artifact_sha256=sha(a.artifact), binary_sha256=sha(a.binary), pid=a.pid,
                   probe='task control in installed workspace via OS accessibility', classification='absent')
     try:
-        observe(a)
+        report.update(observe(a))
         report['classification'] = 'real'
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         report['reason'] = str(exc)

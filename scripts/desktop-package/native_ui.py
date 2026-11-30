@@ -1,6 +1,7 @@
 """Drive existing updater controls through the OS accessibility tree, never IPC."""
 from __future__ import annotations
 
+import os
 import platform
 import re
 import subprocess
@@ -8,10 +9,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from install import windows_powershell
 from smoke import wait_for
 
 HERE = Path(__file__).resolve().parent
+# Match desktop-qa's successful workspace UIA launch and inherited environment.
+WINDOWS_UIA_SHELL = ("powershell", "-NoProfile", "-NonInteractive")
 
 
 class HostedUiUnavailable(RuntimeError):
@@ -32,10 +34,9 @@ class NativeUi:
             return linux(pid, text, press, prefix)
         flags = ("invoke" if invoke else "press" if press else "observe", "prefix" if prefix else "exact")
         if self.system == "Windows":
-            windows_args, env = windows_powershell()
-            args = [*windows_args, "-MTA", "-File", HERE / "native-uia.ps1"]
-            env.update({"JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
-                        "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]})
+            args = [*WINDOWS_UIA_SHELL, "-File", HERE / "native-uia.ps1"]
+            env = {**os.environ, "JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
+                   "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]}
             # A file retains flushed milestones even when Windows's pipe
             # reader has not reached EOF at the subprocess deadline.
             started = time.monotonic()
@@ -83,12 +84,9 @@ class NativeUi:
     def witness_task_window(self, pid, title):
         if self.system != "Windows":
             return
-        # Use the task witness's shell independently of the package
-        # driver's explicit System32 PowerShell and MTA selection.
-        args = ["powershell", "-NoProfile", "-NonInteractive"]
         driver = HERE.parent / "desktop-qa" / "workspace-uia.ps1"
         try:
-            result = subprocess.run([*args, "-File", driver, "-AppPid", str(pid), "-TaskTitle", title],
+            result = subprocess.run([*WINDOWS_UIA_SHELL, "-File", driver, "-AppPid", str(pid), "-TaskTitle", title],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20)
         except (OSError, subprocess.TimeoutExpired):
             return

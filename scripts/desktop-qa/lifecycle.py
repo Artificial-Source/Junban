@@ -39,12 +39,38 @@ def observe_task(title):
     return ui.observe('Complete task: ' + title)
 
 
+def download_from_button(name, label, destination):
+    # The Data panel scrolls inside its dialog. Screen coordinates taken
+    # immediately after scroll_to need not hit the named button. A real Enter
+    # on the focused control still passes through WebKit's trusted click gate.
+    button = ui.observe(name, role='push button', onscreen=False)
+    require(button.grab_focus(), f'cannot focus {name}')
+    ui.until(f'{name} keyboard focus', lambda: button.get_state_set().contains(ui.Atspi.StateType.FOCUSED))
+    ui.key('Return')
+    try:
+        return ui.until(label, destination)
+    except TimeoutError as exc:
+        # Distinguish a product-reported denial/failure from a missing file.
+        # Read only the settings alert, never fields, tokens or backup bytes.
+        alert = ui.find(role='alert', onscreen=False)
+        if alert is not None:
+            nodes = [alert]
+            while nodes:
+                node = nodes.pop()
+                text = node.get_text_iface()
+                message = ui.Atspi.Text.get_text(text, 0, 256) if text else node.get_name()
+                if message:
+                    raise RuntimeError(f'{label}: {message}') from exc
+                nodes.extend(node.get_child_at_index(i) for i in range(node.get_child_count()))
+        raise
+
+
 def export(title):
     settings('Data')
     path = Path.home() / 'Downloads/junban-tasks.json'
     path.write_bytes(b'collision sentinel')
-    ui.click('Export', role='push button')
-    actual = ui.until('no-replace exported JSON', lambda: next((p for p in path.parent.glob('junban-tasks*.json') if p != path), None))
+    actual = download_from_button('Export', 'no-replace exported JSON',
+                                  lambda: next((p for p in path.parent.glob('junban-tasks*.json') if p != path), None))
     require(path.read_bytes() == b'collision sentinel', 'export overwrote preexisting destination')
     obj = json.loads(actual.read_bytes())
     require(any(t['title'] == title for t in obj['tasks']), 'JSON export omitted committed task')
@@ -188,9 +214,8 @@ def hidden_capture(args, evidence, command):
 
 def backup_restore(args, evidence, guard, owner, *, hidden=False):
     settings('Data')
-    ui.click('Create backup', role='push button')
     path = Path.home() / 'Downloads/junban.junban-backup'
-    ui.until('completed native backup', path.is_file)
+    download_from_button('Create backup', 'completed native backup', path.is_file)
     with path.open('rb') as f:
         require(f.read(4) == b'JNBK', 'not a complete backup envelope')
     evidence['backup_download'] = dict(classification='real', bytes=path.stat().st_size, sha256=digest(path))

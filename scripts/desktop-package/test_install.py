@@ -44,6 +44,20 @@ class WindowsPowerShellTest(unittest.TestCase):
         self.assertEqual({tuple(call.args[0][:4]) for call in subprocess_run.call_args_list},
                          {("powershell", "-NoProfile", "-NonInteractive", "-File")})
 
+    def test_windows_about_invokes_only_ordinary_navigation_not_consent(self):
+        with patch("native_ui.platform.system", return_value="Windows"):
+            ui = NativeUi(None)
+        with patch.object(ui, "query", return_value=True) as query:
+            ui.about(321)
+            ui.click(321, "Install and restart")
+        self.assertEqual([(call.args[1], call.kwargs) for call in query.call_args_list], [
+            ("Settings", {"invoke": True}),
+            ("Close settings", {"prefix": False}),
+            ("About", {"invoke": True}),
+            ("Check for updates", {"prefix": False}),
+            ("Install and restart", {"press": True, "prefix": False}),
+        ])
+
     def test_weak_fixture_restores_the_original_file_even_on_failure(self):
         for fail_grant in (False, True):
             with self.subTest(fail_grant=fail_grant), TemporaryDirectory() as directory:

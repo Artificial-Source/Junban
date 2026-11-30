@@ -230,7 +230,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
       attempts.push({ operation: req.headers()["idempotency-key"], body: req.postData() ?? "" });
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      if (attempts.length < 3) await route.abort("failed");
+      if (attempts.length === 1) await route.abort("failed");
       else await route.fulfill({ response });
     });
   }
@@ -251,6 +251,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(input).toHaveValue(draft);
   await expect(input).not.toBeEditable();
+  expect(tagAttempts).toHaveLength(1);
+  expect(taskAttempts).toHaveLength(0);
   await input.press("Escape");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(1);
   await setTheme("light");
@@ -258,10 +260,15 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(input).toBeFocused();
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   await expect(input).toHaveValue(draft);
+  expect(tagAttempts).toHaveLength(1);
+  expect(taskAttempts).toHaveLength(0);
   await input.press("Enter");
-  await expect.poll(() => taskAttempts.length).toBe(2);
+  await expect.poll(() => taskAttempts.length).toBe(1);
+  await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
   await expect(input).toHaveValue(draft);
+  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
+  expect(taskAttempts).toHaveLength(1);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(input).toHaveValue("");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(2);
@@ -275,8 +282,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
 
   expect(parseCount).toBe(1);
   expect(firstDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  expect(tagAttempts).toEqual(Array(3).fill(tagAttempts[0]));
-  expect(taskAttempts).toEqual(Array(3).fill(taskAttempts[0]));
+  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
+  expect(taskAttempts).toEqual([taskAttempts[0], taskAttempts[0]]);
   expect(tagAttempts[0].operation).not.toEqual(taskAttempts[0].operation);
   const catalog = (await (
     await request.get(`${server.baseUrl}/api/v1/catalog`, { headers: auth() })

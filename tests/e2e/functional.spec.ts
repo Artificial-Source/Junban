@@ -476,7 +476,7 @@ test("board move control is keyboard-operable across sections (P2-FE-008)", asyn
 
 test("templates are owned and created from Settings (P4-UI-004)", async ({ page }) => {
   await authenticate(page);
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();
   await settings.getByRole("button", { name: /Templates/ }).click();
@@ -496,7 +496,7 @@ test("confirmed density changes task-row spacing (P4-UI-R1)", async ({ page }) =
   const row = page.locator("[data-density-row]").first();
   await expect(row).toBeVisible();
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /Appearance/ }).click();
 
@@ -678,7 +678,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
 
   // Plan My Day
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const plan = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
   await expect(plan).toBeVisible();
   await expect(plan.getByText("Review Overdue")).toBeVisible();
@@ -691,7 +691,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(plan).toBeHidden();
 
   // End of Day
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const eod = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
   await expect(eod).toBeVisible();
   await expect(eod.getByText("Today's Wins")).toBeVisible();
@@ -700,7 +700,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(eod).toBeHidden();
 
   // Weekly Review
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   const weekly = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
   await expect(weekly).toBeVisible();
   await expect(page.locator('[data-testid="summary-stats"]')).toBeVisible();

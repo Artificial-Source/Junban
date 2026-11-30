@@ -31,6 +31,10 @@ The source is each retained task’s effective completion instant, not the lates
 
 Earlier screen or storage regressions are not counted as new product features; upstream evidence remains authoritative for them. No new account, sync service, always-on assistant, profile telemetry or permission channel was added.
 
+## Composed repository gate
+
+On `6b9775ab9b` with Tauri JS API 2.13.0, `pnpm check` passed: formatting, lint (with warnings), type checking, **741 tests in 140 files**, the production build, release graph, checked OpenAPI/TypeScript contracts, documentation links, runtime and local voice boundaries, historical AI/plugin visual manifests, and strict signed reference checks. The production manifest SHA-256 was `1097f0adc0012164caea5b975e1256ab7e5b0a4a270560b07901a1914086b354`. The visual manifest checks verify the reference files; they do not replace a rendered pixel comparison.
+
 ## Focused verification before the release run
 
 - The integration checkout passed 50 shared client tests and 15 plugin/AI transport tests. Both app and tooling TypeScript checks passed at `bea4481`; documentation link and runtime-boundary checks passed separately.

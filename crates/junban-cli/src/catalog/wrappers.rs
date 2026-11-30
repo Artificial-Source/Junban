@@ -44,7 +44,7 @@ pub fn apply_wrapper_to_schema(
                 WRAPPER_OUTPUT_PATH,
                 json!({
                     "type": "string",
-                    "description": "Local filesystem path that receives the downloaded bytes. Refuses overwrite unless overwrite=true."
+                    "description": "CLI: local filesystem path for the download. MCP: bare filename in the configured host export directory, not a path."
                 }),
             )?;
             insert_prop(
@@ -52,7 +52,8 @@ pub fn apply_wrapper_to_schema(
                 WRAPPER_OVERWRITE,
                 json!({
                     "type": "boolean",
-                    "description": "When true, replace an existing output_path. Default false."
+                    "default": false,
+                    "description": "Replace an existing output file only when true."
                 }),
             )?;
             push_required_field(obj, WRAPPER_OUTPUT_PATH)?;
@@ -365,7 +366,7 @@ pub fn validate_civil_date(raw: &str, field: &str) -> Result<(), CliError> {
     jiff::civil::Date::strptime("%Y-%m-%d", raw).map_err(|_| {
         CliError::usage(
             "invalid_date",
-            format!("{field} must be a civil date in YYYY-MM-DD form"),
+            format!("{field}: use a real YYYY-MM-DD date"),
         )
     })?;
     Ok(())

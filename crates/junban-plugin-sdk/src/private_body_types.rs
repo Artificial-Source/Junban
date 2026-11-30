@@ -1561,6 +1561,30 @@ pub struct KvPage {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionWindow {
+    #[serde(rename = "from")]
+    pub from: String,
+    #[serde(rename = "before")]
+    pub before: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionSummary {
+    #[serde(rename = "as-of-date")]
+    pub as_of_date: String,
+    #[serde(rename = "from")]
+    pub from: String,
+    #[serde(rename = "before")]
+    pub before: String,
+    #[serde(rename = "count")]
+    pub count: u32,
+    #[serde(rename = "daily")]
+    pub daily: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "tag", content = "val", deny_unknown_fields)]
 pub enum WitResult<T, E> {
     #[serde(rename = "ok")]
@@ -1654,3 +1678,6 @@ pub type HostLogLogResult = ();
 
 pub type HostServicesCallServiceArguments = ServiceCall;
 pub type HostServicesCallServiceResult = WitResult<ServiceData, HostError>;
+
+pub type HostCompletionsCountCompletedArguments = Option<CompletionWindow>;
+pub type HostCompletionsCountCompletedResult = WitResult<CompletionSummary, HostError>;

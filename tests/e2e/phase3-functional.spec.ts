@@ -66,7 +66,7 @@ test("daily planning, daily review, and weekly review are keyboard-reachable rit
 }) => {
   await authenticate(page);
 
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   let dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   for (let step = 0; step < 3; step += 1) {
@@ -75,13 +75,13 @@ test("daily planning, daily review, and weekly review are keyboard-reachable rit
   await dialog.getByRole("button", { name: "Start My Day" }).click();
   await expect(dialog).not.toBeVisible();
 
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Skip" }).click();
   await expect(dialog).not.toBeVisible();
 
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();

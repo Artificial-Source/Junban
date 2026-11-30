@@ -56,7 +56,13 @@ try {
         }
     } else {
         $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, $env:JUNBAN_UI_TEXT)
-        $nodes = $root.FindAll($scope, $condition)
+        $nodes = if ($env:JUNBAN_UI_ACTION -eq 'observe') {
+            $visible = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false)
+            $root.FindFirst($scope, [System.Windows.Automation.AndCondition]::new($condition, $visible))
+        } else {
+            $root.FindAll($scope, $condition)
+        }
     }
 } catch [System.Windows.Automation.ElementNotAvailableException] { exit 3 }
 foreach ($node in $nodes) {
@@ -72,6 +78,15 @@ foreach ($node in $nodes) {
                 $pattern = $null
                 if ($node.Current.IsOffscreen -and $node.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$pattern)) {
                     $pattern.ScrollIntoView()
+                }
+                if ($env:JUNBAN_UI_ACTION -eq 'invoke') {
+                    $pattern = $null
+                    if (-not $node.Current.IsOffscreen -and
+                        $node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                        $pattern.Invoke()
+                        exit 0
+                    }
+                    continue
                 }
                 $point = [System.Windows.Point]::new(0.0, 0.0)
                 if ($node.TryGetClickablePoint([ref]$point) -and

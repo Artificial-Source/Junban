@@ -23,16 +23,16 @@ class NativeUi:
             self.driver = scratch / "native-ax"
             subprocess.run(["swiftc", "-o", self.driver, HERE / "native-ax.swift"], check=True, timeout=60)
 
-    def query(self, pid, text, *, press=False, prefix=False):
+    def query(self, pid, text, *, press=False, prefix=False, invoke=False):
         if self.system == "Linux":
             return linux(pid, text, press, prefix)
-        flags = ("press" if press else "observe", "prefix" if prefix else "exact")
+        flags = ("invoke" if invoke else "press" if press else "observe", "prefix" if prefix else "exact")
         env = os.environ.copy()
         if self.system == "Darwin":
             args = [self.driver, str(pid), text, *flags]
         else:
             windows_args, env = windows_powershell(env)
-            args = [*windows_args, "-File", HERE / "native-uia.ps1"]
+            args = [*windows_args, "-MTA", "-File", HERE / "native-uia.ps1"]
         env.update({"JUNBAN_UI_PID": str(pid), "JUNBAN_UI_TEXT": text,
                     "JUNBAN_UI_ACTION": flags[0], "JUNBAN_UI_MATCH": flags[1]})
         result = subprocess.run(args, capture_output=True, text=True, env=env, timeout=15)
@@ -52,6 +52,13 @@ class NativeUi:
     def click(self, pid, text, *, prefix=False, seconds=25):
         wait_for(f"working native control {text!r} (PID {pid})",
                  lambda: self.query(pid, text, press=True, prefix=prefix), seconds)
+
+    def navigate(self, pid, text):
+        if self.system != "Windows":
+            return self.click(pid, text)
+        # Ordinary navigation does not require a trusted mouse gesture.
+        wait_for(f"working native navigation control {text!r} (PID {pid})",
+                 lambda: self.query(pid, text, invoke=True), 25)
 
     def about(self, pid, *, configured=True):
         self.click(pid, "Settings")

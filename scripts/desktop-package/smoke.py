@@ -388,8 +388,12 @@ def test_sibling_denial(binary, profile, cwd, temp):
                 ui = NativeUi(temp)
                 warning = "Plugins cannot run from this installation."
                 ui.observe(owner.pid, warning, prefix=True)
-                ui.click(owner.pid, "Settings")
-                ui.click(owner.pid, "Extensions")
+                ui.navigate(owner.pid, "Settings")
+                if os.name == "nt":
+                    ui.observe(owner.pid, "Close settings")
+                ui.navigate(owner.pid, "Extensions")
+                if os.name == "nt":
+                    ui.observe(owner.pid, "Retry extensions")
                 ui.observe(owner.pid, warning, prefix=True)
                 native = {"classification": "real", "observation": "warning visible before and after opening Extensions"}
             except HostedUiUnavailable as unavailable:

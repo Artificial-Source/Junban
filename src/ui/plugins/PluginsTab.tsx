@@ -14,6 +14,7 @@ import { PluginCard } from "./components/PluginCard";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { Toggle } from "./components/Toggle";
 import { createPluginOperationId } from "./operation-id";
+import { usePlugins } from "./PluginProvider";
 import * as transport from "./transport";
 import { arePermissionsFullyGranted } from "./parsers";
 import type {
@@ -80,6 +81,7 @@ function PluginsTabBody({
   registerTaskEventHandler?: RegisterTaskEventHandler;
 }) {
   const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
+  const { refreshContributions } = usePlugins();
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(fixture?.plugins ?? []);
   const [policy, setPolicy] = useState<CommunityPolicy | null>(
     fixture
@@ -305,7 +307,9 @@ function PluginsTabBody({
       } else {
         await transport.enablePlugin(pluginId, { operationId: createPluginOperationId() });
       }
-      await refresh();
+      // The workspace event can precede the runtime becoming ready. Discover
+      // contributions after the operator's activation transition has settled.
+      await Promise.all([refresh(), refreshContributions()]);
     } catch (error) {
       setActionError(pluginActionError(error, "Failed to toggle plugin"));
     } finally {

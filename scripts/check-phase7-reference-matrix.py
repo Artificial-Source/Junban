@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 ROOT = Path(__file__).resolve().parent.parent
 DOGFOOD_PATH = ROOT / "scripts/run-phase7-plugin-dogfood.py"
@@ -207,9 +207,15 @@ def build_references() -> dict[str, Any]:
     return records
 
 
-def process_table() -> dict[int, tuple[int, str]]:
+class ProcessRow(NamedTuple):
+    parent: int
+    name: str
+    created_utc_ticks: int | None = None
+
+
+def process_table() -> dict[int, ProcessRow]:
     system = platform.system()
-    table: dict[int, tuple[int, str]] = {}
+    table: dict[int, ProcessRow] = {}
     if system == "Linux":
         for entry in Path("/proc").iterdir():
             if not entry.name.isdigit():
@@ -220,7 +226,7 @@ def process_table() -> dict[int, tuple[int, str]]:
                 fields = stat[close + 2 :].split()
                 parent = int(fields[1])
                 name = os.path.basename(os.readlink(entry / "exe"))
-                table[int(entry.name)] = (parent, name)
+                table[int(entry.name)] = ProcessRow(parent, name)
             except (OSError, ValueError, IndexError):
                 continue
         return table
@@ -233,11 +239,13 @@ def process_table() -> dict[int, tuple[int, str]]:
         for line in output.splitlines():
             parts = line.strip().split(None, 2)
             if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-                table[int(parts[0])] = (int(parts[1]), os.path.basename(parts[2]))
+                table[int(parts[0])] = ProcessRow(int(parts[1]), os.path.basename(parts[2]))
         return table
     if system == "Windows":
         script = (
-            "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name "
+            "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate "
+            "| Select-Object ProcessId,ParentProcessId,Name,"
+            "@{n='CreatedUtcTicks';e={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().Ticks}}} "
             "| ConvertTo-Json -Compress"
         )
         try:
@@ -257,22 +265,32 @@ def process_table() -> dict[int, tuple[int, str]]:
                 parent = value.get("ParentProcessId")
                 name = value.get("Name")
                 if isinstance(pid, int) and isinstance(parent, int) and isinstance(name, str):
-                    table[pid] = (parent, name)
+                    ticks = value.get("CreatedUtcTicks")
+                    table[pid] = ProcessRow(parent, name, ticks if isinstance(ticks, int) else None)
         return table
     fail(f"unsupported reference-matrix platform: {system}")
 
 
-def descendants(root_pid: int) -> dict[int, str]:
-    table = process_table()
+def descendants(root_pid: int, table: dict[int, ProcessRow]) -> dict[int, str]:
     selected: dict[int, str] = {}
     changed = True
     while changed:
         changed = False
-        for pid, (parent, name) in table.items():
-            if pid not in selected and (parent == root_pid or parent in selected):
-                selected[pid] = name
+        for pid, row in table.items():
+            if pid not in selected and (row.parent == root_pid or row.parent in selected):
+                selected[pid] = row.name
                 changed = True
     return selected
+
+
+def process_diagnostic(pid: int, row: ProcessRow) -> dict[str, Any]:
+    # Product evidence may be public. Do not emit paths, command lines or environment.
+    basename = re.split(r"[/\\]", row.name)[-1]
+    return {
+        "pid": pid, "ppid": row.parent,
+        "image": re.sub(r"[^A-Za-z0-9._ -]", "?", basename)[:128],
+        "created_utc_ticks": row.created_utc_ticks,
+    }
 
 
 class ProductServer:
@@ -387,8 +405,10 @@ class ProductServer:
         assert self.process is not None
         deadline = time.monotonic() + TIMEOUT
         values: dict[int, str] = {}
+        table: dict[int, ProcessRow] = {}
         while time.monotonic() < deadline:
-            values = descendants(self.process.pid)
+            table = process_table()
+            values = descendants(self.process.pid, table)
             hosts = [name for name in values.values() if name.lower() == self.host_path.name.lower()]
             if len(hosts) == expected_hosts:
                 break
@@ -400,7 +420,13 @@ class ProductServer:
             if name.lower() != self.host_path.name.lower()
         ]
         if len(hosts) != expected_hosts or nodes or unexpected:
-            fail(f"{label}: runtime process composition was not exact")
+            # Preserve the exact failing snapshot: taking another can lose short-lived
+            # children or misidentify a reused Windows parent PID.
+            rows = [process_diagnostic(pid, table[pid])
+                    for pid in [self.process.pid, *sorted(values)] if pid in table]
+            fail(f"{label}: runtime process composition was not exact; "
+                 f"expected_hosts={expected_hosts}, observed_hosts={len(hosts)}, "
+                 f"server_pid={self.process.pid}, processes={json.dumps(rows, separators=(',', ':'))}")
         self.observed_children.update(values)
         self.observations.append(
             {"label": label, "host_count": len(hosts), "node_count": len(nodes), "names": sorted(values.values())}
@@ -611,17 +637,28 @@ def self_check() -> None:
     unchanged = ["npm", "run", "check"]
     if adapt_command(unchanged, system="Linux", resolver=resolved.get) is not unchanged:
         raise AssertionError("non-Windows command adaptation changed")
-    fake = {2: (1, "junban-plugin-host"), 3: (2, "node")}
-    selected: dict[int, str] = {}
-    changed = True
-    while changed:
-        changed = False
-        for pid, (parent, name) in fake.items():
-            if pid not in selected and (parent == 1 or parent in selected):
-                selected[pid] = name
-                changed = True
-    if not any(name.lower() in NODE_NAMES for name in selected.values()):
-        raise AssertionError("runtime Node detector accepted a nested Node process")
+    from unittest.mock import Mock, patch
+
+    fake = {
+        1: ProcessRow(0, "junban-server.exe", 20),
+        2: ProcessRow(1, "junban-plugin-host.exe", 30),
+        3: ProcessRow(2, r"C:\private\node.exe", 10),
+        4: ProcessRow(2, "conhost.exe", 31),
+        5: ProcessRow(0, "unrelated.exe", 5),
+    }
+    server = ProductServer(Path("junban-server.exe"), Path("junban-plugin-host.exe"), ROOT, ROOT)
+    server.process = Mock(pid=1)
+    with patch(f"{__name__}.process_table", return_value=fake) as sample:
+        try:
+            server.observe("self-check", 1)
+        except MatrixError as error:
+            diagnostic = json.loads(str(error).split("processes=", 1)[1])
+        else:
+            raise AssertionError("unexpected descendants passed exact composition")
+        sample.assert_called_once()
+    assert [row["pid"] for row in diagnostic] == [1, 2, 3, 4]
+    assert diagnostic[2] == {"pid": 3, "ppid": 2, "image": "node.exe", "created_utc_ticks": 10}
+    assert diagnostic[3]["image"] == "conhost.exe"
     print("Phase 7 reference matrix self-check passed")
 
 

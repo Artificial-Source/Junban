@@ -13,6 +13,8 @@ mod package_store;
 mod plugin_ops;
 mod plugin_query_ops;
 mod plugin_validation;
+#[cfg(windows)]
+mod private_windows;
 mod query_ops;
 mod reminder_ops;
 mod rows;
@@ -28,9 +30,10 @@ mod undo_ops;
 pub use ai_secrets::{AiSecretStore, AiSecretStoreError};
 pub use junban_app::AiSecretBytes;
 pub use package_store::{PackageStoreError, PluginPackageStore};
+#[cfg(windows)]
+pub use private_windows::{create_private_export_stage, publish_private_copy};
 
 use std::{
-    collections::HashSet,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -234,8 +237,24 @@ fn marker_exists_and_valid<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Whether this owner may touch installed packages and reconcile plugin state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PluginAccess {
+    Enabled,
+    Unavailable,
+}
+
 impl ProfileOwner {
     pub fn open(profile_dir: impl AsRef<Path>) -> Result<Self, OpenError> {
+        Self::open_for_owner(profile_dir, false, PluginAccess::Enabled)
+    }
+
+    /// Desktop defaults apply only during fresh schema creation under the owner lock.
+    pub fn open_for_owner(
+        profile_dir: impl AsRef<Path>,
+        desktop: bool,
+        plugins: PluginAccess,
+    ) -> Result<Self, OpenError> {
         let profile_dir = profile_dir.as_ref();
         ensure_private_dir(profile_dir)?;
 
@@ -247,7 +266,7 @@ impl ProfileOwner {
         let database_path = profile_dir.join(DATABASE_FILE);
         open_private_file(&database_path)
             .map_err(|error| OpenError::Database(error.to_string()))?;
-        let repository = SqliteRepository::start(database_path, lock)?;
+        let repository = SqliteRepository::start(database_path, lock, desktop, plugins)?;
         Ok(Self { repository })
     }
 
@@ -315,8 +334,9 @@ fn create_missing_private_dirs(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Exclusively create one private directory; an existing path is never reused.
 #[cfg(not(windows))]
-fn create_private_directory(path: &Path) -> io::Result<()> {
+pub fn create_private_directory(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -326,18 +346,12 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// Exclusively create a directory with a protected, inheritable owner-only DACL.
 #[cfg(windows)]
-fn create_private_directory(path: &Path) -> io::Result<()> {
-    use std::{mem::size_of, os::windows::ffi::OsStrExt, ptr};
+pub fn create_private_directory(path: &Path) -> io::Result<()> {
+    use std::{mem::size_of, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::{
-            Authorization::{
-                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-            },
-            SECURITY_ATTRIBUTES,
-        },
-        Storage::FileSystem::CreateDirectoryW,
+        Security::SECURITY_ATTRIBUTES, Storage::FileSystem::CreateDirectoryW,
     };
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
@@ -347,9 +361,35 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
         ));
     }
     name.push(0);
-    // OWNER RIGHTS applies to the object's owner even for a custom profile
-    // beneath a shared directory. Protect the DACL from broader parent grants.
-    let sddl = windows_sys::w!("D:P(A;OICI;FA;;;OW)");
+    // OWNER RIGHTS applies to the object's owner; do not inherit a broader DACL.
+    with_private_descriptor(windows_sys::w!("D:P(A;OICI;FA;;;OW)"), |descriptor| {
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        // SAFETY: name and descriptor are live; CreateDirectoryW copies the descriptor.
+        #[allow(unsafe_code)]
+        if unsafe { CreateDirectoryW(name.as_ptr(), &attributes) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+#[cfg(windows)]
+fn with_private_descriptor<T>(
+    sddl: windows_sys::core::PCWSTR,
+    use_descriptor: impl FnOnce(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR) -> io::Result<T>,
+) -> io::Result<T> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        },
+    };
     let mut descriptor = ptr::null_mut();
     // SAFETY: SDDL is static and NUL terminated; descriptor is a writable out-pointer.
     #[allow(unsafe_code)]
@@ -364,20 +404,7 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: 0,
-    };
-    // SAFETY: name and descriptor are live for this call, and CreateDirectoryW
-    // copies the security descriptor when creating the new directory.
-    #[allow(unsafe_code)]
-    let created = unsafe { CreateDirectoryW(name.as_ptr(), &attributes) };
-    let result = if created == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    };
+    let result = use_descriptor(descriptor);
     // SAFETY: successful SDDL conversion allocated this descriptor with LocalAlloc.
     #[allow(unsafe_code)]
     let _ = unsafe { LocalFree(descriptor) };
@@ -699,52 +726,53 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Private profile file holding operator-added Host allowlist entries (JSON string array).
+/// Private host policy; legacy profiles contain a JSON array of active extra hosts.
 pub const ALLOWED_HOSTS_FILE: &str = "allowed-hosts.json";
 
-/// Load the effective Host allowlist: immutable CLI hosts plus any persisted extras.
-pub fn load_allowed_hosts(
-    profile_dir: &Path,
-    cli_hosts: Vec<String>,
-) -> io::Result<HashSet<String>> {
-    let mut hosts: HashSet<String> = cli_hosts.into_iter().collect();
-    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
-    match fs::read_to_string(&path) {
-        Ok(data) => {
-            let persisted: Vec<String> = serde_json::from_str(&data).map_err(io::Error::other)?;
-            hosts.extend(persisted);
+/// Private host policy. Disabling hosting retains the operator's configured names.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostPolicy {
+    pub enabled: bool,
+    pub custom_hosts: Vec<String>,
+}
+
+impl HostPolicy {
+    pub fn load(profile: &Path) -> io::Result<Self> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Policy(HostPolicy),
+            Legacy(Vec<String>),
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        let bytes = match fs::read(profile.join(ALLOWED_HOSTS_FILE)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        let mut policy = match serde_json::from_slice(&bytes).map_err(io::Error::other)? {
+            Stored::Policy(policy) => policy,
+            Stored::Legacy(hosts) => Self {
+                enabled: !hosts.is_empty(),
+                custom_hosts: hosts,
+            },
+        };
+        policy.custom_hosts.sort_unstable();
+        policy.custom_hosts.dedup();
+        Ok(policy)
     }
-    Ok(hosts)
-}
-
-/// Persist only hosts that were not supplied on the CLI (CLI hosts stay immutable).
-pub fn save_allowed_hosts(
-    profile_dir: &Path,
-    hosts: &HashSet<String>,
-    cli_hosts: &[String],
-) -> io::Result<()> {
-    save_allowed_hosts_with(profile_dir, hosts, cli_hosts, |_| Ok(()))
-}
-
-fn save_allowed_hosts_with(
-    profile_dir: &Path,
-    hosts: &HashSet<String>,
-    cli_hosts: &[String],
-    before_rename: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let cli_set: HashSet<&str> = cli_hosts.iter().map(String::as_str).collect();
-    let mut persisted: Vec<&String> = hosts
-        .iter()
-        .filter(|host| !cli_set.contains(host.as_str()))
-        .collect();
-    persisted.sort();
-    let path = profile_dir.join(ALLOWED_HOSTS_FILE);
-    let mut json = serde_json::to_vec(&persisted).map_err(io::Error::other)?;
-    json.push(b'\n');
-    atomic_replace_private_file_with(&path, &json, before_rename)
+    pub fn save(&self, profile: &Path) -> io::Result<()> {
+        self.save_with(profile, |_| Ok(()))
+    }
+    fn save_with(
+        &self,
+        profile: &Path,
+        before_rename: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        bytes.push(b'\n');
+        atomic_replace_private_file_with(&profile.join(ALLOWED_HOSTS_FILE), &bytes, before_rename)
+    }
 }
 
 fn open_private_file(path: &Path) -> io::Result<File> {
@@ -780,6 +808,50 @@ pub(crate) fn set_private_file_permissions(path: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// Remove inherited access from a completed staged file before publication.
+/// The caller owns its private parent. Do not follow a final link or create a file.
+pub fn restrict_private_file(path: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL, WRITE_DAC,
+        };
+        options
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "staged file is a reparse point",
+            ));
+        }
+    }
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular staged file",
+        ));
+    }
+    protect_file_owner_only(&file)
 }
 
 /// Protect an already-open file for its owner before private bytes are written.
@@ -1016,7 +1088,12 @@ impl Drop for Worker {
 }
 
 impl SqliteRepository {
-    fn start(database_path: PathBuf, lock: ProfileLock) -> Result<Self, OpenError> {
+    fn start(
+        database_path: PathBuf,
+        lock: ProfileLock,
+        desktop: bool,
+        plugins: PluginAccess,
+    ) -> Result<Self, OpenError> {
         let profile_dir = database_path
             .parent()
             .ok_or_else(|| {
@@ -1033,22 +1110,28 @@ impl SqliteRepository {
         let join = thread::Builder::new()
             .name("junban-sqlite".to_owned())
             .spawn(move || {
-                let connection = open_connection(&database_path).and_then(|mut connection| {
-                    tx::CommitSubscribers::attach(&mut connection, live_subscribers)?;
-                    Ok(connection)
-                });
+                let connection = open_connection_for_owner(&database_path, desktop).and_then(
+                    |mut connection| {
+                        tx::CommitSubscribers::attach(&mut connection, live_subscribers)?;
+                        Ok(connection)
+                    },
+                );
                 match connection {
                     Ok(mut connection) => {
-                        let startup = PluginPackageStore::open_for_reconciliation(&profile_dir)
-                            .map_err(|error| RepositoryError::Storage(error.to_string()))
-                            .and_then(|store| {
-                                plugin_ops::lifecycle::reconcile_packages(
-                                    &mut connection,
-                                    &store,
-                                    Timestamp::now(),
-                                )?;
-                                Ok(store)
-                            });
+                        let startup = (plugins == PluginAccess::Enabled)
+                            .then(|| {
+                                PluginPackageStore::open_for_reconciliation(&profile_dir)
+                                    .map_err(|error| RepositoryError::Storage(error.to_string()))
+                                    .and_then(|store| {
+                                        plugin_ops::lifecycle::reconcile_packages(
+                                            &mut connection,
+                                            &store,
+                                            Timestamp::now(),
+                                        )?;
+                                        Ok(store)
+                                    })
+                            })
+                            .transpose();
                         match startup {
                             Ok(package_store) => {
                                 let _ = ready_sender.send(Ok(()));
@@ -1148,7 +1231,10 @@ impl SqliteRepository {
             let (reply_sender, reply_receiver) = oneshot::channel();
             match sender.try_send(Command::PluginQuery {
                 job: Box::new(move |connection, profile_dir, keys| {
-                    let _ = reply_sender.send(operation(connection, profile_dir, keys));
+                    let _ = reply_sender.send(
+                        keys.ok_or(PluginQueryError::Unavailable)
+                            .and_then(|keys| operation(connection, profile_dir, keys)),
+                    );
                 }),
             }) {
                 Ok(()) => {}
@@ -1176,7 +1262,13 @@ impl SqliteRepository {
     {
         self.request(move |reply| Command::Plugin {
             job: Box::new(move |connection, store| {
-                let _ = reply.send(operation(connection, store));
+                let _ = reply.send(
+                    store
+                        .ok_or_else(|| {
+                            RepositoryError::Storage("plugin storage unavailable".into())
+                        })
+                        .and_then(|store| operation(connection, store)),
+                );
             }),
         })
     }
@@ -2330,7 +2422,30 @@ impl Repository for SqliteRepository {
         now: Timestamp,
         lease_secs: u64,
     ) -> RepositoryFuture<'_, ReminderDeliveryLease> {
-        mut_cmd!(self, AcquireReminderLease { now, lease_secs })
+        let native = false;
+        mut_cmd!(
+            self,
+            AcquireReminderLease {
+                now,
+                lease_secs,
+                native
+            }
+        )
+    }
+    fn acquire_native_reminder_lease(
+        &self,
+        now: Timestamp,
+        lease_secs: u64,
+    ) -> RepositoryFuture<'_, ReminderDeliveryLease> {
+        let native = true;
+        mut_cmd!(
+            self,
+            AcquireReminderLease {
+                now,
+                lease_secs,
+                native
+            }
+        )
     }
     fn renew_reminder_lease(
         &self,
@@ -2352,7 +2467,30 @@ impl Repository for SqliteRepository {
         fence_term: ReminderFenceTerm,
         now: Timestamp,
     ) -> RepositoryFuture<'_, ()> {
-        mut_cmd!(self, ReleaseReminderLease { fence_term, now })
+        let return_claims = false;
+        mut_cmd!(
+            self,
+            ReleaseReminderLease {
+                fence_term,
+                now,
+                return_claims
+            }
+        )
+    }
+    fn release_desktop_reminder_lease(
+        &self,
+        fence_term: ReminderFenceTerm,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, ()> {
+        let return_claims = true;
+        mut_cmd!(
+            self,
+            ReleaseReminderLease {
+                fence_term,
+                now,
+                return_claims
+            }
+        )
     }
     fn claim_due_reminders(
         &self,
@@ -2410,6 +2548,21 @@ impl Repository for SqliteRepository {
                 claim_attempt,
                 error,
                 now
+            }
+        )
+    }
+    fn defer_reminder(
+        &self,
+        claim: ClaimedReminder,
+        now: Timestamp,
+        retry_immediately: bool,
+    ) -> RepositoryFuture<'_, ()> {
+        mut_cmd!(
+            self,
+            DeferReminder {
+                claim,
+                now,
+                retry_immediately
             }
         )
     }
@@ -3144,9 +3297,9 @@ impl Repository for SqliteRepository {
     }
 }
 
-type PluginJob = Box<dyn FnOnce(&mut Connection, &PluginPackageStore) + Send>;
+type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + Send>;
 type PluginQueryJob =
-    Box<dyn FnOnce(&Connection, &Path, &mut plugin_query_ops::PluginQueryKeyring) + Send>;
+    Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
 
 #[allow(clippy::large_enum_variant)]
 enum Command {
@@ -3457,6 +3610,7 @@ enum Command {
     AcquireReminderLease {
         now: Timestamp,
         lease_secs: u64,
+        native: bool,
         reply: oneshot::Sender<Result<ReminderDeliveryLease, RepositoryError>>,
     },
     RenewReminderLease {
@@ -3468,6 +3622,7 @@ enum Command {
     ReleaseReminderLease {
         fence_term: ReminderFenceTerm,
         now: Timestamp,
+        return_claims: bool,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
     },
     ClaimDueReminders {
@@ -3493,6 +3648,12 @@ enum Command {
         claim_attempt: u32,
         error: ReminderFailureCode,
         now: Timestamp,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
+    DeferReminder {
+        claim: ClaimedReminder,
+        now: Timestamp,
+        retry_immediately: bool,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
     },
     MarkOwnerLostReminders {
@@ -3845,15 +4006,17 @@ enum Command {
 fn run_worker(
     connection: &mut Connection,
     profile_dir: PathBuf,
-    package_store: PluginPackageStore,
+    package_store: Option<PluginPackageStore>,
     receiver: mpsc::Receiver<Command>,
 ) {
-    let mut plugin_query_keys = plugin_query_ops::PluginQueryKeyring::default();
+    let mut plugin_query_keys = package_store
+        .as_ref()
+        .map(|_| plugin_query_ops::PluginQueryKeyring::default());
     for command in receiver {
         match command {
-            Command::Plugin { job } => job(connection, &package_store),
+            Command::Plugin { job } => job(connection, package_store.as_ref()),
             Command::PluginQuery { job } => {
-                job(connection, &profile_dir, &mut plugin_query_keys);
+                job(connection, &profile_dir, plugin_query_keys.as_mut());
             }
             Command::CreateTask {
                 operation_id,
@@ -4428,11 +4591,15 @@ fn run_worker(
             Command::AcquireReminderLease {
                 now,
                 lease_secs,
+                native,
                 reply,
             } => {
-                let _ = reply.send(reminder_ops::acquire_reminder_lease(
-                    connection, now, lease_secs,
-                ));
+                let result = if native {
+                    reminder_ops::acquire_native_reminder_lease(connection, now, lease_secs)
+                } else {
+                    reminder_ops::acquire_reminder_lease(connection, now, lease_secs)
+                };
+                let _ = reply.send(result);
             }
             Command::RenewReminderLease {
                 fence_term,
@@ -4447,10 +4614,14 @@ fn run_worker(
             Command::ReleaseReminderLease {
                 fence_term,
                 now,
+                return_claims,
                 reply,
             } => {
                 let _ = reply.send(reminder_ops::release_reminder_lease(
-                    connection, fence_term, now,
+                    connection,
+                    fence_term,
+                    now,
+                    return_claims,
                 ));
             }
             Command::ClaimDueReminders {
@@ -4500,6 +4671,19 @@ fn run_worker(
                     claim_attempt,
                     error,
                     now,
+                ));
+            }
+            Command::DeferReminder {
+                claim,
+                now,
+                retry_immediately,
+                reply,
+            } => {
+                let _ = reply.send(reminder_ops::defer_reminder(
+                    connection,
+                    claim,
+                    now,
+                    retry_immediately,
                 ));
             }
             Command::MarkOwnerLostReminders {
@@ -5403,7 +5587,12 @@ fn read_sync_state(connection: &Connection) -> Result<SyncState, RepositoryError
         .map_err(|error| RepositoryError::Storage(error.to_string()))
 }
 
+#[cfg(test)]
 fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
+    open_connection_for_owner(path, false)
+}
+
+fn open_connection_for_owner(path: &Path, desktop: bool) -> rusqlite::Result<Connection> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "foreign_keys", true)?;
@@ -5419,7 +5608,7 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
             )),
         )
     })?;
-    migration::migrate(&mut connection, profile_dir)?;
+    migration::migrate_for_owner(&mut connection, profile_dir, desktop)?;
     detail_ops::preserve_cyclic_relation_profile(&connection, profile_dir)?;
     backup_ops::repair_legacy_reconciliation_subjects(&connection, profile_dir).map_err(
         |error| {

@@ -264,6 +264,94 @@ async fn expiry_discards_queued_frames_and_wakes_idle_forwarders() {
 }
 
 #[tokio::test]
+async fn removed_host_ends_buffered_and_admitted_streams_without_disrupting_other_hosts() {
+    let context = TestContext::new();
+    let names = || vec!["old.example".to_owned(), "kept.example".to_owned()];
+    context
+        .state
+        .set_persisted_hosts(names(), Some(true))
+        .await
+        .unwrap();
+    let events = context.event_uri(0).await;
+    let request = |host: &'static str| {
+        Request::builder()
+            .uri(&events)
+            .header(header::HOST, host)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let mut old = context.request(request("old.example")).await.into_body();
+    let mut kept = context.request(request("kept.example")).await.into_body();
+    let (setup, resume) = pause_after_auth(
+        &context.state,
+        Router::new().route("/api/v1/events", get(routes::events)),
+        request("old.example"),
+    )
+    .await;
+    create_task(&context, "before removal").await;
+    assert!(
+        read_sse_chunk(&mut old, Duration::from_secs(2))
+            .await
+            .contains("before removal")
+    );
+    create_task(&context, "buffered before removal").await;
+    let failed = context
+        .state
+        .set_persisted_hosts_with(Vec::new(), Some(false), |_, _| {
+            Err(io::Error::other("disk full"))
+        })
+        .await;
+    assert!(failed.is_err());
+    assert!(
+        read_sse_chunk(&mut old, Duration::from_secs(2))
+            .await
+            .contains("buffered before removal")
+    );
+    create_task(&context, "queued").await;
+    context
+        .state
+        .set_persisted_hosts(vec!["kept.example".into()], Some(true))
+        .await
+        .unwrap();
+    assert_eq!(
+        context.request(request("old.example")).await.status(),
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    context
+        .state
+        .set_persisted_hosts(names(), Some(true))
+        .await
+        .unwrap();
+    resume.notify_one();
+    assert_eq!(setup.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        old.frame().await.is_none(),
+        "removed host drained a prior generation"
+    );
+    assert!(
+        read_sse_chunk(&mut kept, Duration::from_secs(2))
+            .await
+            .contains("before removal")
+    );
+    let mut fresh = context.request(request("old.example")).await.into_body();
+    assert!(
+        read_sse_chunk(&mut fresh, Duration::from_secs(2))
+            .await
+            .contains("before removal")
+    );
+    context
+        .state
+        .set_persisted_hosts(names(), Some(false))
+        .await
+        .unwrap();
+    assert!(kept.frame().await.is_none() && fresh.frame().await.is_none());
+    drop((old, kept, fresh));
+    context.wait_until_connections(0).await;
+    context.wait_until_forwarders(0).await;
+}
+
+#[tokio::test]
 async fn host_writers_publish_in_order_even_after_request_disconnect() {
     let context = TestContext::new();
     let (_, reader, _) = create_automation_via_api(&context, &["read"]).await;
@@ -274,8 +362,9 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
         state
             .set_persisted_hosts_with(
                 vec!["first.example".to_owned()],
-                move |dir, effective, cli| {
-                    save_allowed_hosts(dir, effective, cli)?;
+                Some(true),
+                move |policy, dir| {
+                    policy.save(dir)?;
                     persisted.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(5)).unwrap();
                     Ok(())
@@ -288,7 +377,7 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
     assert!(first.await.unwrap_err().is_cancelled());
     let second = context
         .state
-        .set_persisted_hosts(vec!["second.example".to_owned()]);
+        .set_persisted_hosts(vec!["second.example".to_owned()], None);
     tokio::pin!(second);
     tokio::select! { biased; _ = &mut second => panic!("writer passed unpublished predecessor"), () = std::future::ready(()) => {} }
     assert_eq!(
@@ -306,8 +395,10 @@ async fn host_writers_publish_in_order_even_after_request_disconnect() {
     assert_eq!(second.await.unwrap().custom_hosts, ["second.example"]);
     let expected = HashSet::from([HOST.to_owned(), "second.example".to_owned()]);
     assert_eq!(
-        load_allowed_hosts(&context.state.profile_dir, vec![HOST.to_owned()]).unwrap(),
-        expected
+        HostPolicy::load(&context.state.profile_dir)
+            .unwrap()
+            .custom_hosts,
+        ["second.example"]
     );
     assert_eq!(
         context

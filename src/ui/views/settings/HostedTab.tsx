@@ -47,12 +47,14 @@ export function HostedTab() {
   }, [loadHosts]);
 
   const persistHosts = useCallback(
-    async (next: string[]) => {
+    async (next: string[], enabled?: boolean) => {
       setSaving(true);
       setError(null);
       setFieldError(null);
       try {
-        setHostLists(await putHosts({ hosts: next }));
+        setHostLists(
+          await putHosts(enabled === undefined ? { hosts: next } : { enabled, hosts: next }),
+        );
         showToast("success", "Hosts updated");
         return true;
       } catch (err) {
@@ -150,6 +152,21 @@ export function HostedTab() {
           <p className="text-sm text-on-surface-muted">Loading hosts…</p>
         ) : hostLists ? (
           <>
+            {!hostLists.enabled && hostLists.custom_hosts.length > 0 && (
+              <div className="max-w-lg space-y-2 rounded-lg border border-border p-3">
+                <p className="text-sm text-on-surface">
+                  Hosted access is off. Custom hostnames are retained but do not allow connections.
+                </p>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void persistHosts(hostLists.custom_hosts, true)}
+                  className={secondaryButtonClass(saving)}
+                >
+                  Enable hosted access
+                </button>
+              </div>
+            )}
             <div className="max-w-lg space-y-2">
               <h4 className="text-sm font-medium text-on-surface">CLI hosts</h4>
               <ul

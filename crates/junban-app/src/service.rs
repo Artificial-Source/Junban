@@ -819,6 +819,13 @@ where
             .map_err(AppError::from)
     }
 
+    /// The same persisted notification preferences govern both reminder participants.
+    pub async fn reminder_preferences(
+        &self,
+    ) -> Result<junban_domain::NotificationSettings, AppError> {
+        Ok(self.get_settings().await?.notifications)
+    }
+
     /// Control-plane lease acquire. No user revision/event is published.
     pub async fn acquire_reminder_lease(
         &self,
@@ -828,6 +835,13 @@ where
             validate_reminder_lease_secs(lease_secs.unwrap_or(DEFAULT_REMINDER_LEASE_SECS))?;
         self.repository
             .acquire_reminder_lease(Timestamp::now(), lease_secs)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn acquire_native_reminder_lease(&self) -> Result<ReminderDeliveryLease, AppError> {
+        self.repository
+            .acquire_native_reminder_lease(Timestamp::now(), DEFAULT_REMINDER_LEASE_SECS)
             .await
             .map_err(Into::into)
     }
@@ -851,6 +865,16 @@ where
     ) -> Result<(), AppError> {
         self.repository
             .release_reminder_lease(fence_term, Timestamp::now())
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn release_desktop_reminder_lease(
+        &self,
+        fence_term: ReminderFenceTerm,
+    ) -> Result<(), AppError> {
+        self.repository
+            .release_desktop_reminder_lease(fence_term, Timestamp::now())
             .await
             .map_err(Into::into)
     }
@@ -908,6 +932,18 @@ where
                 error,
                 Timestamp::now(),
             )
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Defer an unsent reminder without recording a terminal failure.
+    pub async fn defer_reminder(
+        &self,
+        claim: ClaimedReminder,
+        retry_immediately: bool,
+    ) -> Result<(), AppError> {
+        self.repository
+            .defer_reminder(claim, Timestamp::now(), retry_immediately)
             .await
             .map_err(Into::into)
     }
@@ -3183,6 +3219,13 @@ mod tests {
             self.calls.lock().unwrap().push("acquire_reminder_lease");
             Box::pin(async { Err(RepositoryError::Storage("fake lease".into())) })
         }
+        fn acquire_native_reminder_lease(
+            &self,
+            _: Timestamp,
+            _: u64,
+        ) -> crate::RepositoryFuture<'_, ReminderDeliveryLease> {
+            unimplemented!()
+        }
         fn renew_reminder_lease(
             &self,
             _: ReminderFenceTerm,
@@ -3192,6 +3235,13 @@ mod tests {
             unimplemented!()
         }
         fn release_reminder_lease(
+            &self,
+            _: ReminderFenceTerm,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, ()> {
+            unimplemented!()
+        }
+        fn release_desktop_reminder_lease(
             &self,
             _: ReminderFenceTerm,
             _: Timestamp,
@@ -3226,6 +3276,14 @@ mod tests {
             _: u32,
             _: ReminderFailureCode,
             _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, ()> {
+            unimplemented!()
+        }
+        fn defer_reminder(
+            &self,
+            _: ClaimedReminder,
+            _: Timestamp,
+            _: bool,
         ) -> crate::RepositoryFuture<'_, ()> {
             unimplemented!()
         }

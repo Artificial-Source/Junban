@@ -4919,11 +4919,27 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
         .await;
     assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
+    let retained = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":["retained.example"]}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(retained.status(), StatusCode::OK);
+    let body = json(retained).await;
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["custom_hosts"], json!(["retained.example"]));
+    assert_eq!(body["hosts"], json!([HOST]));
+
     let ok = context
         .request(
             authenticated(Method::PUT, "/api/v1/hosts")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"hosts":["device.tailnet.ts.net"]}"#))
+                .body(Body::from(
+                    r#"{"enabled":true,"hosts":["device.tailnet.ts.net"]}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -4978,8 +4994,34 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
         .unwrap();
     assert_eq!(
         json(removed).await,
-        json!({"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
+        json!({"enabled":true,"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
     );
+}
+
+#[tokio::test]
+async fn generic_settings_cannot_change_the_registered_shortcut() {
+    let context = TestContext::new();
+    let (_, before) = get_json(&context, "/api/v1/settings").await;
+    assert!(before["capture_shortcut"].is_object());
+    for shortcut in [
+        Value::Null,
+        json!({"enabled": false, "accelerator":"Ctrl+K"}),
+    ] {
+        let response = context
+            .request(
+                operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"capture_shortcut": shortcut}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert!(response.status().is_client_error());
+        assert_eq!(json(response).await["error"]["code"], "invalid_json");
+    }
+    let (_, after) = get_json(&context, "/api/v1/settings").await;
+    assert_eq!(after["capture_shortcut"], before["capture_shortcut"]);
 }
 
 #[tokio::test]

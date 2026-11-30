@@ -88,11 +88,11 @@ pub use reminder::{
     validate_reminder_lease_secs,
 };
 pub use settings::{
-    AppSettings, AppearanceSettings, CalendarDefault, DateFormat, DateTimeSettings, Density,
-    FeatureSettings, FontFamily, FontSize, KEYBOARD_SHORTCUT_ACTIONS, KeyboardShortcut,
-    MAX_CAPACITY_MINUTES, MIN_CAPACITY_MINUTES, NotificationSettings, PlanningSettings,
-    RESERVED_BROWSER_CHORDS, SettingsPatch, TaskDefaults, Theme, TimeFormat, VolumePercent,
-    is_reserved_browser_chord, normalize_chord,
+    AppSettings, AppearanceSettings, CalendarDefault, CaptureShortcut, DateFormat,
+    DateTimeSettings, Density, FeatureSettings, FontFamily, FontSize, KEYBOARD_SHORTCUT_ACTIONS,
+    KeyboardShortcut, MAX_CAPACITY_MINUTES, MIN_CAPACITY_MINUTES, NotificationSettings,
+    PlanningSettings, RESERVED_BROWSER_CHORDS, SettingsPatch, TaskDefaults, Theme, TimeFormat,
+    VolumePercent, is_reserved_browser_chord, normalize_chord,
 };
 // AiSettings/VoiceSettings are re-exported from `ai` above.
 pub use task::{

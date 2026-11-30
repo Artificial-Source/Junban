@@ -29,6 +29,7 @@ const refreshSettings = vi.fn();
 const refreshCatalog = vi.fn();
 
 const baseSettings: AppSettingsResponse = {
+  capture_shortcut: { enabled: true, accelerator: "CmdOrCtrl+Shift+Space" },
   appearance: {
     theme: "light",
     accent: "#3b82f6",

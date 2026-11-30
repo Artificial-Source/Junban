@@ -45,13 +45,14 @@ export const SETTINGS_TAB_META: readonly SettingsTabMeta[] = [
   { id: "data", label: "Data", subtitle: "Backup & transfer" },
   { id: "hosted", label: "Hosted", subtitle: "Tailnet access" },
   { id: "diagnostics", label: "Diagnostics", subtitle: "Server diagnostics" },
+  { id: "about", label: "About", subtitle: "Desktop information and updates" },
 ] as const;
 
 export const MOBILE_SETTINGS_SECTIONS: readonly { label: string; tabs: SettingsTabId[] }[] = [
   { label: "Essentials", tabs: ["essentials", "appearance"] },
   { label: "Advanced", tabs: ["features", "ai", "voice", "keyboard", "templates"] },
   { label: "Extensions", tabs: ["plugins"] },
-  { label: "Data", tabs: ["data", "hosted", "diagnostics"] },
+  { label: "Data", tabs: ["data", "hosted", "diagnostics", "about"] },
 ];
 
 export function primaryButtonClass(disabled?: boolean): string {
@@ -68,14 +69,24 @@ export function secondaryButtonClass(disabled?: boolean): string {
 
 export function downloadBlob(artifact: { blob: Blob; filename: string }): void {
   const url = URL.createObjectURL(artifact.blob);
+  try {
+    clickDownloadAnchor(url, artifact.filename);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function clickDownloadAnchor(url: string, filename: string): void {
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = artifact.filename;
+  anchor.download = filename;
   anchor.rel = "noopener";
   document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+  }
 }
 
 export function minutesToTimeInput(total: number): string {

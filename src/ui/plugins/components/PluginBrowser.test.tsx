@@ -125,7 +125,10 @@ describe("PluginBrowser installed actions", () => {
       await Promise.resolve();
     });
 
-    expect(actionButton(container, "Enabling...").disabled).toBe(true);
+    const pending = actionButton(container, "Enabling...");
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    act(() => pending.click());
+    expect(enablePlugin).toHaveBeenCalledOnce();
     expect(enablePlugin).toHaveBeenCalledWith(plugin.pluginId, {
       operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
@@ -136,13 +139,13 @@ describe("PluginBrowser installed actions", () => {
       await Promise.resolve();
     });
     expect(onInstalledChange).toHaveBeenCalledOnce();
-    expect(actionButton(container, "Enabling...").disabled).toBe(true);
+    expect(actionButton(container, "Enabling...").getAttribute("aria-disabled")).toBe("true");
 
     refresh.resolve();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(actionButton(container, "Enable").disabled).toBe(false);
+    expect(actionButton(container, "Enable").hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("disables the exact currently installed enabled plugin", async () => {

@@ -19,6 +19,9 @@
     "typescript": "6.0.3"
   },
   "overrides": {
+    "@bytecodealliance/weval": {
+      "tar": "8.0.3"
+    },
     "@bytecodealliance/jco-std": {
       "minimatch": "11.0.9"
     },

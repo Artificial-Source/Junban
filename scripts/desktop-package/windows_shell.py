@@ -1,8 +1,8 @@
 """Give the private input desktop its own Explorer for the NSIS user handoff."""
+import contextlib
 import ctypes as c
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -33,7 +33,8 @@ def shell_pid():
     return pid.value
 
 
-def run(arguments):
+@contextlib.contextmanager
+def private_shell():
     active, thread = desktops()
     if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or active != thread or not active.startswith("Junban-") or shell_pid()):
@@ -47,11 +48,7 @@ def run(arguments):
                 if shell.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("Explorer did not become the shell of the test desktop")
                 time.sleep(0.1)
-            return subprocess.call([sys.executable, *arguments])
+            yield
         finally:
             if shell.poll() is None:
                 shell.terminate()  # only the private Explorer process we launched
-
-
-if __name__ == "__main__":
-    sys.exit(run(sys.argv[1:]))

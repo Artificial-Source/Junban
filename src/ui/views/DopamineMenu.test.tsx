@@ -12,7 +12,10 @@ import { DopamineMenu } from "./DopamineMenu";
 const getDopamineMenu = vi.fn();
 const getEatTheFrog = vi.fn();
 const getTaskJar = vi.fn();
-const getTemporalSettings = vi.fn();
+let features = { eat_the_frog_enabled: true, task_jar_enabled: true };
+vi.mock("../context/WorkspaceContext", () => ({
+  useWorkspace: () => ({ revision: 1, settings: { features } }),
+}));
 
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
@@ -21,7 +24,6 @@ vi.mock("../api/client", async () => {
     getDopamineMenu: (...args: unknown[]) => getDopamineMenu(...args),
     getEatTheFrog: (...args: unknown[]) => getEatTheFrog(...args),
     getTaskJar: (...args: unknown[]) => getTaskJar(...args),
-    getTemporalSettings: (...args: unknown[]) => getTemporalSettings(...args),
   };
 });
 
@@ -100,14 +102,7 @@ beforeEach(() => {
   });
   getEatTheFrog.mockResolvedValue({ revision: 1, task: frog });
   getTaskJar.mockResolvedValue({ revision: 1, task_ids: ["jar-1"], tasks: [jar] });
-  getTemporalSettings.mockResolvedValue({
-    capacity_minutes: 480,
-    eat_the_frog_enabled: true,
-    task_jar_enabled: true,
-    nudges_enabled: true,
-    time_zone: "UTC",
-    week_start: "sunday",
-  });
+  features = { eat_the_frog_enabled: true, task_jar_enabled: true };
 });
 
 afterEach(() => {
@@ -119,7 +114,7 @@ afterEach(() => {
 });
 
 describe("DopamineMenu motivation", () => {
-  it("renders server-ordered quick wins and deterministic frog/jar cards", async () => {
+  it("shows quick wins and the frog immediately but draws from the jar only on request", async () => {
     await act(async () => {
       render(
         createElement(DopamineMenu, {
@@ -137,21 +132,12 @@ describe("DopamineMenu motivation", () => {
 
     expect(container.textContent).toContain("Two minute win");
     expect(container.textContent).toContain("Hardest task");
-    expect(container.querySelector('[data-testid="task-jar-selection"]')?.textContent).toBe(
-      "Jar pick",
-    );
-    expect(container.textContent).toContain("Task Jar · 2026-07-23");
+    expect(container.querySelector('[aria-label="Pick a random task"]')).not.toBeNull();
+    expect(getTaskJar).not.toHaveBeenCalled();
   });
 
   it("hides frog and jar cards when temporal settings disable them", async () => {
-    getTemporalSettings.mockResolvedValue({
-      capacity_minutes: 480,
-      eat_the_frog_enabled: false,
-      task_jar_enabled: false,
-      nudges_enabled: true,
-      time_zone: "UTC",
-      week_start: "sunday",
-    });
+    features = { eat_the_frog_enabled: false, task_jar_enabled: false };
 
     await act(async () => {
       render(
@@ -170,6 +156,6 @@ describe("DopamineMenu motivation", () => {
 
     expect(container.textContent).toContain("Two minute win");
     expect(container.textContent).not.toContain("Hardest task");
-    expect(container.querySelector('[data-testid="task-jar-selection"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Pick a random task"]')).toBeNull();
   });
 });

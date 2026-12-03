@@ -3142,6 +3142,21 @@ pub fn load_or_create_token(profile_dir: &Path) -> io::Result<String> {
     Ok(token)
 }
 
+/// Whether this listener outlives a single CLI command and can serve other clients.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerLifetime {
+    #[default]
+    Shared,
+    Command,
+}
+
+impl OwnerLifetime {
+    fn is_shared(&self) -> bool {
+        *self == Self::Shared
+    }
+}
+
 /// Owner-private discovery record. The address is a hint; the key pin is the
 /// trust anchor for TLS connections, not a bearer or other private key material.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3152,6 +3167,10 @@ pub struct RuntimeMetadata {
     pub pid: u32,
     pub instance_id: String,
     pub owner_key_pin: OwnerKeyPin,
+    // Keep shared v2 records unchanged. Older strict readers reject records
+    // for command-only listeners instead of attaching to a terminal owner.
+    #[serde(default, skip_serializing_if = "OwnerLifetime::is_shared")]
+    pub lifetime: OwnerLifetime,
 }
 
 /// Strict decode failure for private runtime metadata.
@@ -3208,6 +3227,7 @@ impl RuntimeMetadataFile {
         address: SocketAddr,
         instance_id: &str,
         owner_key_pin: OwnerKeyPin,
+        lifetime: OwnerLifetime,
     ) -> io::Result<Self> {
         if instance_id.is_empty() {
             return Err(io::Error::new(
@@ -3222,6 +3242,7 @@ impl RuntimeMetadataFile {
             pid: std::process::id(),
             instance_id: instance_id.to_owned(),
             owner_key_pin,
+            lifetime,
         };
         let mut json = serde_json::to_vec_pretty(&metadata).map_err(io::Error::other)?;
         json.push(b'\n');

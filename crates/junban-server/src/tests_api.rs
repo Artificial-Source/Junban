@@ -1812,7 +1812,9 @@ fn runtime_metadata_is_private_contains_no_token_and_is_removed() {
     let address: SocketAddr = "127.0.0.1:4123".parse().unwrap();
     let instance_id = context.state.instance_id().to_owned();
     let pin = OwnerTransport::generate().unwrap().pin();
-    let runtime = RuntimeMetadataFile::create(&profile, address, &instance_id, pin).unwrap();
+    let runtime =
+        RuntimeMetadataFile::create(&profile, address, &instance_id, pin, OwnerLifetime::Shared)
+            .unwrap();
     let text = fs::read_to_string(profile.join(RUNTIME_FILE)).unwrap();
     assert!(!text.contains(TOKEN));
     let parsed = RuntimeMetadata::parse(text.as_bytes()).unwrap();

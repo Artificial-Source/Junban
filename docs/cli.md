@@ -30,7 +30,7 @@ In the reference below `junban` stands for that same program. Keep using the sam
 Discovery rules:
 
 1. Without `--server`, read the TLS key pin and operator token from the same verified, current-user-owned profile directory. Linked authority files and directories writable by other users are rejected. Verify the pinned loopback key on every connection before sending the token. A matching public health response alone is not proof of ownership.
-2. If no owner is available, start one in-process API-only owner (`LocalApiOwner`) only after acquiring the exclusive profile lock. It shuts down when the command exits. A failed identity check never falls back to sending the operator token over unverified HTTP.
+2. If no owner is available, try to start an in-process API-only owner. If another process holds the lock, briefly wait for a desktop, server or persistent MCP session to become reachable. A one-shot CLI owner exits with its command and does not accept other clients: they return `profile_busy` without opening SQLite. A failed identity check never falls back to sending the operator token over unverified HTTP.
 3. Explicit `--server` uses the bearer in the supplied file, not automatic operator discovery. Never point it at `access-token` for an assistant. HTTPS is required off loopback; URL userinfo, fragments and redirects are rejected.
 4. For commands that open a session, a credential file requires `--server`. An offline command such as `tools list` doesn't connect or check credentials.
 
@@ -166,7 +166,7 @@ Before replacing anything, read [Back up or restore your workspace](backup-resto
 
 | Symptom                          | Likely cause                                                              |
 | -------------------------------- | ------------------------------------------------------------------------- |
-| `profile_busy`                   | Another process holds the profile lock without reachable runtime metadata |
+| `profile_busy`                   | Another command owns the profile, or its shared owner is not yet ready    |
 | `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                    |
 | `credential_file_required`       | Explicit `--server` without credential file                               |
 | `confirmation_required`          | Missing destructive `--confirm` value                                     |

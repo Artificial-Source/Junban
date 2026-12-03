@@ -266,6 +266,8 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             .replace("__PROOF__", &serde_json::to_string(&session.proof).unwrap());
         builder = builder
             .title("Junban")
+            // Workspace drags belong to HTML; Junban imports files through a picker.
+            .disable_drag_drop_handler()
             .inner_size(1200., 800.)
             .min_inner_size(800., 600.)
             .initialization_script(js)

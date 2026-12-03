@@ -207,6 +207,7 @@ if (!fs.existsSync(referencePackagePath)) {
       typescript: "6.0.3",
     },
     overrides: {
+      "@bytecodealliance/weval": { ".": "0.5.1", tar: "8.0.3" },
       "@bytecodealliance/jco": {
         "@bytecodealliance/componentize-js": "0.22.0",
       },

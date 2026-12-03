@@ -217,7 +217,11 @@ For a historical reproduction only, use `--phase5` or `--phase6` with matching h
 
 Protocol authority: [`../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
 
-The automation harness measures optimized `junban`, `junban-mcp`, and the owning `junban-server` in transient cgroup-v2 user services. It covers 20 one-shot local CLI reads, 10 attached CLI reads, three 50-call attached MCP sessions, and three 50-mutation local-owner MCP sessions. Every sample records wall latency, cgroup current/peak memory, process count, process-tree commands, owner-memory before/after, profile-lock release, cleanup, binary hashes, and Node-process rejection.
+The harness runs optimized binaries in transient cgroup-v2 user services. It measures:
+
+- **CLI startup:** 20 one-shot `task list` reads against a running `junban-server` with 100 tasks, and 10 reads that each start a temporary owner on a fresh, empty profile.
+- **MCP operations:** three sessions attached to an external server. Each session makes 50 `create_task` calls and 50 `get_task` reads by exact ID. The harness measures create and read latency separately.
+- **MCP idle memory:** three settled samples with `junban-mcp` attached to an external server and three with `junban-mcp` hosting the owner in-process.
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp

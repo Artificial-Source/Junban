@@ -101,7 +101,7 @@ it("shows pending metadata before submitting and restores all duplicate source w
   expect(save).not.toHaveBeenCalled();
 });
 
-it("submits a plain Today title on the first Enter and uses the confirmed date", async () => {
+it("adds an undated task to the owner's new day while Today still shows yesterday", async () => {
   act(() =>
     root.render(
       createElement(TaskInput, {
@@ -111,10 +111,17 @@ it("submits a plain Today title on the first Enter and uses the confirmed date",
       }),
     ),
   );
-  parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
+  parse.mockResolvedValue({
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    tokens: [],
+    as_of_date: "2026-11-26",
+  });
   act(() => edit("Read"));
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-25" });
+  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-26" });
+  expect(prepare.mock.calls[0]?.[3]).toBe("2026-11-26");
   expect(save).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("");
 });

@@ -55,7 +55,7 @@ All provider base URLs reject URL userinfo, query strings, and fragments. Model 
 
 ### Credentials and privacy
 
-- Raw provider and speech secrets live only in the profile-private file `ai-secrets.json` (owner-only on Unix). Settings store a random **credential id**, never the secret.
+- Junban saves chat and speech keys in the profile's private `ai-secrets.json` file. Settings hold an ID rather than a copy of the key. When a request needs authentication, Junban sends the key to the provider you chose.
 - A credential write names the exact destination last confirmed by the server. For chat this is the provider and stored `base_url` (which may be null); for speech it is the STT or TTS provider. A mismatch returns `409 credential_destination_changed` without replacing the existing binding. Reload the settings and review the destination before entering the key again.
 - Config and chat APIs return presence metadata only (`present: true/false`). Secrets are never logged, returned in errors, written into SQLite events/receipts, or included in complete backups.
 - Rotating the Junban operator token closes AI response streams opened with the old token, including history replays. An active provider run is cancelled as on disconnect.
@@ -125,7 +125,7 @@ Open **Settings → Voice**.
 | Grace period        | 500–3000 ms (default 1000)     | Silence window before hands-free ends an utterance |
 | Microphone          | Browser device picker          | Stored only as a local device id preference        |
 
-Cloud speech help text in the UI: credentials stay server-side and audio for cloud providers is sent through the Junban server (`POST /api/v1/voice/transcriptions`, `POST /api/v1/voice/speech`). Browser speech may use a browser-vendor cloud service and the system default microphone unless you grant permission and pick a device.
+With cloud transcription, Junban sends your audio to the speech-to-text provider you chose. With cloud text-to-speech, it sends the text to the provider that makes the audio. Junban stores the key privately on the server and sends it to that provider to authenticate the request. Browser speech is separate: your browser may use its vendor's cloud service and the system default microphone.
 
 Switching away from a cloud provider that still has a stored credential prompts confirmation and removes that binding before the new provider is saved.
 

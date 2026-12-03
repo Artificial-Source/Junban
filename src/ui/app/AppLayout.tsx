@@ -204,6 +204,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const features = settings?.features;
   // The immutable Phase 3 focus scene predates persisted feature visibility.
   const focusModeEnabled = phase3VisualFixture || (features?.focus_mode_enabled ?? false);
+  const focusModeActive = focusModeOpen && focusModeEnabled;
   const dailyPlanningEnabled = features?.daily_planning_enabled ?? true;
   const weeklyReviewEnabled = features?.weekly_review_enabled ?? true;
   const notifications = settings?.notifications;
@@ -213,7 +214,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const reminderSoundEnabled =
     (notifications?.sound_enabled ?? false) && (notifications?.reminder_sound ?? true);
   const { completeTask, uncompleteTask, bulkTasks } = useTaskMutations();
-  useSmartNudges({ enabled: !phase2VisualFixture && !phase4VisualFixture });
+  useSmartNudges({ enabled: !phase2VisualFixture && !phase4VisualFixture && !focusModeActive });
   const startupAppliedRef = useRef(false);
 
   // First authoritative settings load only: bare `/` uses task_defaults.default_view.
@@ -1450,7 +1451,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
           onClose={() => setWeeklyReviewOpen(false)}
         />
         <FocusMode
-          open={focusModeOpen && focusModeEnabled}
+          open={focusModeActive}
           startTaskId={focusStartTaskId}
           onClose={handleCloseFocusMode}
           onPendingChange={(pending) => {

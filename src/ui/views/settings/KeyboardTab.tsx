@@ -6,7 +6,7 @@ import { Search } from "lucide-react";
 import { isDesktop } from "../../desktop/bridge";
 import { DesktopCaptureShortcut } from "../../desktop/DesktopCaptureShortcut";
 import { useDesktopStatus } from "../../desktop/DesktopStatus";
-import { formatShortcutBinding } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcutBinding } from "../../hooks/useChord";
 import {
   mergeShortcutRows,
   rebindShortcut,

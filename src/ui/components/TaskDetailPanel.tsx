@@ -1,15 +1,4 @@
-/**
- * Task detail modal — wide desktop shell with Phase 2/3 editable fields.
- *
- * Shell: full-viewport on mobile, max-w-4xl two-column desktop panel,
- * Escape close, focus trap, and focus restoration. No per-field auto-save.
- *
- * Left: title, description, subtasks, relations, comments/activity.
- * Right: due/deadline, priority, labels, reminder, recurrence, duration, delete.
- * Phase 2 fields live in one draft and commit via a single PATCH on Save.
- * Comments / activity / relations stay as separate resource actions.
- * Phase 3 adds recurrence (draft Save) and reminder controls (dedicated API).
- */
+/** Task fields share one draft and Save; reminders, relationships and comments commit separately. */
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from "react";
 import {
   X,
@@ -107,12 +96,9 @@ interface TaskDetailPanelProps {
   page?: boolean;
   /** Enter Focus Mode for this task (`?focus=1`). */
   onEnterFocusMode?: (taskId: string) => void;
-  /**
-   * Launch AI chat focused on this task.
-   * Callback-only seam — does not import routing or AI modules.
-   */
+  /** The caller owns navigation to chat for this task. */
   onAskAi?: (taskId: string) => void;
-  /** Preserve the pinned legacy presentation only for the explicit Phase 3 visual fixture. */
+  /** Use the pinned screenshot layout only in the QA build. */
   phase3VisualFixture?: boolean;
 }
 
@@ -375,7 +361,6 @@ export function TaskDetailPanel({
     adoptSnapshot(task, restored);
   }, [adoptSnapshot, authorityEpoch, task]);
 
-  // Keep keyboard focus within the modal and return it to the control that opened it.
   useLayoutEffect(() => {
     if (page) return;
     openerRef.current =
@@ -403,7 +388,6 @@ export function TaskDetailPanel({
     };
   }, []); // Restore only when the panel unmounts.
 
-  // Focused hierarchy context — parent via getTask, children via parent_id query.
   useEffect(() => {
     let cancelled = false;
 
@@ -433,7 +417,6 @@ export function TaskDetailPanel({
     };
   }, [task.id, task.parent_id, revision]);
 
-  // Resolve relation endpoint titles with focused getTask calls (bounded set).
   useEffect(() => {
     let cancelled = false;
     const ids = new Set<string>();
@@ -988,7 +971,6 @@ export function TaskDetailPanel({
           onClick={(e) => e.stopPropagation()}
         >
           {page && <h1 className="sr-only">{committed.title}</h1>}
-          {/* Header — full width */}
           <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
               <Inbox size={12} className="shrink-0" />
@@ -1063,14 +1045,11 @@ export function TaskDetailPanel({
             </div>
           </div>
 
-          {/* Body — two columns on desktop */}
           <div
             data-testid="task-detail-scroll-region"
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden md:flex-row md:overflow-hidden"
           >
-            {/* Left column */}
             <div className="flex min-h-0 flex-none flex-col space-y-4 overflow-visible p-3 md:flex-1 md:overflow-auto md:p-6">
-              {/* Title */}
               <div className={`flex items-start ${phase3VisualFixture ? "mb-3" : ""}`}>
                 <input
                   ref={titleRef}
@@ -1773,7 +1752,6 @@ export function TaskDetailPanel({
                 </p>
               )}
 
-              {/* Keep the legacy clean reading surface; reveal the explicit commit only when edited. */}
               <div
                 className={
                   draftDirty || unconfirmedEdit

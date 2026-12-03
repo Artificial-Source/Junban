@@ -287,23 +287,7 @@ afterEach(() => {
 describe("buildTaskPatch", () => {
   it("includes only changed fields and clears due_date with null", () => {
     const task = makeTask({ due_date: "2026-07-23", priority: 2, description: "old" });
-    const draft = {
-      title: "Sample task",
-      description: "new body",
-      priority: 2,
-      due_date: "",
-      due_time: null,
-      deadline: "",
-      someday: false,
-      estimated_minutes: "",
-      actual_minutes: "",
-      dread: null,
-      project_id: "",
-      section_id: "",
-      parent_id: "",
-      tag_ids: [] as string[],
-      recurrence_rule: "",
-    };
+    const draft = { ...draftFromTask(task), description: "new body", due_date: "" };
     expect(buildTaskPatch(task, draft)).toEqual({
       description: "new body",
       due_date: null,
@@ -331,24 +315,7 @@ describe("buildTaskPatch", () => {
 
   it("returns null when nothing changed", () => {
     const task = makeTask();
-    const draft = {
-      title: task.title,
-      description: task.description,
-      priority: task.priority ?? null,
-      due_date: task.due_date ?? "",
-      due_time: null,
-      deadline: "",
-      someday: task.someday,
-      estimated_minutes: "",
-      actual_minutes: "",
-      dread: null,
-      project_id: "",
-      section_id: "",
-      parent_id: "",
-      tag_ids: [] as string[],
-      recurrence_rule: "",
-    };
-    expect(buildTaskPatch(task, draft)).toBeNull();
+    expect(buildTaskPatch(task, draftFromTask(task))).toBeNull();
   });
 });
 
@@ -542,7 +509,7 @@ describe("TaskDetailPanel", () => {
     expect(patchTask).not.toHaveBeenCalled();
   });
 
-  it("keeps unsaved draft and comment text when an unrelated committed snapshot arrives (P2-FE-001)", async () => {
+  it("keeps unsaved draft and comment text when an unrelated committed snapshot arrives", async () => {
     const initial = makeTask({ title: "Sample task", revision: 1 });
     function DetailHost() {
       const [task, setTask] = useState(initial);
@@ -994,7 +961,7 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('button[aria-label="Close task details"]')).toBeTruthy();
   });
 
-  it("invokes onAskAi callback without requiring routing imports", async () => {
+  it("offers Ask AI only when the caller can open chat for this task", async () => {
     const onAskAi = vi.fn();
     const task = makeTask({ id: "01234567-0123-4123-8123-0123456789ab" });
     render(
@@ -1012,7 +979,6 @@ describe("TaskDetailPanel", () => {
     });
     expect(onAskAi).toHaveBeenCalledWith(task.id);
 
-    // Without the callback the control is omitted (callback seam only).
     render(createElement(TaskDetailPanel, { task, onClose: () => {} }));
     expect(container.querySelector('button[aria-label="Ask AI"]')).toBeNull();
   });
@@ -1044,7 +1010,7 @@ describe("TaskDetailPanel", () => {
     expect(deleteTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
   });
 
-  it("sets parent via focused search without destroying a dirty draft (P2-FE-008)", async () => {
+  it("sets the parent via search without destroying a dirty draft", async () => {
     const parentId = "22222222-2222-4222-8222-222222222222";
     listTasks.mockImplementation(async (params?: { search?: string; parent_id?: string }) => {
       if (params?.search) {
@@ -1097,7 +1063,7 @@ describe("TaskDetailPanel", () => {
     expect(patchTask).not.toHaveBeenCalled();
   });
 
-  it("creates a subtask with parent_id through create mutation (P2-FE-008)", async () => {
+  it("creates a subtask with the open task as parent", async () => {
     render(createElement(Host, { task: makeTask() }));
 
     const input = container.querySelector("#new-subtask-title") as HTMLInputElement;
@@ -1118,7 +1084,7 @@ describe("TaskDetailPanel", () => {
     });
   });
 
-  it("resolves relation titles and supports add/remove (P2-FE-008)", async () => {
+  it("shows related task titles and supports adding and removing relations", async () => {
     const otherId = "33333333-3333-4333-8333-333333333333";
     mockBlocks = [
       {

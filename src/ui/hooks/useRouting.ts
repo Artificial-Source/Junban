@@ -41,7 +41,6 @@ export const SETTINGS_TAB_IDS: readonly SettingsTabId[] = [
   "diagnostics",
 ] as const;
 
-/** Simple view names used by chrome and Phase 3 destinations. */
 export type View =
   | "today"
   | "inbox"
@@ -316,19 +315,6 @@ export function viewToRoute(view: View): AppRoute | null {
 
 export function routeToView(route: AppRoute): View {
   return route.name;
-}
-
-/** @deprecated Prefer parseRoute; kept for existing chrome that only needs Today/Inbox. */
-export function pathToView(path: string): View {
-  const route = parseRoute(path);
-  if (!route) return "today";
-  return routeToView(route);
-}
-
-/** @deprecated Prefer routeToPath. */
-export function viewToPath(view: View): string {
-  const route = viewToRoute(view);
-  return route ? routeToPath(route) : "/";
 }
 
 function readHistoryState(): HistoryState {

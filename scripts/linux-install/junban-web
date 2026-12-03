@@ -1,0 +1,303 @@
+#!/usr/bin/python3 -I
+"""Install reviewed local artifacts; let systemd supervise only the hosted server."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+BINARIES = ("junban-server", "junban-plugin-host", "junban")
+COMMANDS = ("junban", "junban-web")
+RECEIPT = "installation.json"
+
+
+def fail(message):
+    raise SystemExit(message)
+
+
+def trusted(path, directory=False):
+    st = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if not kind(st.st_mode) or st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o022:
+        fail(f"Unsafe install path (check owner, permissions and symbolic links): {path}")
+    if not directory and not os.access(path, os.X_OK):
+        fail(f"Not executable: {path}")
+
+
+def directory(path, create):
+    # Validate from / down before creating anything. On Linux group mode bits
+    # include the effective mask for named POSIX ACL entries.
+    if not path.is_absolute() or ".." in path.parts:
+        fail(f"Expected an absolute path without '..': {path}")
+    for part in (*reversed(path.parents), path):
+        if create and not os.path.lexists(part):
+            part.mkdir(mode=0o700)
+        trusted(part, directory=True)
+
+
+def profile(home):
+    path = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "junban"
+    if not path.is_absolute():
+        fail("XDG_DATA_HOME must be absolute")
+    return path.resolve()
+
+
+def regular_tree(root):
+    # Never follow a link or silently skip an unreadable directory: removal
+    # must see every entry before deciding it belongs to the installation.
+    for entry in root.iterdir():
+        mode = entry.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            yield entry, True
+            yield from regular_tree(entry)
+        elif stat.S_ISREG(mode):
+            yield entry, False
+        else:
+            fail(f"Unexpected link or special file: {entry}")
+
+
+def copy_assets(source, dest):
+    if not stat.S_ISDIR(source.lstat().st_mode):
+        fail(f"Expected a directory, not a link: {source}")
+    dest.mkdir(mode=0o700)
+    for path, is_dir in regular_tree(source):
+        target = dest / path.relative_to(source)
+        if is_dir:
+            target.mkdir(mode=0o700)
+        else:
+            shutil.copyfile(path, target)
+
+
+def inventory(root):
+    files = {}
+    for path, is_dir in regular_tree(root):
+        if path == root / RECEIPT:
+            continue
+        if is_dir:
+            digest = "directory"
+        else:
+            hasher = hashlib.sha256()
+            with path.open("rb") as file:
+                for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
+        files[str(path.relative_to(root))] = digest
+    return files
+
+
+def receipt_for(app):
+    trusted(app, directory=True)
+    path = app / RECEIPT
+    if not path.exists() or not stat.S_ISREG(path.lstat().st_mode):
+        fail(f"Not a managed Junban installation: {app}")
+    receipt = json.loads(path.read_bytes())
+    if receipt.get("format") != "junban-web-1":
+        fail(f"Unrecognized installation receipt: {app}")
+    return receipt
+
+
+def unit_state(unit, app):
+    result = subprocess.run(
+        ["systemctl", "--user", "show", "-p", "LoadState,ActiveState,Transient,Description,MainPID", unit],
+        capture_output=True, text=True,
+    )
+    props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if props.get("LoadState") == "not-found":
+        return None
+    if result.returncode or props.get("LoadState") != "loaded":
+        fail("Cannot query the user systemd manager. Run this command in your Linux login session.")
+    if props.get("Transient") != "yes" or props.get("Description") != f"Junban hosted server: {app}":
+        fail(f"Refusing to manage an unrelated unit: {unit}")
+    return props
+
+
+def manage(action, app, receipt, args):
+    # A fresh unguessable name per installation, not a PID from discovery.
+    unit = f"junban-web-{uuid.UUID(receipt['id']).hex}.service"
+    state = unit_state(unit, app)
+    if action == "stop":
+        if state:
+            subprocess.run(["systemctl", "--user", "stop", unit], check=True)
+        print("Stopped")
+        return
+    if action in ("install", "uninstall"):
+        if state:
+            fail("Stop the managed server first: junban-web stop")
+        return
+    data = Path(receipt["profile"])
+    if action == "start":
+        if state:
+            fail("The managed server is already started. Stop it before changing its options.")
+        if profile(Path(os.environ["HOME"])) != data:
+            fail("Restore the installation's XDG_DATA_HOME before starting Junban.")
+        for name in BINARIES:
+            trusted(app / name)
+        command = [
+            "systemd-run", "--user", "--quiet", "--collect", "--service-type=exec",
+            "--expand-environment=no", f"--unit={unit}", f"--description=Junban hosted server: {app}",
+            "--", str(app / "junban-server"), "--data-dir", str(data), "--web-dir", str(app / "dist"),
+        ]
+        if args.bind:
+            command.extend(["--bind", args.bind])
+        for host in args.host:
+            command.extend(["--host", host])
+        subprocess.run(command, check=True)
+    elif not state:
+        print("Stopped")
+        return
+    deadline = time.monotonic() + (12 if action == "start" else 0)
+    while True:
+        if action == "start":
+            state = unit_state(unit, app)
+        if not state:
+            fail(f"Server exited; inspect journalctl --user -u {unit}")
+        try:
+            runtime = json.loads((data / "runtime.json").read_bytes())
+        except FileNotFoundError:
+            runtime = {}
+        if state["ActiveState"] == "active" and runtime.get("pid") == int(state["MainPID"]):
+            print(f"Running at {runtime['address']}")
+            return
+        if time.monotonic() >= deadline:
+            # A large profile can still be migrating. Do not interrupt it.
+            fail(f"Server not ready yet. Check junban-web status or journalctl --user -u {unit}")
+        time.sleep(0.05)
+
+
+def install(args, app, bindir, receipt):
+    binaries, dist = map(Path, args.web)
+    data = profile(Path(os.environ["HOME"]))
+    if app == data or app in data.parents or data in app.parents:
+        fail("Keep the profile separate from the installation")
+    if receipt and receipt["profile"] != str(data):
+        fail("Restore the installation's XDG_DATA_HOME before upgrading Junban.")
+    if app.parent.is_relative_to(dist.resolve()) or not (dist / "index.html").is_file():
+        fail("Select a built dist directory containing index.html, separate from the install prefix")
+    with tempfile.TemporaryDirectory(dir=app.parent, prefix=".junban-install-") as tmp:
+        new = Path(tmp) / "new"
+        # Umask alone does not restrict inherited default ACLs on Linux.
+        new.mkdir(mode=0o700)
+        for name in BINARIES:
+            binary = binaries / name
+            if not stat.S_ISREG(binary.lstat().st_mode) or not os.access(binary, os.X_OK):
+                fail(f"Expected a regular executable, not a link: {binary}")
+            with binary.open("rb") as file:
+                if file.read(4) != b"\x7fELF":
+                    fail(f"Not a native Linux binary: {binary}")
+            shutil.copyfile(binary, new / name)
+            (new / name).chmod(0o700)
+        copy_assets(dist, new / "dist")
+        shutil.copyfile(__file__, new / "junban-web")
+        (new / "junban-web").chmod(0o700)
+        (new / RECEIPT).write_text(json.dumps({
+            "format": "junban-web-1", "id": uuid.uuid4().hex,
+            "profile": str(data), "files": inventory(new),
+        }))
+        old = Path(tmp) / "old"
+        created = []
+        if receipt:
+            app.rename(old)
+        try:
+            if not receipt:
+                for name in COMMANDS:
+                    link = bindir / name
+                    link.symlink_to(app / name)
+                    created.append(link)
+            new.rename(app)
+        except BaseException:
+            for link in created:
+                link.unlink()
+            if receipt:
+                old.rename(app)
+            raise
+    print(f"Installed {bindir / 'junban-web'} and {bindir / 'junban'}. Profile: {data}")
+
+
+def desktop(args):
+    command = ["/usr/bin/apt-get"]
+    if args.action == "install":
+        deb = Path(args.desktop).resolve(strict=True)
+        if not deb.is_file() or deb.suffix != ".deb":
+            fail("Expected a reviewed local Junban .deb")
+        if subprocess.check_output(["/usr/bin/dpkg-deb", "-f", deb, "Package"], text=True).strip() != "junban":
+            fail("Expected a reviewed local Junban .deb")
+        command.extend(["--no-remove", "install", str(deb)])
+    else:
+        command.extend(["remove", "junban"])
+    if os.geteuid() != 0:
+        command.insert(0, "/usr/bin/sudo")
+    os.execv(command[0], command)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    add = actions.add_parser("install").add_mutually_exclusive_group(required=True)
+    add.add_argument("--web", nargs=2, metavar=("BIN_DIR", "DIST_DIR"),
+                     help="server, plugin host, CLI and assets from the same reviewed build")
+    add.add_argument("--desktop", metavar="JUNBAN.deb")
+    remove = actions.add_parser("uninstall").add_mutually_exclusive_group(required=True)
+    remove.add_argument("--web", action="store_true")
+    remove.add_argument("--desktop", action="store_true")
+    start = actions.add_parser("start")
+    start.add_argument("--bind", help="listener (default 127.0.0.1:4219)")
+    start.add_argument("--host", action="append", default=[], help="additional exact Host header (repeatable)")
+    actions.add_parser("status")
+    actions.add_parser("stop")
+    args = parser.parse_args()
+    if sys.platform != "linux":
+        fail("This installer supports Linux only")
+    if getattr(args, "desktop", None):
+        desktop(args)
+    if os.geteuid() == 0:
+        fail("Run hosted installation and commands as your normal login user, without sudo.")
+    os.umask(0o077)
+    prefix = Path(os.environ["HOME"]) / ".local"
+    create = args.action == "install"
+    directory(prefix, create)
+    fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        bindir = prefix / "bin"
+        app = prefix / "lib/junban-web"
+        directory(app.parent, create)
+        directory(bindir, create)
+        receipt = receipt_for(app) if os.path.lexists(app) else None
+        if not receipt and not create:
+            fail("No managed Junban hosted installation found")
+        if args.action in ("install", "uninstall"):
+            for name in COMMANDS:
+                link = bindir / name
+                if receipt:
+                    if not link.is_symlink() or link.readlink() != app / name:
+                        fail(f"Refusing to replace an unrelated or missing command: {link}")
+                elif os.path.lexists(link):
+                    fail(f"Command already exists: {link}")
+            if receipt and receipt["files"] != inventory(app):
+                fail(f"Installation contains added, changed or missing files. Leaving it untouched: {app}")
+        if receipt:
+            manage(args.action, app, receipt, args)
+        if create:
+            install(args, app, bindir, receipt)
+        elif args.action == "uninstall":
+            for name in COMMANDS:
+                (bindir / name).unlink()
+            shutil.rmtree(app)
+            print(f"Removed hosted application; kept profile: {receipt['profile']}")
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Junban: {error}")

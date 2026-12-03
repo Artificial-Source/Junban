@@ -1,17 +1,17 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import {
-  createTask,
+  duplicateTask,
+  listTasks,
   dismissReminder,
   rescheduleReminder,
-  taskFromCommittedEvent,
   type PatchTaskRequest,
 } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { formatMutationError, UNCONFIRMED_SAVE } from "../hooks/useMutations";
-import { todayKey } from "../lib/dates";
+import { appHref } from "../lib/routeLocation";
 import { localDateTimeInputFromInstant } from "./taskDraft";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 
@@ -43,7 +43,7 @@ export function TaskContextMenu({
 }: {
   target: TaskMenuTarget;
   onClose: () => void;
-  onEdit: (id: string, opener: HTMLElement) => void;
+  onEdit: (id: string, opener: HTMLElement, initialFocus?: "subtask") => void;
   onProject: (id: string) => void;
 }) {
   const { task, opener } = target;
@@ -76,7 +76,8 @@ export function TaskContextMenu({
   );
   const panel = useRef<HTMLDialogElement>(null);
   const backTo = useRef<string | null>(null);
-  const link = new URL(`/tasks/${encodeURIComponent(task.id)}`, window.location.origin).href;
+  const link = new URL(appHref(`/tasks/${encodeURIComponent(task.id)}`), window.location.origin)
+    .href;
   useLayoutEffect(() => {
     const dialog = panel.current!;
     dialog.showModal();
@@ -127,13 +128,27 @@ export function TaskContextMenu({
       },
     );
   }
+  function dayOffset(offset: number | "Monday" | "Saturday", weekday: number) {
+    return typeof offset === "number"
+      ? offset
+      : ((offset === "Monday" ? 1 : 6) - weekday + 7) % 7 || 7;
+  }
+  async function setRelativeDueDate(offset: number | "Monday" | "Saturday") {
+    const scope = getMutationScope();
+    if (!scope) {
+      showToast("error", "Wait for the workspace to connect, then choose a due date.");
+      return false;
+    }
+    const { as_of_date } = await listTasks({ limit: 1 });
+    if (!panel.current?.open || getMutationScope() !== scope) return;
+    // UTC arithmetic on a date-only value cannot slip a day in the browser's zone.
+    const date = new Date(`${as_of_date}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + dayOffset(offset, date.getUTCDay()));
+    return patch({ due_date: date.toISOString().slice(0, 10), due_time: null });
+  }
   function day(offset: number | "Monday" | "Saturday") {
     const date = new Date();
-    const days =
-      typeof offset === "number"
-        ? offset
-        : ((offset === "Monday" ? 1 : 6) - date.getDay() + 7) % 7 || 7;
-    date.setDate(date.getDate() + days);
+    date.setDate(date.getDate() + dayOffset(offset, date.getDay()));
     date.setHours(9, 0, 0, 0);
     return date;
   }
@@ -143,26 +158,10 @@ export function TaskContextMenu({
       showToast("error", "Wait for the workspace to connect, then duplicate the task.");
       return;
     }
-    const { remind_at } = task;
-    const body = {
-      title: `${task.title} (copy)`,
-      description: task.description,
-      priority: task.priority,
-      project_id: task.project_id,
-      section_id: task.section_id,
-      parent_id: task.parent_id,
-      tag_ids: task.tag_ids,
-      due_date: task.due_date,
-      due_time: task.due_time,
-      deadline: task.deadline,
-      recurrence_rule: task.recurrence_rule,
-      estimated_minutes: task.estimated_minutes,
-      dread: task.dread,
-      someday: task.someday,
-    };
+    const body = { expected_revision: task.revision };
     const result = copyOperation
       ? await retryMutation(copyOperation)
-      : await submitMutation((id, epoch) => createTask(body, id, epoch), {
+      : await submitMutation((id, epoch) => duplicateTask(task.id, body, id, epoch), {
           scope,
           replay: true,
           undoLabel: "Duplicate task",
@@ -175,21 +174,14 @@ export function TaskContextMenu({
           onConfirmed: (receipt) => {
             setCopyOperation(null);
             forgetMutation(receipt.event.operation_id);
-            const copyId = taskFromCommittedEvent(receipt.event)?.id;
-            if (remind_at && copyId) {
-              void runMutation(
-                (id, epoch) => rescheduleReminder(copyId, { remind_at }, id, epoch),
-                { scope, undoLabel: "Set reminder on copy" },
-              );
-            }
           },
         });
     if (result.status === "rejected") showToast("error", formatMutationError(result.error));
     if (result.status === "outcome-unknown") showToast("error", UNCONFIRMED_SAVE);
   }
-  const edit = () => {
+  const edit = (initialFocus?: "subtask") => {
     close();
-    onEdit(task.id, opener);
+    onEdit(task.id, opener, initialFocus);
   };
   let items: Action[] = [];
   switch (page) {
@@ -212,7 +204,7 @@ export function TaskContextMenu({
         { label: "Priority", page: "Priority" },
         { label: "Reminder", page: "Reminder" },
         { label: "Labels", page: "Labels" },
-        { label: "Add subtask", run: edit },
+        { label: "Add subtask", run: () => edit("subtask") },
         { label: "Move to project", page: "Move to project" },
         ...(task.project_id
           ? [{ label: "Go to project", run: () => onProject(task.project_id!) }]
@@ -254,7 +246,7 @@ export function TaskContextMenu({
           ] as const
         ).map(([label, offset]) => ({
           label,
-          run: () => patch({ due_date: todayKey(day(offset)), due_time: null }),
+          run: () => setRelativeDueDate(offset),
         })),
         { label: "Choose date", page: "Choose date" },
         ...(task.due_date

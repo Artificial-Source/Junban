@@ -41,6 +41,10 @@ pub(super) enum Req<'a> {
     CreateTask {
         draft: &'a TaskDraft,
     },
+    DuplicateTask {
+        source_id: TaskId,
+        expected_revision: u64,
+    },
     PatchTask {
         task_id: String,
         patch: &'a TaskPatch,
@@ -124,34 +128,86 @@ pub(crate) fn create_task(
             if draft.estimated_minutes.is_none() {
                 draft.estimated_minutes = settings.task_defaults.default_estimated_minutes;
             }
-            let mut task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+            let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
             if let Some(due_time) = &task.due_time {
                 due_time.time_zone.resolve().map_err(validation)?;
             }
-            validate_task_refs(tx, &task)?;
-            insert_new_task(tx, &mut task)?;
-            sync_task_reminder_intent(tx, &task, now)?;
-            let reminders = load_reminder_snapshot(tx, &[task.id], now)?;
-            let activity = vec![field_activity(
-                revision,
-                0,
-                operation_id,
-                task.id,
-                TaskActivityAction::Created,
-                None,
-                None,
-                None,
-                now,
-            )];
-            let undo = undo_pair(
-                &Inverse::DeleteTasks {
-                    task_ids: vec![task.id],
-                },
-                &post_with_reminders([task.clone()], reminders),
-            )?;
-            Ok(single(EventType::TASK_CREATED, task, activity, undo))
+            commit_new_task(tx, operation_id, task, now)
         },
     )
+}
+
+pub(crate) fn duplicate_task(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    source_id: TaskId,
+    expected_revision: u64,
+    now: Timestamp,
+) -> Result<CommittedMutation, RepositoryError> {
+    let request = canonical_json(&Req::DuplicateTask {
+        source_id,
+        expected_revision,
+    })?;
+    mutate(connection, operation_id, request, now, |tx, revision| {
+        let source = load_task(tx, source_id)?;
+        if source.revision != expected_revision {
+            return Err(RepositoryError::Conflict);
+        }
+        let suffix = " (copy)";
+        let title = if source.title.as_str().chars().count() + suffix.len()
+            <= junban_domain::MAX_TASK_TITLE_CHARS
+        {
+            junban_domain::TaskTitle::new(format!("{}{suffix}", source.title))
+                .map_err(validation)?
+        } else {
+            source.title
+        };
+        let copy = Task {
+            id: TaskId::new(),
+            title,
+            status: TaskStatus::Pending,
+            completed_at: None,
+            cancelled_at: None,
+            completion_operation_id: None,
+            recurrence_source_id: None,
+            sort_order: SortOrder::default(),
+            created_at: now,
+            updated_at: now,
+            revision,
+            ..source
+        };
+        commit_new_task(tx, operation_id, copy, now)
+    })
+}
+
+fn commit_new_task(
+    tx: &Connection,
+    operation_id: OperationId,
+    mut task: Task,
+    now: Timestamp,
+) -> Result<MutationEffect, RepositoryError> {
+    validate_task_refs(tx, &task)?;
+    insert_new_task(tx, &mut task)?;
+    sync_task_reminder_intent(tx, &task, now)?;
+    let reminders = load_reminder_snapshot(tx, &[task.id], now)?;
+    let activity = vec![field_activity(
+        task.revision,
+        0,
+        operation_id,
+        task.id,
+        TaskActivityAction::Created,
+        None,
+        None,
+        None,
+        now,
+    )];
+    let undo = undo_pair(
+        &Inverse::DeleteTasks {
+            task_ids: vec![task.id],
+        },
+        &post_with_reminders([task.clone()], reminders),
+    )?;
+    Ok(single(EventType::TASK_CREATED, task, activity, undo))
 }
 
 pub(crate) fn get_task(connection: &Connection, task_id: TaskId) -> Result<Task, RepositoryError> {
@@ -1660,6 +1716,42 @@ mod tests {
             .unwrap();
         crate::migration::migrate(&mut connection, Path::new("")).unwrap();
         connection
+    }
+
+    #[test]
+    fn duplicate_replays_after_source_changes_but_rejects_a_new_stale_copy() {
+        let mut db = database();
+        let now = "2027-01-02T12:00:00Z".parse().unwrap();
+        let source = TaskId::new();
+        let original = create_task(
+            &mut db,
+            OperationId::new(),
+            source,
+            TaskDraft::new(TaskTitle::new("Book the room").unwrap()),
+            now,
+        )
+        .unwrap();
+        let revision = original.event.revision;
+        let operation = OperationId::new();
+        let copy = duplicate_task(&mut db, operation, source, revision, now).unwrap();
+        patch_task(
+            &mut db,
+            OperationId::new(),
+            source,
+            TaskPatch {
+                title: Some(TaskTitle::new("Room booked").unwrap()),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+        let replay = duplicate_task(&mut db, operation, source, revision, now).unwrap();
+        assert!(!replay.newly_committed);
+        assert_eq!(replay.event, copy.event);
+        assert_eq!(
+            duplicate_task(&mut db, OperationId::new(), source, revision, now).unwrap_err(),
+            RepositoryError::Conflict
+        );
     }
 
     #[test]

@@ -57,6 +57,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
+    fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
+
     fn get_task(&self, task_id: TaskId) -> RepositoryFuture<'_, Task>;
 
     fn patch_task(

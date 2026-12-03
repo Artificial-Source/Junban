@@ -215,6 +215,7 @@ export function AppLayout() {
   const [detailSelection, setDetailSelection] = useState<{
     id: string;
     origin?: HTMLElement[];
+    initialFocus?: "subtask";
   } | null>(null);
   const selectedTaskId = detailSelection?.id ?? null;
   const [captureFocus, setCaptureFocus] = useState<{ route: typeof route; request: number } | null>(
@@ -439,20 +440,24 @@ export function AppLayout() {
     }
   }, [route]);
 
-  const handleSelectTask = useCallback((id: string, opener?: HTMLElement) => {
-    const focused = opener ?? document.activeElement;
-    taskDetailOpenerRef.current =
-      focused instanceof HTMLElement && focused !== document.body ? focused : null;
-    const main = mainRef.current;
-    const row = focused?.closest("[data-density-row], [data-task-focus-control]");
-    setDetailSelection({
-      id,
-      origin:
-        main && row && main.contains(row)
-          ? [...main.querySelectorAll<HTMLElement>("[data-task-focus-control]")]
-          : undefined,
-    });
-  }, []);
+  const handleSelectTask = useCallback(
+    (id: string, opener?: HTMLElement, initialFocus?: "subtask") => {
+      const focused = opener ?? document.activeElement;
+      taskDetailOpenerRef.current =
+        focused instanceof HTMLElement && focused !== document.body ? focused : null;
+      const main = mainRef.current;
+      const row = focused?.closest("[data-density-row], [data-task-focus-control]");
+      setDetailSelection({
+        id,
+        initialFocus,
+        origin:
+          main && row && main.contains(row)
+            ? [...main.querySelectorAll<HTMLElement>("[data-task-focus-control]")]
+            : undefined,
+      });
+    },
+    [],
+  );
   const originRows = detailSelection?.origin;
   const originIndex = originRows?.findIndex((row) => row.dataset.taskId === selectedTaskId) ?? -1;
   const adjacent = (step: number) => {
@@ -1274,6 +1279,7 @@ export function AppLayout() {
               key={detailTask.id}
               task={detailTask}
               authorityEpoch={detailEpoch}
+              initialFocus={detailSelection?.initialFocus}
               onClose={() => setDetailSelection(null)}
               onPrevious={adjacent(-1)}
               onNext={adjacent(1)}

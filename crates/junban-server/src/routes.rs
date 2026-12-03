@@ -53,20 +53,21 @@ use crate::dto::{
     CreateAutomationCredentialRequest, CreateCommentRequest, CreateProjectRequest,
     CreateSavedFilterRequest, CreateSectionRequest, CreateTagRequest, CreateTaskRequest,
     CreateTemplateRequest, CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse,
-    DiagnosticsResponse, DopamineMenuResponse, EatTheFrogResponse, EndOfDayResponse,
-    ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse, ImportApplyRequest,
-    ImportPreviewRequest, MaintenanceStatusResponse, MoveTaskRequest, MoveTimeBlockRequest,
-    MutationResponse, NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest,
-    ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest,
-    PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest, PatchTagRequest,
-    PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest,
-    PrincipalKindDto, PrincipalResponse, ProfileResponse, QuickEntryDto, RecoveryStatusResponse,
-    RelationDto, RelationListResponse, ReorderTasksRequest, ReplaceTimeSlotTasksRequest,
-    ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest, ResizeTimeBlockRequest,
-    RestoreResponse, StatsResponse, SyncStateResponse, TaskActivityDto, TaskActivityResponse,
-    TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto,
-    TemporalSettingsResponse, TextImportDraftDto, TextImportResponse, TimeBlockListResponse,
-    TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
+    DiagnosticsResponse, DopamineMenuResponse, DuplicateTaskRequest, EatTheFrogResponse,
+    EndOfDayResponse, ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse,
+    ImportApplyRequest, ImportPreviewRequest, MaintenanceStatusResponse, MoveTaskRequest,
+    MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
+    PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
+    PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
+    PatchTimeSlotRequest, PrincipalKindDto, PrincipalResponse, ProfileResponse, QuickEntryDto,
+    RecoveryStatusResponse, RelationDto, RelationListResponse, ReorderTasksRequest,
+    ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
+    ResizeTimeBlockRequest, RestoreResponse, StatsResponse, SyncStateResponse, TaskActivityDto,
+    TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
+    TaskViewPresetDto, TemporalSettingsResponse, TextImportDraftDto, TextImportResponse,
+    TimeBlockListResponse, TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse,
+    WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
@@ -678,6 +679,43 @@ pub async fn create_task(
     let mutation = state
         .service
         .create_task(operation_id, draft)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok((StatusCode::CREATED, Json(mutation.into())))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/tasks/{task_id}/duplicate",
+    operation_id = "duplicate_task",
+    request_body = DuplicateTaskRequest,
+    params(("task_id" = String, Path, format = Uuid), ("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 404, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn duplicate_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    AxumPath(task_id): AxumPath<String>,
+    headers: HeaderMap,
+    payload: Result<Json<DuplicateTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let source_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
+    let mutation = state
+        .service
+        .duplicate_task(operation_id, source_id, payload.expected_revision)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))

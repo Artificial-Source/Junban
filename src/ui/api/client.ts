@@ -32,6 +32,7 @@ import type {
   DiagnosticsResponse,
   DopamineMenuResponse,
   DownloadArtifact,
+  DuplicateTaskRequest,
   EatTheFrogResponse,
   EndOfDayResponse,
   ErrorEnvelope,
@@ -747,6 +748,20 @@ export async function createTask(
   expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
+}
+
+export async function duplicateTask(
+  taskId: string,
+  body: DuplicateTaskRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation(`/api/v1/tasks/${taskId}/duplicate`, {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function patchTask(

@@ -57,6 +57,7 @@ import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
 import { wouldCreateParentCycle } from "../lib/taskHierarchy";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDetail";
+import { parseRoute } from "../hooks/useRouting";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
 import { requestNotificationPermissionNonBlocking } from "../hooks/useReminderDelivery";
@@ -94,6 +95,7 @@ function utcInstantFromLocalDateTimeInput(value: string, currentInstant?: string
 interface TaskDetailPanelProps {
   task: TaskDto;
   authorityEpoch?: number;
+  initialFocus?: "subtask";
   onClose: () => void;
   /** Optional — full-page route can omit navigation chrome. */
   onOpenFullPage?: (taskId: string) => void;
@@ -215,6 +217,7 @@ function useDetailSave<T>(key: string, onSaved: (receipt: MutationResponse) => v
 export function TaskDetailPanel({
   task,
   authorityEpoch = 0,
+  initialFocus,
   onClose,
   onOpenFullPage,
   onPrevious,
@@ -295,7 +298,7 @@ export function TaskDetailPanel({
   const [parentSearching, setParentSearching] = useState(false);
   const [showParentSearch, setShowParentSearch] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
-  const [fixtureAddingSubtask, setFixtureAddingSubtask] = useState(false);
+  const [fixtureAddingSubtask, setFixtureAddingSubtask] = useState(initialFocus === "subtask");
   const [relSearch, setRelSearch] = useState("");
   const [relResults, setRelResults] = useState<TaskDto[]>([]);
   const [relSearching, setRelSearching] = useState(false);
@@ -316,6 +319,7 @@ export function TaskDetailPanel({
   const [editingReminder, setEditingReminder] = useState(false);
 
   const titleRef = useRef<HTMLInputElement>(null);
+  const subtaskRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const edit = { committed, base: editBase, draft };
@@ -379,8 +383,8 @@ export function TaskDetailPanel({
   }, []); // Capture the original opener before moving focus.
 
   useLayoutEffect(() => {
-    titleRef.current?.focus();
-  }, [task.id]);
+    (initialFocus === "subtask" ? subtaskRef : titleRef).current?.focus();
+  }, [task.id, initialFocus]);
 
   useEffect(() => {
     if (page) return;
@@ -901,6 +905,18 @@ export function TaskDetailPanel({
   const isCompleted = committed.status === "completed";
   const isCancelled = committed.status === "cancelled";
   const draftDirty = buildTaskPatch(committed, draft) !== null;
+  function setCommentEdit(id: string, value?: string) {
+    setCommentEdits((current) => {
+      const next = { ...current };
+      if (value === undefined) delete next[id];
+      else next[id] = value;
+      return next;
+    });
+  }
+  const hiddenDrafts = Object.entries(commentEdits).filter(
+    ([id]) => !discussionId || !comments.some((comment) => comment.id === id),
+  );
+  if (!discussionId && newComment.trim()) hiddenDrafts.push(["new", newComment]);
   const navBlocked = Boolean(
     draftDirty ||
     pending ||
@@ -915,7 +931,8 @@ export function TaskDetailPanel({
   );
 
   const project = catalog?.projects.find((p) => p.id === committed.project_id) ?? null;
-  const section = catalog?.sections.find((s) => s.id === committed.section_id) ?? null;
+  const section =
+    workflow?.sections_enabled && catalog?.sections.find((s) => s.id === committed.section_id);
   const taskTags = draft.tag_ids
     .map((tagId) => (catalog?.tags ?? []).find((tag) => tag.id === tagId))
     .filter((tag): tag is NonNullable<typeof tag> => Boolean(tag));
@@ -1084,9 +1101,35 @@ export function TaskDetailPanel({
                   />
                 ) : (
                   <div
-                    onClick={() => setEditingDescription(true)}
+                    onClick={(event) => {
+                      const link =
+                        event.target instanceof Element && event.target.closest("a[href]");
+                      if (!(link instanceof HTMLAnchorElement)) {
+                        setEditingDescription(true);
+                        return;
+                      }
+                      // A desktop task link changes only the fragment. Close this overlay
+                      // through the shell, or it would still cover the destination task.
+                      if (
+                        !onOpenFullPage ||
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        link.origin !== window.location.origin ||
+                        link.search
+                      )
+                        return;
+                      const route = parseRoute(
+                        link.pathname === "/" ? link.hash.slice(1) : link.pathname,
+                      );
+                      if (route?.name === "task") {
+                        event.preventDefault();
+                        onOpenFullPage(route.taskId);
+                      }
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
                         setEditingDescription(true);
                       }
@@ -1149,7 +1192,7 @@ export function TaskDetailPanel({
                       setSubtasksExpanded(true);
                       if (phase3VisualFixture) setFixtureAddingSubtask(true);
                       requestAnimationFrame(() => {
-                        document.getElementById("new-subtask-title")?.focus();
+                        subtaskRef.current?.focus();
                       });
                     }}
                     className="rounded p-1 text-on-surface-muted transition-colors hover:bg-accent-action/10 hover:text-accent-foreground-hover"
@@ -1220,7 +1263,7 @@ export function TaskDetailPanel({
                         onClick={() => {
                           setFixtureAddingSubtask(true);
                           requestAnimationFrame(() => {
-                            document.getElementById("new-subtask-title")?.focus();
+                            subtaskRef.current?.focus();
                           });
                         }}
                         className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm text-on-surface-muted hover:text-accent-foreground-hover"
@@ -1237,6 +1280,7 @@ export function TaskDetailPanel({
                         </label>
                         <input
                           id="new-subtask-title"
+                          ref={subtaskRef}
                           type="text"
                           value={subtaskTitle}
                           onChange={(e) => setSubtaskTitle(e.target.value)}
@@ -1574,6 +1618,20 @@ export function TaskDetailPanel({
               )}
 
               {/* Comments & Activity */}
+              {hiddenDrafts.map(([id, text]) => (
+                <div key={id} className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                  <p className="text-on-surface-muted">Unsent comment draft</p>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
+                  <button
+                    type="button"
+                    className="rounded border border-border px-2 py-1 hover:bg-surface-secondary"
+                    disabled={pending}
+                    onClick={() => (id === "new" ? setNewComment("") : setCommentEdit(id))}
+                  >
+                    Discard comment draft
+                  </button>
+                </div>
+              ))}
               {workflow?.comments_enabled && (
                 <div className="border-t border-border pt-4">
                   <div
@@ -1633,14 +1691,7 @@ export function TaskDetailPanel({
                               key={comment.id}
                               comment={comment}
                               edit={commentEdits[comment.id]}
-                              setEdit={(value) =>
-                                setCommentEdits((current) => {
-                                  const next = { ...current };
-                                  if (value === undefined) delete next[comment.id];
-                                  else next[comment.id] = value;
-                                  return next;
-                                })
-                              }
+                              setEdit={(value) => setCommentEdit(comment.id, value)}
                               onReload={reloadCommentsAndActivity}
                             />
                           ))}
@@ -1999,7 +2050,7 @@ export function TaskDetailPanel({
                       </select>
                     </div>
 
-                    {draft.project_id && (
+                    {workflow?.sections_enabled && draft.project_id && (
                       <div>
                         <label
                           htmlFor="task-section"

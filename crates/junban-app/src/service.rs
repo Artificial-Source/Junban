@@ -190,6 +190,18 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+    ) -> Result<CommittedMutation, AppError> {
+        self.repository
+            .duplicate_task(operation_id, source_id, expected_revision, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     pub async fn get_task(&self, task_id: TaskId) -> Result<Task, AppError> {
         self.repository.get_task(task_id).await.map_err(Into::into)
     }
@@ -2808,6 +2820,15 @@ mod tests {
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("create")
+        }
+        fn duplicate_task(
+            &self,
+            _: OperationId,
+            _: TaskId,
+            _: u64,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("duplicate")
         }
         fn get_task(&self, _: TaskId) -> crate::RepositoryFuture<'_, Task> {
             self.calls.lock().unwrap().push("get");

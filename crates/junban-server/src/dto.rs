@@ -301,6 +301,13 @@ impl From<Task> for TaskDto {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DuplicateTaskRequest {
+    /// Revision of the source task shown to the user.
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTaskRequest {
     pub title: String,
     #[serde(default)]

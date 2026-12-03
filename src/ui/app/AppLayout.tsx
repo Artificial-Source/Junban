@@ -733,19 +733,20 @@ export function AppLayout() {
 
   const { chord } = useKeyboardShortcuts(
     commands.filter((command) => command.binding && commandVisible(command.id)),
-    shouldEnableAppShortcuts({
-      quickAddOpen,
-      searchOpen,
-      paletteOpen: paletteOpen || extractOpen || taskMenu !== null || pluginCommand !== null,
-      selectedTaskId,
-      projectModalOpen,
-      drawerOpen,
-      planMyDayOpen,
-      endOfDayOpen,
-      weeklyReviewOpen,
-      focusModeOpen,
-      settingsOpen,
-    }),
+    Boolean(settings) &&
+      shouldEnableAppShortcuts({
+        quickAddOpen,
+        searchOpen,
+        paletteOpen: paletteOpen || extractOpen || taskMenu !== null || pluginCommand !== null,
+        selectedTaskId,
+        projectModalOpen,
+        drawerOpen,
+        planMyDayOpen,
+        endOfDayOpen,
+        weeklyReviewOpen,
+        focusModeOpen,
+        settingsOpen,
+      }),
   );
 
   const reviewActions = [
@@ -927,6 +928,7 @@ export function AppLayout() {
   const shell = (
     <div
       ref={rootRef}
+      data-settings-with-toasts={(isMobile && settingsOpen && toasts.length > 0) || undefined}
       className={`flex flex-col bg-surface pb-[--height-bottom-nav] text-on-surface md:pb-0 ${
         native
           ? "relative h-full"

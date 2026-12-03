@@ -8,6 +8,8 @@ obtaining the software from upstream. Junban's own MIT license does not describe
 all these files. This notice covers the voice investigation, not every dependency
 of Junban. See sources.json alongside this file for revisions, source locations,
 archive digests, build recipes, and the limits of the evidence.
+For Rust and JavaScript package attributions and their license texts, see
+THIRD-PARTY.txt in this directory.
 
 Piper and eSpeak NG
 ------------------

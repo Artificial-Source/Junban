@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from scan import ScanError, asset_manifest, hash_file
+from third_party_notices import OUTPUT, lock_stamp
 
 LICENSES = Path(__file__).resolve().parents[2] / "public/licenses"
 
@@ -15,9 +16,15 @@ LICENSES = Path(__file__).resolve().parents[2] / "public/licenses"
 def verify_distribution(files, licenses=LICENSES):
     """Use the same relative paths and digests as the native install receipt."""
     manifest = json.loads((licenses / "sources.json").read_bytes())
+    if OUTPUT not in manifest["notices"]:
+        raise ScanError(f"source manifest omits required attribution: {OUTPUT}")
     for name in ("sources.json", *manifest["notices"]):
         if files.get(f"licenses/{name}") != hash_file(licenses / name):
             raise ScanError(f"missing or changed third-party notice: licenses/{name}")
+    with (licenses / OUTPUT).open(encoding="utf-8") as notices:
+        notices.readline()
+        if notices.readline().rstrip("\n") != lock_stamp(licenses.parents[1]):
+            raise ScanError(f"dependency locks changed; regenerate {OUTPUT} with third_party_notices.py")
     for pattern, expected in manifest["assetDigests"].items():
         actual = sorted(digest for path, digest in files.items() if fnmatchcase(path, pattern))
         if actual != sorted(expected):

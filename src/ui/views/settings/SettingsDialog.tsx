@@ -216,16 +216,13 @@ export function SettingsDialog({
     return meta ? `${meta.label} settings opened` : "";
   });
 
-  const desktopTab: SettingsTabId = tab ?? "essentials";
-  const mobileSelectedTab = isMobile ? tab : desktopTab;
-  const mobileTabMeta = mobileSelectedTab
-    ? TABS.find((item) => item.id === mobileSelectedTab)
-    : null;
+  const selectedTab = tab ?? (isMobile ? null : "essentials");
+  const tabLabel = TABS.find((item) => item.id === selectedTab)?.label ?? "Settings";
   const titleId = "settings-dialog-title";
 
   useEffect(() => {
     if (!isMobile) return;
-    if (mobileSelectedTab !== null) {
+    if (selectedTab !== null) {
       mobileBackButtonRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -235,7 +232,7 @@ export function SettingsDialog({
       ?.querySelector<HTMLButtonElement>(`[data-settings-mobile-tab="${originTab}"]`)
       ?.focus({ preventScroll: true });
     mobileOriginTabRef.current = null;
-  }, [isMobile, mobileSelectedTab]);
+  }, [isMobile, selectedTab]);
 
   // Shell isolation: inert background siblings while Settings owns interaction.
   useEffect(() => {
@@ -346,145 +343,124 @@ export function SettingsDialog({
           </div>
         )}
 
-        {isMobile ? (
-          mobileSelectedTab !== null ? (
-            <>
-              <div className="flex flex-shrink-0 items-center gap-3 border-b border-border px-4 py-3">
-                <button
-                  ref={mobileBackButtonRef}
-                  type="button"
-                  data-autofocus
-                  onClick={handleMobileBack}
-                  aria-label="Back to settings"
-                  className="-ml-1.5 rounded-md p-2.5 text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface"
-                >
-                  <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-                </button>
-                <h2 id={titleId} className="text-lg font-bold text-on-surface">
-                  {mobileTabMeta?.label ?? "Settings"}
-                </h2>
-              </div>
-              <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-4">
-                {renderTabContent(mobileSelectedTab, openAiSettings)}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-shrink-0 items-center gap-3 border-b border-border px-4 py-3">
-                <button
-                  type="button"
-                  data-autofocus
-                  onClick={onClose}
-                  aria-label="Close settings"
-                  className="-ml-1.5 rounded-md p-2.5 text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface"
-                >
-                  <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-                </button>
-                <h2 id={titleId} className="text-lg font-bold text-on-surface">
-                  Settings
-                </h2>
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {MOBILE_SETTINGS_SECTIONS.map((section) => (
-                  <section key={section.label}>
-                    <h3 className="px-5 pt-5 pb-2 text-xs font-semibold tracking-wider text-on-surface-secondary uppercase">
-                      {section.label}
-                    </h3>
-                    {section.tabs.map((tabId) => {
-                      if (tabId === "about" && !native) return null;
-                      const item = TABS.find((candidate) => candidate.id === tabId)!;
-                      return (
-                        <button
-                          type="button"
-                          key={item.id}
-                          data-settings-mobile-tab={item.id}
-                          onClick={() => handleMobileTabChange(item)}
-                          aria-labelledby={`settings-mobile-tab-${item.id}`}
-                          aria-describedby={`settings-mobile-tab-${item.id}-description`}
-                          className="flex w-full items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-surface-secondary active:bg-surface-tertiary"
-                        >
-                          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-surface-tertiary text-on-surface-secondary">
-                            {item.mobileIcon}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span
-                              id={`settings-mobile-tab-${item.id}`}
-                              className="block text-sm font-medium text-on-surface"
-                            >
-                              {item.label}
-                            </span>
-                            <span
-                              id={`settings-mobile-tab-${item.id}-description`}
-                              className="mt-0.5 block text-xs text-on-surface-muted"
-                            >
-                              {item.subtitle}
-                            </span>
-                          </span>
-                          <ChevronRight
-                            aria-hidden="true"
-                            className="h-4 w-4 flex-shrink-0 text-on-surface-muted"
-                          />
-                        </button>
-                      );
-                    })}
-                  </section>
+        {!isMobile && (
+          <div className="flex w-60 flex-shrink-0 flex-col border-r border-border bg-surface-secondary p-4">
+            <h2 id={titleId} className="mb-4 px-2 text-lg font-bold text-on-surface">
+              Settings
+            </h2>
+            <nav
+              aria-label="Settings tabs"
+              className={native ? "min-h-0 flex-1 overflow-y-auto" : "flex-1"}
+            >
+              <ul className="space-y-0.5">
+                {TABS.filter((item) => native || item.id !== "about").map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab(item.id)}
+                      aria-current={selectedTab === item.id ? "page" : undefined}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+                        selectedTab === item.id
+                          ? "border-accent-action bg-surface-tertiary border-l-2 font-medium text-on-surface"
+                          : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
+                      }`}
+                    >
+                      {item.icon}
+                      {item.label}
+                    </button>
+                  </li>
                 ))}
-              </div>
-            </>
-          )
-        ) : (
-          <>
-            <div className="flex w-60 flex-shrink-0 flex-col border-r border-border bg-surface-secondary p-4">
-              <h2 id={titleId} className="mb-4 px-2 text-lg font-bold text-on-surface">
-                Settings
-              </h2>
-              <nav
-                aria-label="Settings tabs"
-                className={native ? "min-h-0 flex-1 overflow-y-auto" : "flex-1"}
+              </ul>
+            </nav>
+          </div>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {isMobile ? (
+            <div className="flex flex-shrink-0 items-center gap-3 border-b border-border px-4 py-3">
+              <button
+                ref={selectedTab ? mobileBackButtonRef : undefined}
+                type="button"
+                data-autofocus
+                onClick={selectedTab ? handleMobileBack : onClose}
+                aria-label={selectedTab ? "Back to settings" : "Close settings"}
+                className="-ml-1.5 rounded-md p-2.5 text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface"
               >
-                <ul className="space-y-0.5">
-                  {TABS.filter((item) => native || item.id !== "about").map((item) => (
-                    <li key={item.id}>
+                <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+              </button>
+              <h2 id={titleId} className="text-lg font-bold text-on-surface">
+                {tabLabel}
+              </h2>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between border-b border-border px-6 py-4">
+              <h3 className="text-base font-semibold text-on-surface">{tabLabel}</h3>
+              <button
+                type="button"
+                data-autofocus
+                onClick={onClose}
+                aria-label="Close settings"
+                className="rounded-md p-1.5 text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface"
+              >
+                <X aria-hidden="true" className="h-5 w-5" />
+              </button>
+            </div>
+          )}
+          {selectedTab === null ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {MOBILE_SETTINGS_SECTIONS.map((section) => (
+                <section key={section.label}>
+                  <h3 className="px-5 pt-5 pb-2 text-xs font-semibold tracking-wider text-on-surface-secondary uppercase">
+                    {section.label}
+                  </h3>
+                  {section.tabs.map((tabId) => {
+                    if (tabId === "about" && !native) return null;
+                    const item = TABS.find((candidate) => candidate.id === tabId)!;
+                    return (
                       <button
                         type="button"
-                        onClick={() => onNavigateTab(item.id)}
-                        aria-current={desktopTab === item.id ? "page" : undefined}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
-                          desktopTab === item.id
-                            ? "border-accent-action bg-surface-tertiary border-l-2 font-medium text-on-surface"
-                            : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-                        }`}
+                        key={item.id}
+                        data-settings-mobile-tab={item.id}
+                        onClick={() => handleMobileTabChange(item)}
+                        aria-labelledby={`settings-mobile-tab-${item.id}`}
+                        aria-describedby={`settings-mobile-tab-${item.id}-description`}
+                        className="flex w-full items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-surface-secondary active:bg-surface-tertiary"
                       >
-                        {item.icon}
-                        {item.label}
+                        <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-surface-tertiary text-on-surface-secondary">
+                          {item.mobileIcon}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span
+                            id={`settings-mobile-tab-${item.id}`}
+                            className="block text-sm font-medium text-on-surface"
+                          >
+                            {item.label}
+                          </span>
+                          <span
+                            id={`settings-mobile-tab-${item.id}-description`}
+                            className="mt-0.5 block text-xs text-on-surface-muted"
+                          >
+                            {item.subtitle}
+                          </span>
+                        </span>
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="h-4 w-4 flex-shrink-0 text-on-surface-muted"
+                        />
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              </nav>
+                    );
+                  })}
+                </section>
+              ))}
             </div>
-
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex items-center justify-between border-b border-border px-6 py-4">
-                <h3 className="text-base font-semibold text-on-surface">
-                  {TABS.find((item) => item.id === desktopTab)?.label ?? "Settings"}
-                </h3>
-                <button
-                  type="button"
-                  data-autofocus
-                  onClick={onClose}
-                  aria-label="Close settings"
-                  className="rounded-md p-1.5 text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface"
-                >
-                  <X aria-hidden="true" className="h-5 w-5" />
-                </button>
-              </div>
-              <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-6">
-                {renderTabContent(desktopTab, openAiSettings)}
-              </div>
+          ) : (
+            <div
+              data-testid="settings-content"
+              className={`min-h-0 flex-1 overflow-y-auto ${isMobile ? "p-4" : "p-6"}`}
+            >
+              {renderTabContent(selectedTab, openAiSettings)}
             </div>
-          </>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

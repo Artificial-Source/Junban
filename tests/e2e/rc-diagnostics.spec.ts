@@ -58,6 +58,8 @@ test("copies a private support report manually and clears retained errors across
   expect(requests).toEqual([]);
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Back to settings" })).toBeVisible();
+  await expect(field).toHaveValue(report);
   await page.getByText("Open source credits", { exact: true }).click();
   await expect(page.getByRole("link", { name: "SQLite", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Clear", exact: true }).click();

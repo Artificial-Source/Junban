@@ -12,6 +12,14 @@ import {
 } from "./keyboardShortcuts";
 
 describe("keyboard shortcut helpers", () => {
+  it("keeps an existing j binding when list navigation is introduced", () => {
+    const saved = [{ action: "search", chord: "j" }];
+    expect(mergeShortcutRows(saved).find((row) => row.action === "next-task")?.chord).toBe("");
+    const rebound = rebindShortcut(saved, "quick-add", "q");
+    expect(rebound.next).toContainEqual({ action: "search", chord: "j" });
+    expect(rebound.next?.some((row) => row.action === "next-task")).toBe(false);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });

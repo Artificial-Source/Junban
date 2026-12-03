@@ -46,6 +46,10 @@ import type { PluginContribution } from "../plugins/types";
 import { SearchModal } from "../components/SearchModal";
 import { QuickAddModal } from "../components/QuickAddModal";
 import { AddProjectModal } from "../components/AddProjectModal";
+import { ExtractTasksModal } from "../components/ExtractTasksModal";
+import { TaskMenuContext, type TaskMenuTarget } from "../hooks/useTaskMenu";
+import { OPTIONAL_VIEWS } from "../lib/workspacePresets";
+import type { ProjectDto, TaskDto } from "../api/client";
 import { DailyPlanningModal } from "../components/DailyPlanningModal";
 import { DailyReviewModal } from "../components/DailyReviewModal";
 import { WeeklyReviewModal } from "../components/WeeklyReviewModal";
@@ -85,6 +89,32 @@ const MOBILE_DRAWER_ID = "junban-mobile-nav-drawer";
 const AIChatRoute = lazy(() =>
   import("../ai/AIChatRoute").then((module) => ({ default: module.AIChatRoute })),
 );
+
+const TaskContextMenu = lazy(() =>
+  import("../components/TaskContextMenu").then((m) => ({ default: m.TaskContextMenu })),
+);
+
+function TaskMenuNotice({ children, onClose }: { children: string; onClose: () => void }) {
+  return (
+    <dialog
+      ref={(dialog) => {
+        if (dialog && !dialog.open) dialog.showModal();
+      }}
+      aria-label="Task actions"
+      onCancel={onClose}
+      className="m-auto rounded-lg border border-border bg-surface p-4 text-sm text-on-surface"
+    >
+      <p role="status">{children}</p>
+      <button
+        type="button"
+        onClick={onClose}
+        className="mt-2 rounded px-2 py-1 underline focus-visible:outline-focus"
+      >
+        Close
+      </button>
+    </dialog>
+  );
+}
 
 export function AppLayout() {
   const native = isDesktop();
@@ -131,6 +161,7 @@ export function AppLayout() {
     retrySync,
     registerTaskEventHandler,
     settings,
+    saveSettings,
     restartRequired,
     restartReason,
   } = useWorkspace();
@@ -180,7 +211,11 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [detailSelection, setDetailSelection] = useState<{
+    id: string;
+    origin?: HTMLElement[];
+  } | null>(null);
+  const selectedTaskId = detailSelection?.id ?? null;
   const [captureFocus, setCaptureFocus] = useState<{ route: typeof route; request: number } | null>(
     null,
   );
@@ -189,7 +224,14 @@ export function AppLayout() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pluginCommand, setPluginCommand] = useState<PluginContribution | null>(null);
-  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [projectEditor, setProjectEditor] = useState<ProjectDto | "new" | null>(null);
+  const projectModalOpen = projectEditor !== null;
+  const openProject = (project?: ProjectDto) => {
+    setDrawerOpen(false);
+    setProjectEditor(project ?? "new");
+  };
+  const [extractOpen, setExtractOpen] = useState(false);
+  const [taskMenu, setTaskMenu] = useState<TaskMenuTarget | null>(null);
   const [planMyDayOpen, setPlanMyDayOpen] = useState(false);
   const [endOfDayOpen, setEndOfDayOpen] = useState(false);
   const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
@@ -232,7 +274,7 @@ export function AppLayout() {
     drawerOpen,
     quickAddOpen,
     searchOpen,
-    paletteOpen: paletteOpen || pluginCommand !== null,
+    paletteOpen: paletteOpen || extractOpen || pluginCommand !== null,
     projectModalOpen,
     taskDetailActive,
     planMyDayOpen,
@@ -372,7 +414,7 @@ export function AppLayout() {
   /** Thin focused-task AI launch — route authority stays in useRouting; query is attached after. */
   const handleAskAi = useCallback(
     (taskId: string) => {
-      setSelectedTaskId(null);
+      setDetailSelection(null);
       handleNavigate("ai-chat");
       window.history.replaceState(null, "", appHref(aiChatFocusedTaskUrl(taskId)));
     },
@@ -387,12 +429,34 @@ export function AppLayout() {
     }
   }, [route]);
 
-  const handleSelectTask = useCallback((id: string) => {
-    const focused = document.activeElement;
+  const handleSelectTask = useCallback((id: string, opener?: HTMLElement) => {
+    const focused = opener ?? document.activeElement;
     taskDetailOpenerRef.current =
       focused instanceof HTMLElement && focused !== document.body ? focused : null;
-    setSelectedTaskId(id);
+    const main = mainRef.current;
+    const row = focused?.closest("[data-density-row], [data-task-focus-control]");
+    setDetailSelection({
+      id,
+      origin:
+        main && row && main.contains(row)
+          ? [...main.querySelectorAll<HTMLElement>("[data-task-focus-control]")]
+          : undefined,
+    });
   }, []);
+  const originRows = detailSelection?.origin;
+  const originIndex = originRows?.findIndex((row) => row.dataset.taskId === selectedTaskId) ?? -1;
+  const adjacent = (step: number) => {
+    if (!originRows || originIndex < 0) return;
+    for (let i = originIndex + step; i >= 0 && i < originRows.length; i += step) {
+      const row = originRows[i];
+      const id = row.dataset.taskId;
+      if (!row.isConnected || !id) continue;
+      return () => {
+        taskDetailOpenerRef.current = row;
+        setDetailSelection({ id, origin: originRows });
+      };
+    }
+  };
 
   const openSearch = useCallback(() => {
     const focused = document.activeElement;
@@ -403,14 +467,14 @@ export function AppLayout() {
 
   const handleSearchResult = useCallback((id: string) => {
     taskDetailOpenerRef.current = searchOpenerRef.current;
-    setSelectedTaskId(id);
+    setDetailSelection({ id });
   }, []);
 
   const handleEnterFocusMode = useCallback(
     (taskId?: string) => {
       if (!focusModeEnabled) return;
       setFocusStartTaskId(taskId ?? selectedTaskIdRef.current);
-      setSelectedTaskId(null);
+      setDetailSelection(null);
       setFocusModeOpen(true);
     },
     [focusModeEnabled, setFocusModeOpen],
@@ -424,7 +488,7 @@ export function AppLayout() {
 
   const handleOpenFullPage = useCallback(
     (taskId: string) => {
-      setSelectedTaskId(null);
+      setDetailSelection(null);
       navigate({ name: "task", taskId });
     },
     [navigate],
@@ -432,11 +496,10 @@ export function AppLayout() {
 
   // Toggle task (complete/uncomplete based on current status)
   const handleToggleTask = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string, knownStatus?: TaskDto["status"]): Promise<boolean> => {
       try {
-        const task = await getTask(id);
-        const result =
-          task.status === "completed" ? await uncompleteTask(id) : await completeTask(id);
+        const status = knownStatus ?? (await getTask(id)).status;
+        const result = status === "completed" ? await uncompleteTask(id) : await completeTask(id);
         return result !== null;
       } catch {
         return false;
@@ -488,8 +551,29 @@ export function AppLayout() {
 
   // Settings are applied here only after WorkspaceContext receives an
   // authoritative server snapshot (initial load, save refresh, or SSE resync).
-  const shortcut = (action: string, fallback: string) =>
-    shortcutBindingFor(settings?.keyboard_shortcuts, action, fallback);
+  const shortcut = (action: string, fallback: string) => {
+    const binding = shortcutBindingFor(settings?.keyboard_shortcuts, action, fallback);
+    return binding.includes(" ") && !settings?.workflow?.chords_enabled ? "" : binding;
+  };
+  const commandVisible = (id: string) =>
+    (id !== "filters" || settings?.workflow?.filters_enabled !== false) &&
+    (!OPTIONAL_VIEWS.some((view) => view.id === id) ||
+      !settings?.visible_views ||
+      settings.visible_views.includes(id));
+  const focusListRow = (step: number) => {
+    const main = mainRef.current;
+    if (
+      !main ||
+      (document.activeElement !== document.body && !main.contains(document.activeElement))
+    )
+      return false;
+    const rows = main.querySelectorAll<HTMLElement>("[data-task-focus-control]");
+    if (!rows.length) return false;
+    const index = Array.prototype.indexOf.call(rows, document.activeElement) as number;
+    const next = index < 0 ? (step > 0 ? 0 : rows.length - 1) : index + step;
+    rows[next]?.focus();
+    return true;
+  };
 
   // Keyboard shortcuts
   const commands: ShortcutCommand[] = [
@@ -515,7 +599,7 @@ export function AppLayout() {
       id: "new-project",
       description: "New Project",
       binding: shortcut("new-project", "g n"),
-      action: () => setProjectModalOpen(true),
+      action: () => openProject(),
     },
     {
       id: "undo",
@@ -611,14 +695,38 @@ export function AppLayout() {
             : []),
         ]
       : []),
+    {
+      id: "toggle-theme",
+      description: "Toggle light and dark theme",
+      binding: shortcut("toggle-theme", "cmd+shift+d"),
+      action: () => {
+        if (!settings) return;
+        const light = !document.documentElement.matches(".dark, .nord");
+        void saveSettings({
+          appearance: { ...settings.appearance, theme: light ? "dark" : "light" },
+        }).catch(() => showToast("error", "Could not change theme."));
+      },
+    },
+    {
+      id: "next-task",
+      description: "Focus next task",
+      binding: shortcut("next-task", "j"),
+      action: () => focusListRow(1),
+    },
+    {
+      id: "previous-task",
+      description: "Focus previous task",
+      binding: shortcut("previous-task", "k"),
+      action: () => focusListRow(-1),
+    },
   ];
 
   const { chord } = useKeyboardShortcuts(
-    commands,
+    commands.filter((command) => command.binding && commandVisible(command.id)),
     shouldEnableAppShortcuts({
       quickAddOpen,
       searchOpen,
-      paletteOpen: paletteOpen || pluginCommand !== null,
+      paletteOpen: paletteOpen || extractOpen || taskMenu !== null || pluginCommand !== null,
       selectedTaskId,
       projectModalOpen,
       drawerOpen,
@@ -701,7 +809,7 @@ export function AppLayout() {
     {
       id: "new-project",
       name: "New Project",
-      callback: () => setProjectModalOpen(true),
+      callback: () => openProject(),
       hotkey: formatShortcutBinding(shortcut("new-project", "g n")),
     },
     {
@@ -795,6 +903,7 @@ export function AppLayout() {
           })),
         ]
       : []),
+    { id: "extract-tasks", name: "Extract tasks from text", callback: () => setExtractOpen(true) },
   ];
 
   // Find current project for Project view
@@ -805,7 +914,7 @@ export function AppLayout() {
 
   if (native && restartReason !== null) return <DesktopRestart reason={restartReason} />;
 
-  return (
+  const shell = (
     <div
       ref={rootRef}
       className={`flex flex-col bg-surface pb-[--height-bottom-nav] text-on-surface md:pb-0 ${
@@ -850,7 +959,7 @@ export function AppLayout() {
               collapsed={sidebarCollapsed}
               onToggleCollapsed={() => setSidebarCollapsed(!sidebarCollapsed)}
               catalog={catalog}
-              onOpenProjectModal={() => setProjectModalOpen(true)}
+              onOpenProjectModal={openProject}
               phase2VisualFixture={phase2VisualFixture}
               phase3VisualFixture={phase3VisualFixture}
               pluginTools={pluginNavItems(pluginContributions).map((item) => ({
@@ -868,6 +977,17 @@ export function AppLayout() {
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Escape" &&
+              !event.defaultPrevented &&
+              !event.nativeEvent.isComposing &&
+              event.target instanceof HTMLElement &&
+              event.target.matches("[data-task-focus-control]")
+            ) {
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
           className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none"
         >
           <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col">
@@ -896,6 +1016,7 @@ export function AppLayout() {
                 {/* View routing */}
                 {route.name === "today" && (
                   <Today
+                    onOpenAiSettings={() => handleNavigate({ name: "settings", tab: "ai" })}
                     onToggleTask={handleToggleTask}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
@@ -922,6 +1043,7 @@ export function AppLayout() {
                 )}
                 {route.name === "inbox" && (
                   <Inbox
+                    onOpenAiSettings={() => handleNavigate({ name: "settings", tab: "ai" })}
                     onToggleTask={handleToggleTask}
                     onSelectTask={handleSelectTask}
                     selectedTaskId={selectedTaskId}
@@ -1101,10 +1223,7 @@ export function AppLayout() {
               addBinding={shortcut("quick-add", "cmd+a")}
               reviewActions={reviewActions}
               catalog={catalog}
-              onOpenProjectModal={() => {
-                setDrawerOpen(false);
-                setProjectModalOpen(true);
-              }}
+              onOpenProjectModal={openProject}
               phase2VisualFixture={phase2VisualFixture}
               phase3VisualFixture={phase3VisualFixture}
               pluginTools={pluginNavItems(pluginContributions).map((item) => ({
@@ -1138,14 +1257,16 @@ export function AppLayout() {
           (__JUNBAN_QA__ && phase2TaskDetailVisualFixture ? (
             <Phase2TaskDetailVisualFixture
               task={detailTask}
-              onClose={() => setSelectedTaskId(null)}
+              onClose={() => setDetailSelection(null)}
             />
           ) : (
             <TaskDetailPanel
               key={detailTask.id}
               task={detailTask}
               authorityEpoch={detailEpoch}
-              onClose={() => setSelectedTaskId(null)}
+              onClose={() => setDetailSelection(null)}
+              onPrevious={adjacent(-1)}
+              onNext={adjacent(1)}
               onOpenFullPage={handleOpenFullPage}
               returnFocusTo={taskDetailOpenerRef.current}
               returnFocusFallback={mainRef.current}
@@ -1178,7 +1299,7 @@ export function AppLayout() {
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedTaskId(null);
+                    setDetailSelection(null);
                     queueMicrotask(() => {
                       const opener = taskDetailOpenerRef.current;
                       (opener?.isConnected ? opener : mainRef.current)?.focus();
@@ -1208,7 +1329,7 @@ export function AppLayout() {
           onSelectTask={handleSearchResult}
         />
         <CommandPalette
-          commands={paletteCommands}
+          commands={paletteCommands.filter((command) => commandVisible(command.id))}
           isOpen={paletteOpen}
           onClose={() => setPaletteOpen(false)}
         />
@@ -1219,7 +1340,48 @@ export function AppLayout() {
             returnFocusTo={mainRef.current}
           />
         )}
-        <AddProjectModal open={projectModalOpen} onClose={() => setProjectModalOpen(false)} />
+        {taskMenu && (
+          <ErrorBoundary
+            fallback={
+              <TaskMenuNotice onClose={() => setTaskMenu(null)}>
+                Could not load task actions. Close and reload Junban to try again.
+              </TaskMenuNotice>
+            }
+          >
+            <Suspense
+              fallback={
+                <TaskMenuNotice onClose={() => setTaskMenu(null)}>
+                  Loading task actions…
+                </TaskMenuNotice>
+              }
+            >
+              <TaskContextMenu
+                key={taskMenu.task.id}
+                target={taskMenu}
+                onClose={() => setTaskMenu(null)}
+                onEdit={handleSelectTask}
+                onProject={(projectId) => {
+                  const view =
+                    catalog?.projects.find((project) => project.id === projectId)?.view ?? "list";
+                  handleNavigate({
+                    name: "project",
+                    projectId,
+                    layout:
+                      view === "board" && settings?.workflow?.board_enabled === false
+                        ? "list"
+                        : view,
+                  });
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {extractOpen && <ExtractTasksModal onClose={() => setExtractOpen(false)} />}
+        <AddProjectModal
+          open={projectModalOpen}
+          project={projectEditor && projectEditor !== "new" ? projectEditor : undefined}
+          onClose={() => setProjectEditor(null)}
+        />
         <DailyPlanningModal
           open={planMyDayOpen && dailyPlanningEnabled}
           onClose={() => setPlanMyDayOpen(false)}
@@ -1265,4 +1427,5 @@ export function AppLayout() {
       <ChordIndicator chord={chord} />
     </div>
   );
+  return <TaskMenuContext.Provider value={setTaskMenu}>{shell}</TaskMenuContext.Provider>;
 }

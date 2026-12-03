@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { XCircle } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -25,6 +26,7 @@ function formatTime(isoStr: string): string {
 }
 
 export function Cancelled({ onSelectTask }: CancelledProps) {
+  const menuProps = useTaskMenu();
   const { catalog } = useWorkspace();
   const query = useViewTasks({ view: "cancelled", status: "cancelled", limit: 100 });
   const { tasks, loading, error, reload, nextCursor } = query;
@@ -122,11 +124,18 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
                   return (
                     <div
                       key={task.id}
+                      data-task-focus-control
+                      data-task-id={task.id}
+                      aria-keyshortcuts="Shift+F10"
+                      {...menuProps(task)}
                       role="button"
                       tabIndex={0}
-                      onClick={() => onSelectTask(task.id)}
+                      onClick={(e) => {
+                        e.currentTarget.focus();
+                        onSelectTask(task.id);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           onSelectTask(task.id);
                         }

@@ -68,6 +68,11 @@ vi.mock("../hooks/useTaskMutations", () => ({
 
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
+    settings: {
+      task_defaults: { confirm_before_delete: true },
+      features: { focus_mode_enabled: false },
+      workflow: { comments_enabled: true, duration_enabled: true, deadlines_enabled: true },
+    },
     catalog: {
       projects: [],
       sections: [],
@@ -834,7 +839,7 @@ describe("TaskDetailPanel", () => {
     expect(container.textContent).toMatch(/Weekly/);
     expect(container.textContent).toMatch(/2h/);
 
-    // The retained legacy chevrons are visibly present but truthfully unavailable.
+    // A task opened without a list has no adjacent rows.
     expect(
       (container.querySelector('button[aria-label="Previous task"]') as HTMLButtonElement).disabled,
     ).toBe(true);

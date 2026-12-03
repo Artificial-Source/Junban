@@ -189,7 +189,7 @@ export function DopamineMenu({
       ) : (
         <TaskList
           tasks={quickWins}
-          onToggle={handleToggle}
+          onToggle={(id) => handleToggle(id)}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
           emptyMessage="No quick wins right now. You're tackling the hard stuff!"

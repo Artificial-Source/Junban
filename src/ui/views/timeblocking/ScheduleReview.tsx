@@ -29,9 +29,13 @@ export function ScheduleReview({
         if (!abort.signal.aborted)
           setReview({ preview, ids: preview.proposed_blocks.map(() => generateOperationId()) });
       })
-      .catch(() => {
+      .catch((caught: unknown) => {
         if (!abort.signal.aborted)
-          setError("Could not preview this schedule. Close and try again.");
+          setError(
+            caught instanceof ApiError && caught.code === "invalid_schedule_reservation"
+              ? caught.message
+              : "Could not preview this schedule. Close and try again.",
+          );
       });
     return () => {
       abort.abort();

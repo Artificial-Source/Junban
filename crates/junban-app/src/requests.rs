@@ -625,6 +625,17 @@ pub struct TimeblockingRangeQuery {
     pub to: Date,
 }
 
+/// Independent keyset positions in the two owner tables (both ordered by ID).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TimeblockingOwnerCursor {
+    pub block: Option<TimeBlockId>,
+    pub slot: Option<TimeSlotId>,
+}
+
+impl TimeblockingOwnerCursor {
+    pub const PAGE_SIZE: usize = 128;
+}
+
 /// Bounded range read of series-owner blocks and slots.
 ///
 /// Storage returns durable owners only (including earlier recurring owners that may

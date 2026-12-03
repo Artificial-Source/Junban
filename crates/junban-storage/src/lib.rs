@@ -59,7 +59,8 @@ use junban_app::{
     SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile,
     SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
     TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
+    TimeblockingRangeQuery,
 };
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
@@ -2615,11 +2616,12 @@ impl Repository for SqliteRepository {
     fn next_reminder_wake_at(&self) -> RepositoryFuture<'_, Option<Timestamp>> {
         mut_cmd!(self, NextReminderWakeAt {})
     }
-    fn list_timeblocking_range(
+    fn read_timeblocking_owners(
         &self,
         query: TimeblockingRangeQuery,
+        cursor: Option<TimeblockingOwnerCursor>,
     ) -> RepositoryFuture<'_, TimeblockingRangePage> {
-        mut_cmd!(self, ListTimeblockingRange { query })
+        mut_cmd!(self, ListTimeblockingRange { query, cursor })
     }
     fn create_time_block(
         &self,
@@ -3706,6 +3708,7 @@ enum Command {
     },
     ListTimeblockingRange {
         query: TimeblockingRangeQuery,
+        cursor: Option<TimeblockingOwnerCursor>,
         reply: oneshot::Sender<Result<TimeblockingRangePage, RepositoryError>>,
     },
     CreateTimeBlock {
@@ -4766,8 +4769,14 @@ fn run_worker(
             Command::NextReminderWakeAt { reply } => {
                 let _ = reply.send(reminder_ops::next_reminder_wake_at(connection));
             }
-            Command::ListTimeblockingRange { query, reply } => {
-                let _ = reply.send(timeblock_ops::list_timeblocking_range(connection, query));
+            Command::ListTimeblockingRange {
+                query,
+                cursor,
+                reply,
+            } => {
+                let _ = reply.send(timeblock_ops::list_timeblocking_range(
+                    connection, query, cursor,
+                ));
             }
             Command::CreateTimeBlock {
                 operation_id,

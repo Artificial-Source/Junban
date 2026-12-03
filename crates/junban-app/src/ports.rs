@@ -483,6 +483,16 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     fn list_timeblocking_range(
         &self,
         query: TimeblockingRangeQuery,
+    ) -> RepositoryFuture<'_, TimeblockingRangePage> {
+        self.read_timeblocking_owners(query, None)
+    }
+
+    /// Without a cursor the entire bounded range must fit. With one, return at most
+    /// one page per table in ID order, independent of how many owners match.
+    fn read_timeblocking_owners(
+        &self,
+        query: TimeblockingRangeQuery,
+        cursor: Option<crate::TimeblockingOwnerCursor>,
     ) -> RepositoryFuture<'_, TimeblockingRangePage>;
 
     fn create_time_block(

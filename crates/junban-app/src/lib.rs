@@ -51,7 +51,7 @@ pub use requests::{
     SectionPatch, SettingsPatch, SettleReminderDelivered, SettleReminderFailed, StatsPage,
     TagDraft, TagListPage, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch,
     TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
-    TransferApply, TransferFormat, TransferPreview, WeeklyReviewPage,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
+    TimeblockingRangeQuery, TransferApply, TransferFormat, TransferPreview, WeeklyReviewPage,
 };
 pub use service::{EventSink, JunbanService};

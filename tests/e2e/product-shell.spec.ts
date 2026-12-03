@@ -37,7 +37,7 @@ async function owner(path: string, method = "GET", body?: object) {
   });
 }
 
-test("a lost reply stays with its draft across two tabs; same-change retry creates exactly one Undo", async ({
+test("a write before live updates connect keeps its draft and a deliberate new save gets a new key", async ({
   page,
   context,
 }) => {
@@ -82,19 +82,25 @@ test("a lost reply stays with its draft across two tabs; same-change retry creat
   await expect(page.getByText("Task added", { exact: true })).toHaveCount(0);
   await expect(draft).toHaveValue(title);
 
-  await page.getByRole("button", { name: "Retry same change", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry same change", exact: true })).toHaveCount(0);
+  await expect(draft).toBeEditable();
+  await expect(page.getByText(/Check your list before adding again/)).toBeVisible();
+  const newTitle = "Water the basil";
+  await draft.fill(newTitle);
+  await draft.press("Enter");
   await expect(draft).toHaveValue("");
   await expect(page.getByText("Task added", { exact: true })).toHaveCount(1);
   expect(taskRequests).toHaveLength(2);
-  expect(taskRequests[1]).toEqual(taskRequests[0]);
-  expect(receipts[1]?.event.operation_id).toBe(receipts[0]?.event.operation_id);
+  expect(taskRequests[1]?.key).toBe(receipts[1]?.event.operation_id);
+  expect(taskRequests[1]?.key).not.toBe(taskRequests[0]?.key);
   const list = await owner("/tasks");
   expect(list.ok).toBe(true);
   const { tasks }: TaskListResponse = await list.json();
   expect(tasks.filter((task) => task.title === title)).toHaveLength(1);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(other.getByRole("main").getByText(title, { exact: true })).toBeHidden();
+  await expect(other.getByRole("main").getByText(newTitle, { exact: true })).toBeHidden();
+  await expect(other.getByRole("main").getByText(title, { exact: true })).toBeVisible();
   await expect(other.getByRole("main").getByText(otherTitle, { exact: true })).toBeVisible();
 });
 

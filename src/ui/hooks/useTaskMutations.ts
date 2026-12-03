@@ -151,16 +151,15 @@ export function useTaskMutations() {
       const resolvedTagIds = new Map<string, string>();
       let body: CreateTaskRequest | undefined;
       let pendingOperationId: string | undefined;
-      let abandoned = false;
 
       function confirm(outcome: MutationOutcome) {
         if (outcome.status === "confirmed") {
+          if (pendingOperationId) forgetMutation(pendingOperationId);
           pendingOperationId = undefined;
           return outcome.receipt;
         }
         if (outcome.status === "outcome-unknown") {
           pendingOperationId = outcome.operationId;
-          if (abandoned) forgetMutation(outcome.operationId);
           throw new Error("Unconfirmed capture");
         }
         throw outcome.error;
@@ -185,10 +184,7 @@ export function useTaskMutations() {
               : await submitMutation(
                   async (operationId, epoch) => {
                     const receipt = await createTagApi(tagBody, operationId, epoch);
-                    if (
-                      receipt.event.operation_id !== operationId ||
-                      !tagFromReceipt(receipt)?.id
-                    ) {
+                    if (!tagFromReceipt(receipt)?.id) {
                       throw new NetworkError("The tag receipt could not be verified.");
                     }
                     return receipt;
@@ -229,10 +225,7 @@ export function useTaskMutations() {
               : await submitMutation(
                   async (operationId, epoch) => {
                     const receipt = await createTaskApi(frozen, operationId, epoch);
-                    if (
-                      receipt.event.operation_id !== operationId ||
-                      !taskFromCommittedEvent(receipt.event)?.id
-                    ) {
+                    if (!taskFromCommittedEvent(receipt.event)?.id) {
                       throw new NetworkError("The task receipt could not be verified.");
                     }
                     return receipt;
@@ -241,13 +234,12 @@ export function useTaskMutations() {
                     scope: scope ?? undefined,
                     replay: true,
                     undoLabel: "Add task",
-                    successToast: (receipt) =>
-                      captureConfirmation(
-                        taskFromCommittedEvent(receipt.event)!,
-                        origin,
-                        asOfDate,
-                        projects,
-                      ),
+                    successToast: (receipt) => {
+                      const task = taskFromCommittedEvent(receipt.event);
+                      return task
+                        ? captureConfirmation(task, origin, asOfDate, projects)
+                        : { message: "Task added" };
+                    },
                   },
                 );
             confirm(outcome);
@@ -259,7 +251,6 @@ export function useTaskMutations() {
           }
         },
         forget() {
-          abandoned = true;
           if (pendingOperationId) forgetMutation(pendingOperationId);
         },
       };
@@ -357,11 +348,11 @@ export function useTaskMutations() {
 
   const applyTemplate = useCallback(
     async (templateId: string, variables?: Array<{ name: string; value: string }>) =>
-      runMutation((opId) => applyTemplateApi({ template_id: templateId, variables }, opId), {
-        undoLabel: "Apply template",
-        successToast: "Task created from template",
-      }),
-    [runMutation],
+      submitMutation(
+        (opId, epoch) => applyTemplateApi({ template_id: templateId, variables }, opId, epoch),
+        { replay: true, undoLabel: "Apply template", successToast: "Task created from template" },
+      ),
+    [submitMutation],
   );
 
   const addRelation = useCallback(

@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettingsResponse, MutationResponse, TaskDto } from "../../api/client";
 import { QuickAddModal } from "../../components/QuickAddModal";
+import { FormDraftProvider } from "../../context/FormDrafts";
 import { TaskDetailPanel } from "../../components/TaskDetailPanel";
 import { KeyboardTab } from "./KeyboardTab";
 import { TWO_KEY_CHORD_TIMEOUT_MS } from "./keyboardShortcuts";
@@ -177,6 +178,8 @@ async function flush() {
 describe("settings parity integrations", () => {
   let container: HTMLDivElement;
   let root: Root;
+  const renderForm = (children: React.ReactNode) =>
+    root.render(createElement(FormDraftProvider, { children }));
 
   beforeEach(() => {
     settingsSnapshot = baseSettings();
@@ -339,7 +342,7 @@ describe("settings parity integrations", () => {
 
     const onManage = vi.fn();
     act(() => {
-      root.render(
+      renderForm(
         createElement(QuickAddModal, {
           open: true,
           onClose: vi.fn(),
@@ -366,7 +369,7 @@ describe("settings parity integrations", () => {
   it("hides TaskDetail focus action when focus mode is disabled", () => {
     settingsSnapshot.features.focus_mode_enabled = false;
     act(() => {
-      root.render(
+      renderForm(
         createElement(TaskDetailPanel, {
           task: makeTask(),
           onClose: vi.fn(),
@@ -380,7 +383,7 @@ describe("settings parity integrations", () => {
   it("deletes directly when confirm_before_delete is false", async () => {
     settingsSnapshot.task_defaults.confirm_before_delete = false;
     act(() => {
-      root.render(
+      renderForm(
         createElement(TaskDetailPanel, {
           task: makeTask(),
           onClose: vi.fn(),
@@ -399,7 +402,7 @@ describe("settings parity integrations", () => {
   it("uses ConfirmDialog when confirm_before_delete is true", async () => {
     settingsSnapshot.task_defaults.confirm_before_delete = true;
     act(() => {
-      root.render(
+      renderForm(
         createElement(TaskDetailPanel, {
           task: makeTask(),
           onClose: vi.fn(),

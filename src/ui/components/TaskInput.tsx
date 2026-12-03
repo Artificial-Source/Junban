@@ -3,9 +3,10 @@ import type { FormEvent } from "react";
 import { Plus } from "lucide-react";
 import type { ProjectDto } from "../api/types";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useFormDraft } from "../context/FormDrafts";
 import { useQuickEntryPreview } from "../hooks/useQuickEntryPreview";
 import { useTaskMutations, type PreparedCapture } from "../hooks/useTaskMutations";
-import { formatMutationError, UNCONFIRMED_SAVE } from "../hooks/useMutations";
+import { formatMutationError, UNCONFIRMED_SAVE, useSaveRecovery } from "../hooks/useMutations";
 import type { AppRoute } from "../hooks/useRouting";
 import { GettingStarted } from "./GettingStarted";
 import {
@@ -16,6 +17,7 @@ import {
 
 interface TaskInputProps {
   origin?: AppRoute | null;
+  draftKey?: string;
   projectDefault?: ProjectDto | null;
   ownerDate?: string | null;
   todayDefault?: boolean;
@@ -29,10 +31,20 @@ interface TaskInputProps {
   onCheckList?: () => void;
 }
 
+const emptyCapture = {
+  value: "",
+  prepared: null as PreparedCapture | null,
+  operationId: null as string | null,
+  adding: false,
+  checkFirst: false,
+  error: null as string | null,
+};
+
 const examples = ["Return library books tomorrow p2", "Water herbs every:weekly"];
 
 export function TaskInput({
   origin = null,
+  draftKey,
   projectDefault = null,
   ownerDate = null,
   todayDefault = false,
@@ -53,17 +65,17 @@ export function TaskInput({
     refreshTaskViews,
   } = useWorkspace();
   const { prepareCapture } = useTaskMutations();
-  const [value, setValue] = useState("");
+  const slot = draftKey ?? projectDefault?.id ?? origin?.name ?? "inline";
+  const [draft, setDraft, clearDraft] = useFormDraft(`capture:${slot}`, emptyCapture);
+  const { value, operationId: unconfirmed, prepared, adding, error } = draft;
   const [composing, setComposing] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const setError = (message: string | null) => setDraft((d) => ({ ...d, error: message }));
   const inputRef = useRef<HTMLInputElement>(null);
-  const textRef = useRef("");
+  const textRef = useRef(value);
+  textRef.current = value;
   const version = useRef(0);
   const isComposing = useRef(false);
   const submitting = useRef(false);
-  const prepared = useRef<PreparedCapture | null>(null);
   const id = useId();
   const { visible, read, invalidate } = useQuickEntryPreview(
     value,
@@ -80,37 +92,43 @@ export function TaskInput({
     : null;
   const previewError =
     !composing && visible?.input === value && "error" in visible ? visible.error : null;
-  const message = error ?? (unconfirmed ? UNCONFIRMED_SAVE : (previewError ?? catalogError));
+  const message =
+    error ??
+    (unconfirmed
+      ? UNCONFIRMED_SAVE
+      : draft.checkFirst
+        ? "Couldn’t confirm the save. Check your list before adding again."
+        : (previewError ?? catalogError));
 
   useEffect(() => {
     if (active && (autoFocusTrigger ?? 0) > 0) inputRef.current?.focus();
   }, [active, autoFocusTrigger]);
-  useLayoutEffect(() => {
-    if (!active) {
+  useLayoutEffect(
+    () => () => {
       version.current++;
       invalidate();
-    }
-  }, [active, invalidate]);
-  useEffect(() => () => prepared.current?.forget(), []);
-  useEffect(() => {
-    if (
-      unconfirmed &&
-      !canRetry &&
-      !adding &&
-      mutationOperations[unconfirmed]?.status !== "pending"
-    ) {
-      prepared.current?.forget();
-      prepared.current = null;
-    }
-  }, [adding, canRetry, mutationOperations, unconfirmed]);
+    },
+    [active, slot, invalidate],
+  );
+  useSaveRecovery(
+    unconfirmed ? mutationOperations[unconfirmed] : undefined,
+    !!unconfirmed && !adding,
+    () => {
+      // A tag may precede the task. Resume from its receipt without another POST.
+      if (prepared && !submitting.current) void save(prepared);
+    },
+    () => {
+      prepared?.forget();
+      setDraft((d) => ({ ...emptyCapture, value: d.value, checkFirst: true }));
+    },
+  );
 
   function update(text: string) {
     if (textRef.current === text) return;
     version.current++;
     invalidate();
     textRef.current = text;
-    setValue(text);
-    setError(null);
+    setDraft((d) => ({ ...d, value: text, error: null, checkFirst: false }));
   }
 
   function fillExample(text: string) {
@@ -119,9 +137,45 @@ export function TaskInput({
     inputRef.current?.focus();
   }
 
+  async function save(change: PreparedCapture) {
+    submitting.current = true;
+    setDraft((d) => ({ ...d, prepared: change, adding: true, error: null, checkFirst: false }));
+    onBusyChange?.(true);
+    try {
+      const result = await change.save();
+      if (result.status === "unconfirmed") {
+        setDraft((d) => ({ ...d, operationId: result.operationId, adding: false }));
+      } else if (result.status === "rejected") {
+        setDraft((d) => ({
+          ...emptyCapture,
+          value: d.value,
+          error: formatMutationError(result.error),
+        }));
+      } else {
+        clearDraft();
+        invalidate();
+        if (showGettingStarted) dismissGettingStarted();
+        if (inputRef.current && active) {
+          if (onAdded) onAdded();
+          else inputRef.current.focus();
+        }
+      }
+    } finally {
+      submitting.current = false;
+      onBusyChange?.(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!active || disabled || submitting.current || isComposing.current || !textRef.current.trim())
+    if (
+      !active ||
+      disabled ||
+      adding ||
+      submitting.current ||
+      isComposing.current ||
+      !textRef.current.trim()
+    )
       return;
     if (unconfirmed && !canRetry) return;
     submitting.current = true;
@@ -129,7 +183,8 @@ export function TaskInput({
     const requestedVersion = version.current;
     const text = textRef.current;
     try {
-      if (!prepared.current) {
+      let change = prepared;
+      if (!change) {
         const result = current ?? (await read(text));
         if (requestedVersion !== version.current || isComposing.current || !inputRef.current)
           return;
@@ -155,7 +210,7 @@ export function TaskInput({
           setError("Couldn’t check today’s date. Try again when your tasks load.");
           return;
         }
-        prepared.current = prepareCapture(
+        change = prepareCapture(
           parsed,
           {
             ...(projectDefault ? { project_id: projectDefault.id } : {}),
@@ -165,27 +220,9 @@ export function TaskInput({
           asOf,
         );
       }
-      setAdding(true);
-      onBusyChange?.(true);
-      const result = await prepared.current.save();
-      if (result.status === "unconfirmed") {
-        setUnconfirmed(result.operationId);
-      } else if (result.status === "rejected") {
-        setError(formatMutationError(result.error));
-        prepared.current = null;
-        setUnconfirmed(null);
-      } else {
-        prepared.current = null;
-        setUnconfirmed(null);
-        update("");
-        if (showGettingStarted) dismissGettingStarted();
-        if (onAdded) onAdded();
-        else inputRef.current?.focus();
-      }
+      await save(change);
     } finally {
       submitting.current = false;
-      setAdding(false);
-      onBusyChange?.(false);
     }
   }
 
@@ -290,20 +327,20 @@ export function TaskInput({
         {message && (
           <p
             id={`${id}-message`}
-            role={error || unconfirmed ? "alert" : undefined}
+            role={error || unconfirmed || draft.checkFirst ? "alert" : undefined}
             className="mt-2 text-xs text-error"
           >
             {message}
           </p>
         )}
-        {unconfirmed && (
+        {(unconfirmed || draft.checkFirst) && (
           <button
             type="button"
             className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
             disabled={adding}
             onClick={() => {
               void refreshTaskViews().catch(() =>
-                setError("Couldn’t refresh the list. The save is still unconfirmed."),
+                setError("Couldn’t refresh the list. Check it before adding again."),
               );
               onCheckList?.();
             }}

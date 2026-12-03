@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type { TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
@@ -48,7 +49,7 @@ test("Today shows defaults and one destination toast; Show preserves receipt Und
   expect((await tasks()).map(({ title }) => title)).toEqual(["Take out recycling"]);
 });
 
-test("discarded tag and task replies replay the exact original key and resolved body", async ({
+test("checking another list keeps the draft and retries the same tag and task writes", async ({
   page,
 }) => {
   const calls: Array<{ path: string; key: string | undefined; body: string | null }> = [];
@@ -58,15 +59,17 @@ test("discarded tag and task replies replay the exact original key and resolved 
       if (request.method() !== "POST") return route.continue();
       const first = !calls.some((call) => call.path === path);
       calls.push({ path, body: request.postData(), key: request.headers()["idempotency-key"] });
+      if (first) return route.abort("connectionreset");
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      if (first) return route.abort("failed");
       await route.fulfill({ response });
     });
   };
   await recordLostFirstReply("tags");
   await recordLostFirstReply("tasks");
+  const stream = page.waitForResponse(/\/api\/v1\/events\?/);
   await open(page, "/inbox");
+  await stream;
   const input = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
   const raw = "Pick up keys tomorrow #errands";
   await input.fill(raw);
@@ -74,6 +77,10 @@ test("discarded tag and task replies replay the exact original key and resolved 
   expect(calls).toEqual([]);
   await input.press("Enter");
   await expect(page.getByText(/Couldn’t confirm the save/)).toBeVisible();
+  await expect(input).toHaveValue(raw);
+  await page.getByRole("button", { name: "Check the list" }).click();
+  await page.getByRole("link", { name: "Upcoming", exact: true }).click();
+  await page.getByRole("link", { name: "Inbox", exact: true }).click();
   await expect(input).toHaveValue(raw);
   const retry = page.getByRole("button", { name: "Retry same change", exact: true });
   await retry.click();
@@ -96,8 +103,77 @@ test("discarded tag and task replies replay the exact original key and resolved 
   await expect(page.getByRole("main").getByText("Pick up keys", { exact: true })).toBeVisible();
 });
 
+test("a live commit confirms a lost create reply and offers Undo without a second POST", async ({
+  page,
+}) => {
+  let creates = 0;
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    creates++;
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  const stream = page.waitForResponse(/\/api\/v1\/events\?/);
+  await open(page, "/inbox");
+  await stream;
+  const input = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
+  await input.fill("Pick up keys");
+  await input.press("Enter");
+  await expect(input).toBeEmpty();
+  await expect(page.getByText("Task added", { exact: true })).toHaveCount(1);
+  expect((await tasks()).map((task) => task.title)).toEqual(["Pick up keys"]);
+  expect(creates).toBe(1);
+  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+  await expect.poll(async () => (await tasks()).length).toBe(0);
+});
+
 test.describe("phone capture", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("Apply again after an empty template receipt sends the original key and values", async ({
+    page,
+  }) => {
+    const response = await fetch(`${server.baseUrl}/api/v1/templates`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${server.token}`,
+        Origin: server.baseUrl,
+        "Content-Type": "application/json",
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify({ name: "Agenda", title: "Prepare {{meeting}}" }),
+    });
+    expect(response.ok()).toBe(true);
+    const attempts: Array<{ key: string | undefined; body: string | null }> = [];
+    await page.route("**/api/v1/templates/apply", (route) => {
+      const request = route.request();
+      attempts.push({ key: request.headers()["idempotency-key"], body: request.postData() });
+      return attempts.length === 1 ? route.fulfill({ status: 204 }) : route.continue();
+    });
+    const stream = page.waitForResponse(/\/api\/v1\/events\?/);
+    await open(page, "/calendar");
+    await stream;
+    const add = page
+      .getByRole("navigation", { name: "Mobile navigation" })
+      .getByRole("button", { name: "Add task" });
+    await add.tap();
+    const dialog = page.getByRole("dialog", { name: "Quick Add" });
+    await dialog.getByRole("button", { name: "Templates" }).tap();
+    await dialog.getByRole("button", { name: /Agenda/ }).tap();
+    await dialog.getByRole("textbox", { name: "meeting" }).fill("Monday review");
+    await dialog.getByRole("button", { name: "Create task" }).tap();
+    await expect(dialog.getByRole("alert")).toContainText("Check your list before applying again");
+    await dialog.getByRole("button", { name: "Check the list" }).tap();
+    await add.tap();
+    await expect(dialog.getByRole("textbox", { name: "meeting" })).toHaveValue("Monday review");
+    await dialog.getByRole("button", { name: "Apply again" }).tap();
+    await expect(dialog).toBeHidden();
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.key).toBeTruthy();
+    expect(attempts[0]).toEqual(attempts[1]);
+    expect((await tasks()).map((task) => task.title)).toEqual(["Prepare Monday review"]);
+  });
   test("inline and modal correction return focus to the source without submitting", async ({
     page,
   }) => {

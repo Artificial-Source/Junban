@@ -16,7 +16,9 @@ pnpm build
 cargo run --locked -p junban-server -- --data-dir ./data --web-dir ./dist
 ```
 
-The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access and desktop development builds. Those builds aren't publisher-signed releases.
+The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access.
+
+These instructions build from source. This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
 
 ### Try one task and one backup
 

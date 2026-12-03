@@ -3,6 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskInput } from "./TaskInput";
 import { Inbox } from "../views/Inbox";
+import { QuickAddModal } from "./QuickAddModal";
+import { FormDraftProvider } from "../context/FormDrafts";
+import type { MutationOperation } from "../hooks/useMutations";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -10,6 +13,7 @@ const parse = vi.fn();
 const prepare = vi.fn();
 const save = vi.fn();
 const refreshTaskViews = vi.fn().mockResolvedValue(undefined);
+let operations: Record<string, MutationOperation>;
 const taskQuery = {
   tasks: [],
   loading: false,
@@ -32,7 +36,7 @@ vi.mock("../hooks/useTaskMutations", () => ({
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
     catalog: { projects: [], tags: [] },
-    mutationOperations: { "create-1": { status: "outcome-unknown", canRetry: true } },
+    mutationOperations: operations,
     showGettingStarted: false,
     refreshTaskViews,
   }),
@@ -41,6 +45,10 @@ vi.mock("../context/WorkspaceContext", () => ({
 let container: HTMLDivElement;
 let root: Root;
 let input: HTMLInputElement;
+
+function render(children: React.ReactNode) {
+  root.render(createElement(FormDraftProvider, { children }));
+}
 
 function edit(text: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
@@ -58,7 +66,8 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  act(() => root.render(createElement(TaskInput)));
+  operations = { "create-1": { status: "outcome-unknown", canRetry: true } };
+  act(() => render(createElement(TaskInput)));
   input = container.querySelector("input")!;
   parse.mockReset();
   save.mockReset().mockResolvedValue({ status: "confirmed" });
@@ -103,7 +112,7 @@ it("shows pending metadata before submitting and restores all duplicate source w
 
 it("adds an undated task to the owner's new day while Today still shows yesterday", async () => {
   act(() =>
-    root.render(
+    render(
       createElement(TaskInput, {
         origin: { name: "today" },
         todayDefault: true,
@@ -197,9 +206,33 @@ it("keeps an unconfirmed draft locked and replays without parsing or preparing a
   expect(input.value).toBe("");
 });
 
+it("reopens Quick Add with an editable draft after its retry expires; Enter starts a new save", async () => {
+  const onClose = vi.fn();
+  const show = (open: boolean) =>
+    act(() => render(createElement(QuickAddModal, { open, onClose })));
+  show(true);
+  input = container.querySelector("input")!;
+  parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
+  save.mockResolvedValueOnce({ status: "unconfirmed", operationId: "create-1" });
+  act(() => edit("Read"));
+  await act(async () => submit());
+  expect(input.readOnly).toBe(true);
+  show(false);
+  operations = {};
+  show(true);
+  expect(input.readOnly).toBe(false);
+  expect(input.value).toBe("Read");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Check your list before adding again",
+  );
+  await act(async () => submit());
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(input.value).toBe("");
+});
+
 it("keeps the same focused Inbox draft and retry across a failed task-list refresh", async () => {
   const props = { selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn() };
-  const renderInbox = () => act(() => root.render(createElement(Inbox, props)));
+  const renderInbox = () => act(() => render(createElement(Inbox, props)));
   renderInbox();
   input = container.querySelector("input")!;
   parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });

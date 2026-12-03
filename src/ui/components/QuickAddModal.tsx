@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { TaskInput } from "./TaskInput";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { formatMutationError, useSaveRecovery } from "../hooks/useMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { extractTemplateVariables } from "../lib/templateVariables";
 import type { TemplateDto } from "../api/client";
@@ -22,7 +23,8 @@ interface QuickAddModalProps {
 }
 
 export function QuickAddModal({ open, onClose, origin, onManageTemplates }: QuickAddModalProps) {
-  const { catalog } = useWorkspace();
+  const { catalog, mutationOperations, retryMutation, forgetMutation, refreshTaskViews } =
+    useWorkspace();
   const { applyTemplate } = useTaskMutations();
   const [submitting, setSubmitting] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
@@ -32,6 +34,8 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
   const [pendingTemplate, setPendingTemplate] = useState<TemplateDto | null>(null);
   const [variableValues, setVariableValues] = useState<Record<string, string>>({});
   const [variableError, setVariableError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const applying = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const examplesButton = useRef<HTMLButtonElement>(null);
   const templatesButton = useRef<HTMLButtonElement>(null);
@@ -52,17 +56,16 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
     setPendingTemplate(null);
     setVariableValues({});
     setVariableError(null);
+    setUnconfirmed(null);
   }, []);
 
   // Reset transient UI when the modal closes.
   useEffect(() => {
     if (!open) {
-      setShowTemplates(false);
+      setShowTemplates(!!pendingTemplate);
       setShowExamples(false);
-      resetVariableState();
-      setSubmitting(false);
     }
-  }, [open, resetVariableState]);
+  }, [open, pendingTemplate]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -73,14 +76,38 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
     return () => viewport.removeEventListener("resize", update);
   }, [open]);
 
+  useSaveRecovery(
+    unconfirmed ? mutationOperations[unconfirmed] : undefined,
+    !!unconfirmed && !submitting,
+    () => {
+      forgetMutation(unconfirmed!);
+      resetVariableState();
+      if (open) onClose();
+    },
+    () => {
+      forgetMutation(unconfirmed!);
+      setUnconfirmed(null);
+      setVariableError("Couldn’t confirm the save. Check your list before applying again.");
+    },
+  );
+
   const commitTemplate = useCallback(
     async (template: TemplateDto, variables: Array<{ name: string; value: string }>) => {
+      if (applying.current) return;
+      applying.current = true;
       setSubmitting(true);
       setVariableError(null);
       try {
-        const result = await applyTemplate(template.id, variables);
-        if (!result) {
-          setVariableError("Could not apply template.");
+        const result = unconfirmed
+          ? await retryMutation(unconfirmed)
+          : await applyTemplate(template.id, variables);
+        if (result.status === "outcome-unknown") {
+          setUnconfirmed(result.operationId);
+          setVariableError("Couldn’t confirm the save. Check your list before applying again.");
+          return;
+        }
+        if (result.status === "rejected") {
+          setVariableError(formatMutationError(result.error));
           return;
         }
         resetVariableState();
@@ -88,20 +115,21 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
       } catch (err) {
         setVariableError(err instanceof Error ? err.message : "Could not apply template.");
       } finally {
+        applying.current = false;
         setSubmitting(false);
       }
     },
-    [applyTemplate, onClose, resetVariableState],
+    [applyTemplate, onClose, resetVariableState, retryMutation, unconfirmed],
   );
 
   const handleSelectTemplate = useCallback(
     (template: TemplateDto) => {
       const names = extractTemplateVariables(template.title, template.description);
+      setPendingTemplate(template);
       if (names.length === 0) {
         void commitTemplate(template, []);
         return;
       }
-      setPendingTemplate(template);
       setVariableValues(Object.fromEntries(names.map((name) => [name, ""])));
       setVariableError(null);
     },
@@ -126,6 +154,10 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || busy || e.isComposing || e.defaultPrevented) return;
       e.preventDefault();
+      if (unconfirmed || variableError) {
+        onClose();
+        return;
+      }
       if (pendingTemplate) {
         resetVariableState();
         templatesButton.current?.focus();
@@ -140,11 +172,20 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose, busy, pendingTemplate, resetVariableState, showExamples]);
+  }, [
+    open,
+    onClose,
+    busy,
+    pendingTemplate,
+    resetVariableState,
+    showExamples,
+    unconfirmed,
+    variableError,
+  ]);
 
-  const variablesComplete =
-    pendingVariables.length > 0 &&
-    pendingVariables.every((name) => (variableValues[name] ?? "").trim().length > 0);
+  const variablesComplete = pendingVariables.every(
+    (name) => (variableValues[name] ?? "").trim().length > 0,
+  );
 
   return (
     <div
@@ -184,10 +225,7 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
             <button
               type="button"
               ref={templatesButton}
-              onClick={() => {
-                setShowTemplates((v) => !v);
-                if (showTemplates) resetVariableState();
-              }}
+              onClick={() => setShowTemplates((v) => !v)}
               disabled={busy}
               aria-expanded={showTemplates}
               className="min-h-[44px] rounded-md px-2 text-xs text-accent-foreground hover:underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-6 md:px-1"
@@ -207,6 +245,7 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
         </div>
         <div className="px-4 pb-4">
           <TaskInput
+            draftKey="quick-add"
             origin={origin}
             active={open}
             disabled={submitting}
@@ -254,7 +293,7 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
                               required
                               autoComplete="off"
                               value={variableValues[name] ?? ""}
-                              disabled={submitting}
+                              readOnly={submitting || !!unconfirmed}
                               onChange={(e) => {
                                 setVariableValues((prev) => ({ ...prev, [name]: e.target.value }));
                                 if (variableError) setVariableError(null);
@@ -274,10 +313,18 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
                       <button
                         type="button"
                         disabled={submitting}
-                        onClick={resetVariableState}
+                        onClick={() => {
+                          if (!unconfirmed) return resetVariableState();
+                          void refreshTaskViews().catch(() =>
+                            setVariableError(
+                              "Couldn’t refresh the list. Check it before applying again.",
+                            ),
+                          );
+                          onClose();
+                        }}
                         className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface disabled:opacity-50"
                       >
-                        Back
+                        {unconfirmed ? "Check the list" : "Back"}
                       </button>
                       <button
                         type="submit"
@@ -285,7 +332,7 @@ export function QuickAddModal({ open, onClose, origin, onManageTemplates }: Quic
                         disabled={submitting || !variablesComplete}
                         className="rounded-md bg-accent-action px-2.5 py-1 text-xs font-medium text-on-accent-action disabled:opacity-50"
                       >
-                        Create task
+                        {unconfirmed ? "Apply again" : "Create task"}
                       </button>
                     </div>
                   </div>

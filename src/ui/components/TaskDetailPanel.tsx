@@ -51,15 +51,22 @@ import {
   taskFromCommittedEvent,
   type ReminderOccurrenceDto,
   type PatchTaskRequest,
+  type MutationResponse,
 } from "../api/client";
 import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
 import { wouldCreateParentCycle } from "../lib/taskHierarchy";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDetail";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useFormDraft } from "../context/FormDrafts";
 import { requestNotificationPermissionNonBlocking } from "../hooks/useReminderDelivery";
 import { formatRecurrenceLabel } from "../lib/recurrence";
-import { formatMutationError, UNCONFIRMED_SAVE, type MutationOutcome } from "../hooks/useMutations";
+import {
+  formatMutationError,
+  UNCONFIRMED_SAVE,
+  useSaveRecovery,
+  type MutationOutcome,
+} from "../hooks/useMutations";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RecurrencePicker } from "./RecurrencePicker";
 import { RecurrencePreview } from "./RecurrencePreview";
@@ -104,6 +111,49 @@ interface TaskDetailPanelProps {
   phase3VisualFixture?: boolean;
 }
 
+const readyToSave = {
+  busy: false,
+  operationId: null as string | null,
+  notice: null as string | null,
+};
+
+function useDetailSave(key: string, onSaved: (receipt: MutationResponse) => void) {
+  const [state, setState, clear] = useFormDraft(key, readyToSave);
+  const { mutationOperations, forgetMutation } = useWorkspace();
+  const { operationId, busy } = state;
+  useSaveRecovery(
+    operationId ? mutationOperations[operationId] : undefined,
+    !!operationId && !busy,
+    (receipt) => {
+      forgetMutation(operationId!);
+      clear();
+      onSaved(receipt);
+    },
+    () => {
+      forgetMutation(operationId!);
+      setState({
+        ...readyToSave,
+        notice: "Couldn’t confirm the save. Check your list before saving again.",
+      });
+    },
+  );
+  return {
+    ...state,
+    start: () => setState((s) => ({ ...s, busy: true, notice: null })),
+    finish: () => setState((s) => (s.busy ? { ...s, busy: false } : s)),
+    settle(result: MutationOutcome) {
+      if (result.status === "outcome-unknown") {
+        setState({ busy: false, operationId: result.operationId, notice: UNCONFIRMED_SAVE });
+      } else if (result.status === "rejected") {
+        setState({ ...readyToSave, notice: formatMutationError(result.error) });
+      } else {
+        clear();
+        onSaved(result.receipt);
+      }
+    },
+  };
+}
+
 export function TaskDetailPanel({
   task,
   authorityEpoch = 0,
@@ -124,7 +174,7 @@ export function TaskDetailPanel({
     submitMutation,
     retryMutation,
     getMutationScope,
-    mutationOperations,
+    refreshTaskViews,
   } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
@@ -148,17 +198,18 @@ export function TaskDetailPanel({
     void reloadActivity();
   }, [reloadComments, reloadActivity]);
 
-  const [edit, setEdit] = useState(() => {
-    const initial = draftFromTask(task);
-    return { committed: task, base: initial, draft: initial };
-  });
-  const { committed, base, draft: localDraft } = edit;
+  const [committed, setCommitted] = useState(task);
+  const [changes, setChanges, clearChanges] = useFormDraft<{
+    base: TaskDraft;
+    draft: TaskDraft;
+  } | null>(`task:${task.id}:draft`, null);
   const latestDraft = draftFromTask(committed);
-  const { draft, conflicts } = mergeTaskDraft(base, localDraft, latestDraft);
+  const base = changes?.base ?? latestDraft;
+  const localDraft = changes?.draft ?? latestDraft;
+  const { draft, base: editBase, conflicts } = mergeTaskDraft(base, localDraft, latestDraft);
   const [editingDescription, setEditingDescription] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unconfirmedEdit, setUnconfirmedEdit] = useState<string | null>(null);
   const savingEdit = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
@@ -179,13 +230,13 @@ export function TaskDetailPanel({
   const [relationTitles, setRelationTitles] = useState<Map<string, string>>(new Map());
   const [resourceError, setResourceError] = useState<string | null>(null);
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false);
-  const [reminderInput, setReminderInput] = useState(() =>
-    localDateTimeInputFromInstant(task.remind_at),
+  const [reminderDraft, setReminderInput, clearReminderInput] = useFormDraft<string | null>(
+    `task:${task.id}:reminder-time`,
+    null,
   );
+  const reminderInput = reminderDraft ?? localDateTimeInputFromInstant(committed.remind_at);
   const [reminderOccurrences, setReminderOccurrences] = useState<ReminderOccurrenceDto[]>([]);
   const [reminderError, setReminderError] = useState<string | null>(null);
-  const [unconfirmedReminder, setUnconfirmedReminder] = useState<string | null>(null);
-  const [savingReminder, setSavingReminder] = useState(false);
   const reminderSaving = useRef(false);
   const reminderTrigger = useRef<HTMLButtonElement>(null);
   const recurrenceTrigger = useRef<HTMLButtonElement>(null);
@@ -195,49 +246,60 @@ export function TaskDetailPanel({
   const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const edit = { committed, base: editBase, draft };
   const editRef = useRef(edit);
   const lastAuthorityEpoch = useRef(authorityEpoch);
   editRef.current = edit;
-  const publishEdit = useCallback((next: typeof edit) => {
-    editRef.current = next;
-    setEdit(next);
-  }, []);
+  const publishEdit = useCallback(
+    (next: typeof edit) => {
+      editRef.current = next;
+      setCommitted(next.committed);
+      if (next.base === next.draft) clearChanges();
+      else setChanges({ base: next.base, draft: next.draft });
+    },
+    [setChanges, clearChanges],
+  );
   const adoptSnapshot = useCallback(
     (next: TaskDto, allowLowerRevision = false) => {
       const current = editRef.current;
       if (next.id !== current.committed.id) return;
+      if (next === current.committed) return;
       if (!allowLowerRevision && next.revision < current.committed.revision) return;
-      const merged = mergeTaskDraft(current.base, current.draft, draftFromTask(next));
-      publishEdit({ committed: next, base: merged.base, draft: merged.draft });
+      const latest = draftFromTask(next);
+      const merged = mergeTaskDraft(current.base, current.draft, latest);
+      // Unchanged fields in the merge come directly from the new snapshot.
+      const dirty = (Object.keys(latest) as (keyof TaskDraft)[]).some(
+        (key) => merged.draft[key] !== latest[key],
+      );
+      publishEdit(
+        dirty
+          ? { committed: next, base: merged.base, draft: merged.draft }
+          : { committed: next, base: latest, draft: latest },
+      );
     },
     [publishEdit],
   );
 
-  // Full reset only when the opened task identity changes.
-  useEffect(() => {
-    const initial = draftFromTask(task);
-    publishEdit({ committed: task, base: initial, draft: initial });
-    setError(null);
+  const editSave = useDetailSave(`task:${task.id}:edit-save`, (receipt) => {
     setEditingDescription(false);
-    setConfirmDelete(false);
-    setNewComment("");
-    setParentSearch("");
-    setParentResults([]);
-    setShowParentSearch(false);
-    setSubtaskTitle("");
-    if (__JUNBAN_QA__) setFixtureAddingSubtask(false);
-    setRelSearch("");
-    setRelResults([]);
-    setShowRelSearch(false);
-    setRelationTitles(new Map());
-    setResourceError(null);
-    setSubtasksExpanded(true);
-    setEditingReminder(false);
-    setReminderError(null);
-    setUnconfirmedReminder(null);
-    setUnconfirmedEdit(null);
-    setShowRecurrencePicker(false);
-  }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps -- identity-only reset
+    const snapshot = taskFromCommittedEvent(receipt.event);
+    if (snapshot) adoptSnapshot(snapshot);
+  });
+  const reminderSave = useDetailSave(`task:${task.id}:reminder-save`, (receipt) => {
+    clearReminderInput();
+    const snapshot = taskFromCommittedEvent(receipt.event);
+    if (snapshot) adoptSnapshot(snapshot);
+  });
+  const unconfirmedEdit = editSave.operationId;
+  const pending = pendingAction || editSave.busy;
+  const unconfirmedReminder = reminderSave.operationId;
+  const savingReminder = reminderSave.busy;
+  const checkList = () => {
+    void refreshTaskViews().catch(() =>
+      setError("Couldn’t refresh the list. Check it before saving again."),
+    );
+    onClose();
+  };
 
   // Only the shell's fenced prop may replace a snapshot with a lower revision.
   useEffect(() => {
@@ -497,7 +559,7 @@ export function TaskDetailPanel({
     };
 
     savingEdit.current = true;
-    setPending(true);
+    editSave.start();
     setError(null);
     try {
       let result: MutationOutcome;
@@ -534,21 +596,12 @@ export function TaskDetailPanel({
         return;
       }
       if (editRef.current.committed.id !== committed.id) return;
-      if (result.status === "outcome-unknown") {
-        setUnconfirmedEdit(result.operationId);
-      } else if (result.status === "rejected") {
-        setError(formatMutationError(result.error));
-      } else {
-        setUnconfirmedEdit(null);
-        setEditingDescription(false);
-        const snapshot = taskFromCommittedEvent(result.receipt.event);
-        if (snapshot) adoptSnapshot(snapshot);
-      }
+      editSave.settle(result);
     } catch {
       setError("Could not save changes.");
     } finally {
       savingEdit.current = false;
-      setPending(false);
+      editSave.finish();
     }
   };
 
@@ -702,10 +755,6 @@ export function TaskDetailPanel({
   const titleOf = (id: string) => relationTitles.get(id) ?? id;
 
   useEffect(() => {
-    setReminderInput(localDateTimeInputFromInstant(committed.remind_at));
-  }, [committed.id, committed.remind_at]);
-
-  useEffect(() => {
     let cancelled = false;
     void listTaskReminders(committed.id)
       .then((response) => {
@@ -722,7 +771,7 @@ export function TaskDetailPanel({
   const saveReminder = async (instant: string | null, snoozing = false) => {
     if (reminderSaving.current) return;
     reminderSaving.current = true;
-    setSavingReminder(true);
+    reminderSave.start();
     setReminderError(null);
     const taskId = committed.id;
     try {
@@ -756,20 +805,12 @@ export function TaskDetailPanel({
             },
           );
       if (editRef.current.committed.id !== taskId) return;
-      if (result.status === "outcome-unknown") {
-        setUnconfirmedReminder(result.operationId);
-      } else if (result.status === "rejected") {
-        setReminderError(formatMutationError(result.error));
-      } else {
-        setUnconfirmedReminder(null);
-        const snapshot = taskFromCommittedEvent(result.receipt.event);
-        if (snapshot) adoptSnapshot(snapshot);
-      }
+      reminderSave.settle(result);
     } catch {
       setReminderError("The reminder could not be saved.");
     } finally {
       reminderSaving.current = false;
-      setSavingReminder(false);
+      reminderSave.finish();
     }
   };
 
@@ -1575,9 +1616,9 @@ export function TaskDetailPanel({
                 </div>
               )}
 
-              {(error || unconfirmedEdit) && (
+              {(error || editSave.notice) && (
                 <p role="alert" className="text-xs text-error">
-                  {unconfirmedEdit ? UNCONFIRMED_SAVE : error}
+                  {error ?? editSave.notice}
                 </p>
               )}
 
@@ -1592,21 +1633,28 @@ export function TaskDetailPanel({
                 {draftDirty && !unconfirmedEdit && !savingEdit.current && (
                   <p className="mb-1 text-xs text-on-surface-muted">Unsaved changes</p>
                 )}
-                {(!unconfirmedEdit || mutationOperations[unconfirmedEdit]?.canRetry || pending) && (
+                {unconfirmedEdit && (
                   <button
                     type="button"
-                    aria-busy={savingEdit.current || undefined}
-                    onClick={() => void handleSave()}
-                    disabled={pending || (!unconfirmedEdit && conflicts.length > 0)}
-                    className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={checkList}
+                    className="mb-2 text-xs text-accent-foreground underline"
                   >
-                    {savingEdit.current
-                      ? "Saving…"
-                      : unconfirmedEdit
-                        ? "Retry same change"
-                        : "Save changes"}
+                    Check the list
                   </button>
                 )}
+                <button
+                  type="button"
+                  aria-busy={savingEdit.current || undefined}
+                  onClick={() => void handleSave()}
+                  disabled={pending || (!unconfirmedEdit && conflicts.length > 0)}
+                  className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingEdit.current
+                    ? "Saving…"
+                    : unconfirmedEdit
+                      ? "Retry same change"
+                      : "Save changes"}
+                </button>
               </div>
             </div>
 
@@ -2012,20 +2060,29 @@ export function TaskDetailPanel({
                         Saving reminder…
                       </p>
                     )}
-                    {(reminderError || unconfirmedReminder) && (
+                    {(reminderError || reminderSave.notice) && (
                       <p role="alert" className="mt-1 text-xs text-error">
-                        {unconfirmedReminder ? UNCONFIRMED_SAVE : reminderError}
+                        {reminderError ?? reminderSave.notice}
                       </p>
                     )}
-                    {unconfirmedReminder && mutationOperations[unconfirmedReminder]?.canRetry && (
-                      <button
-                        type="button"
-                        disabled={savingReminder}
-                        className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
-                        onClick={() => void saveReminder(null)}
-                      >
-                        Retry reminder
-                      </button>
+                    {unconfirmedReminder && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={checkList}
+                          className="min-h-11 px-2 text-xs text-accent-foreground underline"
+                        >
+                          Check the list
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingReminder}
+                          className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+                          onClick={() => void saveReminder(null)}
+                        >
+                          Retry reminder
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

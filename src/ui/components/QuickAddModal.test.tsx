@@ -6,10 +6,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TemplateDto } from "../api/client";
 import { QuickAddModal } from "./QuickAddModal";
+import { FormDraftProvider } from "../context/FormDrafts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const applyTemplate = vi.fn();
+const retryMutation = vi.fn();
 const onClose = vi.fn();
 
 const plainTemplate: TemplateDto = {
@@ -52,7 +54,9 @@ vi.mock("../context/WorkspaceContext", () => ({
       saved_filters: [],
       revision: 1,
     },
-    mutationOperations: {},
+    mutationOperations: { "template-save": { status: "outcome-unknown", canRetry: true } },
+    retryMutation,
+    refreshTaskViews: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -72,7 +76,7 @@ let root: Root;
 
 function render(ui: ReactElement) {
   act(() => {
-    root.render(ui);
+    root.render(createElement(FormDraftProvider, { children: ui }));
   });
 }
 
@@ -80,7 +84,8 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  applyTemplate.mockReset().mockResolvedValue({ event: { revision: 2 } });
+  applyTemplate.mockReset().mockResolvedValue({ status: "confirmed" });
+  retryMutation.mockReset().mockResolvedValue({ status: "confirmed" });
   onClose.mockReset();
 });
 
@@ -92,6 +97,42 @@ afterEach(() => {
 });
 
 describe("QuickAddModal template variables", () => {
+  it("keeps template values and replays the original Apply after checking the list", async () => {
+    const show = (open: boolean) => render(createElement(QuickAddModal, { open, onClose }));
+    const button = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === label,
+      )!;
+    show(true);
+    act(() => button("Templates").click());
+    act(() =>
+      [...container.querySelectorAll("button")]
+        .find((btn) => btn.textContent?.includes("Prep"))!
+        .click(),
+    );
+    const field = (name: string) =>
+      container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    act(() => {
+      setInputValue(field("thing"), "agenda");
+      setInputValue(field("person"), "Lea");
+    });
+    applyTemplate.mockResolvedValueOnce({
+      status: "outcome-unknown",
+      operationId: "template-save",
+    });
+    await act(async () => button("Create task").click());
+    expect(container.textContent).toContain("Check your list before applying again");
+    await act(async () => button("Check the list").click());
+    show(false);
+    show(true);
+    expect(field("thing").value).toBe("agenda");
+    expect(field("person").value).toBe("Lea");
+    await act(async () => button("Apply again").click());
+    expect(retryMutation).toHaveBeenCalledWith("template-save");
+    expect(applyTemplate).toHaveBeenCalledTimes(1);
+    expect(field("thing")).toBeNull();
+  });
+
   it("applies variable-free templates immediately", async () => {
     render(createElement(QuickAddModal, { open: true, onClose }));
 

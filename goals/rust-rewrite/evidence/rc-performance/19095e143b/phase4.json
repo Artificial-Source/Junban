@@ -1,0 +1,918 @@
+{
+  "binary": {
+    "path": "$SOURCE/target/release/junban-server",
+    "sha256": "bbdefec43fb9c3566ecea450669edfbf7b202e7b006aa88fb57ad16f41bcf4a7",
+    "size_bytes": 44126968
+  },
+  "command": {
+    "argv": [
+      "bench-hosted-server.py",
+      "--mode",
+      "phase4",
+      "--seeder",
+      "$SOURCE/target/release/junban-scale-seed",
+      "--server",
+      "$SOURCE/target/release/junban-server",
+      "--web-dir",
+      "$SOURCE/dist",
+      "--output",
+      "$RUN/reports/phase4.json"
+    ],
+    "cwd": "$SOURCE"
+  },
+  "evidence_status": "authoritative_passed",
+  "host": {
+    "cpu_count": 20,
+    "cpu_model": "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz",
+    "git_commit": "19095e143b78c5c89053cf3e447154288e13fd23",
+    "git_dirty": false,
+    "kernel": "7.0.0-44-generic",
+    "machine": "x86_64",
+    "os": "Linux 7.0.0-44-generic x86_64",
+    "rustc_version": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "protocol": {
+    "authoritative": true,
+    "bind": "127.0.0.1:0",
+    "budget_basis": "task-count/integrity checks plus frozen 24 MiB post-restore warm / 32 MiB peak; throughput is recorded without a separate invented latency budget",
+    "cgroup": "transient systemd --user service with MemoryAccounting=yes",
+    "driver_outside_cgroup": true,
+    "http_timeout_seconds": 180.0,
+    "mode": "phase4",
+    "name": "junban-phase4-data-v1",
+    "notes": [
+      "Seeder writes the fixture before server start; seed duration is outside the cgroup.",
+      "Each sample restarts the release server on the restored profile in a fresh cgroup.",
+      "Operation peak memory is the max cgroup current sampled while the request runs.",
+      "Quick mode (500 tasks / 1 sample) validates the harness only."
+    ],
+    "operations": [
+      "export_json_stream",
+      "backup_stream",
+      "restore_stream",
+      "post_restore_warm"
+    ],
+    "peak_memory_ceiling_mib": 32.0,
+    "profile_mode": "0700",
+    "quick": false,
+    "regression_rule": "a per-phase warm-median increase above the larger of 20% or 2 MiB requires measured explanation and explicit acceptance; final 24/32 MiB ceilings cannot be waived",
+    "samples": 3,
+    "seeder": "junban-scale-seed --task-count N (scale-bench feature; outside measured cgroup)",
+    "seeder_outside_cgroup": true,
+    "settle_seconds": 2.0,
+    "streaming": {
+      "backup": "GET /api/v1/backup \u2192 driver temp file via copyfileobj",
+      "export": "GET /api/v1/exports/tasks?format=json \u2192 driver temp file via copyfileobj",
+      "restore": "POST /api/v1/backup/restore from on-disk backup file handle (no payload materialization)"
+    },
+    "task_count": 10000,
+    "token": "deterministic per sample, pre-written owner-only access-token",
+    "variance_rule": "same-commit warm median must remain within the larger of 15% or 1 MiB; otherwise repeat on an idle host and retain both reports",
+    "version": 1,
+    "warm_memory_ceiling_mib": 24.0
+  },
+  "run_id": "a4e5fd3e4bfc",
+  "samples": [
+    {
+      "backup": {
+        "bytes": 7385390,
+        "cgroup_absolute_peak_bytes": 26460160,
+        "cgroup_absolute_peak_mib": 25.2344,
+        "cgroup_current_bytes": 12328960,
+        "cgroup_current_mib": 11.7578,
+        "cgroup_peak_bytes": 26460160,
+        "cgroup_peak_mib": 25.2344,
+        "content_disposition": "attachment; filename=\"junban-2026-12-03T11-18-21.075161254Z.junban-backup\"",
+        "content_type": "application/octet-stream",
+        "elapsed_ms": 771.7330470040906,
+        "http_status": 200,
+        "memory_sample_count": 26,
+        "throughput_mib_s": 9.1265,
+        "validation": {
+          "magic": "JNBK",
+          "manifest_len": 252,
+          "payload_len": 7385088,
+          "size_bytes": 7385390,
+          "version": 1
+        }
+      },
+      "cleanup_success": true,
+      "export_json": {
+        "bytes": 982503,
+        "cgroup_absolute_peak_bytes": 10428416,
+        "cgroup_absolute_peak_mib": 9.9453,
+        "cgroup_current_bytes": 6959104,
+        "cgroup_current_mib": 6.6367,
+        "cgroup_peak_bytes": 10166272,
+        "cgroup_peak_mib": 9.6953,
+        "content_disposition": "attachment; filename=\"junban-tasks.json\"",
+        "content_type": "application/json; charset=utf-8",
+        "elapsed_ms": 465.80171000096016,
+        "http_status": 200,
+        "memory_sample_count": 16,
+        "throughput_mib_s": 2.0116,
+        "validation": {
+          "format": "junban_tasks",
+          "project_count": 10,
+          "tag_count": 20,
+          "task_count": 10000,
+          "version": 1
+        }
+      },
+      "idle": {
+        "cgroup_current_bytes": 6410240,
+        "cgroup_current_mib": 6.1133,
+        "cgroup_peak_bytes": 8105984,
+        "cgroup_peak_mib": 7.7305,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-00 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 3237480,
+        "process_count": 1,
+        "pss_bytes": 19248128,
+        "pss_mib": 18.3564,
+        "rss_bytes": 21991424,
+        "rss_mib": 20.9727
+      },
+      "integrity": {
+        "backup_payload_len": 7385088,
+        "expected_task_count": 10000,
+        "export_task_count": 10000,
+        "passed": true,
+        "restart_required": true,
+        "restored_task_count": 10000
+      },
+      "post_restore": {
+        "profile_revision": 1,
+        "sqlite": {
+          "junban.sqlite3": 7385088,
+          "junban.sqlite3-shm": 32768,
+          "junban.sqlite3-wal": 0,
+          "total_bytes": 7417856
+        },
+        "startup_to_health_ms": 120.77363299613353,
+        "task_count": 10000,
+        "warm": {
+          "cgroup_current_bytes": 8953856,
+          "cgroup_current_mib": 8.5391,
+          "cgroup_peak_bytes": 9474048,
+          "cgroup_peak_mib": 9.0352,
+          "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-00 --web-dir $SOURCE/dist",
+          "exe": "junban-server",
+          "label": "post_restore_warm",
+          "pid": 3237910,
+          "process_count": 1,
+          "pss_bytes": 20963328,
+          "pss_mib": 19.9922,
+          "rss_bytes": 23687168,
+          "rss_mib": 22.5898
+        }
+      },
+      "restore": {
+        "bytes": 7385390,
+        "cgroup_absolute_peak_bytes": 27308032,
+        "cgroup_absolute_peak_mib": 26.043,
+        "cgroup_current_bytes": 11984896,
+        "cgroup_current_mib": 11.4297,
+        "cgroup_peak_bytes": 27308032,
+        "cgroup_peak_mib": 26.043,
+        "elapsed_ms": 1469.652630010387,
+        "http_status": 200,
+        "memory_sample_count": 50,
+        "response": {
+          "restart_required": true
+        },
+        "restart_required": true,
+        "throughput_mib_s": 4.7925
+      },
+      "restore_unit": "junban-phase4-a4e5fd3e4bfc-s00-r.service",
+      "sample_index": 0,
+      "sample_peak_mib": 26.043,
+      "seed": {
+        "as_of_date": "2026-12-03",
+        "duration_ms": 265.83277100000004,
+        "task_count": 10000,
+        "wall_ms": 268.38813099311665
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 7385088,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 0,
+        "total_bytes": 7417856
+      },
+      "startup_to_health_ms": 123.82811000861693,
+      "unit": "junban-phase4-a4e5fd3e4bfc-s00.service",
+      "warm": {
+        "cgroup_current_bytes": 8953856,
+        "cgroup_current_mib": 8.5391,
+        "cgroup_peak_bytes": 9474048,
+        "cgroup_peak_mib": 9.0352,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-00 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "post_restore_warm",
+        "pid": 3237910,
+        "process_count": 1,
+        "pss_bytes": 20963328,
+        "pss_mib": 19.9922,
+        "rss_bytes": 23687168,
+        "rss_mib": 22.5898
+      }
+    },
+    {
+      "backup": {
+        "bytes": 7385391,
+        "cgroup_absolute_peak_bytes": 27029504,
+        "cgroup_absolute_peak_mib": 25.7773,
+        "cgroup_current_bytes": 12685312,
+        "cgroup_current_mib": 12.0977,
+        "cgroup_peak_bytes": 27029504,
+        "cgroup_peak_mib": 25.7773,
+        "content_disposition": "attachment; filename=\"junban-2026-12-03T11-18-28.710436881Z.junban-backup\"",
+        "content_type": "application/octet-stream",
+        "elapsed_ms": 744.3330220121425,
+        "http_status": 200,
+        "memory_sample_count": 25,
+        "throughput_mib_s": 9.4625,
+        "validation": {
+          "magic": "JNBK",
+          "manifest_len": 253,
+          "payload_len": 7385088,
+          "size_bytes": 7385391,
+          "version": 1
+        }
+      },
+      "cleanup_success": true,
+      "export_json": {
+        "bytes": 982503,
+        "cgroup_absolute_peak_bytes": 12214272,
+        "cgroup_absolute_peak_mib": 11.6484,
+        "cgroup_current_bytes": 7639040,
+        "cgroup_current_mib": 7.2852,
+        "cgroup_peak_bytes": 11649024,
+        "cgroup_peak_mib": 11.1094,
+        "content_disposition": "attachment; filename=\"junban-tasks.json\"",
+        "content_type": "application/json; charset=utf-8",
+        "elapsed_ms": 462.12810699944384,
+        "http_status": 200,
+        "memory_sample_count": 16,
+        "throughput_mib_s": 2.0276,
+        "validation": {
+          "format": "junban_tasks",
+          "project_count": 10,
+          "tag_count": 20,
+          "task_count": 10000,
+          "version": 1
+        }
+      },
+      "idle": {
+        "cgroup_current_bytes": 7790592,
+        "cgroup_current_mib": 7.4297,
+        "cgroup_peak_bytes": 9113600,
+        "cgroup_peak_mib": 8.6914,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-01 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 3238172,
+        "process_count": 1,
+        "pss_bytes": 19566592,
+        "pss_mib": 18.6602,
+        "rss_bytes": 22290432,
+        "rss_mib": 21.2578
+      },
+      "integrity": {
+        "backup_payload_len": 7385088,
+        "expected_task_count": 10000,
+        "export_task_count": 10000,
+        "passed": true,
+        "restart_required": true,
+        "restored_task_count": 10000
+      },
+      "post_restore": {
+        "profile_revision": 1,
+        "sqlite": {
+          "junban.sqlite3": 7385088,
+          "junban.sqlite3-shm": 32768,
+          "junban.sqlite3-wal": 0,
+          "total_bytes": 7417856
+        },
+        "startup_to_health_ms": 124.02752600610256,
+        "task_count": 10000,
+        "warm": {
+          "cgroup_current_bytes": 8646656,
+          "cgroup_current_mib": 8.2461,
+          "cgroup_peak_bytes": 8929280,
+          "cgroup_peak_mib": 8.5156,
+          "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-01 --web-dir $SOURCE/dist",
+          "exe": "junban-server",
+          "label": "post_restore_warm",
+          "pid": 3238584,
+          "process_count": 1,
+          "pss_bytes": 20628480,
+          "pss_mib": 19.6729,
+          "rss_bytes": 23375872,
+          "rss_mib": 22.293
+        }
+      },
+      "restore": {
+        "bytes": 7385391,
+        "cgroup_absolute_peak_bytes": 28520448,
+        "cgroup_absolute_peak_mib": 27.1992,
+        "cgroup_current_bytes": 12259328,
+        "cgroup_current_mib": 11.6914,
+        "cgroup_peak_bytes": 28491776,
+        "cgroup_peak_mib": 27.1719,
+        "elapsed_ms": 1190.3693409985863,
+        "http_status": 200,
+        "memory_sample_count": 40,
+        "response": {
+          "restart_required": true
+        },
+        "restart_required": true,
+        "throughput_mib_s": 5.9169
+      },
+      "restore_unit": "junban-phase4-a4e5fd3e4bfc-s01-r.service",
+      "sample_index": 1,
+      "sample_peak_mib": 27.1992,
+      "seed": {
+        "as_of_date": "2026-12-03",
+        "duration_ms": 265.003352,
+        "task_count": 10000,
+        "wall_ms": 267.42309200926684
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 7385088,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 0,
+        "total_bytes": 7417856
+      },
+      "startup_to_health_ms": 120.44903700007126,
+      "unit": "junban-phase4-a4e5fd3e4bfc-s01.service",
+      "warm": {
+        "cgroup_current_bytes": 8646656,
+        "cgroup_current_mib": 8.2461,
+        "cgroup_peak_bytes": 8929280,
+        "cgroup_peak_mib": 8.5156,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-01 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "post_restore_warm",
+        "pid": 3238584,
+        "process_count": 1,
+        "pss_bytes": 20628480,
+        "pss_mib": 19.6729,
+        "rss_bytes": 23375872,
+        "rss_mib": 22.293
+      }
+    },
+    {
+      "backup": {
+        "bytes": 7385391,
+        "cgroup_absolute_peak_bytes": 26566656,
+        "cgroup_absolute_peak_mib": 25.3359,
+        "cgroup_current_bytes": 11665408,
+        "cgroup_current_mib": 11.125,
+        "cgroup_peak_bytes": 19378176,
+        "cgroup_peak_mib": 18.4805,
+        "content_disposition": "attachment; filename=\"junban-2026-12-03T11-18-36.087256546Z.junban-backup\"",
+        "content_type": "application/octet-stream",
+        "elapsed_ms": 761.3125990028493,
+        "http_status": 200,
+        "memory_sample_count": 26,
+        "throughput_mib_s": 9.2515,
+        "validation": {
+          "magic": "JNBK",
+          "manifest_len": 253,
+          "payload_len": 7385088,
+          "size_bytes": 7385391,
+          "version": 1
+        }
+      },
+      "cleanup_success": true,
+      "export_json": {
+        "bytes": 982503,
+        "cgroup_absolute_peak_bytes": 10489856,
+        "cgroup_absolute_peak_mib": 10.0039,
+        "cgroup_current_bytes": 7208960,
+        "cgroup_current_mib": 6.875,
+        "cgroup_peak_bytes": 10170368,
+        "cgroup_peak_mib": 9.6992,
+        "content_disposition": "attachment; filename=\"junban-tasks.json\"",
+        "content_type": "application/json; charset=utf-8",
+        "elapsed_ms": 466.1779299931368,
+        "http_status": 200,
+        "memory_sample_count": 16,
+        "throughput_mib_s": 2.0099,
+        "validation": {
+          "format": "junban_tasks",
+          "project_count": 10,
+          "tag_count": 20,
+          "task_count": 10000,
+          "version": 1
+        }
+      },
+      "idle": {
+        "cgroup_current_bytes": 6283264,
+        "cgroup_current_mib": 5.9922,
+        "cgroup_peak_bytes": 8798208,
+        "cgroup_peak_mib": 8.3906,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-02 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "idle",
+        "pid": 3238783,
+        "process_count": 1,
+        "pss_bytes": 19521536,
+        "pss_mib": 18.6172,
+        "rss_bytes": 22245376,
+        "rss_mib": 21.2148
+      },
+      "integrity": {
+        "backup_payload_len": 7385088,
+        "expected_task_count": 10000,
+        "export_task_count": 10000,
+        "passed": true,
+        "restart_required": true,
+        "restored_task_count": 10000
+      },
+      "post_restore": {
+        "profile_revision": 1,
+        "sqlite": {
+          "junban.sqlite3": 7385088,
+          "junban.sqlite3-shm": 32768,
+          "junban.sqlite3-wal": 0,
+          "total_bytes": 7417856
+        },
+        "startup_to_health_ms": 117.82342800870538,
+        "task_count": 10000,
+        "warm": {
+          "cgroup_current_bytes": 8318976,
+          "cgroup_current_mib": 7.9336,
+          "cgroup_peak_bytes": 8511488,
+          "cgroup_peak_mib": 8.1172,
+          "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-02 --web-dir $SOURCE/dist",
+          "exe": "junban-server",
+          "label": "post_restore_warm",
+          "pid": 3239274,
+          "process_count": 1,
+          "pss_bytes": 20329472,
+          "pss_mib": 19.3877,
+          "rss_bytes": 23117824,
+          "rss_mib": 22.0469
+        }
+      },
+      "restore": {
+        "bytes": 7385391,
+        "cgroup_absolute_peak_bytes": 28385280,
+        "cgroup_absolute_peak_mib": 27.0703,
+        "cgroup_current_bytes": 12587008,
+        "cgroup_current_mib": 12.0039,
+        "cgroup_peak_bytes": 28368896,
+        "cgroup_peak_mib": 27.0547,
+        "elapsed_ms": 1210.8906939974986,
+        "http_status": 200,
+        "memory_sample_count": 41,
+        "response": {
+          "restart_required": true
+        },
+        "restart_required": true,
+        "throughput_mib_s": 5.8166
+      },
+      "restore_unit": "junban-phase4-a4e5fd3e4bfc-s02-r.service",
+      "sample_index": 2,
+      "sample_peak_mib": 27.0703,
+      "seed": {
+        "as_of_date": "2026-12-03",
+        "duration_ms": 268.758865,
+        "task_count": 10000,
+        "wall_ms": 271.1289950093487
+      },
+      "settle_seconds": 2.0,
+      "sqlite": {
+        "junban.sqlite3": 7385088,
+        "junban.sqlite3-shm": 32768,
+        "junban.sqlite3-wal": 0,
+        "total_bytes": 7417856
+      },
+      "startup_to_health_ms": 118.06412400619593,
+      "unit": "junban-phase4-a4e5fd3e4bfc-s02.service",
+      "warm": {
+        "cgroup_current_bytes": 8318976,
+        "cgroup_current_mib": 7.9336,
+        "cgroup_peak_bytes": 8511488,
+        "cgroup_peak_mib": 8.1172,
+        "cmdline": "$SOURCE/target/release/junban-server --bind 127.0.0.1:0 --data-dir $RUN/tmp/junban-phase4-a4e5fd3e4bfc-_mx6j92h/profile-02 --web-dir $SOURCE/dist",
+        "exe": "junban-server",
+        "label": "post_restore_warm",
+        "pid": 3239274,
+        "process_count": 1,
+        "pss_bytes": 20329472,
+        "pss_mib": 19.3877,
+        "rss_bytes": 23117824,
+        "rss_mib": 22.0469
+      }
+    }
+  ],
+  "seeder": {
+    "path": "$SOURCE/target/release/junban-scale-seed",
+    "sha256": "2dc8d81836e92b9ed5c1ea1acd7ab0a025e82e89bf235c67478c7f4d1db7e81d",
+    "size_bytes": 7103216
+  },
+  "summary": {
+    "backup": {
+      "bytes": {
+        "count": 3,
+        "max": 7385391.0,
+        "median": 7385391.0,
+        "min": 7385390.0,
+        "p50": 7385391.0,
+        "p95": 7385391.0,
+        "values": [
+          7385390.0,
+          7385391.0,
+          7385391.0
+        ]
+      },
+      "cgroup_current_mib": {
+        "count": 3,
+        "max": 12.0977,
+        "median": 11.7578,
+        "min": 11.125,
+        "p50": 11.7578,
+        "p95": 12.06371,
+        "values": [
+          11.7578,
+          12.0977,
+          11.125
+        ]
+      },
+      "cgroup_peak_mib": {
+        "count": 3,
+        "max": 25.7773,
+        "median": 25.2344,
+        "min": 18.4805,
+        "p50": 25.2344,
+        "p95": 25.72301,
+        "values": [
+          25.2344,
+          25.7773,
+          18.4805
+        ]
+      },
+      "elapsed_ms": {
+        "count": 3,
+        "max": 771.7330470040906,
+        "max_ms": 771.7330470040906,
+        "median": 761.3125990028493,
+        "min": 744.3330220121425,
+        "min_ms": 744.3330220121425,
+        "p50_ms": 761.3125990028493,
+        "p95_ms": 770.6910022039665,
+        "values": [
+          771.7330470040906,
+          744.3330220121425,
+          761.3125990028493
+        ],
+        "values_ms": [
+          771.7330470040906,
+          744.3330220121425,
+          761.3125990028493
+        ]
+      },
+      "throughput_mib_s": {
+        "count": 3,
+        "max": 9.4625,
+        "median": 9.2515,
+        "min": 9.1265,
+        "p50": 9.2515,
+        "p95": 9.4414,
+        "values": [
+          9.1265,
+          9.4625,
+          9.2515
+        ]
+      }
+    },
+    "budget_passed": true,
+    "cleanup_passed": true,
+    "export_json": {
+      "bytes": {
+        "count": 3,
+        "max": 982503.0,
+        "median": 982503.0,
+        "min": 982503.0,
+        "p50": 982503.0,
+        "p95": 982503.0,
+        "values": [
+          982503.0,
+          982503.0,
+          982503.0
+        ]
+      },
+      "cgroup_current_mib": {
+        "count": 3,
+        "max": 7.2852,
+        "median": 6.875,
+        "min": 6.6367,
+        "p50": 6.875,
+        "p95": 7.24418,
+        "values": [
+          6.6367,
+          7.2852,
+          6.875
+        ]
+      },
+      "cgroup_peak_mib": {
+        "count": 3,
+        "max": 11.1094,
+        "median": 9.6992,
+        "min": 9.6953,
+        "p50": 9.6992,
+        "p95": 10.96838,
+        "values": [
+          9.6953,
+          11.1094,
+          9.6992
+        ]
+      },
+      "elapsed_ms": {
+        "count": 3,
+        "max": 466.1779299931368,
+        "max_ms": 466.1779299931368,
+        "median": 465.80171000096016,
+        "min": 462.12810699944384,
+        "min_ms": 462.12810699944384,
+        "p50_ms": 465.80171000096016,
+        "p95_ms": 466.1403079939191,
+        "values": [
+          465.80171000096016,
+          462.12810699944384,
+          466.1779299931368
+        ],
+        "values_ms": [
+          465.80171000096016,
+          462.12810699944384,
+          466.1779299931368
+        ]
+      },
+      "throughput_mib_s": {
+        "count": 3,
+        "max": 2.0276,
+        "median": 2.0116,
+        "min": 2.0099,
+        "p50": 2.0116,
+        "p95": 2.026,
+        "values": [
+          2.0116,
+          2.0276,
+          2.0099
+        ]
+      }
+    },
+    "idle_cgroup_mib": {
+      "count": 3,
+      "max": 7.4297,
+      "median": 6.1133,
+      "min": 5.9922,
+      "p50": 6.1133,
+      "p95": 7.29806,
+      "values": [
+        6.1133,
+        7.4297,
+        5.9922
+      ]
+    },
+    "idle_cgroup_peak_mib": {
+      "count": 3,
+      "max": 8.6914,
+      "median": 8.3906,
+      "min": 7.7305,
+      "p50": 8.3906,
+      "p95": 8.66132,
+      "values": [
+        7.7305,
+        8.6914,
+        8.3906
+      ]
+    },
+    "integrity_passed": true,
+    "memory_budget_passed": true,
+    "peak_memory_ceiling_mib": 32.0,
+    "post_restore_startup_to_health_ms": {
+      "count": 3,
+      "max": 124.02752600610256,
+      "max_ms": 124.02752600610256,
+      "median": 120.77363299613353,
+      "min": 117.82342800870538,
+      "min_ms": 117.82342800870538,
+      "p50_ms": 120.77363299613353,
+      "p95_ms": 123.70213670510566,
+      "values": [
+        120.77363299613353,
+        124.02752600610256,
+        117.82342800870538
+      ],
+      "values_ms": [
+        120.77363299613353,
+        124.02752600610256,
+        117.82342800870538
+      ]
+    },
+    "post_restore_warm_cgroup_mib": {
+      "count": 3,
+      "max": 8.5391,
+      "median": 8.2461,
+      "min": 7.9336,
+      "p50": 8.2461,
+      "p95": 8.509799999999998,
+      "values": [
+        8.5391,
+        8.2461,
+        7.9336
+      ]
+    },
+    "post_restore_warm_cgroup_peak_mib": {
+      "count": 3,
+      "max": 9.0352,
+      "median": 8.5156,
+      "min": 8.1172,
+      "p50": 8.5156,
+      "p95": 8.98324,
+      "values": [
+        9.0352,
+        8.5156,
+        8.1172
+      ]
+    },
+    "regression_rule": "a per-phase warm-median increase above the larger of 20% or 2 MiB requires measured explanation and explicit acceptance; final 24/32 MiB ceilings cannot be waived",
+    "restore": {
+      "bytes": {
+        "count": 3,
+        "max": 7385391.0,
+        "median": 7385391.0,
+        "min": 7385390.0,
+        "p50": 7385391.0,
+        "p95": 7385391.0,
+        "values": [
+          7385390.0,
+          7385391.0,
+          7385391.0
+        ]
+      },
+      "cgroup_current_mib": {
+        "count": 3,
+        "max": 12.0039,
+        "median": 11.6914,
+        "min": 11.4297,
+        "p50": 11.6914,
+        "p95": 11.97265,
+        "values": [
+          11.4297,
+          11.6914,
+          12.0039
+        ]
+      },
+      "cgroup_peak_mib": {
+        "count": 3,
+        "max": 27.1719,
+        "median": 27.0547,
+        "min": 26.043,
+        "p50": 27.0547,
+        "p95": 27.16018,
+        "values": [
+          26.043,
+          27.1719,
+          27.0547
+        ]
+      },
+      "elapsed_ms": {
+        "count": 3,
+        "max": 1469.652630010387,
+        "max_ms": 1469.652630010387,
+        "median": 1210.8906939974986,
+        "min": 1190.3693409985863,
+        "min_ms": 1190.3693409985863,
+        "p50_ms": 1210.8906939974986,
+        "p95_ms": 1443.776436409098,
+        "values": [
+          1469.652630010387,
+          1190.3693409985863,
+          1210.8906939974986
+        ],
+        "values_ms": [
+          1469.652630010387,
+          1190.3693409985863,
+          1210.8906939974986
+        ]
+      },
+      "throughput_mib_s": {
+        "count": 3,
+        "max": 5.9169,
+        "median": 5.8166,
+        "min": 4.7925,
+        "p50": 5.8166,
+        "p95": 5.90687,
+        "values": [
+          4.7925,
+          5.9169,
+          5.8166
+        ]
+      }
+    },
+    "sample_count": 3,
+    "sample_peak_mib": {
+      "count": 3,
+      "max": 27.1992,
+      "median": 27.0703,
+      "min": 26.043,
+      "p50": 27.0703,
+      "p95": 27.186310000000002,
+      "values": [
+        26.043,
+        27.1992,
+        27.0703
+      ]
+    },
+    "seed_duration_ms": {
+      "count": 3,
+      "max": 268.758865,
+      "max_ms": 268.758865,
+      "median": 265.83277100000004,
+      "min": 265.003352,
+      "min_ms": 265.003352,
+      "p50_ms": 265.83277100000004,
+      "p95_ms": 268.4662556,
+      "values": [
+        265.83277100000004,
+        265.003352,
+        268.758865
+      ],
+      "values_ms": [
+        265.83277100000004,
+        265.003352,
+        268.758865
+      ]
+    },
+    "sqlite_total_bytes": {
+      "count": 3,
+      "max": 7417856.0,
+      "median": 7417856.0,
+      "min": 7417856.0,
+      "p50": 7417856.0,
+      "p95": 7417856.0,
+      "values": [
+        7417856.0,
+        7417856.0,
+        7417856.0
+      ]
+    },
+    "startup_to_health_ms": {
+      "count": 3,
+      "max": 123.82811000861693,
+      "max_ms": 123.82811000861693,
+      "median": 120.44903700007126,
+      "min": 118.06412400619593,
+      "min_ms": 118.06412400619593,
+      "p50_ms": 120.44903700007126,
+      "p95_ms": 123.49020270776236,
+      "values": [
+        123.82811000861693,
+        120.44903700007126,
+        118.06412400619593
+      ],
+      "values_ms": [
+        123.82811000861693,
+        120.44903700007126,
+        118.06412400619593
+      ]
+    },
+    "variance_rule": "same-commit warm median must remain within the larger of 15% or 1 MiB; otherwise repeat on an idle host and retain both reports",
+    "warm_cgroup_mib": {
+      "count": 3,
+      "max": 8.5391,
+      "median": 8.2461,
+      "min": 7.9336,
+      "p50": 8.2461,
+      "p95": 8.509799999999998,
+      "values": [
+        8.5391,
+        8.2461,
+        7.9336
+      ]
+    },
+    "warm_cgroup_peak_mib": {
+      "count": 3,
+      "max": 27.1992,
+      "median": 27.0703,
+      "min": 26.043,
+      "p50": 27.0703,
+      "p95": 27.186310000000002,
+      "values": [
+        26.043,
+        27.1992,
+        27.0703
+      ]
+    },
+    "warm_memory_ceiling_mib": 24.0
+  },
+  "web_dir": "$SOURCE/dist"
+}

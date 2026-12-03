@@ -615,6 +615,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             access: RouteAccess::Scope(AutomationScope::Read),
         },
         ClassifiedRoute {
+            method: "GET",
+            path: "/api/v1/time-blocks/schedule-preview",
+            access: RouteAccess::Scope(AutomationScope::Read),
+        },
+        ClassifiedRoute {
             method: "POST",
             path: "/api/v1/tasks/extract-preview",
             access: RouteAccess::Scope(AutomationScope::Read),

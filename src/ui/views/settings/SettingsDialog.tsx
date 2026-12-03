@@ -142,7 +142,7 @@ const TABS: TabMeta[] = SETTINGS_TAB_META.map((meta) => {
   }
 });
 
-function renderTabContent(tab: SettingsTabId): ReactNode {
+function renderTabContent(tab: SettingsTabId, onOpenAiSettings: () => void): ReactNode {
   const errorFallback = (
     <div className="flex min-h-[240px] items-center justify-center text-sm text-error">
       Failed to load this settings tab. Refresh and try again.
@@ -158,7 +158,7 @@ function renderTabContent(tab: SettingsTabId): ReactNode {
     case "appearance":
       return wrap(<AppearanceTab />);
     case "features":
-      return wrap(<FeaturesTab />);
+      return wrap(<FeaturesTab onOpenAiSettings={onOpenAiSettings} />);
     case "ai":
       return wrap(
         <Suspense fallback={<SettingsTabFallback />}>
@@ -306,6 +306,14 @@ export function SettingsDialog({
     onNavigateTab(next.id);
   };
 
+  const openAiSettings = () => {
+    if (isMobile) {
+      mobileOriginTabRef.current = "ai";
+      setMobileAnnouncement("AI settings opened");
+    }
+    onNavigateTab("ai");
+  };
+
   const handleMobileBack = () => {
     setMobileAnnouncement("Settings categories opened");
     onNavigateTab(null);
@@ -357,7 +365,7 @@ export function SettingsDialog({
                 </h2>
               </div>
               <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-4">
-                {renderTabContent(mobileSelectedTab)}
+                {renderTabContent(mobileSelectedTab, openAiSettings)}
               </div>
             </>
           ) : (
@@ -472,7 +480,7 @@ export function SettingsDialog({
                 </button>
               </div>
               <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-6">
-                {renderTabContent(desktopTab)}
+                {renderTabContent(desktopTab, openAiSettings)}
               </div>
             </div>
           </>

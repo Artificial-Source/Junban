@@ -13,7 +13,6 @@ mod authz;
 mod credentials;
 mod cursor;
 mod diagnostics;
-mod schedule_preview;
 mod dto;
 mod error;
 mod hosted_owner;
@@ -40,6 +39,7 @@ mod routes_ai_turns;
 mod routes_plugins;
 mod routes_reminders;
 mod routes_voice;
+mod schedule_preview;
 mod speech_runtime;
 mod sse;
 
@@ -1579,7 +1579,8 @@ fn api_route_table() -> Router<ServerState> {
         .route("/api/v1/tasks", get(list_tasks).post(create_task))
         .route(
             "/api/v1/tasks/extract-preview",
-            post(routes_ai::preview_extracted_tasks).layer(DefaultBodyLimit::max(MAX_AI_RESPONSE_BODY_BYTES)),
+            post(routes_ai::preview_extracted_tasks)
+                .layer(DefaultBodyLimit::max(MAX_AI_RESPONSE_BODY_BYTES)),
         )
         .route("/api/v1/tasks/actions", post(bulk_tasks))
         .route("/api/v1/tasks/reorder", post(reorder_tasks))
@@ -1684,6 +1685,10 @@ fn api_route_table() -> Router<ServerState> {
         .route(
             "/api/v1/time-blocks/replan/preview",
             get(preview_replan_time_blocks),
+        )
+        .route(
+            "/api/v1/time-blocks/schedule-preview",
+            get(routes::timeblocking_schedule::preview_schedule),
         )
         .route(
             "/api/v1/time-blocks/{time_block_id}",
@@ -2694,6 +2699,7 @@ impl Modify for SecurityAddon {
         routes::move_time_block,
         routes::resize_time_block,
         routes::preview_replan_time_blocks,
+        routes::timeblocking_schedule::preview_schedule,
         routes::replan_time_blocks,
         routes::list_time_slots,
         routes::create_time_slot,
@@ -2880,6 +2886,8 @@ impl Modify for SecurityAddon {
         dto::MarkOwnerLostRemindersResponse,
         dto::CalendarTasksResponse,
         dto::DailyPlanResponse,
+        schedule_preview::SchedulePreviewResponse,
+        schedule_preview::ProposedScheduleBlock,
         dto::EndOfDayResponse,
         dto::WeekStartDto,
         dto::CompletionTimeBucketDto,

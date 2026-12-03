@@ -40,6 +40,7 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "validate_backup",
     "preview_task_recurrence",
     "preview_extracted_tasks",
+    "preview_schedule",
     // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
     "get_principal",
     // Reminder delivery control plane (operator process ownership, not user automation).

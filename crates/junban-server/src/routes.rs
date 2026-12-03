@@ -2,6 +2,7 @@
 
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
+pub(crate) mod timeblocking_schedule;
 
 use std::{
     fs, io,

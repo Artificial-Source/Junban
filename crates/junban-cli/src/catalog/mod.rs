@@ -553,14 +553,18 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             false,
             false,
         ),
-        "complete_task" => mutation_no_body("Mark a task complete", false, false),
+        "complete_task" => mutation_no_body(
+            "Complete a task and its pending subtasks. Completing a recurring task can also create its next occurrence.",
+            false,
+            false,
+        ),
         "uncomplete_task" => {
             mutation_no_body("Reverse a task completion when possible", false, false)
         }
         "cancel_task" => mutation_no_body("Cancel a task", false, false),
         "reopen_task" => mutation_no_body("Reopen a cancelled task", false, false),
         "delete_task" => InventoryMeta {
-            description: "Delete a task by exact ID",
+            description: "Delete the task with this exact ID and all its subtasks, including their associated task data. Inspect the subtree before confirming.",
             kind: Mut,
             timeout_class: Mutation,
             destructive: true,
@@ -578,7 +582,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         ),
         "reorder_tasks" => mutation("Reorder tasks within a scope", false, false),
         "bulk_tasks" => InventoryMeta {
-            description: "Apply one action to up to 500 unique task UUIDs. Use action.type=\"schedule\" with action.schedule.due_date to change due dates, not reminders. Collect all matching IDs before writing, then split into bounded batches and verify the affected tasks. Use action.type=\"tag\" with action.change.add/remove for tag membership changes. Only delete requires confirm=\"delete\".",
+            description: "Apply one action to up to 500 unique task UUIDs. Collect all matching IDs before writing, split into bounded batches, and verify the results. Delete also removes all subtasks of the selected tasks and requires confirm=\"delete\"; inspect their subtrees first. Complete also completes pending subtasks and can create the next occurrence of a recurring task. Use action.type=\"schedule\" with action.schedule.due_date to change due dates, not reminders. Use action.type=\"tag\" with action.change.add/remove for tag membership changes.",
             kind: Mut,
             timeout_class: Mutation,
             destructive: true,

@@ -144,7 +144,7 @@ test.describe("phone capture", () => {
       },
       body: JSON.stringify({ name: "Agenda", title: "Prepare {{meeting}}" }),
     });
-    expect(response.ok()).toBe(true);
+    expect(response.ok).toBe(true);
     const attempts: Array<{ key: string | undefined; body: string | null }> = [];
     await page.route("**/api/v1/templates/apply", (route) => {
       const request = route.request();

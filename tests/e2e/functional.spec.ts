@@ -732,7 +732,7 @@ test("Focus Mode all-pending navigation and exit", async ({ page }) => {
   });
   await apiJson(page, "POST", "/api/v1/tasks", {
     title: "Focus second fixture",
-    due_date: "2026-07-23",
+    due_date: "2001-01-01",
     priority: 2,
   });
 
@@ -741,14 +741,16 @@ test("Focus Mode all-pending navigation and exit", async ({ page }) => {
   await expect(focus).toBeVisible({ timeout: 10_000 });
   await expect(focus.getByText("Focus Mode", { exact: true })).toBeVisible();
 
+  const overdueNudge = page.getByRole("alert").filter({ hasText: /overdue tasks?/i });
+  await expect(overdueNudge).toBeHidden();
   // Navigate through pending tasks without completing.
-  const skip = focus.getByRole("button", { name: /Skip|Next/i });
-  if (await skip.isVisible().catch(() => false)) {
-    await skip.click();
-  }
+  await expect(focus.getByText(/^1\/\d+$/)).toBeVisible();
+  await focus.getByRole("button", { name: "Skip to next task" }).click();
+  await expect(focus.getByText(/^2\/\d+$/)).toBeVisible();
   await focus.getByRole("button", { name: /Exit focus mode|Exit Focus Mode/i }).click();
   await expect(focus).toBeHidden({ timeout: 10_000 });
   expect(page.url()).not.toContain("focus=1");
+  await expect(overdueNudge).toBeVisible();
 });
 
 test("task reminder and recurrence editing", async ({ page }) => {

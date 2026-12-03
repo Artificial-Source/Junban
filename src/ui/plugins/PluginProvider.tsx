@@ -113,6 +113,7 @@ export function PluginProvider({
   );
   const [watchCount, setWatchCount] = useState(0);
   const refreshQueue = useRef(new RefreshCoalescer());
+  const refreshVersion = useRef(0);
   const watchSurface = useCallback(() => {
     setWatchCount((count) => count + 1);
     return () => setWatchCount((count) => count - 1);
@@ -125,27 +126,37 @@ export function PluginProvider({
     });
   }, []);
 
-  const refreshContributions = useCallback(
-    () =>
-      refreshQueue.current.run(async () => {
-        if (!enabled) return;
-        setLoading(true);
-        try {
-          setContributions(await transport.listContributions());
-          setError(null);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Failed to load plugin contributions");
-          if (isStaleAuthorityError(err)) setContributions([]);
-        } finally {
-          setLoading(false);
-        }
-      }),
-    [enabled],
-  );
+  const refreshContributions = useCallback(() => {
+    if (!enabled) return Promise.resolve();
+    const version = ++refreshVersion.current;
+    return refreshQueue.current.run(async () => {
+      if (version !== refreshVersion.current) return;
+      setLoading(true);
+      try {
+        const list = await transport.listContributions();
+        // A later authority change supersedes an already in-flight snapshot.
+        if (version !== refreshVersion.current) return;
+        setContributions(list);
+        setError(null);
+      } catch (err) {
+        if (version !== refreshVersion.current) return;
+        setError(err instanceof Error ? err.message : "Failed to load plugin contributions");
+        if (isStaleAuthorityError(err)) setContributions([]);
+      } finally {
+        if (version === refreshVersion.current) setLoading(false);
+      }
+    });
+  }, [enabled]);
 
   useEffect(() => {
     if (enabled) void refreshContributions();
-    else setContributions([]);
+    else {
+      setContributions([]);
+      setLoading(false);
+    }
+    return () => {
+      ++refreshVersion.current;
+    };
   }, [enabled, refreshContributions]);
 
   const watchEvents = enabled && watchCount > 0;

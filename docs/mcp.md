@@ -77,7 +77,7 @@ On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MC
 | Operator (local discovery/temporary owner) | All non-operator catalog tools | Operator-only recovery/security tools never appear in MCP |
 | Automation `read`                          | Read tools only                | Resources and read prompts available                      |
 | Automation `write`                         | Write tools only               | No resources or prompts (prompts need `read`)             |
-| Automation `data`                          | Data tools only                | Requires a configured host export directory             |
+| Automation `data`                          | Data tools only                | Requires a configured host export directory               |
 | Revoked / invalid                          | Fail closed                    | Next list/call fails; no stale authorization              |
 
 Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
@@ -88,14 +88,14 @@ Validation errors can also include sanitized field-specific `details` (for examp
 
 Listed only when the live principal has `read`:
 
-| URI                 | Contents                 |
-| ------------------- | ------------------------ |
-| `junban://profile`  | Profile revision summary |
-| `junban://sync`     | Sync epoch/revision      |
+| URI                 | Contents                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `junban://profile`  | Profile revision summary                                                                              |
+| `junban://sync`     | Sync epoch/revision                                                                                   |
 | `junban://today`    | First page of pending tasks due today or overdue, with the owner's current civil date in `as_of_date` |
-| `junban://projects` | Projects and exact UUIDs |
-| `junban://tags`     | Tags and exact UUIDs     |
-| `junban://settings` | Typed settings           |
+| `junban://projects` | Projects and exact UUIDs                                                                              |
+| `junban://tags`     | Tags and exact UUIDs                                                                                  |
+| `junban://settings` | Typed settings                                                                                        |
 
 Templates (also require `read`):
 

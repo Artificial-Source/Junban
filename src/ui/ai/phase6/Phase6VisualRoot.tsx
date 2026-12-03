@@ -463,6 +463,9 @@ export function Phase6VisualRoot({ scene }: { scene: Phase6SceneId }) {
             </div>
             <BottomNavBar
               currentView="ai-chat"
+              onAddTask={() => {
+                throw new Error("The frozen AI navigation scene has no Add task control.");
+              }}
               onNavigate={() => undefined}
               onMenuOpen={() => undefined}
               inboxCount={2}

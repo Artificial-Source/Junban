@@ -1,4 +1,5 @@
-import { act, createElement } from "react";
+import { act, createElement, type ComponentProps } from "react";
+import { CalendarCheck } from "lucide-react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse } from "../api/client";
@@ -36,6 +37,7 @@ describe("Sidebar", () => {
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -49,6 +51,9 @@ describe("Sidebar", () => {
     currentRoute?: AppRoute;
     onNavigate?: (target: NavigateTarget) => void;
     collapsed?: boolean;
+    pristine?: boolean;
+    onToggleCollapsed?: () => void;
+    reviewActions?: ComponentProps<typeof Sidebar>["reviewActions"];
   }) {
     act(() => {
       root.render(
@@ -59,7 +64,9 @@ describe("Sidebar", () => {
           onAddTask: () => {},
           onSearch: () => {},
           collapsed: options?.collapsed ?? false,
-          onToggleCollapsed: () => {},
+          onToggleCollapsed: options?.onToggleCollapsed ?? (() => {}),
+          pristine: options?.pristine,
+          reviewActions: options?.reviewActions,
           catalog,
           onOpenProjectModal: () => {},
           phase2VisualFixture: options?.phase2VisualFixture ?? false,
@@ -72,8 +79,7 @@ describe("Sidebar", () => {
     render({ phase2VisualFixture: false });
     expect(container.textContent).toContain("Calendar");
     expect(container.textContent).toContain("Workspace");
-    const mobileFilters = container.querySelector('a[href="/filters"]');
-    expect(mobileFilters?.closest('[class~="md:hidden"]')).toBeTruthy();
+    expect(container.querySelector('a[href="/filters"]')?.closest("[hidden]")).toBeNull();
 
     render({ phase2VisualFixture: true });
     expect(container.textContent).toContain("Filters & Labels");
@@ -81,14 +87,15 @@ describe("Sidebar", () => {
     expect(container.textContent).not.toContain("Workspace");
   });
 
-  it("keeps AI Chat live in Workspace and navigates to ai-chat", () => {
+  it("keeps AI Assistant and keyboard shortcuts as real links", () => {
     const onNavigate = vi.fn();
     render({ onNavigate });
 
     const aiLink = container.querySelector('a[href="/ai-chat"]');
-    expect(aiLink?.textContent).toContain("AI Chat");
+    expect(aiLink?.textContent).toContain("AI Assistant");
     expect(aiLink?.getAttribute("aria-disabled")).toBeNull();
     expect(aiLink?.getAttribute("aria-current")).toBeNull();
+    expect(container.querySelector('a[href="/settings/keyboard"]')).not.toBeNull();
 
     act(() => {
       aiLink?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -111,7 +118,51 @@ describe("Sidebar", () => {
     render({ collapsed: true });
     expect(container.querySelector('button[aria-label="Add task"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="Search"]')).not.toBeNull();
-    expect(container.querySelector('a[aria-label="AI Chat"][href="/ai-chat"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="More views"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/ai-chat"]')?.closest("[hidden]")).not.toBeNull();
+  });
+
+  it("defaults More closed for a new workspace, expands on its deep links and launches enabled reviews", () => {
+    const onReview = vi.fn();
+    const reviewActions = [{ label: "Weekly Review", icon: CalendarCheck, onClick: onReview }];
+    render({ pristine: true, reviewActions });
+    const more = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "More views",
+    )!;
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    render({
+      pristine: true,
+      currentView: "calendar",
+      currentRoute: { name: "calendar" },
+      reviewActions,
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const calendar = container.querySelector('a[href="/calendar"]');
+    expect(calendar?.getAttribute("aria-current")).toBe("page");
+    const review = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Weekly Review",
+    );
+    act(() => review?.click());
+    expect(onReview).toHaveBeenCalledOnce();
+    act(() => more.click());
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    render({ pristine: true });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    render({
+      pristine: true,
+      currentView: "calendar",
+      currentRoute: { name: "calendar" },
+      reviewActions,
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("lets More expand a collapsed rail by keyboard-accessible button", () => {
+    const expand = vi.fn();
+    render({ collapsed: true, onToggleCollapsed: expand });
+    const more = container.querySelector<HTMLButtonElement>('button[aria-label="More views"]');
+    act(() => more?.click());
+    expect(expand).toHaveBeenCalledOnce();
   });
 
   it("mounts plugin sidebar panels when expanded and omits them when collapsed", () => {

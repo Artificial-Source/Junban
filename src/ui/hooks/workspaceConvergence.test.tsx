@@ -155,11 +155,13 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
   });
   let receive!: (event: SseEvent) => Promise<void>;
   let checkpoint!: (epoch: string, revision: number) => void;
+  let connected!: () => void;
   let subscriptions = 0;
   api.listen.mockImplementation(
     (onEvent, _onReconnect, _onTerminal, _since, _onResync, options) => {
       receive = onEvent;
       checkpoint = options.onCheckpoint;
+      connected = options.onConnected;
       subscriptions += 1;
       return () => {
         subscriptions -= 1;
@@ -191,7 +193,10 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
   await act(async () => checkpoint("epoch-a", 10));
   const localEvent = change(local.tasks[0]!, 12, 3);
   await act(async () => {
-    await workspace.runMutation(async () => ({ event: localEvent }));
+    await workspace.runMutation(async (operationId) => {
+      localEvent.operation_id = operationId;
+      return { event: localEvent };
+    });
   });
   expect(workspace.revision).toBe(10);
   const remoteEvent = change(remote.tasks[0]!, 11, 2);
@@ -205,6 +210,7 @@ it("a local revision 12 receipt does not skip remote revision 11 and retries lea
   await act(async () => {
     workspace.retrySync();
   });
+  await act(async () => connected());
   await act(async () => {
     workspace.retrySync();
     workspace.retrySync();

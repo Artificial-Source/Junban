@@ -179,13 +179,10 @@ describe("AppLayout", () => {
       root.render(createElement(AppLayout));
     });
 
-    await waitForText(container, "AI Assistant");
-    expect(container.textContent).toContain(
-      "Configure an AI provider in Settings to start chatting.",
-    );
+    await waitForText(container, "Configure an AI provider in Settings to start chatting.");
 
     const aiNav = container.querySelector('nav[aria-label="Views"] a[href="/ai-chat"]');
-    expect(aiNav?.textContent).toContain("AI Chat");
+    expect(aiNav?.textContent).toBe("AI Assistant");
     expect(aiNav?.getAttribute("aria-current")).toBe("page");
   });
 

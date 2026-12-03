@@ -72,7 +72,7 @@ async function openSettings(
   if (viewport.width >= 768) {
     await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox?visual-fixture=phase-4"));
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible();
     if (tab !== "essentials") {
@@ -131,7 +131,7 @@ test("visual phase-4: templates-desktop-light", async ({ page }) => {
 
 test("visual phase-4: data-desktop-light", async ({ page }) => {
   await openSettings(page, "data", "light", DESKTOP);
-  await expect(page).toHaveScreenshot("data-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "data-desktop-light.png"], SCREENSHOT_OPTS);
 });
 
 test("visual phase-4: hosted-desktop-dark", async ({ page }) => {
@@ -146,7 +146,7 @@ test("visual phase-4: diagnostics-desktop-light", async ({ page }) => {
 
 test("visual phase-4: data-mobile-light", async ({ page }) => {
   await openSettings(page, "data", "light", MOBILE);
-  await expect(page).toHaveScreenshot("data-mobile-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "data-mobile-light.png"], SCREENSHOT_OPTS);
 });
 
 test("visual phase-4: appearance-mobile-dark", async ({ page }) => {

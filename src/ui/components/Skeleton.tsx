@@ -1,8 +1,6 @@
 /**
  * Loading skeleton placeholders matching the legacy pattern.
  */
-import type { ReactNode } from "react";
-
 interface SkeletonProps {
   className?: string;
 }
@@ -53,22 +51,6 @@ export function SidebarSkeleton() {
       <Skeleton className="h-8 w-full" />
       <Skeleton className="h-6 w-3/4" />
       <Skeleton className="h-6 w-1/2" />
-    </div>
-  );
-}
-
-interface EmptyStateProps {
-  icon: ReactNode;
-  title: string;
-  description?: string;
-}
-
-export function EmptyState({ icon, title, description }: EmptyStateProps) {
-  return (
-    <div className="flex flex-col items-center justify-center py-12 text-on-surface-muted">
-      <div className="mb-3 opacity-50">{icon}</div>
-      <p className="text-sm font-medium text-on-surface-secondary">{title}</p>
-      {description && <p className="mt-1 text-xs text-on-surface-muted">{description}</p>}
     </div>
   );
 }

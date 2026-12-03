@@ -4,15 +4,17 @@
  *
  * @vitest-environment jsdom
  */
-import { act, createElement, useEffect, type ReactNode } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse } from "../api/client";
+import { LiveUpdatesBanner } from "../components/LiveUpdatesBanner";
+import type { SseTerminalError } from "../api/client";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type TerminalHandler = (error: Error) => void;
+type TerminalHandler = (error: SseTerminalError) => void;
 
 let terminalErrorHandler: TerminalHandler | null = null;
 const subscribeToEventsMock = vi.fn(
@@ -126,15 +128,10 @@ function mount(ui: ReactNode) {
 }
 
 describe("WorkspaceContext enterRestartRequired", () => {
-  it("records ordinary terminal SSE errors before restart-required", async () => {
-    let sseError: string | null = "unset";
-
+  it("announces an interrupted stream without declaring a write failed", async () => {
     function Probe() {
       const ws = useWorkspace();
-      useEffect(() => {
-        sseError = ws.sseError;
-      }, [ws.sseError]);
-      return createElement("span", null, ws.sseError ?? "");
+      return createElement(LiveUpdatesBanner, { state: ws.liveUpdates, onReconnect: ws.retrySync });
     }
 
     mount(createElement(Probe));
@@ -144,24 +141,22 @@ describe("WorkspaceContext enterRestartRequired", () => {
 
     expect(terminalErrorHandler).not.toBeNull();
     act(() => {
-      terminalErrorHandler?.(new Error("Event stream returned an invalid response. Retry"));
+      terminalErrorHandler?.({ kind: "protocol", message: "Invalid response." });
     });
 
-    expect(container.textContent).toContain("Event stream returned an invalid response");
-    expect(sseError).toContain("Event stream returned an invalid response");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      "Live updates paused",
+    );
+    expect(container.querySelector("button")?.textContent).toBe("Reconnect");
   });
 
-  it("clears sseError, disables the subscription, and ignores later terminal errors", async () => {
-    let sseError: string | null = "unset";
-    let enterRestartRequired!: () => void;
+  it("clears the banner, disables the stream, and ignores late terminal errors on restart", async () => {
+    let enterRestartRequired!: (reason: string) => void;
 
     function Probe() {
       const ws = useWorkspace();
       enterRestartRequired = ws.enterRestartRequired;
-      useEffect(() => {
-        sseError = ws.sseError;
-      }, [ws.sseError]);
-      return createElement("span", null, ws.sseError ?? "none");
+      return createElement(LiveUpdatesBanner, { state: ws.liveUpdates, onReconnect: ws.retrySync });
     }
 
     mount(createElement(Probe));
@@ -174,18 +169,17 @@ describe("WorkspaceContext enterRestartRequired", () => {
 
     // Seed an existing banner so enterRestartRequired must clear it.
     act(() => {
-      terminalErrorHandler?.(new Error("Event stream returned an invalid response. Retry"));
+      terminalErrorHandler?.({ kind: "protocol", message: "Invalid response." });
     });
-    expect(sseError).toContain("Event stream returned an invalid response");
+    expect(container.textContent).toContain("Live updates paused");
 
     const handlerBefore = terminalErrorHandler;
     act(() => {
-      enterRestartRequired();
+      enterRestartRequired("Restore rolled back. Restart Junban.");
     });
 
     // State clears immediately; subscription effect tears down on restartRequired.
-    expect(sseError).toBeNull();
-    expect(container.textContent).toBe("none");
+    expect(container.textContent).toBe("");
 
     await act(async () => {
       await Promise.resolve();
@@ -194,12 +188,16 @@ describe("WorkspaceContext enterRestartRequired", () => {
     // Cleanup nulls the captured handler; a stale in-flight callback still must no-op.
     expect(terminalErrorHandler).toBeNull();
     act(() => {
-      handlerBefore?.(new Error("Event stream returned an invalid response. Retry"));
+      handlerBefore?.({ kind: "protocol", message: "Invalid response." });
     });
-    expect(sseError).toBeNull();
-    expect(container.textContent).toBe("none");
+    expect(container.textContent).toBe("");
 
     // No reconnect/resubscribe after restart-required cutover.
     expect(subscribeToEventsMock).toHaveBeenCalledTimes(1);
+    function ReturningTab() {
+      return createElement("p", null, useWorkspace().restartReason);
+    }
+    mount(createElement(ReturningTab));
+    expect(container.textContent).toBe("Restore rolled back. Restart Junban.");
   });
 });

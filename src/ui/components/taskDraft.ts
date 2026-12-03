@@ -115,6 +115,15 @@ function sameField(left: TaskDraft[keyof TaskDraft], right: TaskDraft[keyof Task
     : left === right;
 }
 
+export function sameTaskDraft(left: TaskDraft, right: TaskDraft): boolean {
+  return (
+    left === right ||
+    (Object.keys(left) as (keyof TaskDraft)[]).every(
+      (key) => key === "due_time" || sameField(left[key], right[key]),
+    )
+  );
+}
+
 /** Keep each locally changed field attached to the server value it was edited from. */
 export function mergeTaskDraft(base: TaskDraft, local: TaskDraft, latest: TaskDraft) {
   const nextDraft = { ...latest };

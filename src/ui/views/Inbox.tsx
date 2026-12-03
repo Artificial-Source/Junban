@@ -14,6 +14,7 @@ import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 interface InboxProps {
+  onOpenAiSettings: () => void;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
@@ -27,6 +28,7 @@ interface InboxProps {
 }
 
 export function Inbox({
+  onOpenAiSettings,
   onToggleTask,
   onSelectTask,
   selectedTaskId,
@@ -70,6 +72,7 @@ export function Inbox({
       </div>
       <TaskInput
         origin={{ name: "inbox" }}
+        onOpenAiSettings={onOpenAiSettings}
         ownerDate={asOfDate}
         firstRun
         autoFocusTrigger={autoFocusTrigger}

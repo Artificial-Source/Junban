@@ -1,0 +1,38 @@
+[
+  {
+    "n": 0,
+    "post_trim": false,
+    "arena": 6197248,
+    "in_use_including_thread_caches": 2350336,
+    "free": 3846912,
+    "mapped": 0,
+    "anon": 4136960
+  },
+  {
+    "n": 20,
+    "post_trim": false,
+    "arena": 6348800,
+    "in_use_including_thread_caches": 2499408,
+    "free": 3849392,
+    "mapped": 0,
+    "anon": 4468736
+  },
+  {
+    "n": 60,
+    "post_trim": false,
+    "arena": 6348800,
+    "in_use_including_thread_caches": 2503824,
+    "free": 3844976,
+    "mapped": 0,
+    "anon": 4468736
+  },
+  {
+    "n": 60,
+    "post_trim": true,
+    "arena": 6348800,
+    "in_use_including_thread_caches": 2499408,
+    "free": 3849392,
+    "mapped": 0,
+    "anon": 4235264
+  }
+]

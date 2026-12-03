@@ -12,7 +12,6 @@ import { todayKey } from "../../lib/dates";
 
 export type TimeblockingMode = "day" | "week";
 
-/** Phase 3 fixed workday defaults until settings mutations land in Phase 4. */
 export const DEFAULT_WORK_DAY_START = "09:00";
 export const DEFAULT_WORK_DAY_END = "17:00";
 export const DEFAULT_GRID_INTERVAL_MINUTES = 15;
@@ -75,16 +74,12 @@ export function clampCivilRange(
   const minDuration = options?.minDuration ?? MIN_BLOCK_DURATION_MINUTES;
   const grid = options?.gridInterval ?? DEFAULT_GRID_INTERVAL_MINUTES;
   const dayStart = workStartMinutes;
-  const dayEnd = Math.max(workStartMinutes + minDuration, workEndMinutes);
+  const dayEnd = workEndMinutes;
 
-  let start = snapToGrid(startMinutes, grid);
-  let end = snapToGrid(endMinutes, grid);
+  let start = dayStart + snapToGrid(startMinutes - dayStart, grid);
+  let end = dayStart + snapToGrid(endMinutes - dayStart, grid);
   start = Math.max(dayStart, Math.min(start, dayEnd - minDuration));
-  end = Math.max(start + minDuration, Math.min(end, dayEnd));
-  if (end - start < minDuration) {
-    end = Math.min(dayEnd, start + minDuration);
-    start = Math.max(dayStart, end - minDuration);
-  }
+  end = Math.min(dayEnd, Math.max(start + minDuration, end));
   return { start, end };
 }
 
@@ -92,21 +87,12 @@ export function pixelsPerHourForMode(mode: TimeblockingMode): number {
   return mode === "day" ? PIXELS_PER_HOUR_DAY : PIXELS_PER_HOUR_WEEK;
 }
 
-export function dayCountForMode(mode: TimeblockingMode): number {
-  return mode === "day" ? 1 : 7;
-}
-
-/**
- * Inclusive civil range for the Day/Week view.
- * Week is a rolling 7-day window starting at the selected civil day (legacy week mode).
- */
 export function timeblockingRequestRange(
   selectedDate: Date,
-  mode: TimeblockingMode,
+  columns: number,
 ): { from: string; to: string } {
   const from = toCivilDateKey(selectedDate);
-  if (mode === "day") return { from, to: from };
-  const to = addCivilDays(from, dayCountForMode(mode) - 1);
+  const to = addCivilDays(from, columns - 1);
   return { from, to };
 }
 
@@ -156,8 +142,8 @@ export function formatTimeRangeLabel(start: string, end: string): string {
 }
 
 /** Header label matching legacy timeblocking chrome. */
-export function formatTimeblockingRangeLabel(selectedDate: Date, mode: TimeblockingMode): string {
-  if (mode === "day") {
+export function formatTimeblockingRangeLabel(selectedDate: Date, columns: number): string {
+  if (columns === 1) {
     return selectedDate.toLocaleDateString("en-US", {
       weekday: "long",
       month: "long",
@@ -165,7 +151,7 @@ export function formatTimeblockingRangeLabel(selectedDate: Date, mode: Timeblock
       year: "numeric",
     });
   }
-  const { from, to } = timeblockingRequestRange(selectedDate, mode);
+  const { from, to } = timeblockingRequestRange(selectedDate, columns);
   const start = parseCivilDate(from);
   const end = parseCivilDate(to);
   if (!start || !end) return from;
@@ -202,7 +188,7 @@ export function buildHourMarks(
   pixelsPerHour: number,
 ): Array<{ hour: number; top: number }> {
   const pixelsPerMinute = pixelsPerHour / 60;
-  const startHour = Math.floor(workStartMinutes / 60);
+  const startHour = Math.ceil(workStartMinutes / 60);
   const endHour = Math.ceil(workEndMinutes / 60);
   const marks: Array<{ hour: number; top: number }> = [];
   for (let hour = startHour; hour < endHour; hour += 1) {
@@ -222,6 +208,5 @@ export function offsetMinutesFromPointer(
   gridInterval: number,
 ): number {
   const y = clientY - columnTop;
-  const raw = workStartMinutes + (y / pixelsPerHour) * 60;
-  return snapToGrid(raw, gridInterval);
+  return workStartMinutes + snapToGrid((y / pixelsPerHour) * 60, gridInterval);
 }

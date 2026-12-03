@@ -51,6 +51,9 @@ pub const KEYBOARD_SHORTCUT_ACTIONS: &[&str] = &[
     "plan-my-day",
     "end-of-day",
     "weekly-review",
+    "toggle-theme",
+    "next-task",
+    "previous-task",
 ];
 
 // ── Appearance ──────────────────────────────────────────────────────────────
@@ -673,6 +676,153 @@ impl FeatureSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSettings {
+    pub sections_enabled: bool,
+    pub board_enabled: bool,
+    pub deadlines_enabled: bool,
+    pub duration_enabled: bool,
+    pub comments_enabled: bool,
+    pub chords_enabled: bool,
+    pub filters_enabled: bool,
+}
+
+impl Default for WorkflowSettings {
+    fn default() -> Self {
+        Self {
+            sections_enabled: true,
+            board_enabled: true,
+            deadlines_enabled: true,
+            duration_enabled: true,
+            comments_enabled: true,
+            chords_enabled: true,
+            filters_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowPatch {
+    pub sections_enabled: Option<bool>,
+    pub board_enabled: Option<bool>,
+    pub deadlines_enabled: Option<bool>,
+    pub duration_enabled: Option<bool>,
+    pub comments_enabled: Option<bool>,
+    pub chords_enabled: Option<bool>,
+    pub filters_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeblockingSettings {
+    pub columns: u8,
+    pub grid_interval_minutes: u8,
+    pub default_duration_minutes: u8,
+}
+
+impl Default for TimeblockingSettings {
+    fn default() -> Self {
+        Self {
+            columns: 1,
+            grid_interval_minutes: 15,
+            default_duration_minutes: 30,
+        }
+    }
+}
+
+impl TimeblockingSettings {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if !(1..=7).contains(&self.columns) {
+            return Err(ValidationError::OutOfRange {
+                field: "columns",
+                min: 1,
+                max: 7,
+            });
+        }
+        if !matches!(self.grid_interval_minutes, 15 | 30 | 60) {
+            return Err(ValidationError::Invalid {
+                field: "grid_interval_minutes",
+                reason: "expected 15, 30 or 60 minutes",
+            });
+        }
+        if !matches!(self.default_duration_minutes, 15 | 30 | 45 | 60 | 90 | 120) {
+            return Err(ValidationError::Invalid {
+                field: "default_duration_minutes",
+                reason: "unsupported block duration",
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeblockingPatch {
+    pub columns: Option<u8>,
+    pub grid_interval_minutes: Option<u8>,
+    pub default_duration_minutes: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FavoriteViewPatch {
+    pub view: String,
+    pub favorite: bool,
+}
+
+const SIDEBAR_VIEWS: &[&str] = &[
+    "inbox",
+    "today",
+    "upcoming",
+    "filters-labels",
+    "someday",
+    "completed",
+    "cancelled",
+    "dopamine-menu",
+    "calendar",
+    "matrix",
+    "stats",
+    "timeblocking",
+    "ai-chat",
+];
+
+const OPTIONAL_VIEWS: &[&str] = &[
+    "calendar",
+    "completed",
+    "stats",
+    "someday",
+    "cancelled",
+    "matrix",
+    "dopamine-menu",
+];
+
+fn all_optional_views() -> Vec<String> {
+    OPTIONAL_VIEWS
+        .iter()
+        .map(|view| (*view).to_owned())
+        .collect()
+}
+
+fn validate_views(
+    views: &[String],
+    allowed: &[&str],
+    field: &'static str,
+) -> Result<(), ValidationError> {
+    for (index, view) in views.iter().enumerate() {
+        if !allowed.contains(&view.as_str()) {
+            return Err(ValidationError::Invalid {
+                field,
+                reason: "unknown view",
+            });
+        }
+        if views[..index].contains(view) {
+            return Err(ValidationError::Duplicate { field });
+        }
+    }
+    Ok(())
+}
 // ── Planning ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -782,6 +932,16 @@ pub struct AppSettings {
     pub task_defaults: TaskDefaults,
     pub notifications: NotificationSettings,
     pub features: FeatureSettings,
+    #[serde(default)]
+    pub workflow: WorkflowSettings,
+    #[serde(default)]
+    pub timeblocking: TimeblockingSettings,
+    #[serde(default)]
+    pub favorite_views: Vec<String>,
+    #[serde(default = "all_optional_views")]
+    pub visible_views: Vec<String>,
+    #[serde(default)]
+    pub frog_morning_only: bool,
     pub planning: PlanningSettings,
     #[serde(default)]
     pub capture_shortcut: CaptureShortcut,
@@ -804,6 +964,11 @@ impl AppSettings {
             notifications: NotificationSettings::default_settings()
                 .expect("default notification channels are valid"),
             features: FeatureSettings::default_settings(),
+            workflow: WorkflowSettings::default(),
+            timeblocking: TimeblockingSettings::default(),
+            favorite_views: Vec::new(),
+            visible_views: all_optional_views(),
+            frog_morning_only: false,
             planning: PlanningSettings::default_settings(),
             keyboard_shortcuts: default_keyboard_shortcuts(),
             capture_shortcut: CaptureShortcut::default(),
@@ -818,6 +983,9 @@ impl AppSettings {
         self.task_defaults.validate()?;
         self.notifications.validate()?;
         self.features.validate()?;
+        self.timeblocking.validate()?;
+        validate_views(&self.favorite_views, SIDEBAR_VIEWS, "favorite_views")?;
+        validate_views(&self.visible_views, OPTIONAL_VIEWS, "visible_views")?;
         self.planning.validate()?;
         self.capture_shortcut.validate()?;
         validate_keyboard_shortcuts(&self.keyboard_shortcuts)?;
@@ -830,6 +998,53 @@ impl AppSettings {
     pub fn apply_patch(&self, patch: &SettingsPatch) -> Result<Self, ValidationError> {
         patch.validate()?;
         let mut next = self.clone();
+        if let Some(views) = &patch.visible_views {
+            next.visible_views.clone_from(views);
+        }
+        if let Some(morning_only) = patch.frog_morning_only {
+            next.frog_morning_only = morning_only;
+        }
+        if let Some(edits) = &patch.workflow {
+            if let Some(value) = edits.sections_enabled {
+                next.workflow.sections_enabled = value;
+            }
+            if let Some(value) = edits.board_enabled {
+                next.workflow.board_enabled = value;
+            }
+            if let Some(value) = edits.deadlines_enabled {
+                next.workflow.deadlines_enabled = value;
+            }
+            if let Some(value) = edits.duration_enabled {
+                next.workflow.duration_enabled = value;
+            }
+            if let Some(value) = edits.comments_enabled {
+                next.workflow.comments_enabled = value;
+            }
+            if let Some(value) = edits.chords_enabled {
+                next.workflow.chords_enabled = value;
+            }
+            if let Some(value) = edits.filters_enabled {
+                next.workflow.filters_enabled = value;
+            }
+        }
+        if let Some(edits) = &patch.timeblocking {
+            if let Some(value) = edits.columns {
+                next.timeblocking.columns = value;
+            }
+            if let Some(value) = edits.grid_interval_minutes {
+                next.timeblocking.grid_interval_minutes = value;
+            }
+            if let Some(value) = edits.default_duration_minutes {
+                next.timeblocking.default_duration_minutes = value;
+            }
+        }
+        if let Some(edit) = &patch.favorite_view {
+            if !edit.favorite {
+                next.favorite_views.retain(|view| view != &edit.view);
+            } else if !next.favorite_views.contains(&edit.view) {
+                next.favorite_views.push(edit.view.clone());
+            }
+        }
         if let Some(appearance) = &patch.appearance {
             next.appearance = appearance.clone();
         }
@@ -859,6 +1074,9 @@ impl AppSettings {
         }
         if let Some(voice) = &patch.voice {
             next.voice = voice.clone();
+        }
+        if let Some(fields) = &patch.fields {
+            fields.apply(&mut next)?;
         }
         next.validate()?;
         Ok(next)
@@ -900,6 +1118,9 @@ fn default_keyboard_shortcuts() -> Vec<KeyboardShortcut> {
         ("plan-my-day", "g p"),
         ("end-of-day", "g e"),
         ("weekly-review", "g w"),
+        ("toggle-theme", "cmd+shift+d"),
+        ("next-task", "j"),
+        ("previous-task", "k"),
     ]
     .into_iter()
     .map(|(action, chord)| KeyboardShortcut::new(action, chord).expect("default shortcut is valid"))
@@ -942,10 +1163,76 @@ fn validate_keyboard_shortcuts(shortcuts: &[KeyboardShortcut]) -> Result<(), Val
 
 // ── Patch ───────────────────────────────────────────────────────────────────
 
-/// Section-level settings patch. `None` leaves a section unchanged; `Some` replaces it.
+/// Individual controls shared by workspace setup and the timeline. Unspecified controls
+/// are read from the current settings inside the write transaction.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsFields {
+    pub theme: Option<Theme>,
+    pub accent: Option<HexColor>,
+    pub work_start_minute: Option<u16>,
+    pub work_end_minute: Option<u16>,
+    pub nudges_enabled: Option<bool>,
+    pub eat_the_frog_enabled: Option<bool>,
+    pub enabled_nudges: Option<Vec<NudgeRuleKind>>,
+}
+
+impl SettingsFields {
+    fn apply(&self, settings: &mut AppSettings) -> Result<(), ValidationError> {
+        if let Some(theme) = self.theme {
+            settings.appearance.theme = theme;
+        }
+        if let Some(accent) = &self.accent {
+            settings.appearance.accent.clone_from(accent);
+        }
+        if let Some(enabled) = self.nudges_enabled {
+            settings.features.nudges_enabled = enabled;
+        }
+        if let Some(enabled) = self.eat_the_frog_enabled {
+            settings.features.eat_the_frog_enabled = enabled;
+        }
+        if self.work_start_minute.is_some() || self.work_end_minute.is_some() {
+            let hours = settings.planning.work_hours.unwrap_or(WorkHours::DEFAULT);
+            settings.planning.work_hours = Some(WorkHours::new(
+                self.work_start_minute.unwrap_or(hours.start_minute),
+                self.work_end_minute.unwrap_or(hours.end_minute),
+            )?);
+        }
+        if let Some(enabled) = &self.enabled_nudges {
+            for (index, kind) in enabled.iter().enumerate() {
+                if enabled[..index].contains(kind) {
+                    return Err(ValidationError::Duplicate {
+                        field: "enabled_nudges",
+                    });
+                }
+            }
+            for kind in NudgeRuleKind::ALL {
+                let active = enabled.contains(&kind);
+                if let Some(rule) = settings
+                    .planning
+                    .nudge_rules
+                    .iter_mut()
+                    .find(|rule| rule.kind == kind)
+                {
+                    rule.enabled = active;
+                } else {
+                    settings
+                        .planning
+                        .nudge_rules
+                        .push(NudgeRuleSettings::new(kind, active, None));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Complete sections retain replacement semantics; field edits merge into the result.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<SettingsFields>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<AppearanceSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -956,6 +1243,16 @@ pub struct SettingsPatch {
     pub notifications: Option<NotificationSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<FeatureSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeblocking: Option<TimeblockingPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite_view: Option<FavoriteViewPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_views: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frog_morning_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning: Option<PlanningSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -971,6 +1268,14 @@ pub struct SettingsPatch {
 impl SettingsPatch {
     /// Validate only the sections present in the patch (before merge).
     pub fn validate(&self) -> Result<(), ValidationError> {
+        if let Some(edit) = &self.favorite_view
+            && !SIDEBAR_VIEWS.contains(&edit.view.as_str())
+        {
+            return Err(ValidationError::Invalid {
+                field: "favorite_view",
+                reason: "unknown sidebar view",
+            });
+        }
         if let Some(appearance) = &self.appearance {
             appearance.validate()?;
         }
@@ -1006,11 +1311,17 @@ impl SettingsPatch {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.appearance.is_none()
+        self.fields.is_none()
+            && self.appearance.is_none()
             && self.date_time.is_none()
             && self.task_defaults.is_none()
             && self.notifications.is_none()
             && self.features.is_none()
+            && self.workflow.is_none()
+            && self.timeblocking.is_none()
+            && self.favorite_view.is_none()
+            && self.visible_views.is_none()
+            && self.frog_morning_only.is_none()
             && self.planning.is_none()
             && self.keyboard_shortcuts.is_none()
             && self.capture_shortcut.is_none()

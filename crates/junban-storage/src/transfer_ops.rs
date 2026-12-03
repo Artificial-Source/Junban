@@ -884,6 +884,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_markdown_import_accepts_blank_separators_but_not_malformed_tasks() {
+        let (_dir, _owner, repo) = repository();
+        let format = TransferFormat::Markdown;
+        let first = format!("{MARKDOWN_TRANSFER_HEADER}- [ ] First\n  notes\n  \n\n");
+        assert!(matches!(
+            repo.preview_import(format, format!("{first}not a checklist item\n"))
+                .await,
+            Err(RepositoryError::Validation(_))
+        ));
+        let content = format!("{first}- [ ] Second\n");
+        let preview = repo.preview_import(format, content.clone()).await.unwrap();
+        assert_eq!(preview.drafts[1].line, 6);
+        let request = TransferApply {
+            format,
+            content,
+            fingerprint: preview.content_fingerprint,
+            project_name_mapping: vec![],
+            tag_name_mapping: vec![],
+        };
+        let result = repo
+            .apply_import(operation_id(), request, Timestamp::now())
+            .await
+            .unwrap();
+        let ids = result.event.affected.task_ids;
+        assert_eq!(ids.len(), 2);
+        let first = repo.get_task(ids[0]).await.unwrap();
+        assert_eq!(first.title.as_str(), "First");
+        assert_eq!(first.description.as_str(), "notes\n");
+        assert_eq!(
+            repo.get_task(ids[1]).await.unwrap().title.as_str(),
+            "Second"
+        );
+    }
+
+    #[tokio::test]
     async fn import_keeps_input_order_without_reusing_existing_sibling_ranks() {
         let (_dir, _owner, repo) = repository();
         let now = Timestamp::now();

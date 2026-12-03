@@ -1,0 +1,282 @@
+{
+  "source": "19095e143b78c5c89053cf3e447154288e13fd23",
+  "tree": "720356987927050ff0400f8ad94dc769ac45046e",
+  "base": "788d58c4a0770e5996fb2b5311ccf58c4fe730cd",
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "arch": "x86_64",
+  "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+  "node": "v26.13.1",
+  "pnpm": "12.23.0",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "build": {
+    "profile": "optimized release",
+    "wrapperMemoryLimit": "6G",
+    "ui": "ordinary production, QA isolated",
+    "installer": "Junban_0.1.0_amd64.deb",
+    "installed": "dpkg in private 0700 prefix with real host dependency check"
+  },
+  "sha256": {
+    "installer": "96519c3ecf82001fd148ff5728376cbff6cc4a89322237e0a95ee40a79c1c20a",
+    "installedDesktop": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+    "installedPluginHost": "78f0087cab2d7046c11cfaf4f569ba775539fa0ee0fd10d483bc820cee9992fe",
+    "installedCli": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+    "installedMcp": "80d8a44eeb212c5d627dcd15b5a84ce18dc3e8eb751f3738a0a58b32476f1f3b",
+    "hostedServer": "bbdefec43fb9c3566ecea450669edfbf7b202e7b006aa88fb57ad16f41bcf4a7",
+    "scaleSeeder": "2dc8d81836e92b9ed5c1ea1acd7ab0a025e82e89bf235c67478c7f4d1db7e81d",
+    "productionManifest": "ccc22bd5b660bcb3ecaf1a21e1d0af769d87aa68c67efb94a3ffe5d4d4dcf09f",
+    "qaManifest": "99ee395f31bfb3945f0fd89d4d72025a05f3c6dedbfc96441771af9131d74700"
+  },
+  "drag": {
+    "deb_sha256": "96519c3ecf82001fd148ff5728376cbff6cc4a89322237e0a95ee40a79c1c20a",
+    "binary_sha256": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 82,
+    "revision": "19095e143b78c5c89053cf3e447154288e13fd23",
+    "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+    "cli_sha256": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+    "method": "XTest from the center of the focused Move button and from noninteractive card padding on a private Xvfb/Openbox display; AT-SPI destination and matched CLI readback before and after desktop quit/reopen.",
+    "start": [
+      317,
+      283
+    ],
+    "end": [
+      776,
+      305
+    ],
+    "article_start": [
+      296,
+      320
+    ],
+    "article_task": "01a23b94-73ae-7447-b45a-b03d1fd9e35f",
+    "task_id": "01a23b94-734b-7229-baee-2f9556a5c661",
+    "untouched_id": "01a23b94-737d-712e-a99f-8475a0c4d67a",
+    "section_id": "01a23b94-731a-708d-aec7-63263d7cb9b3",
+    "grip_persisted": true,
+    "article_persisted": true,
+    "keyboard_move": true,
+    "complete_private_session_exit": 0,
+    "log_sha256": "a93ffb0007a0b7b5dec2dad9ee3c572ff372852adfb88f7395dc35c5c3a6824c"
+  },
+  "capture": {
+    "deb_sha256": "96519c3ecf82001fd148ff5728376cbff6cc4a89322237e0a95ee40a79c1c20a",
+    "binary_sha256": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 82,
+    "revision": "19095e143b78c5c89053cf3e447154288e13fd23",
+    "cli_sha256": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+    "mechanism": "installed .deb, private X11/WebKitGTK; real keyboard; matching CLI read after native Quit",
+    "saved": [
+      {
+        "created_at": "2026-12-03T11:05:24.005514414Z",
+        "description": "",
+        "due_date": "2026-12-04",
+        "due_time": {
+          "time": "15:00:00",
+          "time_zone": "America/New_York"
+        },
+        "id": "01a23b94-9925-7162-bc9a-d6f99fd633f4",
+        "priority": 1,
+        "project_id": "01a23b94-9633-726b-be05-84e876a1135b",
+        "recurrence_rule": "daily",
+        "revision": 3,
+        "someday": false,
+        "sort_order": 0,
+        "status": "pending",
+        "tag_ids": [
+          "01a23b94-9924-7673-837b-cca0108b8b59"
+        ],
+        "title": "Buy milk",
+        "updated_at": "2026-12-03T11:05:24.005514414Z"
+      },
+      {
+        "created_at": "2026-12-03T11:05:24.227619475Z",
+        "deadline": "2031-11-02T21:30:00Z",
+        "description": "",
+        "estimated_minutes": 90,
+        "id": "01a23b94-9a03-70b0-9bd6-d92de346b665",
+        "recurrence_rule": "every 2 weeks",
+        "revision": 4,
+        "someday": true,
+        "sort_order": 0,
+        "status": "pending",
+        "tag_ids": [],
+        "title": "File daily notes",
+        "updated_at": "2026-12-03T11:05:24.227619475Z"
+      }
+    ],
+    "project": "shopping",
+    "tag": "groceries",
+    "complete_private_session_exit": 0,
+    "log_sha256": "b52b44bfc7aadade8c7efdbee263588a29c19e02c7cc6ca92c5df09d785580e8"
+  },
+  "installed_post_install_focus": [
+    [
+      [
+        "button",
+        "Review permissions"
+      ]
+    ]
+  ],
+  "manual": {
+    "package_detail_focus": [
+      {
+        "tag": "BUTTON",
+        "name": "Back to plugin list"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Install"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Back to plugin list"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Install"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Back to plugin list"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Install"
+      }
+    ],
+    "after_install": [
+      "  - article:",
+      "    - heading \"Pomodoro Timer\" [level=3]",
+      "    - text: Built-in Inactive",
+      "    - paragraph: by ASF",
+      "    - text: Pomodoro Timer",
+      "    - checkbox \"Pomodoro Timer\"",
+      "    - paragraph: A deterministic Pomodoro timer with host-owned settings and durable state.",
+      "    - text: v0.1.0",
+      "    - button \"Expand Pomodoro Timer\"",
+      "  - button \"Browse Community Plugins\"",
+      "  - link \"Make a plugin with AI\":",
+      "  - paragraph: Give your coding assistant the starter and tell it what you want to see. You review permissions before it can run.",
+      "  - dialog \"Pomodoro Timer\":",
+      "    - button \"Back to plugin list\"",
+      "    - heading \"Pomodoro Timer\" [level=2]",
+      "    - heading \"Pomodoro Timer\" [level=2]",
+      "    - text: v0.1.0 by Junban Reference Plugins Disabled",
+      "    - button \"Review permissions\"",
+      "    - heading \"Description\" [level=3]",
+      "    - paragraph: A deterministic Pomodoro timer with host-owned settings and durable state.",
+      "    - heading \"Permissions\" [level=3]",
+      "    - code: commands",
+      "    - code: settings",
+      "    - code: storage",
+      "    - code: ui:status",
+      "    - code: ui:view",
+      "    - heading \"Tags\" [level=3]",
+      "    - text: focus timer",
+      "- alert:",
+      "  - text: You have 3 overdue tasks",
+      "  - button \"Dismiss\"",
+      "  - button \"Dismiss notification\""
+    ],
+    "review_focus": {
+      "tabs": 0,
+      "path": "/settings/plugins",
+      "theme": "nord",
+      "width": 390,
+      "height": 844,
+      "overflow": false,
+      "forced": false,
+      "reduced": false,
+      "focus": {
+        "tag": "BUTTON",
+        "name": "Review permissions"
+      }
+    },
+    "permission_dialog": [
+      "    - paragraph: \"Pomodoro Timer is requesting the following permissions: Signer key: 35ab9815a29650c2985186daa06eef9362ff0312b89df0b080517ddcf18b8595.\"",
+      "    - list:",
+      "      - listitem:",
+      "        - code: commands",
+      "        - text: — Register keyboard commands",
+      "      - listitem:",
+      "        - code: settings",
+      "        - text: — Read and write plugin settings",
+      "      - listitem:",
+      "        - code: storage",
+      "        - text: — Use isolated plugin storage",
+      "      - listitem:",
+      "        - code: ui:status",
+      "        - text: — Add items to the status bar",
+      "      - listitem:",
+      "        - code: ui:view",
+      "        - text: — Add views to navigation",
+      "    - alert",
+      "    - button \"Cancel\"",
+      "    - button \"Approve\"",
+      "- alert:",
+      "  - text: You have 3 overdue tasks",
+      "  - button \"Dismiss\"",
+      "  - button \"Dismiss notification\""
+    ],
+    "forced_colors": {
+      "path": "/today",
+      "theme": "",
+      "width": 390,
+      "height": 844,
+      "overflow": false,
+      "forced": true,
+      "reduced": true,
+      "focus": {
+        "tag": "MAIN",
+        "name": "TodayPlan My DayEnd of DayWeekly ReviewTask JarNothing due today!8 tas"
+      }
+    },
+    "short_viewport_focus": {
+      "path": "/settings/data",
+      "theme": "",
+      "width": 320,
+      "height": 240,
+      "overflow": false,
+      "forced": true,
+      "reduced": true,
+      "focus": {
+        "tag": "BUTTON",
+        "name": "Restore a backup…"
+      }
+    },
+    "inbox_saved_reopened": {
+      "tag": "BUTTON",
+      "name": "Compare two editions"
+    }
+  },
+  "source_scan": [
+    {
+      "rule": "ai-color-palette",
+      "line": 160,
+      "path": "src/ui/plugins/components/PluginBrowser.tsx"
+    },
+    {
+      "rule": "ai-color-palette",
+      "line": 165,
+      "path": "src/ui/plugins/components/PluginBrowser.tsx"
+    }
+  ],
+  "report_sha256": {
+    "results.json": "de760f7cabb9fd0177ec8070c873b0c224b1d2ab939e1a1fa758b7655ab008e9",
+    "renderer-axe.json": "90a979cd0572e26fe753743ffe58b63c4d4cc601aafe7b6ce46412560c27275e",
+    "workflows.json": "57b5391f47d37fdc272f2d889c24dabb024dcc440a3b3da7a655e60fca73d782",
+    "voice.json": "6c331b969e370c593cfb414e1808be4aab2460289babe5febb268c982ec455df",
+    "components.json": "43b639666d7bd2786e02ff51bdfaf276a36c471f834ac0fa44ca2505da8a996f",
+    "owner.log": "f1c3c8997e788420ea3268d4e2116d393124a985970f1bcd5cb4185bb7ea20b3",
+    "storage.log": "f578f58056ea2d1528c992b1542d6fded2ab407fb81a5ecc3c0034d43b2e989e",
+    "restored-workflows.json": "d899349f1865d06e63aaa3fe117c4ad6d3a3d6e63f6ae80291a1aa164c11ba96",
+    "rust-parity-cases.txt": "31f68bb35b7e702bad388862bc8ea40e39a836ba41a61efafe9382c6fce36f2f",
+    "drag.json": "55e5f324f311d073db70c75d17dce1a39f79ba74b4c6215ef2d5139e71fe6a87",
+    "native-capture.json": "edd76d9cc7f5c1b48006b6a5854fc8ffb6483c2e8be4b588f24d59cebde50288",
+    "manual-defects.json": "6c1b27f99b67a37e8ae05f1890cde872a84a6ed8c2e2a1484a6f4d2b63be4467",
+    "frozen-design.json": "67d42509fd351c7ee963c697e85677dcc7bdf06c35002520b9bd1abf88f5125e"
+  }
+}

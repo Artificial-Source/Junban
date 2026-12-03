@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use junban_server::{LocalApiOwner, OwnerKeyPin};
+use junban_server::{LocalApiOwner, LocalApiOwnerError, OwnerKeyPin, OwnerLifetime};
 use reqwest::{Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 
@@ -87,9 +87,8 @@ pub struct Session {
     instance_id: Option<String>,
     mode: SessionMode,
     local_owner: Option<LocalApiOwner>,
-    /// Local profile path retained for one-shot reconnect after a discovered owner exits.
-    /// Path only — never stores token or credential material.
-    local_profile_dir: Option<PathBuf>,
+    /// Retain the local target and fallback sharing policy for a safe reconnect.
+    local_target: Option<(PathBuf, OwnerLifetime)>,
     /// Captured Authorization headers are never exposed; tests use [`HeaderProbe`].
     #[cfg(test)]
     pub(crate) authorization_send_attempted: bool,
@@ -127,6 +126,14 @@ impl Session {
 
     /// Connect using discovery, explicit target rules, or temporary ownership.
     pub async fn connect(options: TargetOptions) -> Result<Self, CliError> {
+        Self::connect_with_lifetime(options, OwnerLifetime::Shared).await
+    }
+
+    /// The lifetime applies only if this session needs to start a local owner.
+    pub async fn connect_with_lifetime(
+        options: TargetOptions,
+        lifetime: OwnerLifetime,
+    ) -> Result<Self, CliError> {
         if let Some(server) = options.server.as_deref() {
             let client = Self::build_http_client()?;
             return Self::connect_explicit(client, server, options.credential_file.as_deref())
@@ -138,7 +145,7 @@ impl Session {
                 "--credential-file and JUNBAN_CREDENTIAL_FILE require --server",
             ));
         }
-        Self::connect_local(options.profile_dir).await
+        Self::connect_local(options.profile_dir, lifetime).await
     }
 
     async fn connect_explicit(
@@ -163,14 +170,17 @@ impl Session {
             instance_id: None,
             mode: SessionMode::Explicit,
             local_owner: None,
-            local_profile_dir: None,
+            local_target: None,
             #[cfg(test)]
             authorization_send_attempted: false,
         })
     }
 
-    async fn connect_local(profile_dir: PathBuf) -> Result<Self, CliError> {
-        let attachment = attach_local(&profile_dir).await?;
+    async fn connect_local(
+        profile_dir: PathBuf,
+        lifetime: OwnerLifetime,
+    ) -> Result<Self, CliError> {
+        let attachment = attach_local(&profile_dir, lifetime).await?;
         Ok(Self {
             client: attachment.client,
             base_url: attachment.base_url,
@@ -178,7 +188,7 @@ impl Session {
             instance_id: Some(attachment.instance_id),
             mode: attachment.mode,
             local_owner: attachment.local_owner,
-            local_profile_dir: Some(profile_dir),
+            local_target: Some((profile_dir, lifetime)),
             #[cfg(test)]
             authorization_send_attempted: false,
         })
@@ -186,7 +196,7 @@ impl Session {
 
     /// Discovered local sessions may reconnect once after a definitive connect failure.
     pub(crate) fn can_reconnect_discovered_connect(&self) -> bool {
-        matches!(self.mode, SessionMode::Discovered) && self.local_profile_dir.is_some()
+        matches!(self.mode, SessionMode::Discovered) && self.local_target.is_some()
     }
 
     /// Re-attach through verified discovery or exclusive temporary ownership.
@@ -209,14 +219,14 @@ impl Session {
 
     pub(crate) async fn ensure_attached(&mut self) -> Result<(), CliError> {
         if matches!(self.credential, SessionCredential::NeedsAttachment) {
-            let profile = self.local_profile_dir.as_ref().ok_or_else(|| {
+            let (profile, lifetime) = self.local_target.as_ref().ok_or_else(|| {
                 CliError::runtime(
                     "session_reconnect_unavailable",
                     "missing local profile target",
                 )
             })?;
             // Do not consume the target or commit partial state before the await.
-            *self = Self::connect_local(profile.clone()).await?;
+            *self = Self::connect_local(profile.clone(), *lifetime).await?;
         }
         Ok(())
     }
@@ -520,7 +530,7 @@ pub async fn with_session<T, F>(options: TargetOptions, work: F) -> Result<T, Cl
 where
     F: for<'a> AsyncFnOnce(&'a mut Session) -> Result<T, CliError>,
 {
-    let mut session = Session::connect(options).await?;
+    let mut session = Session::connect_with_lifetime(options, OwnerLifetime::Command).await?;
     let result = work(&mut session).await;
     session.shutdown().await;
     result
@@ -537,53 +547,45 @@ struct LocalAttachment {
 }
 
 /// Discover an existing owner or take exclusive temporary ownership.
-async fn attach_local(profile_dir: &std::path::Path) -> Result<LocalAttachment, CliError> {
-    let mut last_busy = false;
-    for attempt in 0..OWNER_RETRY_ATTEMPTS {
-        if let Some(attachment) = try_discover_local(profile_dir, None).await? {
-            return Ok(attachment);
-        }
+async fn attach_local(
+    profile_dir: &std::path::Path,
+    lifetime: OwnerLifetime,
+) -> Result<LocalAttachment, CliError> {
+    if let Some(attachment) = try_discover_local(profile_dir, None).await? {
+        return Ok(attachment);
+    }
 
-        match LocalApiOwner::start(profile_dir.to_path_buf()).await {
-            Ok(owner) => {
-                let result = try_discover_local(profile_dir, Some(&owner)).await;
-                match result {
-                    Ok(Some(mut attachment)) => {
-                        attachment.mode = SessionMode::TemporaryOwner;
-                        attachment.local_owner = Some(owner);
-                        return Ok(attachment);
-                    }
-                    result => {
-                        owner.shutdown().await;
-                        return Err(result.err().unwrap_or_else(|| {
-                            CliError::runtime(
-                                "instance_mismatch",
-                                "temporary owner did not match verified discovery metadata and health",
-                            )
-                        }));
-                    }
+    let owner = match LocalApiOwner::start_with_lifetime(profile_dir, lifetime).await {
+        Ok(owner) => owner,
+        Err(LocalApiOwnerError::AlreadyOwned) => {
+            // A desktop, server or persistent MCP session can hold the lock
+            // before publishing its listener. Retry discovery, never SQLite.
+            for _ in 1..OWNER_RETRY_ATTEMPTS {
+                tokio::time::sleep(OWNER_RETRY_DELAY).await;
+                if let Some(attachment) = try_discover_local(profile_dir, None).await? {
+                    return Ok(attachment);
                 }
             }
-            Err(junban_server::LocalApiOwnerError::AlreadyOwned) => {
-                last_busy = true;
-                if attempt + 1 < OWNER_RETRY_ATTEMPTS {
-                    tokio::time::sleep(OWNER_RETRY_DELAY).await;
-                    continue;
-                }
-            }
-            Err(error) => return Err(error.into()),
+            return Err(LocalApiOwnerError::AlreadyOwned.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    match try_discover_local(profile_dir, Some(&owner)).await {
+        Ok(Some(mut attachment)) => {
+            attachment.mode = SessionMode::TemporaryOwner;
+            attachment.local_owner = Some(owner);
+            Ok(attachment)
+        }
+        result => {
+            owner.shutdown().await;
+            Err(result.err().unwrap_or_else(|| {
+                CliError::runtime(
+                    "instance_mismatch",
+                    "temporary owner did not match verified discovery metadata and health",
+                )
+            }))
         }
     }
-    if last_busy {
-        return Err(CliError::busy(
-            "profile_busy",
-            "profile is already owned and no matching runtime became reachable",
-        ));
-    }
-    Err(CliError::runtime(
-        "session_connect_failed",
-        "could not discover or start a local owner",
-    ))
 }
 
 async fn try_discover_local(
@@ -625,6 +627,12 @@ async fn try_discover_local(
         if let Ok(health) = probe_health(&client, &base_url).await
             && health.instance_id == metadata.instance_id
         {
+            if expected.is_none() && metadata.lifetime == OwnerLifetime::Command {
+                return Err(CliError::busy(
+                    "profile_busy",
+                    "another command is using the profile",
+                ));
+            }
             // The pin and bearer come from the same verified, held directory.
             return Ok(Some(LocalAttachment {
                 client,

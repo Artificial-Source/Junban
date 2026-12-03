@@ -77,6 +77,7 @@ describe("PluginBrowser installed actions", () => {
     plugin: InstalledPlugin,
     options: {
       fixtureMode?: "ready";
+      initialSelectedId?: string | null;
       onInstalledChange?: () => void | Promise<void>;
       onReviewPermissions?: (plugin: InstalledPlugin) => void;
     } = {},
@@ -95,6 +96,21 @@ describe("PluginBrowser installed actions", () => {
     });
   }
 
+  it("wraps backward to the installed action after opening mobile detail", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const plugin = installedPlugin({ desiredEnabled: true });
+    await renderInstalled(plugin, { initialSelectedId: null });
+    const row = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes(plugin.name),
+    );
+    if (!row) throw new Error(`missing ${plugin.name} row`);
+    act(() => row.click());
+
+    const back = container.querySelector('button[aria-label="Back to plugin list"]')!;
+    back.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(actionButton(container, "Disable"));
+  });
+
   it("enables with a fresh operation id, shows pending, and awaits refresh", async () => {
     const plugin = installedPlugin();
     plugin.grantedPermissions = plugin.requestedPermissions;
@@ -109,7 +125,10 @@ describe("PluginBrowser installed actions", () => {
       await Promise.resolve();
     });
 
-    expect(actionButton(container, "Enabling...").disabled).toBe(true);
+    const pending = actionButton(container, "Enabling...");
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    act(() => pending.click());
+    expect(enablePlugin).toHaveBeenCalledOnce();
     expect(enablePlugin).toHaveBeenCalledWith(plugin.pluginId, {
       operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
@@ -120,13 +139,13 @@ describe("PluginBrowser installed actions", () => {
       await Promise.resolve();
     });
     expect(onInstalledChange).toHaveBeenCalledOnce();
-    expect(actionButton(container, "Enabling...").disabled).toBe(true);
+    expect(actionButton(container, "Enabling...").getAttribute("aria-disabled")).toBe("true");
 
     refresh.resolve();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(actionButton(container, "Enable").disabled).toBe(false);
+    expect(actionButton(container, "Enable").hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("disables the exact currently installed enabled plugin", async () => {

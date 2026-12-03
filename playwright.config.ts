@@ -17,7 +17,7 @@ export default defineConfig({
     {
       name: "functional",
       testMatch:
-        /(?:functional|workspace-quality|product-(?:shell|backup|capture|planning|plugin-author))\.spec\.ts$/,
+        /(?:functional|workspace-quality|product-(?:shell|backup|capture|planning|plugin-author)|rc-[\w-]+)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },

@@ -1,0 +1,159 @@
+{
+  "source": "19095e143b78c5c89053cf3e447154288e13fd23",
+  "raw_sha256": "8461fb62a12ce7d5c080a8d6e84748b199692119b8e1e9d3b2c3b0be96dbb684",
+  "observed": {
+    "binary_sha256": {
+      "server": "bbdefec43fb9c3566ecea450669edfbf7b202e7b006aa88fb57ad16f41bcf4a7",
+      "cli": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+      "mcp": "80d8a44eeb212c5d627dcd15b5a84ce18dc3e8eb751f3738a0a58b32476f1f3b"
+    },
+    "sample": {
+      "iterations": 8,
+      "duration_seconds": 0.01027819600130897,
+      "before": {
+        "owner_pid": 3219668,
+        "rss_kib": 21220,
+        "open_fds": 17
+      },
+      "after": {
+        "owner_pid": 3219668,
+        "rss_kib": 22284,
+        "open_fds": 17
+      }
+    },
+    "interrupted_write": {
+      "committed_at_reclaim": false,
+      "receipt": {
+        "title": "Task sent just before exit",
+        "task_id": "01a23b9d-74f9-749d-b223-21872983a8c4",
+        "operation_id": "708fe989-f620-4fcf-985c-47fbec0107d5",
+        "revision": 9,
+        "receipt_sha256": "6119a9b67968f766f60f14241d77c9053f945f58cef7506debcdfd3ee5d8df5f"
+      }
+    },
+    "source": {
+      "commits": [
+        {
+          "title": "Committed task 1",
+          "task_id": "01a23b9d-73f3-7027-b9ef-600e9e082a8e",
+          "operation_id": "0dc1f29c-e928-4577-994a-4ae25fdcc914",
+          "revision": 1,
+          "receipt_sha256": "6705fd14f683186df3d119a1a6ac00bca39ef085f508ab84dde6bd1c8ae8f966"
+        },
+        {
+          "title": "Committed task 2",
+          "task_id": "01a23b9d-73f5-73cb-9c32-f7b003241ebc",
+          "operation_id": "49737ab4-75e5-47d6-8ece-2cf556f708a6",
+          "revision": 2,
+          "receipt_sha256": "d1f9c66729c82e30d43fd2d770bd4c71b801d95032044948aff968985988fd92"
+        },
+        {
+          "title": "Committed task 3",
+          "task_id": "01a23b9d-73f7-749c-930c-b5a7dfb1c6af",
+          "operation_id": "87a67174-12c6-49a3-89cc-13f3c8701a63",
+          "revision": 3,
+          "receipt_sha256": "70081f64f6d72a3acc753f35df5ddcff0d09b5235a6987346c4cc55830871820"
+        },
+        {
+          "title": "Committed task 4",
+          "task_id": "01a23b9d-73f8-76d6-8463-797a621c8b9d",
+          "operation_id": "f38dfa57-cea9-40b7-8547-7d3e99d92bbc",
+          "revision": 4,
+          "receipt_sha256": "9da17af4d35f4d23d70fb22d91d075c4cfe1e78dd77543da3bc998d276f5aece"
+        },
+        {
+          "title": "Committed task 5",
+          "task_id": "01a23b9d-73f9-7091-8a83-457485ae95c9",
+          "operation_id": "b9147793-a645-4458-9334-5845adb452ee",
+          "revision": 5,
+          "receipt_sha256": "9a06bc4bad0baeffc6b6b23aa930262e537e1c77f83e01c4a1c7b17c7f988039"
+        },
+        {
+          "title": "Committed task 6",
+          "task_id": "01a23b9d-73fa-7225-834d-ce0dbfdba13e",
+          "operation_id": "682f3d79-fc90-4c45-b75e-82c9ed8efbdd",
+          "revision": 6,
+          "receipt_sha256": "389cf1b2d60821da39fd6d93da6b1ee90c8e7419d296be53abc2bb2603881286"
+        },
+        {
+          "title": "Committed task 7",
+          "task_id": "01a23b9d-73fb-760d-a57f-d146c15396ba",
+          "operation_id": "265530e0-0a56-446a-9191-058032351575",
+          "revision": 7,
+          "receipt_sha256": "10251ae231cb10787e37e8dbf71b6c2818bf3ec544ec5de62ea4a5cecd7b35a7"
+        },
+        {
+          "title": "Committed task 8",
+          "task_id": "01a23b9d-73fc-766e-bdaa-acd7d49010cb",
+          "operation_id": "ad2ff6ae-6a20-4f7a-abde-d21b663095ad",
+          "revision": 8,
+          "receipt_sha256": "f448898c9a9814e59e46893a2b04375b1bd7c6e8b3478a1fd1ec249f6dcd547d"
+        }
+      ],
+      "before_instance": "a7ad88d0-dbe3-4f10-825e-ee65be8ec220",
+      "reclaimed_instance": "60b42eb9-182c-4e42-884a-85e41fe9dbf7",
+      "reconnected_mcp_pid": 3219712,
+      "post_revocation_error": "authentication_required"
+    },
+    "destination": {
+      "invalid_import": "conflict",
+      "after_rejected_import": {
+        "event_epoch": "01a23b9d-7671-725b-99ba-b8cb886609f2",
+        "revision": 1
+      },
+      "imported_titles": [
+        "Committed task 1",
+        "Committed task 2",
+        "Committed task 3",
+        "Committed task 4",
+        "Committed task 5",
+        "Committed task 6",
+        "Committed task 7",
+        "Committed task 8",
+        "Only in destination",
+        "Task sent just before exit"
+      ],
+      "invalid_restore": "validation_error",
+      "after_rejected_restore": {
+        "event_epoch": "01a23b9d-7671-725b-99ba-b8cb886609f2",
+        "revision": 2
+      },
+      "backup": {
+        "artifact_version": 1,
+        "schema_version": 7,
+        "task_count": 9,
+        "project_count": 0,
+        "tag_count": 0,
+        "event_count": 9,
+        "revision": 9,
+        "integrity": "ok",
+        "foreign_keys": "ok",
+        "_framing": {
+          "payload_len": 634880,
+          "manifest_len": 247
+        }
+      },
+      "restored": {
+        "event_epoch": "01a23b9d-79d1-76bf-bb34-dcd9da64b8c7",
+        "revision": 9
+      },
+      "restored_ids": [
+        "01a23b9d-73f3-7027-b9ef-600e9e082a8e",
+        "01a23b9d-73f5-73cb-9c32-f7b003241ebc",
+        "01a23b9d-73f7-749c-930c-b5a7dfb1c6af",
+        "01a23b9d-73f8-76d6-8463-797a621c8b9d",
+        "01a23b9d-73f9-7091-8a83-457485ae95c9",
+        "01a23b9d-73fa-7225-834d-ce0dbfdba13e",
+        "01a23b9d-73fb-760d-a57f-d146c15396ba",
+        "01a23b9d-73fc-766e-bdaa-acd7d49010cb",
+        "01a23b9d-74f9-749d-b223-21872983a8c4"
+      ]
+    },
+    "released_profiles": [
+      "source",
+      "destination"
+    ],
+    "process_group_empty": true,
+    "harness_commit": "3d8d9bf2604e0e10dbb4416758bb1fc71dbb4f62"
+  }
+}

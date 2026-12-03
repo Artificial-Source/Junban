@@ -216,7 +216,7 @@ impl ServerHandler for JunbanMcpServer {
         )
         .with_server_info(Implementation::new("junban-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Junban MCP server. Tools, resources, and prompts are filtered by the live principal scopes from the server. Prefer resources for reads, exact UUIDs for mutations, and never request or echo bearer tokens.",
+            "Use resources for reads and exact UUIDs for changes. Available tools, resources, and prompts depend on live permissions. Export and backup tools also require a host-configured --export-dir; supply only a filename. Never request or echo bearer tokens.",
         )
     }
 

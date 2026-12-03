@@ -37,6 +37,13 @@ pub struct SyncState {
     pub revision: u64,
 }
 
+/// Aggregate profile information safe to include in a support report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SupportCounts {
+    pub tasks: u64,
+    pub plugins: u64,
+}
+
 /// Single profile store. Implemented by the SQLite worker owner only.
 pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + 'static {
     /// Subscribe to newly durable commits. A sink is live only while its owner holds a strong reference.
@@ -47,6 +54,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         operation_id: OperationId,
         task_id: TaskId,
         draft: TaskDraft,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
+
+    fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
@@ -137,6 +152,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     ) -> RepositoryFuture<'_, TaskListPage>;
 
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot>;
+    fn support_counts(&self) -> RepositoryFuture<'_, SupportCounts>;
 
     /// Bounded project list ordered by `sort_order`, id. `limit` is `1..=MAX_BULK_IDS`.
     fn list_projects_bounded(&self, limit: u32) -> RepositoryFuture<'_, ProjectListPage>;
@@ -467,6 +483,16 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     fn list_timeblocking_range(
         &self,
         query: TimeblockingRangeQuery,
+    ) -> RepositoryFuture<'_, TimeblockingRangePage> {
+        self.read_timeblocking_owners(query, None)
+    }
+
+    /// Without a cursor the entire bounded range must fit. With one, return at most
+    /// one page per table in ID order, independent of how many owners match.
+    fn read_timeblocking_owners(
+        &self,
+        query: TimeblockingRangeQuery,
+        cursor: Option<crate::TimeblockingOwnerCursor>,
     ) -> RepositoryFuture<'_, TimeblockingRangePage>;
 
     fn create_time_block(

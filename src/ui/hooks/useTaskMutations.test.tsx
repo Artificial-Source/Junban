@@ -61,6 +61,7 @@ function makeCatalog(partial: Partial<CatalogResponse> = {}): CatalogResponse {
   return {
     revision: 1,
     projects: [],
+    project_progress: [],
     sections: [],
     tags: [],
     templates: [],

@@ -1,6 +1,6 @@
 //! Handwritten quick-entry parser for a single task line.
 //!
-//! # Token vocabulary (Phase 2)
+//! # Token vocabulary
 //!
 //! Explicit metadata tokens can appear anywhere. Unmarked dates and `someday` must
 //! form a suffix of the remaining text. A backslash before a token keeps it literal.
@@ -8,35 +8,38 @@
 //!
 //! | Token | Meaning |
 //! | --- | --- |
-//! | `today` / `tomorrow` | Civil due date relative to the supplied `today` |
-//! | full weekday name | Next on-or-after `today` matching that weekday |
-//! | `next <weekday>` | Next strictly-after-`today` matching the full or abbreviated weekday |
-//! | `YYYY-MM-DD` | Exact civil due date |
+//! | `today`, `tom`, `next Fri`, `in 2 days`, `March 15`, `YYYY-MM-DD` | Civil due day |
+//! | `at 3pm`, `09:30`, `tomorrow at noon` | Civil due time; time alone uses the supplied day |
+//! | `now`, `in 30 minutes` | Relative time; requires a zoned clock sample |
 //! | `!1`‥`!4` / `p1`‥`p4` | Priority (case-insensitive; standalone tokens only) |
 //! | `#tag` | Tag name (unique, first-seen order) |
-//! | `@project` | Project name (last token wins) |
-//! | `~N` | Positive estimated minutes |
-//! | `dread:N` | Dread level 1–5 |
-//! | `someday` | Someday flag |
-//! | `deadline:<RFC3339>` | UTC deadline instant |
-//! | `every:daily\|weekly\|monthly` | Canonical recurrence rule |
+//! | `@project` / `+project` | Project name |
+//! | `~N`, `~30m`, `~1.5h`, `~1h30m` | Positive estimated minutes |
+//! | `dread:N`, `~dN`, `!frogN` | Dread level 1–5 |
+//! | `someday`, `~someday`, `/someday` | Someday flag |
+//! | `deadline:<RFC3339>`, `deadline Friday`, `!!next Monday` | Independent hard deadline |
+//! | `every:weekly`, `weekdays`, `every month`, `every 2 weeks` | Canonical recurrence rule |
 //!
 //! # Precedence
 //!
 //! - Single-value fields keep the **last** successful token.
-//! - Tags accumulate uniquely (exact name match).
+//!   The `+project` shorthand takes one name; extra `+names` remain visible.
+//! - Tags accumulate uniquely (case-insensitive name match).
 //! - Unsupported date phrases, including `every 2nd Friday` and `every two weeks on Friday`,
 //!   report a field-specific [`ValidationError`] instead of partially scheduling the task.
 //! - Token-like text that is not a recognized form remains in the title.
 //! - After removal, the remaining title must be non-empty and within title limits.
+
+mod calendar;
+mod phrases;
 
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use jiff::{
-    Timestamp, ToSpan,
-    civil::{Date, Weekday},
+    Timestamp, ToSpan, ZonedDateTime,
+    civil::{Date, DateTime, Time, Weekday},
 };
 
 use crate::{
@@ -52,6 +55,8 @@ pub const MAX_QUICK_ENTRY_CHARS: usize = 10_000;
 pub struct QuickEntry {
     pub title: TaskTitle,
     pub due_date: Option<Date>,
+    /// A wall-clock reading, not an instant or the system's local time.
+    pub due_time: Option<Time>,
     pub priority: Option<Priority>,
     pub project_name: Option<EntityName>,
     pub tag_names: Vec<TagName>,
@@ -59,6 +64,8 @@ pub struct QuickEntry {
     pub dread: Option<DreadLevel>,
     pub someday: bool,
     pub deadline: Option<Timestamp>,
+    /// Resolve this civil deadline in the profile timezone. Exclusive with `deadline`.
+    pub deadline_local: Option<DateTime>,
     pub recurrence_rule: Option<RecurrenceRule>,
 }
 
@@ -85,13 +92,35 @@ pub struct QuickEntryToken {
     pub end: u16,
 }
 
-/// Parse and annotate source spans in input order. The input limit also bounds the span count.
-pub fn parse_quick_entry_with_tokens(
-    input: &str,
+/// A civil day suffices unless the input is relative to a clock (e.g. "in 2 hours").
+#[derive(Clone, Copy)]
+pub struct QuickEntryReference<'a> {
     today: Date,
+    now: Option<&'a ZonedDateTime>,
+}
+
+impl From<Date> for QuickEntryReference<'_> {
+    fn from(today: Date) -> Self {
+        Self { today, now: None }
+    }
+}
+
+impl<'a> From<&'a ZonedDateTime> for QuickEntryReference<'a> {
+    fn from(now: &'a ZonedDateTime) -> Self {
+        Self {
+            today: now.date(),
+            now: Some(now),
+        }
+    }
+}
+
+/// Parse and annotate source spans in input order. The input limit also bounds the span count.
+pub fn parse_quick_entry_with_tokens<'a>(
+    input: &str,
+    reference: impl Into<QuickEntryReference<'a>>,
 ) -> Result<(QuickEntry, Vec<QuickEntryToken>), ValidationError> {
     let mut tokens = Vec::new();
-    let entry = scan_quick_entry::<true, _>(input, today, |field, first, last| {
+    let entry = scan_quick_entry::<true, _>(input, reference.into(), |field, first, last| {
         let start = first.as_ptr().addr() - input.as_ptr().addr();
         let end = last.as_ptr().addr() - input.as_ptr().addr() + last.len();
         // Input is at most 10,000 scalars (at most 40,000 UTF-8 bytes).
@@ -116,17 +145,17 @@ pub fn parse_quick_entry_with_tokens(
     Ok((entry, tokens))
 }
 
-/// Parse one task line against an explicit civil `today`.
-///
-/// `today` is only used to resolve relative date tokens. It is never written as a
-/// due date unless a relative/absolute date token is present.
-pub fn parse_quick_entry(input: &str, today: Date) -> Result<QuickEntry, ValidationError> {
-    scan_quick_entry::<false, _>(input, today, |_, _, _| {})
+/// Parse against a supplied profile day or zoned clock sample. Never reads the system clock.
+pub fn parse_quick_entry<'a>(
+    input: &str,
+    reference: impl Into<QuickEntryReference<'a>>,
+) -> Result<QuickEntry, ValidationError> {
+    scan_quick_entry::<false, _>(input, reference.into(), |_, _, _| {})
 }
 
 fn scan_quick_entry<const ANNOTATE: bool, F>(
     input: &str,
-    today: Date,
+    reference: QuickEntryReference<'_>,
     mut emit: F,
 ) -> Result<QuickEntry, ValidationError>
 where
@@ -144,19 +173,41 @@ where
     let mut title_parts: Vec<&str> = Vec::new();
     let mut priority = None;
     let mut project_name = None;
+    let mut plus_project_seen = false;
     let mut tag_names: Vec<TagName> = Vec::new();
     let mut estimated_minutes = None;
     let mut dread = None;
     let mut deadline = None;
+    let mut deadline_local = None;
+    let mut someday = false;
     let mut recurrence_rule = None;
+    let mut recurrence_end = None;
 
-    for token in input.split_whitespace() {
-        if token.starts_with('\\') {
+    let mut words = input.split_whitespace();
+    while let Some(token) = words.next() {
+        if token.starts_with('\\') || (plus_project_seen && token.starts_with('+')) {
             title_parts.push(token);
             continue;
         }
-        let field = match classify_token(token)? {
+        let (effect, last) = match phrases::explicit(token, &mut words, reference)? {
+            Some(phrase) => phrase,
+            None => (classify_token(token)?, token),
+        };
+        let field = match effect {
             TokenEffect::Title => {
+                if let Some(start) = recurrence_end
+                    && ["on", "except", "until"]
+                        .iter()
+                        .any(|word| token.eq_ignore_ascii_case(word))
+                {
+                    recurrence_end = None;
+                    if calendar::only_schedule_words(&title_parts[start..], reference) {
+                        return Err(ValidationError::Invalid {
+                            field: "recurrence_rule",
+                            reason: "qualified recurrence rules are not supported",
+                        });
+                    }
+                }
                 title_parts.push(token);
                 continue;
             }
@@ -165,6 +216,7 @@ where
                 Field::Priority
             }
             TokenEffect::Project(name) => {
+                plus_project_seen |= token.starts_with('+');
                 project_name = Some(name);
                 Field::ProjectName
             }
@@ -182,20 +234,36 @@ where
             }
             TokenEffect::Deadline(ts) => {
                 deadline = Some(ts);
+                deadline_local = None;
                 Field::Deadline
+            }
+            TokenEffect::CivilDeadline(value) => {
+                deadline_local = Some(value);
+                deadline = None;
+                Field::Deadline
+            }
+            TokenEffect::Someday => {
+                someday = true;
+                Field::Someday
             }
             TokenEffect::Recurrence(rule) => {
                 recurrence_rule = Some(rule);
+                recurrence_end = Some(title_parts.len());
                 Field::RecurrenceRule
             }
         };
         if ANNOTATE {
-            emit(field, token, token);
+            emit(field, token, last);
         }
     }
 
-    let (due_date, someday) =
-        parse_calendar_suffix::<ANNOTATE, _>(input, &mut title_parts, today, emit)?;
+    let (due_date, due_time) = calendar::consume_suffix::<ANNOTATE, _>(
+        input,
+        &mut title_parts,
+        reference,
+        &mut someday,
+        emit,
+    )?;
     for token in &mut title_parts {
         if let Some(literal) = token
             .strip_prefix('\\')
@@ -211,6 +279,7 @@ where
     Ok(QuickEntry {
         title,
         due_date,
+        due_time,
         priority,
         project_name,
         tag_names,
@@ -218,6 +287,7 @@ where
         dread,
         someday,
         deadline,
+        deadline_local,
         recurrence_rule,
     })
 }
@@ -230,10 +300,23 @@ enum TokenEffect {
     Estimated(EstimatedMinutes),
     Dread(DreadLevel),
     Deadline(Timestamp),
+    CivilDeadline(DateTime),
+    Someday,
     Recurrence(RecurrenceRule),
 }
 
 fn classify_token(token: &str) -> Result<TokenEffect, ValidationError> {
+    if let Some(level) = strip_prefix_ignore_ascii_case(token, "~d")
+        .or_else(|| strip_prefix_ignore_ascii_case(token, "!frog"))
+    {
+        return Ok(match level.as_bytes() {
+            [digit @ b'1'..=b'5'] => TokenEffect::Dread(DreadLevel::new(digit - b'0')?),
+            _ => TokenEffect::Title,
+        });
+    }
+    if token.eq_ignore_ascii_case("~someday") || token.eq_ignore_ascii_case("/someday") {
+        return Ok(TokenEffect::Someday);
+    }
     if let Some(rest) = token.strip_prefix('!') {
         if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
             // `!` alone or `!foo` is not the priority form; keep in title.
@@ -260,7 +343,12 @@ fn classify_token(token: &str) -> Result<TokenEffect, ValidationError> {
         // Bare `#` with junk that cannot be a tag still errors as a recognized key.
         return Ok(TokenEffect::Tag(TagName::new(rest)?));
     }
-    if let Some(rest) = token.strip_prefix('@') {
+    let plus_name = token.strip_prefix('+').filter(|s| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    });
+    if let Some(rest) = token.strip_prefix('@').or(plus_name) {
         if rest.is_empty() {
             return Err(ValidationError::Empty {
                 field: "project_name",
@@ -285,19 +373,7 @@ fn classify_token(token: &str) -> Result<TokenEffect, ValidationError> {
                 min: 1,
             });
         }
-        if !rest.bytes().all(|b| b.is_ascii_digit()) || (rest.len() > 1 && rest.starts_with('0')) {
-            return Err(ValidationError::InvalidFormat {
-                field: "estimated_minutes",
-                expected: "positive integer minutes",
-            });
-        }
-        let value = rest
-            .parse::<u32>()
-            .map_err(|_| ValidationError::InvalidFormat {
-                field: "estimated_minutes",
-                expected: "positive integer minutes",
-            })?;
-        return Ok(TokenEffect::Estimated(EstimatedMinutes::new(value)?));
+        return Ok(TokenEffect::Estimated(phrases::duration(rest)?));
     }
     if let Some(rest) = strip_prefix_ignore_ascii_case(token, "dread:") {
         if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
@@ -399,113 +475,13 @@ fn trim_temporal_punctuation(token: &str) -> &str {
     token.trim_end_matches(['.', ',', ';', ':', '!', '?'])
 }
 
-/// Work inward from the end so date-like words followed by prose stay literal.
-/// Escaped metadata remains in the title but does not hide other suffix metadata.
-fn escaped_metadata(token: &str) -> bool {
-    let Some(word) = token.strip_prefix('\\') else {
-        return false;
-    };
-    let temporal = trim_temporal_punctuation(word);
-    ["next", "today", "tomorrow", "someday"]
-        .iter()
-        .any(|value| temporal.eq_ignore_ascii_case(value))
-        || parse_weekday(temporal).is_some()
-        || looks_like_iso_date(temporal)
-        || word.starts_with(['!', '#', '@', '~'])
-        || parse_standalone_p_priority(word).is_some()
-        || ["dread:", "deadline:", "every:"]
-            .iter()
-            .any(|prefix| strip_prefix_ignore_ascii_case(word, prefix).is_some())
-}
-
-fn parse_calendar_suffix<const ANNOTATE: bool, F>(
-    input: &str,
-    parts: &mut Vec<&str>,
-    today: Date,
-    mut emit: F,
-) -> Result<(Option<Date>, bool), ValidationError>
-where
-    F: FnMut(QuickEntryField, &str, &str),
-{
-    let mut due_date = None;
-    let mut someday = false;
-    let mut end = parts.len();
-    while end > 0 {
-        end -= 1;
-        let source = parts[end];
-        if escaped_metadata(source) {
-            continue;
-        }
-        let prefix = &parts[..end];
-        let word = trim_temporal_punctuation(source);
-        if word.eq_ignore_ascii_case("someday") {
-            validate_temporal_phrase(prefix)?;
-            someday = true;
-            if ANNOTATE {
-                emit(QuickEntryField::Someday, source, source);
-            }
-            parts[end] = "";
-            continue;
-        }
-
-        let previous_index = prefix.iter().rposition(|word| !escaped_metadata(word));
-        let previous = previous_index.map_or("", |index| prefix[index]);
-        let mut next_index = None;
-        let date = if let Some((weekday, abbreviated)) = parse_weekday(word) {
-            let next = previous_index.filter(|_| previous.eq_ignore_ascii_case("next"));
-            let context = next.map_or(prefix, |index| &prefix[..index]);
-            validate_temporal_phrase(context)?;
-            if let Some(index) = next {
-                next_index = Some(index);
-                next_weekday_after(today, weekday)?
-            } else if abbreviated {
-                break;
-            } else {
-                next_weekday_on_or_after(today, weekday)?
-            }
-        } else if word.eq_ignore_ascii_case("today") {
-            validate_temporal_phrase(prefix)?;
-            today
-        } else if word.eq_ignore_ascii_case("tomorrow") {
-            validate_temporal_phrase(prefix)?;
-            add_days(today, 1)?
-        } else if looks_like_iso_date(word) {
-            validate_temporal_phrase(prefix)?;
-            Date::from_str(word).map_err(|_| ValidationError::InvalidFormat {
-                field: "due_date",
-                expected: "YYYY-MM-DD",
-            })?
-        } else {
-            break;
-        };
-        due_date.get_or_insert(date);
-        parts[end] = "";
-        let field = QuickEntryField::DueDate;
-        if let Some(index) = next_index {
-            if ANNOTATE {
-                let first = parts[index];
-                let base = input.as_ptr().addr();
-                let end_of_first = first.as_ptr().addr() - base + first.len();
-                let start_of_last = source.as_ptr().addr() - base;
-                if input[end_of_first..start_of_last]
-                    .chars()
-                    .all(char::is_whitespace)
-                {
-                    emit(field, first, source);
-                } else {
-                    // Intervening metadata is not part of either date word.
-                    emit(field, first, first);
-                    emit(field, source, source);
-                }
-            }
-            parts[index] = "";
-            end = index;
-        } else if ANNOTATE {
-            emit(field, source, source);
-        }
-    }
-    parts.retain(|word| !word.is_empty());
-    Ok((due_date, someday))
+fn is_interval_unit(word: &str) -> bool {
+    [
+        "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "week", "weeks",
+        "month", "months", "year", "years",
+    ]
+    .iter()
+    .any(|unit| word.eq_ignore_ascii_case(unit))
 }
 
 fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
@@ -515,14 +491,7 @@ fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
     // In "every two weeks on Friday", the recurrence marker qualifies the interval
     // rather than the weekday. Do not scan arbitrary earlier words in the title.
     let recurrence_context = match prefix {
-        [interval @ .., unit, on]
-            if on.eq_ignore_ascii_case("on")
-                && [
-                    "day", "days", "week", "weeks", "month", "months", "year", "years",
-                ]
-                .iter()
-                .any(|value| unit.eq_ignore_ascii_case(value)) =>
-        {
+        [interval @ .., unit, on] if on.eq_ignore_ascii_case("on") && is_interval_unit(unit) => {
             interval
         }
         _ => prefix,

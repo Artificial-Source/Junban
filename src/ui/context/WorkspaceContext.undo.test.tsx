@@ -13,6 +13,7 @@ import type { WorkspaceContextValue } from "./WorkspaceContext";
 
 const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
   projects: [],
+  project_progress: [],
   sections: [],
   tags: [],
   templates: [],

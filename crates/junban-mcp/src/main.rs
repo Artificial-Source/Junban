@@ -9,15 +9,20 @@ use junban_cli::executor::ExportDirectory;
 use junban_mcp::serve_stdio;
 
 #[derive(Debug, Parser)]
-#[command(name = "junban-mcp", version, about = "Junban MCP stdio server")]
+#[command(
+    name = "junban-mcp",
+    version,
+    about = "Junban MCP stdio server",
+    after_help = "Assistant connection (use the running server's address and a separately issued read-only file):\n  junban-mcp --server http://127.0.0.1:4219 --credential-file /absolute/private/assistant.token"
+)]
 struct Args {
-    /// Private profile directory (defaults to the same path as junban-server).
+    /// Local operator profile, not a scoped assistant connection (defaults to the server profile).
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// Explicit server base URL. Requires a credential file; never uses the operator token.
+    /// Connect to this URL using the bearer in the supplied credential file. Use HTTPS off loopback.
     #[arg(long)]
     server: Option<String>,
-    /// Private credential file for explicit --server targets (or JUNBAN_CREDENTIAL_FILE).
+    /// Bearer file for --server (or JUNBAN_CREDENTIAL_FILE). Give assistants a scoped file, never the profile's access-token.
     #[arg(long)]
     credential_file: Option<PathBuf>,
     /// Existing, dedicated owner-private directory for MCP exports and backups.

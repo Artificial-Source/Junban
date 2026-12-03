@@ -23,6 +23,8 @@ Harness: [`../scripts/bench-hosted-server.py`](../scripts/bench-hosted-server.py
 
 The driver measures only an optimized `junban-server` inside a transient user service cgroup. Node, Vite, browsers, the seeder, and the benchmark process stay outside that cgroup.
 
+For the shell examples, create a fresh private results directory outside the checkout: `results=$(mktemp -d)`. Use a new directory per run. The checked-in evidence is a historical record, not an output destination.
+
 ### Build artifacts
 
 ```bash
@@ -36,14 +38,13 @@ cargo build --locked --release -p junban-server
 python3 scripts/bench-hosted-server.py \
   --server target/release/junban-server \
   --web-dir dist \
-  --output goals/rust-rewrite/evidence/phase-1-hosted-memory.json
+  --output "$results/hosted.json"
 ```
 
 Or:
 
 ```bash
-pnpm bench:hosted-server -- \
-  --output goals/rust-rewrite/evidence/phase-1-hosted-memory.json
+pnpm run bench:hosted-server --output "$results/hosted.json"
 ```
 
 Fixed protocol knobs (not CLI-configurable beyond `--mode` / `--quick`):
@@ -58,7 +59,7 @@ Fixed protocol knobs (not CLI-configurable beyond `--mode` / `--quick`):
 
 Phase 1 CLI accepts `--mode phase1` (default), `--server`, `--web-dir`, `--output`, `--quick`, and `--self-check`.
 
-Each sample records host/toolchain/commit/binary hash and size, startup-to-health, idle and warm cgroup current/peak, RSS/PSS, process count (must be 1), SQLite size, per-operation latency p50/p95, and cleanup success. The harness fails closed on non-2xx responses, malformed JSON, wrong process count, missing metrics, a lingering unit, or cleanup failure. Ceiling/variance/regression fields remain null until filled from authoritative results.
+Each sample records host/toolchain/commit/binary identity, startup time, idle/warm cgroup memory, RSS/PSS, process count, SQLite size, latency and cleanup. The summary includes the frozen ceilings and the budget verdict. A quick run is not authoritative.
 
 ### Quick dry-run (not evidence)
 
@@ -91,14 +92,13 @@ python3 scripts/bench-hosted-server.py \
   --server target/release/junban-server \
   --seeder target/release/junban-scale-seed \
   --web-dir dist \
-  --output goals/rust-rewrite/evidence/phase-2-scale-bench.json
+  --output "$results/scale.json"
 ```
 
 Or:
 
 ```bash
-pnpm bench:scale -- \
-  --output goals/rust-rewrite/evidence/phase-2-scale-bench.json
+pnpm run bench:scale --output "$results/scale.json"
 ```
 
 | Knob              | Authoritative | Quick | Notes                                                         |
@@ -148,10 +148,10 @@ python3 scripts/bench-hosted-server.py \
   --server target/release/junban-server \
   --seeder target/release/junban-scale-seed \
   --web-dir dist \
-  --output goals/rust-rewrite/evidence/phase-3-temporal-bench.json
+  --output "$results/temporal.json"
 ```
 
-Or use `pnpm bench:temporal --output goals/rust-rewrite/evidence/phase-3-temporal-bench.json`.
+Or use `pnpm run bench:temporal --output "$results/temporal.json"`.
 
 Each of five fresh profiles records raw startup, idle/warm cgroup current/peak, RSS/PSS, SQLite size, every HTTP latency, response count, user-event revision delta, and scheduler observations. The workload uses Calendar (42 days), block/slot reads, daily/weekly planning, 366-day Stats, Nudges, exact recurring complete/uncomplete, a 250-source recurring bulk completion plus exact reversal (500 affected tasks, the frozen ceiling), and the reminder lifecycle: idle scheduler → SSE due wake → fenced lease → 20 claims → settlements → empty claim/idle.
 
@@ -183,10 +183,10 @@ python3 scripts/bench-hosted-server.py \
   --server target/release/junban-server \
   --seeder target/release/junban-scale-seed \
   --web-dir dist \
-  --output goals/rust-rewrite/evidence/phase-4-data-bench.json
+  --output "$results/data.json"
 ```
 
-Or use `pnpm bench:phase4 -- --output goals/rust-rewrite/evidence/phase-4-data-bench.json`.
+Or use `pnpm run bench:phase4 --output "$results/data.json"`.
 
 | Knob       |                                   Authoritative | Quick | Notes                                           |
 | ---------- | ----------------------------------------------: | ----: | ----------------------------------------------- |
@@ -209,7 +209,7 @@ pnpm bench:phase4:quick
 
 ## Cross-surface conformance
 
-`pnpm conformance` runs the frozen 17-revision corpus on current optimized binaries: authenticated HTTP, an attached CLI, a temporary-owner CLI, and persistent MCP. The harness checks resulting state, revisions, export/backup contents and the current storage schema independently. It uses the current MCP file and error contracts, not a relaxed decoder that would also accept historical results. A clean checkout is required for an authoritative report; the default destination is `goals/rust-rewrite/evidence/conformance.json`.
+Use `pnpm run conformance --output "$results/conformance.json"` for the current revision. It checks resulting state, revisions, export/backup contents and the current schema across authenticated HTTP, attached CLI, temporary-owner CLI and persistent MCP. An authoritative report needs a clean checkout and matching optimized server, CLI, MCP and web assets.
 
 For a historical reproduction only, use `--phase5` or `--phase6` with matching historical binaries and static assets. The corresponding package scripts retain the published protocol names and distinct historical destinations.
 
@@ -217,17 +217,20 @@ For a historical reproduction only, use `--phase5` or `--phase6` with matching h
 
 Protocol authority: [`../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
 
-The automation harness measures optimized `junban`, `junban-mcp`, and the owning `junban-server` in transient cgroup-v2 user services. It covers 20 one-shot local CLI reads, 10 attached CLI reads, three 50-call attached MCP sessions, and three 50-mutation local-owner MCP sessions. Every sample records wall latency, cgroup current/peak memory, process count, process-tree commands, owner-memory before/after, profile-lock release, cleanup, binary hashes, and Node-process rejection.
+The harness runs optimized binaries in transient cgroup-v2 user services. It measures:
+
+- **CLI startup:** 20 one-shot `task list` reads against a running `junban-server` with 100 tasks, and 10 reads that each start a temporary owner on a fresh, empty profile.
+- **MCP operations:** three sessions attached to an external server. Each session makes 50 `create_task` calls and 50 `get_task` reads by exact ID. The harness measures create and read latency separately.
+- **MCP idle memory:** three settled samples with `junban-mcp` attached to an external server and three with `junban-mcp` hosting the owner in-process.
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
-python3 scripts/check-phase5-conformance.py --phase5 --authoritative \
-  --output goals/rust-rewrite/evidence/phase-5-conformance.json
+pnpm run conformance --output "$results/conformance.json"
 python3 scripts/check-phase5-automation-budget.py \
-  --output goals/rust-rewrite/evidence/phase-5-automation-owner-delta-raw.json
+  --output "$results/automation-raw.json"
 ```
 
-Or use `pnpm conformance:phase5` and `pnpm bench:phase5`. `--quick` is a development smoke only. Authoritative mode requires Linux cgroup v2, `systemd --user`, a clean tracked worktree, optimized binaries built from that tree, and no environment-carried operator token.
+`--quick` is a development smoke only. Authoritative mode requires Linux cgroup v2, `systemd --user`, a clean tracked worktree, optimized binaries built from that tree, and no environment-carried operator token.
 
 The frozen ceilings are active-owner CLI p95 ≤150 ms, no-owner CLI p95 ≤350 ms, persistent MCP create/get p95 ≤100/75 ms, and attached or local-owner MCP warm current ≤24 MiB / peak ≤32 MiB. Owner post-workload growth normally stays within max(15%, 1 MiB). If a state-creating workload exceeds that relative check, the protocol permits an explicit `--accept-explained-owner-delta durable-sqlite-state-growth` only after the harness retains the raw failure, runs a matched idle-host control, proves the absolute 24/32 MiB ceilings still pass, and attributes the bounded delta to durable SQLite/file-cache growth. The raw assertion remains visible; the decision never waives an absolute ceiling.
 
@@ -236,7 +239,7 @@ If, and only if, the raw run fails solely for that explained delta and all requi
 ```bash
 python3 scripts/check-phase5-automation-budget.py \
   --accept-explained-owner-delta durable-sqlite-state-growth \
-  --output goals/rust-rewrite/evidence/phase-5-automation-bench.json
+  --output "$results/automation.json"
 ```
 
 The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-owner CLI p95, 3.729/0.320 ms MCP create/get p95, 20.4648/20.9922 MiB attached MCP maximum warm/peak, and 21.9805/22.7227 MiB local-owner MCP maximum warm/peak.
@@ -245,8 +248,7 @@ The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-o
 
 ```bash
 python3 scripts/check-phase5-conformance.py --self-check
-python3 scripts/check-phase5-automation-budget.py --quick
-pnpm bench:phase5:quick
+python3 scripts/check-phase5-automation-budget.py --quick --output "$results/automation-quick.json"
 ```
 
 ## Phase 6 schema-v6 conformance rerun (`junban-phase6-conformance-v1`)
@@ -254,12 +256,12 @@ pnpm bench:phase5:quick
 Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
 
 ```bash
-cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
+# In the matching historical checkout, with that revision's optimized binaries and web assets:
 python3 scripts/check-phase5-conformance.py --phase6 --authoritative \
-  --output goals/rust-rewrite/evidence/phase-6-conformance.json
+  --output "$results/historical-schema6.json"
 ```
 
-Or use `pnpm conformance:phase6`. Authoritative mode requires a clean tracked worktree and optimized binaries built from that tree. Runtime Node remains forbidden.
+Do not use the historical mode with current binaries. Authoritative mode requires a clean tracked worktree and optimized binaries built from it.
 
 ## Phase 6 disabled matched parent/head release
 
@@ -270,7 +272,7 @@ Harness: [`../scripts/check-phase6-disabled-matched-release.py`](../scripts/chec
 ```bash
 python3 scripts/check-phase6-disabled-matched-release.py --self-check
 python3 scripts/check-phase6-disabled-matched-release.py --build \
-  --output goals/rust-rewrite/evidence/phase-6-disabled-matched-release.json
+  --output "$results/disabled-matched.json"
 pnpm bench:phase6-disabled-matched:quick
 ```
 
@@ -290,7 +292,7 @@ python3 scripts/check-phase6-enabled-benchmark.py \
   --build \
   --authoritative \
   --idle-host-confirmed \
-  --output goals/rust-rewrite/evidence/phase-6-enabled-bench.json
+  --output "$results/enabled.json"
 ```
 
 Or use `pnpm bench:phase6-enabled:self-check` for the interception preflight. Do not retain contended-host result JSON as accepted evidence.
@@ -305,9 +307,9 @@ The harness builds optimized `junban-server` binaries into separate default and 
 python3 scripts/check-phase7-sdk-matched-release.py --self-check
 pnpm build # creates dist/ before host cleanliness sampling
 # Preliminary smoke only:
-python3 scripts/check-phase7-sdk-matched-release.py --quick --output /tmp/phase7-sdk-quick.json
+python3 scripts/check-phase7-sdk-matched-release.py --quick --output "$results/sdk-quick.json"
 # Clean parent-run candidate only:
-python3 scripts/check-phase7-sdk-matched-release.py --idle-host-confirmed
+python3 scripts/check-phase7-sdk-matched-release.py --idle-host-confirmed --output "$results/sdk-matched.json"
 ```
 
 The accepted Wave 1 report measured 9.5312 MiB maximum warm current and 9.5820 MiB maximum peak, within the unchanged default 24/32-MiB gate and below feature-off at the median.
@@ -331,12 +333,12 @@ The Wave 5 collector rebuilds the clean candidate in place, builds the exact fro
 
 ```bash
 # Diagnostic smoke; output must be outside the checkout.
-pnpm bench:phase7-wave5:quick -- --output-dir /tmp/junban-p7-wave5-quick
-pnpm check:phase7-wave5-preliminary-evidence -- /tmp/junban-p7-wave5-quick
+pnpm run bench:phase7-wave5:quick --output-dir "$results/plugins-quick"
+pnpm run check:phase7-wave5-preliminary-evidence "$results/plugins-quick"
 
 # Closure collection and validation require a clean candidate and nonquick reports.
-pnpm bench:phase7-wave5 -- --output-dir /tmp/junban-p7-wave5
-pnpm check:phase7-wave5-evidence -- /tmp/junban-p7-wave5
+pnpm run bench:phase7-wave5 --output-dir "$results/plugins"
+pnpm run check:phase7-wave5-evidence "$results/plugins"
 ```
 
 Quick or dirty reports are preliminary only and can never satisfy the closure checker. The Linux/macOS/Windows exact-reference matrix exercises optimized product APIs and runtime cleanup but intentionally makes no Linux cgroup-memory claim.

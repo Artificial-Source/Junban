@@ -6,7 +6,7 @@ All mutable timer authority is stored in the plugin's bounded host KV entry. Inv
 
 ## Check and build
 
-Use Rust 1.93.0 with the `wasm32-wasip2` target:
+Run from the checkout root. Native formatting/tests use the workspace toolchain; the Wasm component specifically uses Rust 1.93.0 with the `wasm32-wasip2` target:
 
 ```sh
 cargo fmt --manifest-path plugins/reference/pomodoro-rust/Cargo.toml -- --check

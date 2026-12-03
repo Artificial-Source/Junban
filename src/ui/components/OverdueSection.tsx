@@ -2,10 +2,12 @@ import { AlertTriangle, Calendar, ChevronDown, ChevronRight } from "lucide-react
 import { useState } from "react";
 import type { TaskDto } from "../api/client";
 import { formatDate } from "../lib/dates";
+import { useTaskMenu } from "../hooks/useTaskMenu";
+import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 
 interface OverdueSectionProps {
   tasks: TaskDto[];
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   onReschedule: () => void;
   selectedTaskId: string | null;
@@ -20,11 +22,17 @@ export function OverdueSection({
 }: OverdueSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(new Set());
+  const menuProps = useTaskMenu();
 
-  const toggleTask = (taskId: string) => {
+  const toggleTask = (task: TaskDto, control: HTMLElement) => {
+    const taskId = task.id;
     if (pendingTaskIds.has(taskId)) return;
     setPendingTaskIds((current) => new Set(current).add(taskId));
-    void onToggleTask(taskId)
+    const origin = task.status === "pending" ? completionOrigin(control) : null;
+    void onToggleTask(taskId, task.status)
+      .then((confirmed) => {
+        if (confirmed) playCompletionBurst(origin);
+      })
       .catch(() => false)
       .finally(() => {
         setPendingTaskIds((current) => {
@@ -69,6 +77,7 @@ export function OverdueSection({
           {tasks.map((task) => (
             <div
               key={task.id}
+              {...menuProps(task)}
               className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
                 selectedTaskId === task.id
                   ? "bg-accent-action/5 ring-1 ring-accent-action/50"
@@ -77,7 +86,7 @@ export function OverdueSection({
             >
               <button
                 type="button"
-                onClick={() => toggleTask(task.id)}
+                onClick={(e) => toggleTask(task, e.currentTarget)}
                 disabled={pendingTaskIds.has(task.id)}
                 aria-label={
                   task.status === "completed"
@@ -110,7 +119,13 @@ export function OverdueSection({
               </button>
               <button
                 type="button"
-                onClick={() => onSelectTask(task.id)}
+                data-task-focus-control
+                data-task-id={task.id}
+                aria-keyshortcuts="Shift+F10"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onSelectTask(task.id);
+                }}
                 className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <span

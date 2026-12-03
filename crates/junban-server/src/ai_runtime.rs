@@ -399,6 +399,19 @@ impl AiRunGuard {
             .discover_models(endpoint, self.cancel.as_ref())
             .await
     }
+
+    pub(crate) async fn set_lm_studio_loaded(
+        &self,
+        endpoint: &ProviderEndpoint,
+        model: &junban_ai::ModelId,
+        load: bool,
+    ) -> Result<(), ProviderError> {
+        self.runtime
+            .as_ref()
+            .expect("admitted AI guard missing runtime")
+            .set_lm_studio_loaded(endpoint, model, load, &self.cancel)
+            .await
+    }
 }
 
 impl AiDecisionPermit {

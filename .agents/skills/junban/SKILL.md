@@ -14,10 +14,9 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 
 ## Credentials
 
-- Create a scoped file credential: `junban auth create --name agent --scope read --scope write --write-token ./agent.token`
-- Add `--scope data` only when export/backup is required.
-- Point MCP/CLI at `--credential-file` / `JUNBAN_CREDENTIAL_FILE`. Never put tokens in chat, argv logs, tool args, or commits.
-- Local MCP without `--server` verifies each connection against the key in private owner metadata before sending a bearer. A public instance ID is not sufficient.
+- Have the owner issue a read-only credential **outside chat**: `junban --data-dir /absolute/path/to/profile auth create --name assistant --scope read --write-token /absolute/private/assistant.token`. Choose a new file in a private folder outside the checkout. For default desktop omit `--data-dir`.
+- Connect with `--server http://127.0.0.1:4219 --credential-file /absolute/private/assistant.token` (substitute the actual port, or HTTPS off loopback). Supply only paths. Never read or request token bytes, use the profile's `access-token`, or paste a browser connection link.
+- `--server` sends the bearer in the chosen file. Omitting both options is **not** a read-only fallback: local discovery can give operator authority. Request write or data scope only when the user wants mutations or exports/backups, respectively.
 
 ## Read path
 
@@ -34,11 +33,11 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 - Use `bulk_tasks` with the `schedule` action to change due dates (up to 500 unique IDs per call). Use `reschedule_reminder` to set the first reminder or replace it without changing the due date. Read back the exact affected IDs.
 - Delete, restore, revoke, clear and rotation take the documented, operation-specific `confirm` value. Export and backup instead take `overwrite: true` only when replacing an existing file is intended.
 - Prefer idempotent tools when retries are likely. Do not blindly retry restore.
-- Operator-only tools (restore, token rotation, credential admin, hosts, diagnostics) are CLI-only and never listed over MCP.
+- Of the CLI and MCP surfaces, only the CLI offers operator administration (restore, rotation, credential administration, host policy, diagnostics). Never switch to it to bypass a scoped denial.
 - For MCP backups/exports the host must configure `--export-dir`; send only a bare output filename inside that dedicated directory. Do not use a tool argument to choose the root.
 
 ## Errors and revocation
 
 - For an MCP result with `isError:true`, read the JSON text block in `content`: `{ "error": { "code", "message", ... } }`. Do not expect the successful result's `structuredContent`.
-- After credential revoke, the next MCP list/call fails closed. Recreate a credential; do not cache authority.
+- A revoked credential fails closed. Stop and tell the owner; don't recreate a credential, switch to local discovery or cache authority.
 - Keep stdout protocol-only for MCP. Never echo bearer material.

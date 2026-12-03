@@ -6,9 +6,9 @@ use std::{
 };
 
 use crate::{
-    DiagnosticSeverity, LocalApiOwnerError, NativeReminderPresenter, OwnerKeyPin, OwnerTransport,
-    RecoveryState, RuntimeMetadataFile, ServerState, api_only_router, load_or_create_token,
-    recovery_router, router,
+    DiagnosticSeverity, LocalApiOwnerError, NativeReminderPresenter, OwnerKeyPin, OwnerLifetime,
+    OwnerTransport, RecoveryState, RuntimeMetadataFile, ServerState, api_only_router,
+    load_or_create_token, recovery_router, router,
 };
 use junban_storage::{OpenError, ProfileOwner, RecoveryOwner};
 use tokio::{net::TcpListener, task::JoinHandle};
@@ -50,18 +50,19 @@ enum Stack {
 
 impl HostedOwner {
     pub async fn start(config: HostedConfig) -> Result<Self, LocalApiOwnerError> {
-        Self::start_inner(config, true).await
+        Self::start_inner(config, true, OwnerLifetime::Shared).await
     }
 
     /// Start core services without reconciling or modifying any installed plugins.
     /// The desktop shell uses this when it cannot establish installation trust.
     pub async fn start_without_plugins(config: HostedConfig) -> Result<Self, LocalApiOwnerError> {
-        Self::start_inner(config, false).await
+        Self::start_inner(config, false, OwnerLifetime::Shared).await
     }
 
-    async fn start_inner(
+    pub(super) async fn start_inner(
         config: HostedConfig,
         plugins_allowed: bool,
+        lifetime: OwnerLifetime,
     ) -> Result<Self, LocalApiOwnerError> {
         let HostedConfig {
             profile_dir,
@@ -210,8 +211,13 @@ impl HostedOwner {
         // Keep the lock in the blocking job until publication finishes even if
         // the caller cancels start. Discarded output drops metadata before stack.
         let (metadata, stack, instance_id) = tokio::task::spawn_blocking(move || {
-            let metadata =
-                RuntimeMetadataFile::create(&profile_dir, address, &instance_id, owner_key_pin)?;
+            let metadata = RuntimeMetadataFile::create(
+                &profile_dir,
+                address,
+                &instance_id,
+                owner_key_pin,
+                lifetime,
+            )?;
             Ok::<_, io::Error>((metadata, stack, instance_id))
         })
         .await

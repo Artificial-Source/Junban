@@ -25,6 +25,9 @@ export const DEFAULT_KEYBOARD_SHORTCUTS: ReadonlyArray<{
   { action: "plan-my-day", chord: "g p", description: "Plan My Day" },
   { action: "end-of-day", chord: "g e", description: "End of Day" },
   { action: "weekly-review", chord: "g w", description: "Weekly Review" },
+  { action: "toggle-theme", chord: "cmd+shift+d", description: "Toggle light and dark theme" },
+  { action: "next-task", chord: "j", description: "Focus next task" },
+  { action: "previous-task", chord: "k", description: "Focus previous task" },
 ];
 
 export const RESERVED_BROWSER_CHORDS = new Set([
@@ -222,16 +225,26 @@ export function descriptionForAction(action: string): string {
   );
 }
 
+/** Old profiles may already use a newly introduced default for another command. */
+export function shortcutBindingFor(
+  server: ReadonlyArray<{ action: string; chord: string }> | null | undefined,
+  action: string,
+  fallback: string,
+): string {
+  const saved = server?.find((item) => item.action === action);
+  if (saved) return saved.chord;
+  return !server || validateShortcutBinding(action, fallback, server).ok ? fallback : "";
+}
+
 /** Merge server shortcuts onto the known action list (stable order). */
 export function mergeShortcutRows(
   server: ReadonlyArray<{ action: string; chord: string }> | null | undefined,
 ): Array<{ action: string; chord: string; description: string; defaultChord: string }> {
-  const byAction = new Map((server ?? []).map((item) => [item.action, item.chord]));
   return DEFAULT_KEYBOARD_SHORTCUTS.map((item) => ({
     action: item.action,
     description: item.description,
     defaultChord: item.chord,
-    chord: byAction.get(item.action) ?? item.chord,
+    chord: shortcutBindingFor(server, item.action, item.chord),
   }));
 }
 
@@ -304,11 +317,13 @@ export function rebindShortcut(
   const rows = mergeShortcutRows(current);
   const validation = validateShortcutBinding(action, rawChord, rows);
   if (!validation.ok) return validation;
-  const next = rows.map((row) =>
-    row.action === action
-      ? { action: row.action, chord: validation.chord }
-      : { action: row.action, chord: row.chord },
-  );
+  const next = rows
+    .map((row) =>
+      row.action === action
+        ? { action: row.action, chord: validation.chord }
+        : { action: row.action, chord: row.chord },
+    )
+    .filter((row) => row.chord);
   return { ok: true, chord: validation.chord, next };
 }
 

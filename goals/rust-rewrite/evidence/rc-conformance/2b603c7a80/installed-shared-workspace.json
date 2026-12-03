@@ -1,0 +1,57 @@
+{
+  "source": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+  "raw_sha256": "4893d0c1c90d6bdbd3c7371f4323955a5ac2349f5438fbacbe464ff1a1f99291",
+  "observed": {
+    "status": "passed",
+    "installed_desktop": {
+      "deb_sha256": "1fd8f36a4658a318842f6107b91ff4c619152e95ebfbef6f763324e4605ceced",
+      "binary_sha256": "57ebfec16b02e1a150ac7831d1c7da74fb2e7a92e63205926c35099619676247",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 82,
+      "revision": "2b603c7a80f48ad9b3985ce9b253ff171540231f"
+    },
+    "cli_binary": {
+      "sha256": "58faf77ba7a7f88eca8d4159a52c0332f9b2095346ec2db5b0a268d805405b0f"
+    },
+    "mcp_binary": {
+      "sha256": "4b3eac9235fa515a7537152f0d368e9a78e694ad943e93c676c64c2c9eb28621"
+    },
+    "revisions": {
+      "initial": 0,
+      "browser": 1,
+      "cli": 2,
+      "replay": 2,
+      "after_revocation": 3,
+      "gtk": 4,
+      "restart": 4
+    },
+    "task_id": "01a23c3a-9e7b-714a-a1f5-c386493e8e40",
+    "mcp": {
+      "sdk": "2.3.0",
+      "stdout_frames": 5,
+      "denial": "authentication_required",
+      "revision": 3
+    },
+    "live_browser": {
+      "completed": "01a23c3a-9e7b-714a-a1f5-c386493e8e40",
+      "revision": 4
+    },
+    "quit": {
+      "pid": 92745,
+      "instance": "798b0c41-4dab-48a7-9a6f-ed4442e9bcb3",
+      "exit": 0,
+      "released_lock_and_listener": true
+    },
+    "restarted_browser": {
+      "completed": "01a23c3a-9e7b-714a-a1f5-c386493e8e40",
+      "revision": 4
+    },
+    "quit_after_restart": {
+      "pid": 94590,
+      "instance": "a7379ab1-d59f-4f02-b279-1c00523cb523",
+      "exit": 0,
+      "released_lock_and_listener": true
+    }
+  }
+}

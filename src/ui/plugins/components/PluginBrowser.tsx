@@ -157,12 +157,12 @@ function PluginGlyph({ id, size = 16 }: { id: string; size?: number }) {
 }
 
 const GRADIENT_PALETTE = [
-  "from-violet-500 to-purple-600",
+  "from-accent-action to-accent-action-hover text-on-accent-action",
   "from-blue-500 to-cyan-500",
   "from-emerald-500 to-teal-500",
   "from-orange-500 to-amber-500",
   "from-rose-500 to-pink-500",
-  "from-indigo-500 to-blue-500",
+  "from-surface-secondary to-surface-tertiary text-on-surface",
   "from-fuchsia-500 to-purple-500",
   "from-sky-500 to-indigo-500",
   "from-lime-500 to-green-500",
@@ -213,6 +213,7 @@ export function PluginBrowser({
   const fixtureMode = __JUNBAN_QA__ ? qaFixtureMode : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
   const isMobile = useIsMobile();
   const [entries, setEntries] = useState<RegistryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,11 +264,6 @@ export function PluginBrowser({
 
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => searchRef.current?.focus());
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (isMobile && selectedId) setSelectedId(null);
@@ -305,6 +301,12 @@ export function PluginBrowser({
     () => allPlugins.find((p) => p.id === selectedId) ?? null,
     [allPlugins, selectedId],
   );
+  const showMobileDetail = isMobile && selectedPlugin !== null;
+
+  useEffect(() => {
+    if (!open) return;
+    (showMobileDetail ? backRef.current : searchRef.current)?.focus({ preventScroll: true });
+  }, [open, showMobileDetail]);
 
   useEffect(() => {
     if (!isMobile && !loading && !selectedId && filteredPlugins.length > 0) {
@@ -406,17 +408,13 @@ export function PluginBrowser({
     </div>
   );
 
-  if (isMobile && selectedPlugin) {
-    return (
-      <div
-        ref={containerRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="plugin-browser-mobile-title"
-        className="fixed inset-0 z-[60] flex flex-col bg-surface"
-      >
+  let content;
+  if (showMobileDetail) {
+    content = (
+      <>
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
           <button
+            ref={backRef}
             type="button"
             onClick={() => setSelectedId(null)}
             className="p-1 text-on-surface-muted transition-colors hover:text-on-surface"
@@ -432,21 +430,11 @@ export function PluginBrowser({
           </h2>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{detail}</div>
-      </div>
+      </>
     );
-  }
-
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div
-        ref={containerRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="plugin-browser-title"
-        className={`flex flex-col overflow-hidden border border-border bg-surface shadow-2xl ${
-          isMobile ? "h-full w-full" : "h-[90vh] w-full max-w-5xl rounded-xl"
-        }`}
-      >
+  } else {
+    content = (
+      <>
         <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
           <h1 id="plugin-browser-title" className="text-lg font-bold text-on-surface">
             Community Plugins
@@ -583,6 +571,33 @@ export function PluginBrowser({
 
           {!isMobile ? <div className="min-h-0 flex-1 overflow-y-auto">{detail}</div> : null}
         </div>
+      </>
+    );
+  }
+
+  // The trap and its opener belong to the dialog, not to either mobile view.
+  return (
+    <div
+      className={
+        showMobileDetail
+          ? undefined
+          : "fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      }
+    >
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={showMobileDetail ? "plugin-browser-mobile-title" : "plugin-browser-title"}
+        className={
+          showMobileDetail
+            ? "fixed inset-0 z-[60] flex flex-col bg-surface"
+            : `flex flex-col overflow-hidden border border-border bg-surface shadow-2xl ${
+                isMobile ? "h-full w-full" : "h-[90vh] w-full max-w-5xl rounded-xl"
+              }`
+        }
+      >
+        {content}
       </div>
     </div>
   );
@@ -611,6 +626,16 @@ function PluginDetail({
     !installed.desiredEnabled &&
     !arePermissionsFullyGranted(installed.requestedPermissions, installed.grantedPermissions),
   );
+  const actionPending = installing || mutating;
+  const installedActionLabel = mutating
+    ? plugin.enabled
+      ? "Disabling..."
+      : "Enabling..."
+    : needsPermissionReview
+      ? "Review permissions"
+      : plugin.enabled
+        ? "Disable"
+        : "Enable";
 
   return (
     <div data-testid="plugin-detail" className="flex flex-col">
@@ -665,47 +690,32 @@ function PluginDetail({
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2">
-          {plugin.installed ? (
-            <button
-              type="button"
-              disabled={mutating}
-              onClick={onInstalledToggle}
-              className={`flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm transition-colors disabled:opacity-50 ${
-                plugin.enabled
-                  ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
-                  : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
-              }`}
-            >
-              {mutating
-                ? plugin.enabled
-                  ? "Disabling..."
-                  : "Enabling..."
-                : needsPermissionReview
-                  ? "Review permissions"
-                  : plugin.enabled
-                    ? "Disable"
-                    : "Enable"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={installing || !plugin.packageSha256}
-              onClick={onInstall}
-              className="flex items-center gap-1.5 rounded-md bg-accent-action px-4 py-1.5 text-sm text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:opacity-50"
-            >
-              {installing ? (
-                <>
-                  <Loader2 size={14} className="animate-spin" />
-                  Installing...
-                </>
-              ) : (
-                <>
-                  <Download size={14} />
-                  Install
-                </>
-              )}
-            </button>
-          )}
+          {/* Keep the action in the tab order while the server confirms its next state. */}
+          <button
+            type="button"
+            disabled={!plugin.installed && !plugin.packageSha256}
+            aria-disabled={actionPending || undefined}
+            onClick={actionPending ? undefined : plugin.installed ? onInstalledToggle : onInstall}
+            className={`flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm transition-colors disabled:opacity-50 aria-disabled:opacity-50 ${
+              plugin.enabled
+                ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
+                : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
+            }`}
+          >
+            {plugin.installed ? (
+              installedActionLabel
+            ) : installing ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Installing...
+              </>
+            ) : (
+              <>
+                <Download size={14} />
+                Install
+              </>
+            )}
+          </button>
         </div>
 
         <section>

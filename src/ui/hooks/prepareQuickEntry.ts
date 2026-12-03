@@ -8,7 +8,7 @@ export function tagFromReceipt(result: MutationResponse | null) {
   return snapshot?.resource_type === "tag" ? snapshot.tag : null;
 }
 
-/** Map the Rust parser result to the same create body in both entry surfaces. */
+/** Keep every capture surface on the Rust owner's civil clock, not the browser's. */
 export async function prepareQuickEntry(
   parsed: QuickEntryDto,
   projects: readonly ProjectDto[],
@@ -31,6 +31,7 @@ export async function prepareQuickEntry(
     title: parsed.title,
     priority: parsed.priority ?? null,
     due_date: parsed.due_date ?? null,
+    due_time: parsed.due_time ?? null,
     deadline: parsed.deadline ?? null,
     someday: parsed.someday,
     estimated_minutes: parsed.estimated_minutes ?? null,

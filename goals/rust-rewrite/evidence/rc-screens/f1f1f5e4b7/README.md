@@ -1,0 +1,21 @@
+# R1 failed on superseded freeze `f1f1f5e4b7`
+
+**Tested source:** `f1f1f5e4b7f51a5cbe2365a411f87ec34ac89f43`. **Linux installer:** `Junban_0.1.0_amd64.deb`, SHA-256 `982218eb461a36adb37727a6d6e7ee30e8825eb057eef7710b856489fb8efa6c`. RcLand ran the frozen checks. This archive summarizes those outputs; it does not promote previous receipts, include a later repair, or clear R2.
+
+**The startup fix passed.** The approved cold command-palette case P2-A11Y-006 opened the dialog and focused the labelled combobox. The restored Inbox saved-keybinding case (B16) and initial project shortcut/main-focus case passed. All [38 restored Chromium workflows](restored-workflows.json) and [56 restored Rust cases](rust-parity-cases.txt) passed.
+
+## Why the gate stayed open
+
+- **Six approved dialog checks failed before their assertions.** At `tests/e2e/axe.spec.ts:427,442,455,485,495,503`, the unscoped Plan My Day, End of Day or Weekly Review button locator matched both a sidebar control and the Today header control. Playwright rejected each click. The three focus/containment checks and their three serious/critical axe scans did not run past the launcher; this is not evidence of six accessibility violations or a pass. See the [individual errors and raw report digest](approved-failures.json).
+- **The supplemental Provider keyboard journey did not reach Provider.** On the 1440px dark/forced-colors/reduced-motion path, `scripts/desktop-qa/parity/provider.py:17` could not Tab to the checked Light radio in Appearance after 150 attempts. The intended draft OpenAI selection was not observed. General AI screen actions and independently configured loopback chat are separate evidence.
+- **LOW OPEN, not a gate blocker: 320×240 late nudge.** When the nudge was present before Tab, the [focused Restore label was visible](keyboard-toast-mounted.png). When Restore received focus at 120 ms and the nudge arrived at 487.5 ms, the button still occupied y=132–176, but the scrollport ended at y=144. Its center did not hit the button at either 950 ms or 2.1 s, despite retaining keyboard focus. See the [late screenshot](keyboard-delayed-real-nudge.png) and [geometry/timing record](short-focus.json). The real-Tab mounted-before test passed; it does not cover the reverse order.
+
+## What the current receipts establish
+
+[Named results](cases.csv): **290 passed, six failed, one intentional dated-README capture skipped**. The approved visual/axe set contributed 119 passes, six failed and one skipped; its separate renderer checks passed 4/4. The remaining selected cases include 34 browser workflows, five voice/network cases, 21 selected components and 13 owner/storage cases. Unselected component cases are not counted.
+
+The [hosted matrix](hosted-keyboard.csv) contains 246 primary combinations plus five supplemental observations. All [264 installed combinations](installed-keyboard.csv) completed. Native 390px requests were clamped to 800px; the hosted 390px layouts were actual Chromium viewports. Both renderers passively observed **Review permissions** focus after Install. The installed timer worked and the timeblocking 5D→3D action changed five dates to the first three in all six configurations.
+
+The [matched package receipts](receipts.json) record 82 verified files, both distinct Board drags persisting across Quit/reopen, independent keyboard Move and two timed Quick Capture saves with zero exit on both private display sessions. The native link probe copied a credential-free root fragment to the real private clipboard and followed it from a second task to the original. The [installed CLI/MCP receipt](installed-clients.json) records 26 matching read-only tools, 75 local MCP tools unchanged through signed timer activation, a successful SDK edit before revocation and `authentication_required` afterward. EOF and owner Quit were clean.
+
+The [106-row ledger](inventory.csv) identifies the legacy reference, current surface, check or steps, expectation, observed scope, exact source and disposition. The previous round's additional CLI/Cargo, repair-component/storage, static detector and three-entry literal native capture checks are **not counted as rerun here**. Physical shortcuts, login, suspend notifications, microphone, audible playback and screen-reader speech remain **pending owner session**.

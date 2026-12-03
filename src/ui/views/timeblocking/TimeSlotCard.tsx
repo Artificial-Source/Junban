@@ -88,6 +88,14 @@ export function TimeSlotCard({
         borderLeftWidth: 4,
         borderLeftColor: color,
       }}
+      onFocus={(event) => {
+        if (event.currentTarget === event.target) onSelect(slot.occurrence_key);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.currentTarget.focus();
+        onSelect(slot.occurrence_key);
+      }}
       onClick={(event) => {
         event.stopPropagation();
         onSelect(slot.occurrence_key);
@@ -97,6 +105,7 @@ export function TimeSlotCard({
         onOpenEditor(slot.occurrence_key);
       }}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onOpenEditor(slot.occurrence_key);

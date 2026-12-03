@@ -5,6 +5,39 @@ import { primaryButtonClass, secondaryButtonClass } from "../views/settings/sett
 import { desktop, type DesktopUpdate } from "./bridge";
 import { useDesktopStatus } from "./DesktopStatus";
 
+const credits = [
+  ["React", "https://react.dev", "Task views and settings"],
+  ["Lucide", "https://lucide.dev", "Interface icons"],
+  ["Axum", "https://github.com/tokio-rs/axum", "Rust web server"],
+  ["SQLite", "https://sqlite.org", "Local workspace storage"],
+  ["Tauri", "https://tauri.app", "Desktop application"],
+] as const;
+
+export function SoftwareCredits() {
+  return (
+    <details className="border-t border-border pt-3 text-sm">
+      <summary className="w-fit cursor-pointer rounded py-1 font-semibold text-on-surface hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-focus">
+        Open source credits
+      </summary>
+      <ul className="mt-2 space-y-2">
+        {credits.map(([name, url, contribution]) => (
+          <li key={name}>
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded font-medium text-accent-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              {name}
+            </a>
+            <span className="ml-2 text-on-surface-muted">{contribution}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function DesktopAbout() {
   const { status, error: statusError, refresh } = useDesktopStatus() ?? {};
   const [update, setUpdate] = useState<DesktopUpdate | null>(null);
@@ -96,6 +129,7 @@ export function DesktopAbout() {
         </>
       )}
       {error && <SettingsStatusBanner kind="error">{error}</SettingsStatusBanner>}
+      <SoftwareCredits />
       <ConfirmDialog
         open={confirm}
         title="Install and restart Junban?"

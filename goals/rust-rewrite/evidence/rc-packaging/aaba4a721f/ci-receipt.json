@@ -1,0 +1,117 @@
+{
+  "pr": 38,
+  "base_branch": "wave-4-product",
+  "base_sha": "788d58c4a0770e5996fb2b5311ccf58c4fe730cd",
+  "ordinary_checkout": "c36fbc8f3294af5d0749807e956cf25a46fdae9c",
+  "native_checkout": "aaba4a721f2429fc21a2635af606c7be25768962",
+  "checks": [
+    {
+      "workflow": "CI",
+      "check": "Rust",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246248770",
+      "conclusion": "FAILURE"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin host containment (windows-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249030",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin host containment (ubuntu-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249299",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Rust supply chain",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249301",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Exact plugin references (windows-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249354",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Exact plugin references (macos-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249393",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin real composition (ubuntu-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249466",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin real composition (macos-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249549",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Frontend and repository",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249589",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Exact plugin references (ubuntu-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249633",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin real composition (windows-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249644",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Release binary E2E",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246249674",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "CI",
+      "check": "Plugin host containment (macos-latest)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408308/job/144246250163",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "Desktop packages",
+      "check": "x86_64-unknown-linux-gnu (deb)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401/job/144246248126",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "Desktop packages",
+      "check": "aarch64-apple-darwin (dmg)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401/job/144246248606",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "Desktop packages",
+      "check": "aarch64-pc-windows-msvc (nsis)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401/job/144246248914",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "Desktop packages",
+      "check": "x86_64-apple-darwin (dmg)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401/job/144246248963",
+      "conclusion": "SUCCESS"
+    },
+    {
+      "workflow": "Desktop packages",
+      "check": "x86_64-pc-windows-msvc (nsis)",
+      "url": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401/job/144246248997",
+      "conclusion": "SUCCESS"
+    }
+  ]
+}

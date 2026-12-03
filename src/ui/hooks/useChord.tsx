@@ -1,5 +1,5 @@
 /** Server-confirmed keyboard shortcuts and two-key chord indicator. */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { TWO_KEY_CHORD_TIMEOUT_MS } from "../views/settings/keyboardShortcuts";
 
 export interface ShortcutCommand {
@@ -7,7 +7,7 @@ export interface ShortcutCommand {
   description: string;
   /** Platform-independent canonical binding (`cmd+k` or `g t`). */
   binding: string;
-  action: () => void;
+  action: () => void | boolean;
 }
 
 export interface PersistedShortcut {
@@ -31,14 +31,7 @@ export function isAppleHotkeyPlatform(
   return /Mac|iPhone|iPad|iPod/.test(haystack);
 }
 
-/** Resolve one command from an authoritative settings snapshot. */
-export function shortcutBindingFor(
-  shortcuts: readonly PersistedShortcut[] | null | undefined,
-  action: string,
-  fallback: string,
-): string {
-  return shortcuts?.find((shortcut) => shortcut.action === action)?.chord ?? fallback;
-}
+export { shortcutBindingFor } from "../views/settings/keyboardShortcuts";
 
 /** Present a canonical binding using the current platform's primary modifier. */
 export function formatShortcutBinding(
@@ -105,7 +98,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
 
     function clearChord() {
@@ -124,6 +117,10 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
         e.defaultPrevented ||
         e.isComposing ||
         e.key === "Process" ||
+        (e.target instanceof Element &&
+          !!e.target.closest(
+            'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]',
+          )) ||
         e.composedPath().some(isTypingTarget) ||
         window.getSelection()?.isCollapsed === false
       ) {
@@ -140,8 +137,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
         clearChord();
         for (const command of commandsRef.current) {
           if (command.binding === chordCombo) {
-            e.preventDefault();
-            command.action();
+            if (command.action() !== false) e.preventDefault();
             return;
           }
         }
@@ -161,8 +157,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
 
       for (const command of commandsRef.current) {
         if (!command.binding.includes(" ") && command.binding === pressed) {
-          e.preventDefault();
-          command.action();
+          if (command.action() !== false) e.preventDefault();
           return;
         }
       }

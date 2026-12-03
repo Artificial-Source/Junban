@@ -1,0 +1,12 @@
+{
+  "frozen": {
+    "cli_tools_sha256": "4b2e36da218d463a32b00426304cb86d930da5c3f41257e41567fcda828ef51c",
+    "mcp_tools": 75,
+    "mcp_tools_sha256": "dc0e72dd6ca602b57caa2ce6f4003b1c3922da0ae5d2ba6ff86859bb668e52fd"
+  },
+  "fixed": {
+    "cli_tools_sha256": "4b2e36da218d463a32b00426304cb86d930da5c3f41257e41567fcda828ef51c",
+    "mcp_tools": 75,
+    "mcp_tools_sha256": "dc0e72dd6ca602b57caa2ce6f4003b1c3922da0ae5d2ba6ff86859bb668e52fd"
+  }
+}

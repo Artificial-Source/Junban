@@ -3,6 +3,7 @@
  * Native notification delivery shares the persisted channel preference.
  */
 import type {
+  AppSettingsResponse,
   FeatureSettingsDto,
   NotificationSettingsDto,
   NudgeRuleKindDto,
@@ -10,8 +11,11 @@ import type {
   PlanningSettingsDto,
   ReminderChannelDto,
 } from "../../api/client";
+import { WorkspaceSetup } from "../../components/WorkspaceSetup";
 import { isDesktop } from "../../desktop/bridge";
 import { previewSound, type SoundEvent } from "../../lib/sounds";
+import { OPTIONAL_VIEWS } from "../../lib/workspacePresets";
+import { secondaryButtonClass } from "./settingsHelpers";
 import {
   SettingRow,
   SettingsSection,
@@ -24,36 +28,81 @@ const FEATURE_ENTRIES: {
   key: keyof FeatureSettingsDto;
   label: string;
   description: string;
+  defaultEnabled: boolean;
 }[] = [
   {
     key: "focus_mode_enabled",
+    defaultEnabled: false,
     label: "Focus Mode",
     description: "Single-task focus session with the focus overlay",
   },
   {
     key: "daily_planning_enabled",
+    defaultEnabled: true,
     label: "Daily planning",
     description: "Plan My Day and End of Day planning surfaces",
   },
   {
     key: "weekly_review_enabled",
+    defaultEnabled: true,
     label: "Weekly review",
     description: "Weekly review command and modal",
   },
   {
     key: "eat_the_frog_enabled",
+    defaultEnabled: false,
     label: "Eat the Frog",
     description: "Highlight the hardest task to tackle first",
   },
   {
     key: "task_jar_enabled",
+    defaultEnabled: false,
     label: "Task Jar",
     description: "Pull a random ready task when you need a starting point",
   },
   {
     key: "nudges_enabled",
+    defaultEnabled: true,
     label: "Smart Nudges",
     description: "Show lightweight reminders based on what is falling behind",
+  },
+];
+
+const WORKFLOW_ENTRIES: {
+  key: keyof AppSettingsResponse["workflow"];
+  label: string;
+  description: string;
+}[] = [
+  {
+    key: "sections_enabled",
+    label: "Project sections",
+    description: "Group tasks inside projects with named sections",
+  },
+  { key: "board_enabled", label: "Board view", description: "Arrange project tasks on a board" },
+  {
+    key: "deadlines_enabled",
+    label: "Deadlines",
+    description: "Add a deadline separate from the task’s due date",
+  },
+  {
+    key: "duration_enabled",
+    label: "Time estimates",
+    description: "Estimate how long a task will take",
+  },
+  {
+    key: "comments_enabled",
+    label: "Comments & activity",
+    description: "Keep notes and see task history",
+  },
+  {
+    key: "chords_enabled",
+    label: "Keyboard chords",
+    description: "Use multi-key shortcuts like G then I for Inbox",
+  },
+  {
+    key: "filters_enabled",
+    label: "Filters & Labels",
+    description: "Open saved filters and tasks with a label",
   },
 ];
 
@@ -110,9 +159,10 @@ const SOUND_EVENTS: {
   { event: "reminder", settingKey: "reminder_sound", label: "Reminder" },
 ];
 
-export function FeaturesTab() {
+export function FeaturesTab({ onOpenAiSettings }: { onOpenAiSettings: () => void }) {
+  const state = useSettingsSave();
   const { settings, settingsLoading, settingsError, refreshSettings, savePatch, savingKey, error } =
-    useSettingsSave();
+    state;
 
   if (settingsLoading && !settings) {
     return <p className="text-sm text-on-surface-muted">Loading settings…</p>;
@@ -140,6 +190,17 @@ export function FeaturesTab() {
     void savePatch(`features:${Object.keys(partial).join(",")}`, {
       features: { ...features, ...partial },
     });
+
+  const setFeatureVisibility = (all: boolean) => {
+    const next = { ...features };
+    for (const { key, defaultEnabled } of FEATURE_ENTRIES) next[key] = all || defaultEnabled;
+    void savePatch("feature-visibility", {
+      features: next,
+      workflow: Object.fromEntries(WORKFLOW_ENTRIES.map(({ key }) => [key, true])),
+      visible_views: OPTIONAL_VIEWS.map(({ id }) => id),
+      ...(!all && { frog_morning_only: false }),
+    });
+  };
 
   const patchNotifications = (partial: Partial<NotificationSettingsDto>) =>
     void savePatch(`notifications:${Object.keys(partial).join(",")}`, {
@@ -183,6 +244,8 @@ export function FeaturesTab() {
       </div>
 
       {error && <SettingsStatusBanner kind="error">{error}</SettingsStatusBanner>}
+
+      <WorkspaceSetup state={state} onOpenAiSettings={onOpenAiSettings} />
 
       <SettingsSection
         title="Sound Effects"
@@ -270,6 +333,43 @@ export function FeaturesTab() {
         )}
       </SettingsSection>
 
+      <SettingsSection title="Extra views" description="Choose which views appear in navigation.">
+        {OPTIONAL_VIEWS.map(({ id, label }) => {
+          const visible = settings.visible_views.includes(id);
+          return (
+            <SettingRow key={id} label={label}>
+              <SettingsToggle
+                label={label}
+                enabled={visible}
+                disabled={busy}
+                onToggle={() =>
+                  void savePatch(`view:${id}`, {
+                    visible_views: visible
+                      ? settings.visible_views.filter((view) => view !== id)
+                      : [...settings.visible_views, id],
+                  })
+                }
+              />
+            </SettingRow>
+          );
+        })}
+      </SettingsSection>
+
+      <SettingsSection title="Workflow options">
+        {WORKFLOW_ENTRIES.map(({ key, label, description }) => (
+          <SettingRow key={key} label={label} description={description}>
+            <SettingsToggle
+              label={label}
+              enabled={settings.workflow[key]}
+              disabled={busy}
+              onToggle={() =>
+                void savePatch(`workflow:${key}`, { workflow: { [key]: !settings.workflow[key] } })
+              }
+            />
+          </SettingRow>
+        ))}
+      </SettingsSection>
+
       <SettingsSection title="Feature visibility">
         {FEATURE_ENTRIES.map(({ key, label, description }) => (
           <SettingRow key={key} label={label} description={description}>
@@ -281,7 +381,39 @@ export function FeaturesTab() {
             />
           </SettingRow>
         ))}
+        <SettingRow
+          label="Eat the Frog in the morning only"
+          description="Hide the suggestion after noon"
+        >
+          <SettingsToggle
+            label="Eat the Frog in the morning only"
+            enabled={settings.frog_morning_only}
+            disabled={busy || !features.eat_the_frog_enabled}
+            onToggle={() =>
+              void savePatch("frog-morning", { frog_morning_only: !settings.frog_morning_only })
+            }
+          />
+        </SettingRow>
       </SettingsSection>
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          disabled={busy}
+          className={secondaryButtonClass(busy)}
+          onClick={() => setFeatureVisibility(true)}
+        >
+          Enable all features
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className={secondaryButtonClass(busy)}
+          onClick={() => setFeatureVisibility(false)}
+        >
+          Restore feature defaults
+        </button>
+      </div>
 
       <SettingsSection
         title="Smart Nudges"

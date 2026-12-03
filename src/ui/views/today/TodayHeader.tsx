@@ -1,9 +1,11 @@
 import { CompletionRing } from "../../components/CompletionRing";
+import { TaskJar } from "../../components/TaskJar";
 
 interface TodayHeaderProps {
   totalCount: number;
   todayCompletedCount: number;
   ringTotal: number;
+  onSelectTask?: (id: string) => void;
   onPlanMyDay?: () => void;
   onEndOfDay?: () => void;
   onWeeklyReview?: () => void;
@@ -19,11 +21,11 @@ export function TodayHeader({
   totalCount,
   todayCompletedCount,
   ringTotal,
+  onSelectTask,
   onPlanMyDay,
   onEndOfDay,
   onWeeklyReview,
 }: TodayHeaderProps) {
-  // The approved baseline disables Eat the Frog, so no Task Jar is rendered.
   return (
     <div className="mb-4 flex items-center justify-between md:mb-6">
       <div className="flex items-center gap-3">
@@ -57,6 +59,7 @@ export function TodayHeader({
         )}
       </div>
       <div className="flex items-center gap-3">
+        {onSelectTask && <TaskJar onSelectTask={onSelectTask} />}
         <span className="text-sm text-on-surface-muted">
           {totalCount} {totalCount === 1 ? "task" : "tasks"}
         </span>

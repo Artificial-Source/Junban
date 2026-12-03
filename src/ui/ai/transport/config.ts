@@ -40,6 +40,21 @@ export async function discoverAiProviderModels(
   );
 }
 
+export async function setLocalModelLoaded(
+  baseUrl: string,
+  model: string,
+  load: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  await authenticatedJson<void>("/api/v1/ai/providers/lm_studio/model-action", {
+    method: "POST",
+    body: { expected_base_url: baseUrl, model, load },
+    signal,
+    timeoutMs: 125_000,
+    retryNetwork: false,
+  });
+}
+
 export async function getAiConfig(
   options: Pick<AiTransportOptions, "signal"> = {},
 ): Promise<AiConfigResponse> {

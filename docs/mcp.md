@@ -1,46 +1,23 @@
-# Junban MCP
+# Connect an assistant to Junban
 
-Native `junban-mcp` stdio server over the shared CLI session, HTTP executor, and versioned automation catalog. Stdout is MCP JSON-RPC frames only. Diagnostics stay on stderr. There is no second database path and no detached daemon.
+An assistant can read your tasks without being allowed to change them. Its provider may see what it reads. Junban's built-in AI can stay off. Keep Junban running.
 
-During connection, clients see the product name `junban-mcp` and its Junban package version.
+## Explicit server + scoped credential
 
-## Install and build
+1. On the computer running Junban, build the two matching tools from source: `cargo build --locked --release -p junban-cli -p junban-mcp`. They are in `target/release` (`.exe` on Windows). The desktop package doesn't install them.
+2. **Outside the assistant**, choose a new filename in an existing private folder outside the checkout. Create a read-only credential for **the same workspace as the app**:
 
-```bash
-cargo build --release -p junban-mcp
-# binary: target/release/junban-mcp
-```
+   ```sh
+   ./target/release/junban --data-dir ./data auth create --name assistant --scope read --write-token /absolute/private/assistant.token
+   ```
 
-Node is not required at runtime.
+   Replace the private path. For default desktop or a [managed Linux installation](setup.md#install-a-managed-browser-workspace-on-linux), omit `--data-dir ./data`; for the [hosted source example](setup.md#run-the-hosted-server) run in the same checkout. Keep the credential ID. Give the client the file's path, **not** its contents, the profile's `access-token`, or the browser connection link.
 
-## Client configuration
+3. Configure one of the clients below. Use the actual server address from **Settings → Hosted** if the port differs. For a different computer, run the matching `junban-mcp` on the **client** computer, transfer only the scoped credential file privately, and use its path there and Junban's private HTTPS address.
 
-### Local profile (auto-discover or temporary owner)
+### Claude Desktop
 
-```json
-{
-  "mcpServers": {
-    "junban": {
-      "command": "/absolute/path/to/junban-mcp",
-      "args": ["--data-dir", "/absolute/path/to/profile"]
-    }
-  }
-}
-```
-
-Without `--server`, Junban verifies the profile directory is owned by the current user and not writable by other users. It reads the pin and operator token from that same directory without following links, and verifies the loopback owner's pinned TLS public key on each connection before sending the token. A public health response alone cannot authorize attachment. When no owner is available, MCP can acquire the exclusive profile lock and start one in-process API-only owner; it releases that owner on EOF or signal shutdown.
-
-This uses operator authority on the local profile; it is not the scoped assistant configuration. Give assistants a scoped credential instead.
-
-### Explicit server + scoped credential
-
-Start with read-only access. On the computer running Junban, use the same profile directory as your server (the quickstart uses `./data`):
-
-```bash
-junban --data-dir ./data auth create --name agent --scope read --write-token ./agent.token
-```
-
-Point your MCP client at the credential file, not its contents. This example is for a client on the same computer; for a remote server use its actual HTTPS URL instead of the loopback address.
+Open **Settings → Developer → Edit Config**. Add this `junban` entry under `mcpServers`, preserving other entries. Replace both absolute paths, save, then completely quit and reopen Claude. On Windows use forward slashes or doubled backslashes in paths.
 
 ```json
 {
@@ -51,34 +28,55 @@ Point your MCP client at the credential file, not its contents. This example is 
         "--server",
         "http://127.0.0.1:4219",
         "--credential-file",
-        "/absolute/path/to/agent.token"
+        "/absolute/private/assistant.token"
       ]
     }
   }
 }
 ```
 
-Rules:
+### Codex
 
-- Explicit `--server` never uses the profile operator token.
-- Credential file is required (`--credential-file` or `JUNBAN_CREDENTIAL_FILE`).
-- Supplying either credential-file option without `--server` fails before MCP serves any tools.
-- URL userinfo/fragments are rejected. Non-loopback targets require HTTPS. Redirects are never followed with a bearer attached.
-- Raw tokens must never appear in argv logs, MCP results, resources, prompts, or chat.
+Add this entry to your personal `~/.codex/config.toml`, using your actual paths and Junban address. Start a new session and use `/mcp` to check the connection.
+
+```toml
+[mcp_servers.junban]
+command = "/absolute/path/to/junban-mcp"
+args = ["--server", "http://127.0.0.1:4219", "--credential-file", "/absolute/private/assistant.token"]
+```
+
+**Other clients:** choose a local command (**stdio**), with the same executable and four arguments. Junban's web address is **not** an HTTP MCP endpoint. See the client guides for [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) and [Codex](https://developers.openai.com/codex/mcp/).
+
+### Try it and disconnect
+
+Add a recognizable task in Today, then ask: **“Show me what's due today, including anything overdue. Don't change any tasks.”** Check for your task and that edit tools aren't offered. Missing tasks? Check the profile, port and credential. Scope limits this connection, not independent access the assistant already has to your computer.
+
+To disconnect, run these yourself in the same checkout, using the same profile as above. Replace `ID` with the credential ID. Remove the entry from the client configuration.
+
+```sh
+./target/release/junban --data-dir ./data auth list
+./target/release/junban --data-dir ./data auth revoke ID --confirm revoke
+```
+
+### For operators: local discovery
+
+`junban-mcp --data-dir /absolute/path/to/profile` uses **operator authority**, not a scoped assistant connection. It verifies the private profile and the running loopback owner's TLS key before sending the operator token. With no owner it can acquire the profile lock and start a temporary owner for the session.
+
+With `--server`, MCP requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`. It sends the bearer in that file; it does not verify that you chose a scoped credential. A file without `--server` is rejected. Use HTTPS off loopback. Userinfo, fragments and redirects are rejected.
 
 ## Scopes and authorization
 
 Automation scopes are exact: `read`, `write`, and `data` do not imply each other. Start with `read`. Add `--scope write` when creating a credential only if you want the assistant to edit tasks or other workspace data. Add `--scope data` only for export or backup.
 
-On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MCP asks the live server `GET /api/v1/auth/principal` for principal kind and scope names only (never ids/tokens). Local credential-file metadata is not trusted after connect.
+MCP checks live authority when discovering or executing authorized operations; it does not cache a credential's scopes as permission to keep using it. Invalid or unknown tool names can be rejected before a principal lookup.
 
-| Principal                                  | Tools listed                   | Notes                                                     |
-| ------------------------------------------ | ------------------------------ | --------------------------------------------------------- |
-| Operator (local discovery/temporary owner) | All non-operator catalog tools | Operator-only recovery/security tools never appear in MCP |
-| Automation `read`                          | Read tools only                | Resources and read prompts available                      |
-| Automation `write`                         | Write tools only               | No resources or prompts (prompts need `read`)             |
-| Automation `data`                          | Data tools only                | Requires a configured host export directory               |
-| Revoked / invalid                          | Fail closed                    | Next list/call fails; no stale authorization              |
+| Principal                                  | Tools listed                                      | Notes                                         |
+| ------------------------------------------ | ------------------------------------------------- | --------------------------------------------- |
+| Operator (local discovery/temporary owner) | Non-operator tools; downloads need `--export-dir` | Recovery/security tools never appear in MCP   |
+| Automation `read`                          | Read tools only                                   | Resources and read prompts available          |
+| Automation `write`                         | Write tools only                                  | No resources or prompts (prompts need `read`) |
+| Automation `data`                          | Data tools only                                   | Requires a configured host export directory   |
+| Revoked / invalid                          | Fail closed                                       | Next list/call fails; no stale authorization  |
 
 Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
 
@@ -118,7 +116,7 @@ Prompts return bounded instructions plus live JSON context gathered through shar
 
 ## Tools
 
-MCP exposes every shared catalog tool the live principal may use, excluding operator-only entries. Input/output JSON Schemas match the catalog exactly. Safety annotations set `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false`.
+MCP offers tools allowed by the live principal, never operator-only tools. Download tools are **absent** without a host `--export-dir`, even for an operator. Their MCP inputs accept a bare filename, not an arbitrary CLI output path. Import preview and apply require `write`, not an export directory.
 
 `tools/call` limits arguments after JSON decode and the complete serialized `CallToolResult` to 2 MiB each. An oversized success becomes a small `result_too_large` tool error. Local planning validates arguments once, preserving the operation ID. Destructive variants such as deleting unfinished time blocks require `confirm:"delete"`; preview and ordinary moves do not.
 
@@ -133,7 +131,7 @@ MCP exposes every shared catalog tool the live principal may use, excluding oper
 
 **Choose a download directory on the host.** To allow `export_tasks` and `create_backup`, start `junban-mcp` with `--export-dir /absolute/path/to/private-exports`, pointing to an existing, dedicated owner-private directory. Tool input supplies a bare filename such as `tasks.json`, not a path or an authority to choose another directory. Without a configured root, a `data` grant alone does not authorize writing a local file. Interactive CLI output paths are not subject to this MCP-only rule.
 
-For genuinely disk-staged data tools (`export_tasks`, `create_backup`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only after local planning/wrapper validation succeeds and immediately before disk-staged dispatch. Invalid staged inputs therefore produce zero progress frames. Import preview/apply are bounded in-memory operations and do not emit staged progress.
+With a progress token, a disk-staged download sends start after local validation and completion after successful execution. Invalid inputs send neither notification. In-memory import preview/apply do not report disk-staging progress.
 
 ## Lifecycle and secrecy
 

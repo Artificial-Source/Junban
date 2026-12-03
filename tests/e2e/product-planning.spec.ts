@@ -42,7 +42,7 @@ test("Escape discards an unsaved description before a later due-date save", asyn
   const openDetails = page.getByRole("button", { name: `Edit task: ${task.title}` });
   await openDetails.click();
   const panel = page.getByRole("dialog", { name: `Task: ${task.title}` });
-  await panel.getByRole("button", { name: "Description", exact: true }).click();
+  await panel.getByRole("button", { name: "Edit description", exact: true }).click();
   await panel.getByRole("textbox", { name: "Edit description" }).fill("Discard this edit");
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();

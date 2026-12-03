@@ -1,0 +1,19 @@
+{
+  "source": "a87700669739b59d3cf2ae912e5552c18ffab49b",
+  "desktop_sha256": "57ebfec16b02e1a150ac7831d1c7da74fb2e7a92e63205926c35099619676247",
+  "cli_sha256": "58faf77ba7a7f88eca8d4159a52c0332f9b2095346ec2db5b0a268d805405b0f",
+  "after_quit": {
+    "File taxes Apr 2026": {
+      "due_date": null,
+      "recurrence_rule": null
+    },
+    "Review score 3:1": {
+      "due_date": null,
+      "recurrence_rule": null
+    },
+    "Inspect every 2 pages": {
+      "due_date": "2026-12-04",
+      "recurrence_rule": null
+    }
+  }
+}

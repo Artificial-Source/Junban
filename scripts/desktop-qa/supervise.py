@@ -15,21 +15,35 @@ def finish_session():
     children = Path('/proc/thread-self/children')
     for sig, seconds in ((signal.SIGTERM, 2), (signal.SIGKILL, 2)):
         deadline = time.monotonic() + seconds
-        signalled = set()
+        attempted = set()
+        denied = set()
         while time.monotonic() < deadline:
             try:
                 while (pid := os.waitpid(-1, os.WNOHANG)[0]):
-                    signalled.discard(pid)
+                    attempted.discard(pid)
+                    denied.discard(pid)
             except ChildProcessError:
                 return
             # No other thread calls waitpid: each PID stays ours (possibly a
             # zombie) until the next reap, including children adopted mid-drain.
             for pid in map(int, children.read_text().split()):
-                if pid not in signalled:
-                    os.kill(pid, sig)
-                    signalled.add(pid)
+                if pid not in attempted:
+                    try:
+                        os.kill(pid, sig)
+                    except PermissionError:
+                        # An adopted privileged helper may exit on its own as
+                        # the private bus shuts down. It must still be reaped.
+                        denied.add(pid)
+                    attempted.add(pid)
             time.sleep(.025)
-    raise RuntimeError(f'private session children survived teardown: {children.read_text()}')
+    try:
+        while os.waitpid(-1, os.WNOHANG)[0]:
+            pass
+    except ChildProcessError:
+        return
+    remaining = {int(pid) for pid in children.read_text().split()}
+    raise RuntimeError(f'private session children survived teardown: {sorted(remaining)}; '
+                       f'SIGKILL denied for {sorted(remaining & denied)}')
 
 
 def main():

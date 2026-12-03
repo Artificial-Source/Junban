@@ -616,6 +616,9 @@ pub fn parse_markdown_transfer(input: &str) -> Result<TransferPreview, TransferE
     if header == MARKDOWN_TRANSFER_HEADER.trim_end_matches('\n') {
         let mut lines = body.split_terminator(newline).enumerate().peekable();
         while let Some((index, raw)) = lines.next() {
+            if raw.is_empty() {
+                continue;
+            }
             let line = index + 2;
             let (completed, title) = raw
                 .strip_prefix("- [ ] ")

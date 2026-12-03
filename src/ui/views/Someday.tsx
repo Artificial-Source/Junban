@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { Lightbulb } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 
@@ -14,6 +15,7 @@ interface SomedayProps {
 }
 
 export function Someday({ onSelectTask }: SomedayProps) {
+  const menuProps = useTaskMenu();
   const query = useViewTasks({ view: "someday", status: "pending", limit: 100 });
   const { tasks, loading, error, reload, nextCursor } = query;
   const { patchTask } = useTaskMutations();
@@ -72,11 +74,18 @@ export function Someday({ onSelectTask }: SomedayProps) {
           {somedayTasks.map((task) => (
             <div
               key={task.id}
+              data-task-focus-control
+              data-task-id={task.id}
+              aria-keyshortcuts="Shift+F10"
+              {...menuProps(task)}
               role="button"
               tabIndex={0}
-              onClick={() => onSelectTask(task.id)}
+              onClick={(e) => {
+                e.currentTarget.focus();
+                onSelectTask(task.id);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
                   onSelectTask(task.id);
                 }

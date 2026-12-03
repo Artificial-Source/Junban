@@ -429,7 +429,7 @@ test("a11y: Plan My Day dialog name, focus containment, shell inert, keyboard co
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const dialog = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
@@ -444,7 +444,7 @@ test("a11y: End of Day dialog name, focus containment, shell inert, keyboard con
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const dialog = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
@@ -457,7 +457,7 @@ test("a11y: Weekly Review dialog name, focus containment, shell inert, keyboard 
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: /Close/i })).toBeVisible();
@@ -485,7 +485,7 @@ test("a11y: Focus Mode dialog name, focus containment, shell inert, keyboard con
 test("axe: Plan My Day open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   await expect(
     page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]'),
   ).toBeVisible();
@@ -495,7 +495,7 @@ test("axe: Plan My Day open dialog has no serious/critical violations", async ({
 test("axe: End of Day open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   await expect(page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]')).toBeVisible();
   await expectNoSeriousAxe(page);
 });
@@ -503,7 +503,7 @@ test("axe: End of Day open dialog has no serious/critical violations", async ({ 
 test("axe: Weekly Review open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   await expect(page.getByRole("dialog").filter({ hasText: "Weekly Review" })).toBeVisible();
   await expectNoSeriousAxe(page);
 });

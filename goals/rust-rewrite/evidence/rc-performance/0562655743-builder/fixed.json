@@ -1,0 +1,80 @@
+{
+  "label": "fixed",
+  "sha256": "f275dd9a8fa133a1fbce01056e37ed0f075f2244a5dc76b08c4d72a17199c8f7",
+  "observations": [
+    [
+      {
+        "stage": "initialize",
+        "current": 5685248,
+        "peak": 6111232,
+        "anon": 4407296,
+        "file": 647168,
+        "kernel": 299008,
+        "procs": [
+          {
+            "comm": "junban-mcp",
+            "rss": 24313856,
+            "pss": 21795840,
+            "pss_anon": 4407296,
+            "pss_file": 17388544,
+            "threads": 3
+          }
+        ]
+      },
+      {
+        "stage": "tools/list",
+        "current": 13840384,
+        "peak": 14073856,
+        "anon": 12312576,
+        "file": 647168,
+        "kernel": 348160,
+        "procs": [
+          {
+            "comm": "junban-mcp",
+            "rss": 32948224,
+            "pss": 30430208,
+            "pss_anon": 12312576,
+            "pss_file": 18117632,
+            "threads": 4
+          }
+        ]
+      },
+      {
+        "stage": "resources/list",
+        "current": 13307904,
+        "peak": 14073856,
+        "anon": 12312576,
+        "file": 647168,
+        "kernel": 348160,
+        "procs": [
+          {
+            "comm": "junban-mcp",
+            "rss": 32948224,
+            "pss": 30430208,
+            "pss_anon": 12312576,
+            "pss_file": 18117632,
+            "threads": 4
+          }
+        ]
+      },
+      {
+        "stage": "prompts/list",
+        "current": 13570048,
+        "peak": 14073856,
+        "anon": 12312576,
+        "file": 647168,
+        "kernel": 348160,
+        "procs": [
+          {
+            "comm": "junban-mcp",
+            "rss": 32948224,
+            "pss": 30430208,
+            "pss_anon": 12312576,
+            "pss_file": 18117632,
+            "threads": 4
+          }
+        ]
+      }
+    ]
+  ]
+}

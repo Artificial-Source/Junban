@@ -26,6 +26,7 @@ interface TaskInputProps {
   disabled?: boolean;
   showExamples?: boolean;
   firstRun?: boolean;
+  onOpenAiSettings?: () => void;
   onBusyChange?: (busy: boolean) => void;
   onAdded?: () => void;
   onCheckList?: () => void;
@@ -53,6 +54,7 @@ export function TaskInput({
   disabled = false,
   showExamples = false,
   firstRun = false,
+  onOpenAiSettings,
   onBusyChange,
   onAdded,
   onCheckList,
@@ -215,7 +217,9 @@ export function TaskInput({
       let change = prepared;
       if (!change) {
         // The draft may have remained open past midnight without a list refresh.
-        const result = todayDefault ? await read(text, true) : (current ?? (await read(text)));
+        const scheduled = current?.parsed.due_date || current?.parsed.deadline;
+        const result =
+          todayDefault || scheduled ? await read(text, true) : (current ?? (await read(text)));
         if (
           !result ||
           requestedVersion !== version.current ||
@@ -233,7 +237,12 @@ export function TaskInput({
         const effectiveDue = todayDefault ? asOf : null;
         if (
           parsed.tokens?.length &&
-          (!current || parsed.as_of_date !== current.parsed.as_of_date)
+          (!current ||
+            parsed.as_of_date !== current.parsed.as_of_date ||
+            parsed.due_date !== current.parsed.due_date ||
+            parsed.due_time?.time !== current.parsed.due_time?.time ||
+            parsed.due_time?.time_zone !== current.parsed.due_time?.time_zone ||
+            parsed.deadline !== current.parsed.deadline)
         ) {
           // The first gesture may fetch a preview, but must not save unreviewed metadata.
           return;
@@ -279,8 +288,9 @@ export function TaskInput({
 
   return (
     <>
-      {firstRun && showGettingStarted && (
+      {firstRun && showGettingStarted && onOpenAiSettings && (
         <GettingStarted
+          onOpenAiSettings={onOpenAiSettings}
           canChooseExample={canChooseExample}
           onChooseExample={fillExample}
           onDismiss={() => {

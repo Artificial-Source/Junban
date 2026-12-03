@@ -250,6 +250,7 @@ pub enum AnalysisTaskScope {
     /// Nudge rules also consider unscheduled tasks and independent deadlines.
     Pending,
     Dreaded,
+    DreadedDueThroughToday,
     DopamineMenu,
 }
 
@@ -328,8 +329,15 @@ pub struct TaskListPage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectProgress {
+    pub project_id: ProjectId,
+    pub completed: u64,
+    pub total: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogSnapshot {
     pub projects: Vec<Project>,
+    pub project_progress: Vec<ProjectProgress>,
     pub sections: Vec<Section>,
     pub tags: Vec<Tag>,
     pub templates: Vec<Template>,
@@ -615,6 +623,17 @@ pub struct TimeSlotPatch {
 pub struct TimeblockingRangeQuery {
     pub from: Date,
     pub to: Date,
+}
+
+/// Independent keyset positions in the two owner tables (both ordered by ID).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TimeblockingOwnerCursor {
+    pub block: Option<TimeBlockId>,
+    pub slot: Option<TimeSlotId>,
+}
+
+impl TimeblockingOwnerCursor {
+    pub const PAGE_SIZE: usize = 128;
 }
 
 /// Bounded range read of series-owner blocks and slots.

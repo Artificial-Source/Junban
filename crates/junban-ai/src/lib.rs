@@ -21,6 +21,7 @@ mod client;
 mod discovery;
 mod error;
 mod ids;
+mod lm_studio;
 mod normalize;
 mod registry;
 mod request;

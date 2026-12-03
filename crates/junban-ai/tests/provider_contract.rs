@@ -12,9 +12,166 @@ use junban_ai::{
     SecretString, ToolCall, bearer_authorization_header, classify_retry,
     consume_openai_compatible_sse, descriptor, prepare_chat_request, redact_sensitive,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
+
+async fn lm_studio_fixture() -> (TcpListener, ProviderEndpoint) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let endpoint =
+        ProviderEndpoint::resolve(descriptor(ProviderPreset::LmStudio), Some(&base), None).unwrap();
+    (listener, endpoint)
+}
+
+async fn accept_lm_request(listener: &TcpListener, expected: &str, body: &str) -> TcpStream {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut socket = BufReader::new(socket);
+    let mut line = String::new();
+    socket.read_line(&mut line).await.unwrap();
+    assert_eq!(line.trim_end(), format!("{expected} HTTP/1.1"));
+    loop {
+        line.clear();
+        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut bytes = vec![0; body.len()];
+    socket.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(bytes, body.as_bytes());
+    socket.into_inner()
+}
+
+async fn lm_reply(mut socket: TcpStream, status: &str, reply: &str) {
+    socket
+        .write_all(
+            format!(
+                "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{reply}",
+                reply.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn lm_studio_discovery_falls_back_when_native_listing_has_no_usable_models() {
+    for (status, native) in [
+        ("404 Not Found", ""),
+        ("200 OK", r#"{"models":[]}"#),
+        (
+            "200 OK",
+            r#"{"models":[{"key":"embedding","type":"embedding","loaded_instances":[]}]}"#,
+        ),
+    ] {
+        let (listener, endpoint) = lm_studio_fixture().await;
+        let fixture = tokio::spawn(async move {
+            let socket = accept_lm_request(&listener, "GET /api/v1/models", "").await;
+            lm_reply(socket, status, native).await;
+            let socket = accept_lm_request(&listener, "GET /v1/models", "").await;
+            lm_reply(socket, "200 OK", r#"{"data":[{"id":"chat-local"}]}"#).await;
+        });
+        let models =
+            junban_ai::discover_models(&ProviderHttpFactory::new(), &endpoint, &RunCancel::new())
+                .await
+                .unwrap();
+        assert_eq!(models[0].id.as_str(), "chat-local");
+        fixture.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn lm_studio_load_waits_up_to_two_minutes_for_confirmation() {
+    for seconds in [119, 121] {
+        let (listener, endpoint) = lm_studio_fixture().await;
+        let fixture = tokio::spawn(async move {
+            let socket = accept_lm_request(&listener, "GET /api/v1/models", "").await;
+            lm_reply(
+                socket,
+                "200 OK",
+                r#"{"models":[{"key":"large","type":"llm","loaded_instances":[]}]}"#,
+            )
+            .await;
+            let socket = accept_lm_request(
+                &listener,
+                "POST /api/v1/models/load",
+                r#"{"model":"large"}"#,
+            )
+            .await;
+            // Advance only once the load reached the stub, not during connection setup.
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            tokio::time::resume();
+            lm_reply(socket, "200 OK", r#"{"status":"loaded","instance_id":"i"}"#).await;
+        });
+        let result = junban_ai::ProviderRuntime::new()
+            .set_lm_studio_loaded(
+                &endpoint,
+                &ModelId::new("large").unwrap(),
+                true,
+                &RunCancel::new(),
+            )
+            .await;
+        if seconds < 120 {
+            result.unwrap();
+        } else {
+            assert_eq!(result, Err(ProviderError::Timeout));
+        }
+        fixture.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn lm_studio_actions_use_installed_key_and_actual_instance_only_on_loopback() {
+    let runtime = junban_ai::ProviderRuntime::new();
+    let model = ModelId::new("installed/key").unwrap();
+    let (listener, endpoint) = lm_studio_fixture().await;
+    let mut other = endpoint.clone();
+    other.base_url = "https://example.com/v1".into();
+    assert!(
+        runtime
+            .set_lm_studio_loaded(&other, &model, true, &RunCancel::new())
+            .await
+            .is_err()
+    );
+    assert!(!runtime.is_client_constructed());
+    let fixture = tokio::spawn(async move {
+        for (expected, body, reply) in [
+            (
+                "GET /api/v1/models",
+                "",
+                r#"{"models":[{"key":"installed/key","type":"llm","loaded_instances":[]}]}"#,
+            ),
+            (
+                "POST /api/v1/models/load",
+                r#"{"model":"installed/key"}"#,
+                r#"{"status":"loaded","instance_id":"local-2"}"#,
+            ),
+            (
+                "GET /api/v1/models",
+                "",
+                r#"{"models":[{"key":"installed/key","type":"llm","loaded_instances":[{"id":"local-2"}]}]}"#,
+            ),
+            (
+                "POST /api/v1/models/unload",
+                r#"{"instance_id":"local-2"}"#,
+                r#"{"instance_id":"local-2"}"#,
+            ),
+        ] {
+            let socket = accept_lm_request(&listener, expected, body).await;
+            lm_reply(socket, "200 OK", reply).await;
+        }
+    });
+    for load in [true, false] {
+        runtime
+            .set_lm_studio_loaded(&endpoint, &model, load, &RunCancel::new())
+            .await
+            .unwrap();
+    }
+    fixture.await.unwrap();
+}
 
 #[tokio::test]
 async fn default_factory_has_zero_client_construction() {

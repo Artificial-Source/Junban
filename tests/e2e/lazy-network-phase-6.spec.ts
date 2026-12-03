@@ -311,7 +311,7 @@ test.describe("Production artifact", () => {
       if (group) await expect(page.getByRole("group", { name: group })).toBeVisible();
       if (tab) await expect(page.getByTestId(tab)).toBeVisible();
       if (tab === "auto-schedule-btn") {
-        await expect(page.getByTestId(tab)).toHaveAccessibleName("Add block");
+        await expect(page.getByTestId(tab)).toHaveAccessibleName("Auto-schedule");
       }
       await expectNoQaUi(page);
       probe.stop();

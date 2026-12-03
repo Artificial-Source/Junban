@@ -5,6 +5,8 @@
  * Create defaults to today when the Rust parser gives no date.
  */
 import { useMemo } from "react";
+import { getEatTheFrog } from "../api/client";
+import { TodayFrog } from "../components/EatTheFrog";
 import { TaskInput } from "../components/TaskInput";
 import { TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
@@ -16,7 +18,10 @@ import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 
+const getTodayFrog = () => getEatTheFrog({ scope: "today" });
+
 interface TodayProps {
+  onOpenAiSettings: () => void;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
@@ -35,6 +40,7 @@ interface TodayProps {
 }
 
 export function Today({
+  onOpenAiSettings,
   onToggleTask,
   onSelectTask,
   selectedTaskId,
@@ -48,7 +54,7 @@ export function Today({
 }: TodayProps) {
   const today = useToday();
   const { patchTask } = useTaskMutations();
-  const { showGettingStarted } = useWorkspace();
+  const { settings, showGettingStarted } = useWorkspace();
   const query = useViewTasks({ view: "today", status: "pending", limit: 100 });
   const { tasks, loading, error, asOfDate, nextCursor } = query;
 
@@ -118,6 +124,11 @@ export function Today({
         onPlanMyDay={onPlanMyDay}
         onEndOfDay={onEndOfDay}
         onWeeklyReview={onWeeklyReview}
+        onSelectTask={
+          !showingPhase2DetailFixture && settings?.features.task_jar_enabled
+            ? onSelectTask
+            : undefined
+        }
       />
       {!loading && nextCursor && (
         <p className="mb-2 text-xs text-on-surface-muted">
@@ -133,11 +144,20 @@ export function Today({
 
       <TaskInput
         origin={{ name: "today" }}
+        onOpenAiSettings={onOpenAiSettings}
         ownerDate={asOfDate}
         todayDefault
         firstRun
         autoFocusTrigger={autoFocusTrigger}
       />
+      {!showingPhase2DetailFixture && settings?.features.eat_the_frog_enabled && (
+        <TodayFrog
+          loadTask={getTodayFrog}
+          morningOnly={settings.frog_morning_only}
+          onSelectTask={onSelectTask}
+          onToggleTask={onToggleTask}
+        />
+      )}
 
       <TaskViewResults query={query}>
         <OverdueSection

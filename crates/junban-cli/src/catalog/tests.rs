@@ -153,13 +153,9 @@ fn catalog_schemas_are_self_contained_objects_without_refs() {
             tool.name
         );
         assert!(
-            !contains_ref(&tool.output_schema),
+            !tool.output_schema.contains_key("$ref")
+                && !tool.output_schema.values().any(contains_ref),
             "{} output schema still contains $ref",
-            tool.name
-        );
-        assert!(
-            tool.output_schema.is_object(),
-            "{} output schema is missing",
             tool.name
         );
         assert!(
@@ -294,14 +290,14 @@ fn catalog_count_is_stable_snapshot() {
 
 #[test]
 fn output_schemas_match_actual_wrapped_results() {
-    let task = catalog().get("get_task").unwrap();
+    let output = |name: &str| json!(&catalog().get(name).unwrap().output_schema);
     assert!(
-        task.output_schema.pointer("/properties/title").is_some(),
+        output("get_task").pointer("/properties/title").is_some(),
         "representative DTO schema must be resolved"
     );
 
     for name in ["export_tasks", "create_backup"] {
-        let schema = &catalog().get(name).unwrap().output_schema;
+        let schema = &output(name);
         assert_eq!(
             openapi::object_property_names(schema),
             ["bytes_written", "output_path"]
@@ -309,13 +305,13 @@ fn output_schemas_match_actual_wrapped_results() {
         assert_eq!(schema["additionalProperties"], false);
     }
 
-    let rotation = &catalog().get("rotate_token").unwrap().output_schema;
+    let rotation = output("rotate_token");
     assert!(rotation.pointer("/properties/token").is_none());
     assert!(rotation.pointer("/properties/token_path").is_some());
     assert_eq!(rotation["additionalProperties"], false);
 
     for name in ["revoke_automation_credential", "clear_diagnostics"] {
-        let schema = &catalog().get(name).unwrap().output_schema;
+        let schema = &output(name);
         assert_eq!(
             schema,
             &serde_json::json!({

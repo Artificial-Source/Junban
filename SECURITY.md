@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Junban has not published a production release from this repository yet. Security fixes land on the default branch as the rewrite proceeds.
+This repository has no production release yet. Include the exact commit or package when reporting an issue; fixes may be developed on a work branch before reaching the default branch.
 
 ## Reporting a vulnerability
 
@@ -19,9 +19,9 @@ Do not open a public issue for unfixed vulnerabilities.
 ## Project security posture
 
 - All shipped backend and integration runtime code is Rust.
-- Node.js is development/build tooling for the React frontend only.
+- Node is used for development, verification and optional TypeScript plugin builds, never as a shipped runtime.
 - SQLite is the sole live database.
-- Hosted mode defaults to loopback binding, authentication on application endpoints, and exact hostname allowlisting (implemented in later phases).
+- Hosted Junban binds to loopback by default and checks exact Host values. Health, recovery status and static app files are public; other application API calls require authentication.
 - Plugins are capability-limited portable packages; unrestricted native plugin loading is out of scope.
 - Optional AI, voice, and plugin subsystems must not initialize by default when unused.
 

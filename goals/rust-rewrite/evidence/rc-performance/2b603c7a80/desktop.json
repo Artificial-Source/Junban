@@ -1,0 +1,628 @@
+{
+  "source": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+  "package": {
+    "deb_sha256": "1fd8f36a4658a318842f6107b91ff4c619152e95ebfbef6f763324e4605ceced",
+    "binary_sha256": "57ebfec16b02e1a150ac7831d1c7da74fb2e7a92e63205926c35099619676247",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 82,
+    "revision": "2b603c7a80f48ad9b3985ce9b253ff171540231f"
+  },
+  "seed_cli_sha256": "58faf77ba7a7f88eca8d4159a52c0332f9b2095346ec2db5b0a268d805405b0f",
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "webkit": "2.52.6-0ubuntu0.26.04.2",
+  "compositor": "GNOME Shell 50.1",
+  "gpu": [
+    "libmutter-Message: 08:14:00.323: Added device '/dev/dri/renderD128' (nvidia-drm) using no mode setting.",
+    "libmutter-Message: 08:14:00.324: Created gbm renderer for '/dev/dri/renderD128'"
+  ],
+  "display": "Private headless Wayland 1920x1080; no physical scanout",
+  "physical": "pending owner session",
+  "seed": [
+    "Baseline apricot",
+    "Measured persimmon"
+  ],
+  "settle_seconds": 10,
+  "runs": [
+    {
+      "number": 1,
+      "render": {
+        "start_ns": 130267073406150,
+        "end_ns": 130267122767336,
+        "processes": [
+          {
+            "pid": 137178,
+            "ppid": 137177,
+            "start_ticks": 13026416,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103925760,
+            "pss_components_bytes": {
+              "Anon": 40476672,
+              "File": 61251584,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 137220,
+            "ppid": 137178,
+            "start_ticks": 13026429,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19851264,
+            "pss_components_bytes": {
+              "Anon": 9912320,
+              "File": 9938944,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 137234,
+            "ppid": 137178,
+            "start_ticks": 13026439,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 137287680,
+            "pss_components_bytes": {
+              "Anon": 62185472,
+              "File": 75100160,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 15257423872,
+          "SwapFree": 12668346368
+        },
+        "bytes": 261064704
+      },
+      "settled": {
+        "start_ns": 130277381143899,
+        "end_ns": 130277431142708,
+        "processes": [
+          {
+            "pid": 137178,
+            "ppid": 137177,
+            "start_ticks": 13026416,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99682304,
+            "pss_components_bytes": {
+              "Anon": 36102144,
+              "File": 61382656,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 137220,
+            "ppid": 137178,
+            "start_ticks": 13026429,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19826688,
+            "pss_components_bytes": {
+              "Anon": 9887744,
+              "File": 9938944,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 137234,
+            "ppid": 137178,
+            "start_ticks": 13026439,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 126348288,
+            "pss_components_bytes": {
+              "Anon": 51343360,
+              "File": 75002880,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 15526932480,
+          "SwapFree": 12668772352
+        },
+        "bytes": 245857280
+      },
+      "render_ns": 2446346964,
+      "settled_delay_ns": 10774253438,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "frame_sha256": "b45303ef1dcd6f351c4e400a8e5fcd604cd1de215e2085fed7973c4675ddb3ca"
+    },
+    {
+      "number": 2,
+      "render": {
+        "start_ns": 130280688931073,
+        "end_ns": 130280741053522,
+        "processes": [
+          {
+            "pid": 138789,
+            "ppid": 138781,
+            "start_ticks": 13027769,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 104238080,
+            "pss_components_bytes": {
+              "Anon": 40423424,
+              "File": 61617152,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 138850,
+            "ppid": 138789,
+            "start_ticks": 13027782,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19957760,
+            "pss_components_bytes": {
+              "Anon": 10047488,
+              "File": 9910272,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 138871,
+            "ppid": 138789,
+            "start_ticks": 13027798,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 132605952,
+            "pss_components_bytes": {
+              "Anon": 57442304,
+              "File": 75161600,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 14977273856,
+          "SwapFree": 12668784640
+        },
+        "bytes": 256801792
+      },
+      "settled": {
+        "start_ns": 130291217206398,
+        "end_ns": 130291267175459,
+        "processes": [
+          {
+            "pid": 138789,
+            "ppid": 138781,
+            "start_ticks": 13027769,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 100068352,
+            "pss_components_bytes": {
+              "Anon": 36081664,
+              "File": 61789184,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 138850,
+            "ppid": 138789,
+            "start_ticks": 13027782,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19930112,
+            "pss_components_bytes": {
+              "Anon": 10006528,
+              "File": 9923584,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 138871,
+            "ppid": 138789,
+            "start_ticks": 13027798,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 124174336,
+            "pss_components_bytes": {
+              "Anon": 49090560,
+              "File": 75081728,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16029421568,
+          "SwapFree": 12669243392
+        },
+        "bytes": 244172800
+      },
+      "render_ns": 2502970264,
+      "settled_delay_ns": 11023046992,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "frame_sha256": "81731c6a2aefcb7064b8779f6ec151da3d73082053b53ba4ee274ba1257f3483"
+    },
+    {
+      "number": 3,
+      "render": {
+        "start_ns": 130294517170153,
+        "end_ns": 130294570573432,
+        "processes": [
+          {
+            "pid": 140550,
+            "ppid": 140549,
+            "start_ticks": 13029145,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103703552,
+            "pss_components_bytes": {
+              "Anon": 40632320,
+              "File": 60873728,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 140592,
+            "ppid": 140550,
+            "start_ticks": 13029158,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19959808,
+            "pss_components_bytes": {
+              "Anon": 10047488,
+              "File": 9912320,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 140606,
+            "ppid": 140550,
+            "start_ticks": 13029173,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 136499200,
+            "pss_components_bytes": {
+              "Anon": 61370368,
+              "File": 75126784,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 15536947200,
+          "SwapFree": 12669448192
+        },
+        "bytes": 260162560
+      },
+      "settled": {
+        "start_ns": 130304908159836,
+        "end_ns": 130304968505796,
+        "processes": [
+          {
+            "pid": 140550,
+            "ppid": 140549,
+            "start_ticks": 13029145,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99534848,
+            "pss_components_bytes": {
+              "Anon": 36290560,
+              "File": 61046784,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 140592,
+            "ppid": 140550,
+            "start_ticks": 13029158,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19930112,
+            "pss_components_bytes": {
+              "Anon": 10006528,
+              "File": 9923584,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 140606,
+            "ppid": 140550,
+            "start_ticks": 13029173,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 124234752,
+            "pss_components_bytes": {
+              "Anon": 49176576,
+              "File": 75056128,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 15011856384,
+          "SwapFree": 12670042112
+        },
+        "bytes": 243699712
+      },
+      "render_ns": 2466491411,
+      "settled_delay_ns": 10984353637,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "frame_sha256": "c5917bd5c328e729052aea4b1a6bab5cff2393ca05ee62b700295e38ed0a44dc"
+    },
+    {
+      "number": 4,
+      "render": {
+        "start_ns": 130308200626239,
+        "end_ns": 130308253458717,
+        "processes": [
+          {
+            "pid": 141783,
+            "ppid": 141775,
+            "start_ticks": 13030515,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 104371200,
+            "pss_components_bytes": {
+              "Anon": 40542208,
+              "File": 61631488,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 141820,
+            "ppid": 141783,
+            "start_ticks": 13030527,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20001792,
+            "pss_components_bytes": {
+              "Anon": 10043392,
+              "File": 9958400,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 141839,
+            "ppid": 141783,
+            "start_ticks": 13030543,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 133452800,
+            "pss_components_bytes": {
+              "Anon": 58249216,
+              "File": 75201536,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 14883938304,
+          "SwapFree": 12670095360
+        },
+        "bytes": 257825792
+      },
+      "settled": {
+        "start_ns": 130318608565174,
+        "end_ns": 130318657146166,
+        "processes": [
+          {
+            "pid": 141783,
+            "ppid": 141775,
+            "start_ticks": 13030515,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 100123648,
+            "pss_components_bytes": {
+              "Anon": 36196352,
+              "File": 61729792,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 141820,
+            "ppid": 141783,
+            "start_ticks": 13030527,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19960832,
+            "pss_components_bytes": {
+              "Anon": 10002432,
+              "File": 9958400,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 141839,
+            "ppid": 141783,
+            "start_ticks": 13030543,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 124019712,
+            "pss_components_bytes": {
+              "Anon": 48914432,
+              "File": 75103232,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 14597914624,
+          "SwapFree": 12670476288
+        },
+        "bytes": 244104192
+      },
+      "render_ns": 2485130111,
+      "settled_delay_ns": 10966254279,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "frame_sha256": "bd57f6342aef0cae9acf9a9ddd7f683d54b714815cf7659067072a6ab891bd2c"
+    },
+    {
+      "number": 5,
+      "render": {
+        "start_ns": 130321901230558,
+        "end_ns": 130321950861762,
+        "processes": [
+          {
+            "pid": 142841,
+            "ppid": 142840,
+            "start_ticks": 13031884,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103924736,
+            "pss_components_bytes": {
+              "Anon": 40628224,
+              "File": 61099008,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 142883,
+            "ppid": 142841,
+            "start_ticks": 13031896,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 19958784,
+            "pss_components_bytes": {
+              "Anon": 10018816,
+              "File": 9939968,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 142902,
+            "ppid": 142841,
+            "start_ticks": 13031912,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 136514560,
+            "pss_components_bytes": {
+              "Anon": 61366272,
+              "File": 75146240,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 14587965440,
+          "SwapFree": 12670480384
+        },
+        "bytes": 260398080
+      },
+      "settled": {
+        "start_ns": 130332348374152,
+        "end_ns": 130332398970273,
+        "processes": [
+          {
+            "pid": 142841,
+            "ppid": 142840,
+            "start_ticks": 13031884,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99817472,
+            "pss_components_bytes": {
+              "Anon": 36286464,
+              "File": 61331456,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 142883,
+            "ppid": 142841,
+            "start_ticks": 13031896,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20025344,
+            "pss_components_bytes": {
+              "Anon": 9986048,
+              "File": 10039296,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 142902,
+            "ppid": 142841,
+            "start_ticks": 13031912,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 126808064,
+            "pss_components_bytes": {
+              "Anon": 51666944,
+              "File": 75139072,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 14601814016,
+          "SwapFree": 12670865408
+        },
+        "bytes": 246650880
+      },
+      "render_ns": 2494364315,
+      "settled_delay_ns": 11008859478,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "frame_sha256": "9276d1fc224a141a9ffd3142bfc9192b59f56adeaf7aa7c1473be772bb54c355"
+    }
+  ],
+  "summary": {
+    "settled_bytes": {
+      "min": 243699712,
+      "median": 244172800,
+      "max": 246650880
+    },
+    "render_bytes": {
+      "min": 256801792,
+      "median": 260162560,
+      "max": 261064704
+    },
+    "launch_to_observed_render_ns": {
+      "min": 2446346964,
+      "median": 2485130111,
+      "max": 2502970264
+    },
+    "target_bytes": 250000000,
+    "at_or_below_target": true
+  }
+}

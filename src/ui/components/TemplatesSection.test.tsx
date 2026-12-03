@@ -131,6 +131,7 @@ describe("TemplatesSection (P2-FE-007)", () => {
       description: "Notes",
       priority: 2,
       tag_names: ["frontend"],
+      recurrence_rule: null,
     });
   });
 
@@ -188,8 +189,32 @@ describe("TemplatesSection (P2-FE-007)", () => {
     expect(deleteTemplate).toHaveBeenCalledWith("tpl-1");
   });
 
-  it("does not expose recurrence controls", () => {
-    render(createElement(TemplatesSection, { templates: [makeTemplate()], tags }));
-    expect((container.textContent ?? "").toLowerCase()).not.toContain("recurrence");
+  it("clears the existing weekly rule without changing the template variables", async () => {
+    render(
+      <TemplatesSection templates={[makeTemplate({ recurrence_rule: "weekly" })]} tags={tags} />,
+    );
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Edit template Bug Report"]')!
+        .click(),
+    );
+    const repeat = container.querySelector<HTMLButtonElement>("#template-repeat")!;
+    expect(repeat.textContent).toBe("Weekly");
+    await act(async () => repeat.click());
+    const none = [...container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent === "None",
+    )!;
+    await act(async () => none.click());
+    expect(document.activeElement).toBe(repeat);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+    );
+    expect(patchTemplate).toHaveBeenCalledWith(
+      "tpl-1",
+      expect.objectContaining({
+        title: "Fix: {{issue}}",
+        recurrence_rule: null,
+      }),
+    );
   });
 });

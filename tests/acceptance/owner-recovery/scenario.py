@@ -247,17 +247,17 @@ def import_and_restore(bins, target, files, backed_up, report):
         before = snapshot(local)
         document = (files / 'tasks.md').read_text()
         preview = call(local, 'preview_import', format='markdown', content=document)
-        args = {'format': 'markdown', 'fingerprint': preview['content_fingerprint']}
-        # A blank separator is invalid in a marked native Markdown export.
-        changed = document.rstrip('\n') + '\n- [ ] Added after preview\n'
+        extra = 'Added after preview'
+        changed = document.rstrip('\n') + f'\n\n- [ ] {extra}\n'
         edited = call(local, 'preview_import', format='markdown', content=changed)
-        require(edited['drafts'][-1]['title'] == 'Added after preview', 'edited import did not add the new task')
-        call(local, 'apply_import', **args, content=changed, error='conflict')
+        require(edited['drafts'][-1]['title'] == extra, 'edited import did not add the new task')
+        call(local, 'apply_import', format='markdown', fingerprint=preview['content_fingerprint'],
+             content=changed, error='conflict')
         require(snapshot(local) == before, 'rejected import changed destination data or revision')
-        call(local, 'apply_import', **args, content=document)
+        call(local, 'apply_import', format='markdown', fingerprint=edited['content_fingerprint'], content=changed)
         imported = snapshot(local)
         titles = sorted(task['title'] for task in imported[1])
-        require(titles == sorted([marker] + [task['title'] for task in source_tasks]), 'portable import lost tasks')
+        require(titles == sorted([marker, extra] + [task['title'] for task in source_tasks]), 'portable import lost tasks')
 
         # A copy truncated during transfer is invalid. Do not alter the real backup.
         incomplete = files / 'incomplete.junban-backup'

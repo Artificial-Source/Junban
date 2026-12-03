@@ -2,20 +2,14 @@
 
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
+mod staged_download;
 pub(crate) mod timeblocking_schedule;
 
-use std::{
-    fs, io,
-    path::Path,
-    pin::Pin,
-    sync::Arc,
-    task::{Context, Poll},
-    time::UNIX_EPOCH,
-};
+use std::{fs, io, path::Path, sync::Arc, time::UNIX_EPOCH};
 
 use axum::{
     Json,
-    body::{Body, Bytes},
+    body::Body,
     extract::{Extension, Path as AxumPath, Query, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
@@ -23,10 +17,9 @@ use axum::{
 };
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{ambient_authority, fs::Dir};
-use futures_core::Stream;
 use httpdate::HttpDate;
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
-use junban_app::{ExportFormat, StagedFile};
+use junban_app::ExportFormat;
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
@@ -72,6 +65,7 @@ use crate::dto::{
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
 use crate::{RequestId, ServerState, StagedArtifactPermit};
+use staged_download::StagedDownload;
 
 // Re-export constants used by list activity defaults.
 use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, TaskListAsOf};
@@ -2913,33 +2907,6 @@ pub async fn apply_import(
     Ok(Json(mutation.into()))
 }
 
-struct StagedFileStream {
-    inner: ReaderStream<tokio::fs::File>,
-    _staged: StagedFile,
-    _permit: StagedArtifactPermit,
-}
-
-impl Stream for StagedFileStream {
-    type Item = Result<Bytes, io::Error>;
-
-    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        Pin::new(&mut this.inner).poll_next(context)
-    }
-}
-
-async fn streamed_staged_body(
-    staged: StagedFile,
-    permit: StagedArtifactPermit,
-) -> io::Result<Body> {
-    let file = tokio::fs::File::open(staged.path()).await?;
-    Ok(Body::from_stream(StagedFileStream {
-        inner: ReaderStream::new(file),
-        _staged: staged,
-        _permit: permit,
-    }))
-}
-
 fn staged_artifact_permit(
     state: &ServerState,
     request_id: &RequestId,
@@ -2989,8 +2956,7 @@ pub async fn export_tasks(
         .export_tasks(format)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
-    let content_length = staged.len();
-    let body = streamed_staged_body(staged, permit).await.map_err(|_| {
+    let download = StagedDownload::open(staged, permit).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "storage_error",
@@ -2999,24 +2965,7 @@ pub async fn export_tasks(
             &request_id,
         )
     })?;
-    let mut response = Response::new(body);
-    *response.status_mut() = StatusCode::OK;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(format.content_type()),
-    );
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", format.file_name()))
-            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&content_length.to_string()) {
-        response.headers_mut().insert(header::CONTENT_LENGTH, value);
-    }
-    Ok(response)
+    Ok(download.attachment(format.content_type(), format.file_name()))
 }
 
 #[utoipa::path(
@@ -3737,8 +3686,7 @@ pub async fn create_backup(
         .create_backup()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
-    let content_length = staged.len();
-    let body = streamed_staged_body(staged, permit).await.map_err(|_| {
+    let download = StagedDownload::open(staged, permit).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "storage_error",
@@ -3749,24 +3697,7 @@ pub async fn create_backup(
     })?;
     let stamp = Timestamp::now().to_string().replace(':', "-");
     let filename = format!("junban-{stamp}.junban-backup");
-    let mut response = Response::new(body);
-    *response.status_mut() = StatusCode::OK;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
-            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&content_length.to_string()) {
-        response.headers_mut().insert(header::CONTENT_LENGTH, value);
-    }
-    Ok(response)
+    Ok(download.attachment("application/octet-stream", &filename))
 }
 
 #[utoipa::path(

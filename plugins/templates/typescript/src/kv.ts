@@ -8,5 +8,7 @@ export function readKv(key: string): Uint8Array | undefined {
 
 /** Return one KV effect from a command, event, or action; this does not write immediately. */
 export function setKv(key: string, value: Uint8Array): PluginOutcome {
-  return { effect: { tag: "kv-patch", val: { operations: [{ tag: "set", val: { key, value } }] } } };
+  return {
+    effect: { tag: "kv-patch", val: { operations: [{ tag: "set", val: { key, value } }] } },
+  };
 }

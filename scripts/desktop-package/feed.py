@@ -17,6 +17,7 @@ class Offer:
     artifact: Path
     signature: str
     fault: str = "none"
+    artifact_ready: threading.Event | None = None
 
 
 class Feed(http.server.ThreadingHTTPServer):
@@ -90,6 +91,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        "signature": state.signature, "url": base + "/artifact"}
             self.body(200, json.dumps(release).encode())
         elif self.path == "/artifact":
+            if state.artifact_ready is not None and not state.artifact_ready.wait(timeout=30):
+                self.body(503)
+                return
             if state.fault == "artifact_redirect":
                 self.body(307, location=origin + "/unexpected")
                 return

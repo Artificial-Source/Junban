@@ -147,7 +147,7 @@ jobs:
             export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
             prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
           elif [ "$DESKTOP_TARGET" = aarch64-pc-windows-msvc ]; then
-            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')" -B scripts/desktop-package/windows_shell.py)
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
           fi
           "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
             --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \

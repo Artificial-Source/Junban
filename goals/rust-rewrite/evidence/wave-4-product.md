@@ -31,6 +31,12 @@ The verifier inspected the unchanged components and manifests, generated separat
 
 The preceding desktop version (`729cffe`) refused the new Rust guest at inspection with HTTP 409 `conflict`, “operation conflicts with current state”; an independent installed-list read was empty. It does not identify the missing interface, and its `0.1.0` version number alone is not an interface-compatibility guarantee. The guide distinguishes this from a signer or grant refusal.
 
+On this branch, inspection instead distinguishes an unsupported interface from a grant or signature failure. In `inspect_reports_missing_host_interface_without_installing`, a signed guest requesting `junban:plugin/host-notes@0.1.0` returned HTTP 422 `unsupported_plugin_import`: “This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide.” An independent installed-list read returned 200 with no plugins. The signed inspection regression and three SDK tests passed; the SDK checks cover rejected profiles, nominal types and naming the canonical member rather than echoing untrusted type text.
+
+**Draft recovery.** An unmatched reply is not a failed save. Core regressions checked that a confirmed operation removes its own draft even if its form has gone away, that replacing the profile invalidates earlier callbacks, and that a late Undo cannot revive stale Redo. The workspace mutation, convergence, restart and API-client suites passed 23, 4, 2 and 53 tests respectively. The Data screen passed 21 component tests, including remote restore, import expiry and confirmation; files larger than 8 MiB are refused before reading. The central browser suite separately exercises a restore observed in a second tab.
+
+The final capture regressions passed 28 detail, eight inline capture and eight mutation tests, plus the application TypeScript check. A live confirmation received after leaving Inbox removed the pending draft even after its receipt expired; reverting 36 other task edits did not evict a genuine draft. Closing detail explicitly discards an unconfirmed edit unless a save is uncertain.
+
 ## User-facing contracts
 
 - **Capture and confirmation:** preview offsets address the exact untrimmed input in UTF-16; plain parser callers receive neither offsets nor a sampled date unless requested. The preview's relative dates and `as_of_date` use the same owner clock sample. A confirmed mutation, not a network write or a list refresh, authorizes Undo. A UI-controlled replay sends its original body, operation ID and event epoch; admission checks the epoch inside the owner's restore barrier. A changed profile must not consume the old idempotency key or create the task there. Notifications can link to the canonical destination; native and hosted paths differ, the destination does not.
@@ -58,7 +64,7 @@ The source is each retained task’s effective completion instant, not the lates
 
 Earlier screen or storage regressions are not counted as new product features; upstream evidence remains authoritative for them. No new account, sync service, always-on assistant, profile telemetry or permission channel was added.
 
-## Composed repository gate
+## Earlier composed repository checks
 
 On `6b9775ab9b` with Tauri JS API 2.13.0, `pnpm check` passed: formatting, lint (with warnings), type checking, **741 tests in 140 files**, the production build, release graph, checked OpenAPI/TypeScript contracts, documentation links, runtime and local voice boundaries, historical AI/plugin visual manifests, and strict signed reference checks. The production manifest SHA-256 was `1097f0adc0012164caea5b975e1256ab7e5b0a4a270560b07901a1914086b354`. The visual manifest checks verify the reference files; they do not replace a rendered pixel comparison.
 
@@ -66,7 +72,7 @@ The headless workspace passed strict all-targets/all-features Clippy, formatting
 
 The release functional, accessibility, voice and deferred-network projects ran 144 browser journeys on the matched builds. Initially 138 passed. Five tests used superseded Settings or ritual locators; a sixth still expected implicit retries on lost desktop-capture writes. After updating the assertions, all six passed in a focused rerun (`ecb7f34d7c`). Desktop capture now explicitly checks no second write before an operator retry, identical retry keys and bytes, and one durable tag/task, while preserving theme, focus and draft. No production desktop code was changed.
 
-## Focused verification before the release run
+## Earlier focused checks
 
 - The integration checkout passed 50 shared client tests and 15 plugin/AI transport tests. Both app and tooling TypeScript checks passed at `bea4481`; documentation link and runtime-boundary checks passed separately.
 - A disposable profile served by the optimized `junban-server` (SHA-256 `910bc1b92fc66ce5824279da089c4ea8f2c941ce2eb93f45b5c3a058bfd0d893`) passed HTTP checks for exact UTF-16 offsets, unchanged plain parser output, rejection of a stale epoch without consuming the key, exact receipt replay, monthly preview preserving sync state, a redacted invalid-date error and the specific stale-fingerprint remedy.

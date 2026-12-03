@@ -1,137 +1,174 @@
-/**
- * Smart Nudge session dismissal — never durable.
- */
-import { act, createElement, useEffect, type ReactElement } from "react";
+import { act, createContext, StrictMode, useContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastContainer, useToasts } from "../components/Toast";
+import { useSmartNudges } from "./useSmartNudges";
+import type { WorkspaceContextValue } from "../context/WorkspaceContext";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const getNudges = vi.fn();
-const getTemporalSettings = vi.fn();
-const showToast = vi.fn();
-
-vi.mock("../api/client", async () => {
-  const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
-  return {
-    ...actual,
-    getNudges: (...args: unknown[]) => getNudges(...args),
-    getTemporalSettings: (...args: unknown[]) => getTemporalSettings(...args),
-  };
-});
-
+vi.mock("../api/client", () => ({ getNudges: (signal: AbortSignal) => getNudges(signal) }));
+let revision = 1;
+let nudgesEnabled = true;
+const Toasts = createContext<Pick<
+  WorkspaceContextValue,
+  "toasts" | "showToast" | "dismissToast"
+> | null>(null);
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
-    revision: 1,
-    showToast: (...args: unknown[]) => showToast(...args),
+    revision,
+    settings: {
+      features: { nudges_enabled: nudgesEnabled },
+      planning: { nudge_rules: [{ enabled: true }] },
+    },
+    ...useContext(Toasts)!,
   }),
 }));
 
-vi.mock("./useToday", () => ({
-  useToday: () => "2026-07-23",
-}));
-
-import { useSmartNudges } from "./useSmartNudges";
-
-function Probe({
-  onReady,
-  enabled,
-}: {
-  onReady: (api: ReturnType<typeof useSmartNudges>) => void;
-  enabled?: boolean;
-}): ReactElement {
-  const api = useSmartNudges({ enabled });
-  useEffect(() => {
-    onReady(api);
-  }, [api, onReady]);
-  return createElement("div", null, api.activeNudges.map((n) => n.id).join(","));
+function Nudges({ enabled }: { enabled: boolean }) {
+  useSmartNudges({ enabled });
+  return null;
 }
 
-describe("useSmartNudges", () => {
-  let container: HTMLDivElement;
-  let root: Root;
+function Shell({ enabled }: { enabled: boolean }) {
+  const { toasts, show, dismiss } = useToasts();
+  return (
+    <Toasts value={{ toasts, showToast: show, dismissToast: dismiss }}>
+      <Nudges enabled={enabled} />
+      <ToastContainer toasts={toasts} onDismiss={dismiss} />
+    </Toasts>
+  );
+}
 
-  beforeEach(() => {
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    getNudges.mockReset();
-    getTemporalSettings.mockReset();
-    showToast.mockReset();
-    getTemporalSettings.mockResolvedValue({
-      capacity_minutes: 480,
-      eat_the_frog_enabled: false,
-      nudges_enabled: true,
-      task_jar_enabled: false,
-      time_zone: "UTC",
-      week_start: "sunday",
-    });
-    getNudges.mockResolvedValue({
-      revision: 1,
-      has_more: false,
-      rules: [
-        { kind: "overdue", task_ids: ["t1", "t2"], has_more: false },
-        { kind: "empty_today", task_ids: [], has_more: false },
-      ],
-      tasks: [],
-    });
+const overdue = { kind: "overdue", task_ids: ["a", "b"], has_more: false };
+const empty = { kind: "empty_today", task_ids: [], has_more: false };
+let root: Root;
+let container: HTMLDivElement;
+const render = (enabled = true) =>
+  act(() =>
+    root.render(
+      <StrictMode>
+        <Shell enabled={enabled} />
+      </StrictMode>,
+    ),
+  );
+const advance = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
+function deferredRead() {
+  let resolve!: (result: unknown) => void;
+  const promise = new Promise((done) => {
+    resolve = done;
   });
+  return { promise, resolve };
+}
 
-  it("does not fetch or surface a toast when explicitly disabled", async () => {
-    await act(async () => {
-      root.render(createElement(Probe, { enabled: false, onReady: () => {} }));
-    });
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => window.setTimeout(callback, 37));
+  vi.stubGlobal("cancelIdleCallback", (id: number) => window.clearTimeout(id));
+  revision = 1;
+  nudgesEnabled = true;
+  getNudges.mockReset().mockResolvedValue({ revision, rules: [] });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
-    expect(getTemporalSettings).not.toHaveBeenCalled();
+describe("Smart Nudges", () => {
+  it("waits for idle, then surfaces an unattended rule without a workspace write", async () => {
+    getNudges
+      .mockResolvedValueOnce({ revision, rules: [] })
+      .mockResolvedValue({ revision, rules: [overdue] });
+    render();
+    await advance(36);
     expect(getNudges).not.toHaveBeenCalled();
-    expect(showToast).not.toHaveBeenCalled();
+    await advance(1);
+    expect(getNudges).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("overdue");
+    await advance(5 * 60_000);
+    expect(container.textContent).toContain("You have 2 overdue tasks");
+    const dismiss = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Dismiss",
+    )!;
+    act(() => dismiss.click());
+    await advance(5 * 60_000);
+    expect(getNudges).toHaveBeenCalledTimes(3);
+    expect(container.textContent).not.toContain("overdue");
   });
 
-  it("shows a dismissible session toast and does not re-show after dismiss", async () => {
-    let api: ReturnType<typeof useSmartNudges> | null = null;
-    await act(async () => {
-      root.render(
-        createElement(Probe, {
-          onReady: (value) => {
-            api = value;
-          },
-        }),
-      );
-    });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+  it("uses the deferred timeout when the browser has no idle callback", async () => {
+    vi.stubGlobal("requestIdleCallback", undefined);
+    render();
+    await advance(119);
+    expect(getNudges).not.toHaveBeenCalled();
+    await advance(1);
+    expect(getNudges).toHaveBeenCalledTimes(1);
+  });
 
-    expect(getNudges).toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(
-      "info",
-      "You have 2 overdue tasks",
-      expect.objectContaining({
-        inverted: true,
-        action: expect.objectContaining({ label: "Dismiss" }),
-      }),
-    );
+  it("stays idle while disabled and cancels pending startup and refresh on disable", async () => {
+    render(false);
+    await advance(600_000);
+    render();
+    nudgesEnabled = false;
+    render();
+    await advance(600_000);
+    expect(getNudges).not.toHaveBeenCalled();
+    nudgesEnabled = true;
+    getNudges.mockResolvedValue({ revision, rules: [overdue] });
+    render();
+    await advance(37);
+    expect(container.textContent).toContain("overdue");
+    nudgesEnabled = false;
+    render();
+    await advance(600_000);
+    expect(container.textContent).not.toContain("overdue");
+    expect(getNudges).toHaveBeenCalledTimes(1);
+  });
 
-    const firstCall = showToast.mock.calls[0]!;
-    const options = firstCall[2] as { action: { onClick: () => void } };
-    await act(async () => {
-      options.action.onClick();
-    });
+  it("coalesces invalidations behind a slow read and discards superseded results", async () => {
+    const first = deferredRead();
+    const second = deferredRead();
+    getNudges.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    render();
+    await advance(600_000);
+    revision++;
+    render();
+    await advance(37);
+    revision++;
+    render();
+    await advance(37);
+    expect(getNudges).toHaveBeenCalledTimes(1);
+    expect(getNudges.mock.calls[0]![0].aborted).toBe(true);
+    await act(async () => first.resolve({ revision: 1, rules: [overdue] }));
+    expect(getNudges).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("overdue");
+    render(false);
+    expect(getNudges.mock.calls[1]![0].aborted).toBe(true);
+    await act(async () => second.resolve({ revision, rules: [empty] }));
+    await advance(600_000);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(getNudges).toHaveBeenCalledTimes(2);
+  });
 
-    expect(api!.activeNudges.find((n) => n.id === "overdue")).toBeUndefined();
-
-    // Dismissed kinds stay out for the session even if we re-apply.
-    showToast.mockClear();
-    await act(async () => {
-      // Force a re-render path by dismissing again is a no-op; active list should
-      // already exclude overdue and may surface empty_today next.
-    });
-    expect(api!.activeNudges.some((n) => n.id === "overdue")).toBe(false);
+  it("advances after toast expiry and cancels periodic reads on unmount", async () => {
+    getNudges.mockResolvedValue({ revision, rules: [overdue, empty] });
+    render();
+    await advance(37);
+    expect(container.textContent).toContain("overdue");
+    await advance(8000);
+    expect(container.textContent).not.toContain("overdue");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    act(() => root.render(null));
+    await advance(600_000);
+    expect(getNudges).toHaveBeenCalledTimes(1);
   });
 });

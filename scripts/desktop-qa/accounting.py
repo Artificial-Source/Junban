@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 PROC = Path('/proc')
-TARGET = 150_000_000
+TARGET = 250_000_000
 
 
 def descendants(root, parents):

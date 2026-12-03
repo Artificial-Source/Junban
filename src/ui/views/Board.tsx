@@ -331,11 +331,6 @@ function BoardCard({
               aria-expanded={menuOpen}
               aria-controls={menuOpen ? menuId : undefined}
               draggable
-              onDragStart={(e) => {
-                // Keep native pointer drag on the grip; menu is for keyboard/click.
-                e.stopPropagation();
-                onDragStart(task.id);
-              }}
               onClick={(e) => {
                 e.stopPropagation();
                 if (menuOpen) closeMenu(false);

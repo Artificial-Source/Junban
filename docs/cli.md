@@ -164,15 +164,15 @@ Before replacing anything, read [Back up or restore your workspace](backup-resto
 
 ## Troubleshooting
 
-| Symptom                          | Likely cause                                                              |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `profile_busy`                   | Another command owns the profile, or its shared owner is not yet ready    |
-| `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                    |
-| `credential_file_required`       | Explicit `--server` without credential file                               |
-| `confirmation_required`          | Missing destructive `--confirm` value                                     |
-| `output_exists`                  | Download path exists; pass `--overwrite` / `overwrite=true`               |
-| `redirect_rejected`              | Target issued a redirect; bearer is never followed                        |
-| `token_rotation_outcome_unknown` | Rerun rotation with the same output path to replay its durable receipt    |
-| `restore_outcome_unknown`        | Restart and inspect maintenance/recovery status before any retry          |
+| Symptom                          | Likely cause                                                           |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `profile_busy`                   | Another command owns the profile, or its shared owner is not yet ready |
+| `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                 |
+| `credential_file_required`       | Explicit `--server` without credential file                            |
+| `confirmation_required`          | Missing destructive `--confirm` value                                  |
+| `output_exists`                  | Download path exists; pass `--overwrite` / `overwrite=true`            |
+| `redirect_rejected`              | Target issued a redirect; bearer is never followed                     |
+| `token_rotation_outcome_unknown` | Rerun rotation with the same output path to replay its durable receipt |
+| `restore_outcome_unknown`        | Restart and inspect maintenance/recovery status before any retry       |
 
 See also [`architecture.md`](architecture.md), [`security.md`](security.md), and [`setup.md`](setup.md).

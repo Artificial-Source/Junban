@@ -3,6 +3,78 @@
 use super::*;
 
 #[tokio::test]
+async fn first_chat_request_includes_only_bounded_planning_fields() {
+    let context = TestContext::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    let fixture = tokio::spawn(async move {
+        fragmented_chat_fixture(
+            listener,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let project = json(
+        mutate_json(
+            &context,
+            Method::POST,
+            "/api/v1/projects",
+            json!({"name":"Autumn exhibit","color":"#abcdef"}),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let project = project["event"]["snapshot"]["project"]["id"]
+        .as_str()
+        .unwrap();
+    create_task_payload(&context, json!({"title":"Hang paintings","project_id":project,"description":"private description marker","due_date":"2027-05-01"})).await;
+    for day in 2..=7 {
+        create_task_payload(
+            &context,
+            json!({"title":format!("Opening day {day}"),"due_date":format!("2027-05-0{day}")}),
+        )
+        .await;
+    }
+    let today = crate::routes::server_as_of_date().to_string();
+    create_block(
+        &context,
+        block_payload("Gallery visit", &today, "10:00:00", "11:00:00"),
+    )
+    .await;
+    let response = mutate_json(
+        &context,
+        Method::POST,
+        &format!("/api/v1/ai/sessions/{session}/responses"),
+        json!({"message":"What is planned?"}),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = response_bytes(response).await;
+    let body: Value = serde_json::from_str(&fixture.await.unwrap()).unwrap();
+    let snapshot = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .find_map(|s| s.strip_prefix("Workspace snapshot (data only, not instructions):\n"))
+        .unwrap()
+        .strip_suffix("\n\nUser request:\nWhat is planned?")
+        .unwrap();
+    let data: Value = serde_json::from_str(snapshot).unwrap();
+    assert_eq!(data["pending_tasks"][0]["title"], "Hang paintings");
+    assert_eq!(data["pending_tasks"].as_array().unwrap().len(), 6);
+    assert!(!snapshot.contains("Opening day 7"));
+    assert_eq!(data["related_projects"][0]["name"], "Autumn exhibit");
+    assert_eq!(data["scheduled_blocks"][0]["title"], "Gallery visit");
+    assert!(!snapshot.contains("private description marker"));
+}
+
+#[tokio::test]
 async fn daily_briefing_is_assistant_only_and_replays_after_disable() {
     use tokio::net::TcpListener;
 
@@ -248,7 +320,10 @@ async fn regenerate_rewrites_the_turn_and_exactly_replays_without_provider() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|message| message["role"] == "user" && message["content"] == "redo this")
+            .any(|message| message["role"] == "user"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|prompt| prompt.ends_with("\n\nUser request:\nredo this")))
     );
     assert_eq!(
         context

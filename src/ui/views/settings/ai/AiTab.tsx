@@ -158,6 +158,11 @@ export function AiTab() {
                   ORIGIN_PRIVACY_COPY.fixed_cloud_https}
               </p>
               <p className="text-xs text-on-surface-muted">
+                When you send a message, this provider receives chat history, instructions, explicit
+                memories, the focused task, and a short snapshot of pending tasks, related projects
+                and today’s schedule.
+              </p>
+              <p className="text-xs text-on-surface-muted">
                 Capabilities: {capabilityLabels(selectedProvider.capabilities)}
               </p>
 

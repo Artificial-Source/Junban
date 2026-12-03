@@ -248,10 +248,15 @@ pub(crate) async fn preflight_prepared_response(
                 ),
                 None => None,
             };
+            let workspace =
+                crate::ai_context::workspace_context(&state.service, focused_task.as_ref())
+                    .await
+                    .map_err(|error| ApiError::from_app(error, request_id))?;
             assemble_context(
                 ai.custom_instructions.as_str(),
                 &memories,
                 focused_task.as_ref(),
+                Some(workspace),
                 history,
                 message,
             )

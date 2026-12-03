@@ -2,6 +2,14 @@
 
 This report distinguishes renderer tests, installed native interaction and operating-system observations. An emulated IPC response, an HTTP write, or a signed updater payload does not prove a native interaction, OS login, or publisher signature respectively. No release is authorized by this report.
 
+## Delivery checks, 2026-12-02
+
+On [`dd68303`](https://github.com/Artificial-Source/Junban/actions/runs/46420686185), Linux x64, macOS Intel/ARM64 and Windows x64 passed the installed-package and signed-update workflows. Windows ARM64 passed real default-profile startup, the installed sibling handshake, weak placement and restoration. Signed A requested the feed and displayed the offer and notes; the [ARM64 job](https://github.com/Artificial-Source/Junban/actions/runs/46420686185/job/141855069660) refused to send consent input to a different foreground HWND. Neither a signed B installation nor a visible successor was observed there. These are separate from OS login, real microphone consent and physical-display checks.
+
+The custom title bar on this head contains an empty drag area and only minimize, maximize/restore and close on Linux/Windows: no second logo, app name or Quit text button. The focused window handles trusted Ctrl+Q in both main and Quick Capture on Linux/Windows, while the native macOS application menu handles Cmd+Q. Settings → Keyboard shows the corresponding non-editable binding. The [installed X11 Quit witness](desktop/window-controls/x11/quit.json) records the release of owner discovery from each window; it does not establish physical Windows or macOS key delivery.
+
+The [supply-chain failure](https://github.com/Artificial-Source/Junban/actions/runs/46420686245/job/141854760097) included seven license failures and three maintenance notices. Windows uses `junban-desktop` → `arboard` → `clipboard-win` → `error-code`; the last two use the permissive [Boost Software License](https://opensource.org/license/bsl-1-0). Tauri/Wry brings in five unmodified MPL-2.0 dependencies. The policy permits only those exact crate versions. Desktop bundles include their source URLs in `MPL-SOURCES.txt`, checked against the source notice at package inspection and installation. The three maintenance-only IDs for the zbus 5 dependency of the released singleton plugin are recorded separately in the [decision log](../execplan.md#decision-log); no vulnerability was ignored.
+
 ## Installed Linux acceptance
 
 The [release deb at `4066eca3`](desktop/linux-4066eca3-package.json), SHA-256 `885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3`, matched all 73 fresh renderer assets. Both Junban and its plugin-host sibling were x86-64 ELF executables. The following witnesses used that package, not a Cargo binary:

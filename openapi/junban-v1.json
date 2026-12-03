@@ -1308,6 +1308,59 @@
         ]
       }
     },
+    "/api/v1/ai/providers/lm_studio/model-action": {
+      "post": {
+        "tags": ["routes_ai"],
+        "operationId": "lm_studio_model_action",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalModelActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Model state confirmed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/ai/providers/{provider}/models": {
       "get": {
         "tags": ["routes_ai"],
@@ -4322,6 +4375,15 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Set to `today` to consider only tasks due on or before the selected date.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9630,6 +9692,50 @@
         ]
       }
     },
+    "/api/v1/tasks/extract-preview": {
+      "post": {
+        "tags": ["routes_ai"],
+        "operationId": "preview_extracted_tasks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExtractedTaskPreview"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tasks/reorder": {
       "post": {
         "tags": ["routes"],
@@ -12183,6 +12289,57 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/time-blocks/schedule-preview": {
+      "get": {
+        "tags": ["routes::timeblocking_schedule"],
+        "operationId": "preview_schedule",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulePreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -15538,6 +15695,12 @@
             "type": "string",
             "description": "Civil wall-clock time `HH:MM[:SS]`."
           },
+          "expected_schedule_revision": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Reject creation if the schedule changed since the reviewed preview.",
+            "minimum": 0
+          },
           "locked": {
             "type": "boolean"
           },
@@ -15746,6 +15909,30 @@
         "description": "Bounded diagnostic ring snapshot.",
         "required": ["entries"],
         "properties": {
+          "counts": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["tasks", "plugins"],
+                "properties": {
+                  "plugins": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "tasks": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omitted if the store is unavailable; diagnostic entries remain readable."
+          },
           "entries": {
             "type": "array",
             "items": {
@@ -15960,6 +16147,30 @@
           "format": {
             "type": "string",
             "description": "One of `json`, `csv`, or `markdown`."
+          }
+        }
+      },
+      "ExtractPreviewRequest": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExtractedTaskPreview": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "priority": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -16345,6 +16556,22 @@
             "type": "string"
           }
         }
+      },
+      "LocalModelActionRequest": {
+        "type": "object",
+        "required": ["expected_base_url", "model", "load"],
+        "properties": {
+          "expected_base_url": {
+            "type": "string"
+          },
+          "load": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "MaintenanceStatusResponse": {
         "type": "object",
@@ -18295,6 +18522,35 @@
         "type": "string",
         "enum": ["list", "board", "calendar"]
       },
+      "ProposedScheduleBlock": {
+        "type": "object",
+        "required": ["task_id", "title", "date", "start", "end", "time_zone", "estimated_minutes"],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "estimated_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "start": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "ProviderCapabilityDto": {
         "type": "string",
         "enum": [
@@ -19230,6 +19486,43 @@
           }
         }
       },
+      "SchedulePreviewResponse": {
+        "type": "object",
+        "required": [
+          "proposed_blocks",
+          "unplaced_tasks",
+          "unplaced_minutes",
+          "revision",
+          "event_epoch"
+        ],
+        "properties": {
+          "event_epoch": {
+            "type": "string"
+          },
+          "proposed_blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposedScheduleBlock"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unplaced_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unplaced_tasks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Eligible tasks with no proposed block, excluding partial placements.",
+            "minimum": 0
+          }
+        }
+      },
       "SectionDto": {
         "type": "object",
         "required": [
@@ -19963,6 +20256,10 @@
           "end": {
             "type": "string"
           },
+          "end_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -19992,6 +20289,11 @@
           },
           "start": {
             "type": "string"
+          },
+          "start_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Resolved occurrence bounds for countdowns. Civil fields remain editable\nwhen a historical zone is unavailable or the DST-adjusted range collapses."
           },
           "task_id": {
             "type": ["string", "null"],

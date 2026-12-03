@@ -132,6 +132,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/ai/providers/lm_studio/model-action": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["lm_studio_model_action"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/ai/providers/{provider}/models": {
     parameters: {
       query?: never;
@@ -1492,6 +1508,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/extract-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["preview_extracted_tasks"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/reorder": {
     parameters: {
       query?: never;
@@ -1820,6 +1852,22 @@ export interface paths {
       cookie?: never;
     };
     get: operations["preview_replan_time_blocks"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/time-blocks/schedule-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["preview_schedule"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2632,6 +2680,11 @@ export interface components {
       date: string;
       /** @description Civil wall-clock time `HH:MM[:SS]`. */
       end: string;
+      /**
+       * Format: int64
+       * @description Reject creation if the schedule changed since the reviewed preview.
+       */
+      expected_schedule_revision?: number | null;
       locked?: boolean;
       recurrence_rule?: string | null;
       /** Format: uuid */
@@ -2710,6 +2763,13 @@ export interface components {
     DiagnosticSeverity: "info" | "warning" | "error";
     /** @description Bounded diagnostic ring snapshot. */
     DiagnosticsResponse: {
+      /** @description Omitted if the store is unavailable; diagnostic entries remain readable. */
+      counts?: {
+        /** Format: int64 */
+        plugins: number;
+        /** Format: int64 */
+        tasks: number;
+      } | null;
       entries: components["schemas"]["DiagnosticEntry"][];
     };
     DiscoveredModelDto: {
@@ -2770,6 +2830,14 @@ export interface components {
     ExportTasksQuery: {
       /** @description One of `json`, `csv`, or `markdown`. */
       format: string;
+    };
+    ExtractPreviewRequest: {
+      text: string;
+    };
+    ExtractedTaskPreview: {
+      /** Format: int32 */
+      priority?: number | null;
+      title: string;
     };
     FavoriteViewPatchDto: {
       favorite: boolean;
@@ -2881,6 +2949,11 @@ export interface components {
       /** @description Civil wall-clock time `HH:MM[:SS]`. */
       time: string;
       time_zone: string;
+    };
+    LocalModelActionRequest: {
+      expected_base_url: string;
+      load: boolean;
+      model: string;
     };
     /** @description Process-wide maintenance barrier snapshot. */
     MaintenanceStatusResponse: {
@@ -3541,6 +3614,16 @@ export interface components {
     };
     /** @enum {string} */
     ProjectViewDto: "list" | "board" | "calendar";
+    ProposedScheduleBlock: {
+      date: string;
+      end: string;
+      /** Format: int32 */
+      estimated_minutes: number;
+      start: string;
+      task_id: string;
+      time_zone: string;
+      title: string;
+    };
     /** @enum {string} */
     ProviderCapabilityDto:
       | "chat_streaming"
@@ -3892,6 +3975,19 @@ export interface components {
       /** Format: date-time */
       updated_at: string;
     };
+    SchedulePreviewResponse: {
+      event_epoch: string;
+      proposed_blocks: components["schemas"]["ProposedScheduleBlock"][];
+      /** Format: int64 */
+      revision: number;
+      /** Format: int64 */
+      unplaced_minutes: number;
+      /**
+       * Format: int64
+       * @description Eligible tasks with no proposed block, excluding partial placements.
+       */
+      unplaced_tasks: number;
+    };
     SectionDto: {
       collapsed: boolean;
       /** Format: date-time */
@@ -4159,6 +4255,8 @@ export interface components {
       /** Format: date */
       date: string;
       end: string;
+      /** Format: date-time */
+      end_at?: string | null;
       /** Format: uuid */
       id: string;
       locked: boolean;
@@ -4172,6 +4270,12 @@ export interface components {
       /** Format: uuid */
       slot_id?: string | null;
       start: string;
+      /**
+       * Format: date-time
+       * @description Resolved occurrence bounds for countdowns. Civil fields remain editable
+       *     when a historical zone is unavailable or the DST-adjusted range collapses.
+       */
+      start_at?: string | null;
       /** Format: uuid */
       task_id?: string | null;
       time_zone: string;
@@ -5380,6 +5484,52 @@ export interface operations {
         };
       };
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  lm_studio_model_action: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LocalModelActionRequest"];
+      };
+    };
+    responses: {
+      /** @description Model state confirmed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -7726,6 +7876,8 @@ export interface operations {
       query?: {
         /** @description Civil date (`YYYY-MM-DD`). Defaults to server-local today. */
         date?: string;
+        /** @description Set to `today` to consider only tasks due on or before the selected date. */
+        scope?: string;
       };
       header?: never;
       path?: never;
@@ -11596,6 +11748,37 @@ export interface operations {
       };
     };
   };
+  preview_extracted_tasks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExtractPreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExtractedTaskPreview"][];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   reorder_tasks: {
     parameters: {
       query?: never;
@@ -13479,6 +13662,43 @@ export interface operations {
         };
       };
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  preview_schedule: {
+    parameters: {
+      query: {
+        date: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SchedulePreviewResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -1,9 +1,3 @@
-/**
- * App Layout: full sidebar, all views, modals, SSE, toasts, bulk actions.
- * Preserves the exact legacy shell: responsive sidebar/header/main/skip-link,
- * mobile drawer and bottom nav, task detail panel, command palette, search,
- * quick add, project modals, and Phase 3 planning/focus/reminder surfaces.
- */
 import { lazy, Suspense, useEffect, useRef, useState, useCallback } from "react";
 import { CalendarCheck, Moon, Sun } from "lucide-react";
 import type { NavigateTarget } from "../hooks/useRouting";
@@ -12,12 +6,12 @@ import { AIChatRouteFallback } from "../ai/AIChatRouteFallback";
 import { useWorkspace, type WorkspaceContextValue } from "../context/WorkspaceContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import {
-  useKeyboardShortcuts,
+  useChord,
   ChordIndicator,
   formatShortcutBinding,
   shortcutBindingFor,
   type ShortcutCommand,
-} from "../hooks/useKeyboardShortcuts";
+} from "../hooks/useChord";
 import { useMultiSelect } from "../hooks/useMultiSelect";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useTaskRecord } from "../hooks/useTaskDetail";
@@ -202,7 +196,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     handlePluginEvent,
   } = usePlugins();
   const features = settings?.features;
-  // The immutable Phase 3 focus scene predates persisted feature visibility.
+  // The pinned focus scene predates saved feature visibility.
   const focusModeEnabled = phase3VisualFixture || (features?.focus_mode_enabled ?? false);
   const focusModeActive = focusModeOpen && focusModeEnabled;
   const dailyPlanningEnabled = features?.daily_planning_enabled ?? true;
@@ -449,7 +443,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     [handleNavigate],
   );
 
-  /** Thin focused-task AI launch — route authority stays in useRouting; query is attached after. */
   const handleAskAi = useCallback(
     (taskId: string) => {
       setDetailSelection(null);
@@ -763,7 +756,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     },
   ];
 
-  const { chord } = useKeyboardShortcuts(
+  const { chord } = useChord(
     commands.filter((command) => command.binding && commandVisible(command.id)),
     shouldEnableAppShortcuts({
       quickAddOpen,

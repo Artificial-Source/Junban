@@ -1,0 +1,135 @@
+Junban: third-party voice software and data
+=========================================
+
+The hosted renderer and the web assets inside the Linux x64, macOS Intel and
+Apple Silicon, and Windows x64 and ARM64 packages include the components below.
+They ship even if local voice is never enabled. Lazy loading is not the same as
+obtaining the software from upstream. Junban's own MIT license does not describe
+all these files. This notice covers the voice investigation, not every dependency
+of Junban. See sources.json alongside this file for revisions, source locations,
+archive digests, build recipes, and the limits of the evidence.
+For Rust and JavaScript package attributions and their license texts, see
+THIRD-PARTY.txt in this directory.
+
+Piper and eSpeak NG
+------------------
+The Piper phonemizer includes eSpeak NG (GPL version 3 or, at your option, any
+later version). See GPL-3.0.txt. Library copyrights include Jonathan Duddington
+(2005–2014) and Reece H. Dunn (2015–2017); individual data files and code carry
+additional author notices. The upstream source includes those notices and the
+Unicode, BSD and Apache texts. No warranty is provided; see the license terms.
+The @diffusionstudio/piper-wasm 1.0.0 npm MIT label is not an MIT grant for
+eSpeak NG. Its npm package identifies Konstantin Paulus as author but contains
+no separate license text. Michael Hansen's piper-phonemize-MIT.txt applies to
+the phonemizer project, not the entire linked module. Its main.cpp includes
+Niels Lohmann's JSON 3.11.2 and Marl Gigical's uni-algo 0.8.1; their notices
+and those for the Emscripten runtime, musl and libc++ accompany this file.
+
+The .wasm contains the path ending in espeak_ng_external/src/libespeak-ng/
+dictionary.c, the diagnostic "Failed to initialize eSpeak", and nlohmann's
+json_abi_v3_11_2 type names. Its minified exports have no name/producers
+section giving a source revision. The npm .wasm and .data match the build/
+objects in the publisher's 69522c83 Git tree. The JS consumer is the patched
+@mintplex-labs/piper-tts-web 1.0.5 (MIT label); its distributed Emscripten
+glue loads the local files. This is not the full upstream Piper executable.
+
+The publisher's June 2024 recipe uses Debian 11.3, Emscripten 3.1.47 and a
+wchar.h edit. It builds rhasspy/espeak-ng natively by autogen/configure/make
+to populate espeak-ng-data. Then it builds wide-video/piper-phonemize with
+emmake/CMake -O3 and --preload-file, edits the generated Makefile to skip the
+data target, and edits speechWaveGenerator.cpp before finishing the WASM build.
+Neither initial git clone specifies a revision. The historical wide.video
+branch at cfff8e52 identifies piper-phonemize 1.2.0 and pins its separate
+library input to rhasspy/espeak-ng@0f65aa30 (autotools 1.52-dev). This fork
+links the phonemizer to eSpeak NG, not ONNX Runtime. The initial checkout used
+to generate dictionaries is NOT pinned by that library reference.
+
+The .data preload index lists 494 files: 113 compiled dictionaries, phoneme
+and intonation data, 133 language definitions, 194 voice definitions and 49
+MBROLA translation tables among them. These are actual bundled linguistic
+assets, not the optional neural TTS voices. All 327 language/voice text files
+match the historical rhasspy default branch at 8593723f byte for byte. That
+does not prove the origin of the 167 generated files. Preserve the editable
+rules, dictionary/phoneme inputs and any additional notices (including those
+for optional extra dictionaries if used), not just the precompiled data pack.
+
+Kokoro has an independent eSpeak path
+-------------------------------------
+The Kokoro JS loader includes kokoro-js 1.2.1 and phonemizer 1.2.1. Both
+wrappers are labeled Apache-2.0; the latter's src/espeakng.worker.js contains
+generated speech code and compressed dictionary/voice data. It binds eSpeakNGWorker
+and espeak_VOICE accessors; its compiled constants include libespeak-ng/dictionary.c.
+The embedded data decodes to the exact data/espeakng.worker.data in the wrapper
+revision named in sources.json. That repository's Rollup input and generated
+worker are available. They do not identify the precise underlying eSpeak source
+revision, Emscripten invocation, modifications or dictionary selection. A later
+worker mentioned in upstream issue #1 is not provenance for this worker. Fixing
+only the Piper download or swapping only piper_phonemize.wasm leaves this path.
+
+Inference, voice activity detection and optional model downloads
+---------------------------------------------------------------
+The inference engines ship two separate Microsoft ONNX Runtime Web builds,
+1.31.1 and 1.31.0-dev.20260914-8d85527a0. Each has a WASM and matching JS
+module. See ONNX-Runtime-MIT.txt and ONNX-Runtime-ThirdPartyNotices.txt
+(identical upstream notice file at both source commits; not a statement that
+every optional upstream feature is linked). Look for "ORT Build Info" in each
+WASM to identify the two source commits. They are not part of the Piper WASM.
+
+The @ricky0123/vad-web 0.0.31 worklet and Silero VAD v5 ONNX weights are
+included: see VAD-and-Silero.txt (ISC and MIT respectively). The weights match
+Silero's v5.1 file. The VAD build copies existing weights; Junban does not train
+the model. The standalone v5.0 tag is not the same object. Piper voice listings
+in JS are catalog metadata, not model weights.
+
+In contrast, the Piper en_US-ljspeech-medium voice, Kokoro-82M v1.0 q8 and its
+af_heart voice seed, and Whisper tiny.en q4 model weights are NOT packaged
+assets. Junban's optional model download manifest in src/ui/voice/local/manifest.ts
+pins their upstream revisions, terms, sizes and digests and verifies downloads.
+It records Piper model MIT/LJ Speech source data public domain, Kokoro Apache-2.0,
+and Whisper MIT. This says nothing about other available voices' model cards.
+
+Plugin guest in the bundled registry
+------------------------------------
+The signed import-typescript 0.1.0 guest is not a renderer voice asset. Its
+registry package is also embedded verbatim for offline use in the server,
+CLI, MCP and desktop executables, not in the sibling plugin-host executable.
+The guest contains a Mozilla js/src/vm/JSContext.cpp path and StarlingMonkey
+markers. Its ComponentizeJS 0.22.0 recipe pins StarlingMonkey, which selects
+a particular SpiderMonkey build/tag. JSContext.cpp is MPL-2.0; StarlingMonkey's
+own license is in
+StarlingMonkey.txt. See MPL-2.0.txt and the pinned Firefox source in sources.json,
+including toolkit/content/license.html for file-specific terms. There is no
+Piper/eSpeak dependency identified in this guest. The developer tool's npm
+metadata alone cannot license the resulting guest. This is not an audit of
+every linked guest component; retain its own notices and make the appropriate
+source available wherever that guest is distributed. This renderer notice
+does not change or re-sign the historical plugin package.
+
+Source availability and release decision
+----------------------------------------
+The links in sources.json distinguish verified objects, identified source
+revisions, and candidate inputs. From a Junban checkout, collect the five
+checksum-verified Piper/Kokoro archives without running their contents:
+
+  python3 scripts/desktop-package/third_party_sources.py collect ./voice-inputs
+
+The collection is NOT complete corresponding source, a written source offer,
+or a claim of compliance. In particular, obtain the precise Piper source and
+data checkouts, local changes and build scripts/configuration, and the original
+Kokoro eSpeak worker and dictionary inputs and compiler recipe. Alternatively,
+build from known, documented inputs and distribute those new verified objects
+with the matching source, scripts and applicable notices. Identify all included
+file-specific terms. Preserve downstream wrapper patches. Before release the
+owner must decide how recipients will receive both engines:
+
+* Bundle: verify the complete matching source, including data/build inputs,
+  preserve notices, and provide durable recipient access with each distribution.
+* Optional upstream download: on explicit user request obtain the engines and
+  linguistic data from upstream, subject to source availability and terms. Prove
+  neither hosted nor native payloads redistribute either copy (including JS
+  chunks); downloading just the neural voice weights is not sufficient.
+* Replace: independently verify the replacement and all its embedded code and
+  data have suitable permissive terms, and verify both old copies are absent.
+
+These options do not decide the licensing relationship between Junban and these
+modules. The source gaps are open; no exception or release clearance is implied.

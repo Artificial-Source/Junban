@@ -87,7 +87,7 @@ async fn schedule_day_counts_only_overlapping_recurring_occurrences() {
 
 #[tokio::test]
 async fn schedule_day_identifies_an_invalid_linked_reservation_until_corrected() {
-    let mut context = TestContext::new();
+    let context = TestContext::new();
     let task = create_task_payload(
         &context,
         json!({"title":"Reserved task","estimated_minutes":60}),
@@ -102,9 +102,7 @@ async fn schedule_day_identifies_an_invalid_linked_reservation_until_corrected()
         .unwrap()
         .to_owned();
     // A previous version accepted this row. Loading the timeline must still allow correcting it.
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
+    let directory = context.into_directory();
     rusqlite::Connection::open(directory.join("profile/junban.sqlite3"))
         .unwrap()
         .execute(
@@ -112,7 +110,7 @@ async fn schedule_day_identifies_an_invalid_linked_reservation_until_corrected()
             [&id],
         )
         .unwrap();
-    let context = reopen_test_context(directory);
+    let context = TestContext::open(directory);
     assert_eq!(
         patch(
             &context,
@@ -371,16 +369,13 @@ async fn timeline_choices_survive_independent_edits_and_invalid_values() {
 
 #[tokio::test]
 async fn existing_profile_and_backup_keep_custom_choices_with_missing_preferences() {
-    let mut old = TestContext::new();
-    let directory = old.directory.clone();
-    old.preserve_directory = true;
-    drop(old);
+    let directory = TestContext::new().into_directory();
     // Reproduce the previous settings row on a closed profile, before startup or backup.
     {
         let db = rusqlite::Connection::open(directory.join("profile/junban.sqlite3")).unwrap();
         db.execute("UPDATE app_settings SET value_json = json_set(json_remove(value_json, '$.workflow', '$.timeblocking', '$.visible_views', '$.favorite_views', '$.frog_morning_only'), '$.appearance.theme', 'nord', '$.keyboard_shortcuts', json('[{\"action\":\"search\",\"chord\":\"j\"}]')) WHERE key='settings_json'", []).unwrap();
     }
-    let donor = reopen_test_context(directory);
+    let donor = TestContext::open(directory);
     let (status, profile) = get_json(&donor, "/api/v1/settings").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(profile["appearance"]["theme"], "nord");
@@ -415,7 +410,7 @@ async fn existing_profile_and_backup_keep_custom_choices_with_missing_preference
         )
         .await;
     assert_eq!(backup.status(), StatusCode::OK);
-    let mut target = TestContext::new();
+    let target = TestContext::new();
     let restored = target
         .request(
             authenticated(Method::POST, "/api/v1/backup/restore")
@@ -425,10 +420,7 @@ async fn existing_profile_and_backup_keep_custom_choices_with_missing_preference
         )
         .await;
     assert_eq!(restored.status(), StatusCode::OK);
-    let target_dir = target.directory.clone();
-    target.preserve_directory = true;
-    drop(target);
-    let reopened = reopen_test_context(target_dir);
+    let reopened = target.reopen();
     assert_eq!(get_json(&reopened, "/api/v1/settings").await.1, profile);
 }
 

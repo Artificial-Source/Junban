@@ -45,11 +45,7 @@ junban --data-dir ./data tool call create_task --input @./create.json
 junban --data-dir ./data tool call export_tasks --input '{"format":"json"}' --output /absolute/private/tasks.json
 ```
 
-`tools list --json` prints:
-
-```json
-{ "version": 1, "tools": [/* deterministic order by name */] }
-```
+`tools list --json` prints a JSON object with `version` set to `1` and a `tools` array sorted by tool name.
 
 Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. Look for `examples` in `input_schema` and replace example UUIDs with IDs read from your workspace. The catalog exposes **87** operations covering tasks, organization, parsing, user reminders, planning, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery, event streams, principal discovery, backup rehearsal, recurrence preview, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow. MCP consumes the same catalog; see [`mcp.md`](mcp.md).
 

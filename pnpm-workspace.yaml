@@ -24,7 +24,7 @@ patchedDependencies:
   "@mintplex-labs/piper-tts-web@1.0.5": patches/@mintplex-labs__piper-tts-web@1.0.5.patch
   kokoro-js@1.2.1: patches/kokoro-js@1.2.1.patch
   # Preserve approved glyph geometry across the v1 icon redesign.
-  lucide-react@1.79.0: patches/lucide-react@1.79.0.patch
+  lucide-react@1.80.0: patches/lucide-react@1.80.0.patch
 
 # This app uses the prebuilt packages and browser WASM, not Node inference.
 allowBuilds:

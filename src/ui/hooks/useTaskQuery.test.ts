@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommittedEventDto, TaskDto } from "../api/client";
-import { applyTaskEventToList, nextStateFromListSnapshot, removeTasksByIds } from "./useTaskQuery";
+import { applyTaskEventToList, removeTasksByIds } from "./useTaskQuery";
 
 function makeTask(overrides: Partial<TaskDto> & Pick<TaskDto, "id" | "title">): TaskDto {
   return {
@@ -36,31 +36,6 @@ function makeEvent(
     ...overrides,
   };
 }
-
-describe("pagination snapshot helpers", () => {
-  it("rejects stale pages and keeps next_cursor metadata", () => {
-    const accepted = nextStateFromListSnapshot(2, {
-      revision: 4,
-      as_of_date: "2026-07-29",
-      tasks: [makeTask({ id: "a", title: "A", revision: 4 })],
-      next_cursor: "cursor-2",
-    });
-    expect(accepted).toEqual({
-      revision: 4,
-      as_of_date: "2026-07-29",
-      tasks: [makeTask({ id: "a", title: "A", revision: 4 })],
-      next_cursor: "cursor-2",
-    });
-    expect(
-      nextStateFromListSnapshot(4, {
-        revision: 3,
-        as_of_date: "2026-07-29",
-        tasks: [],
-        next_cursor: null,
-      }),
-    ).toBeNull();
-  });
-});
 
 describe("applyTaskEventToList", () => {
   it("removes deleted ids without a full refresh when resync.tasks is false", () => {

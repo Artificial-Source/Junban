@@ -1,4 +1,4 @@
-//! In-process router tests for the Phase 2 HTTP/SSE surface.
+//! In-process router tests for the HTTP and SSE interfaces.
 
 use std::{
     convert::Infallible,
@@ -103,6 +103,10 @@ impl TestContext {
         fs::create_dir_all(web_dir.join("assets")).unwrap();
         fs::write(web_dir.join("index.html"), "<main>Junban shell</main>").unwrap();
         fs::write(web_dir.join("assets/app.js"), "console.log('ui')").unwrap();
+        Self::open(directory)
+    }
+
+    fn open(directory: PathBuf) -> Self {
         let profile_dir = directory.join("profile");
         let owner = ProfileOwner::open(&profile_dir).unwrap();
         let state = ServerState::new(
@@ -112,7 +116,7 @@ impl TestContext {
             profile_dir,
         )
         .unwrap();
-        let app = router(state.clone(), web_dir);
+        let app = router(state.clone(), directory.join("web"));
         Self {
             app,
             state,
@@ -121,6 +125,16 @@ impl TestContext {
             preserve_directory: false,
             cleanup: TestDirectoryCleanup::default(),
         }
+    }
+
+    /// Release the owner before returning its directory for offline edits or restart.
+    fn into_directory(mut self) -> PathBuf {
+        self.preserve_directory = true;
+        std::mem::take(&mut self.directory)
+    }
+
+    fn reopen(self) -> Self {
+        Self::open(self.into_directory())
     }
 
     async fn request(&self, request: axum::http::Request<Body>) -> Response {
@@ -184,27 +198,6 @@ impl Drop for TestContext {
         if !self.preserve_directory {
             self.cleanup.0 = Some(std::mem::take(&mut self.directory));
         }
-    }
-}
-
-fn reopen_test_context(directory: PathBuf) -> TestContext {
-    let profile_dir = directory.join("profile");
-    let owner = ProfileOwner::open(&profile_dir).unwrap();
-    let state = ServerState::new(
-        owner.repository(),
-        TOKEN.to_owned(),
-        [HOST.to_owned()],
-        profile_dir,
-    )
-    .unwrap();
-    let app = router(state.clone(), directory.join("web"));
-    TestContext {
-        app,
-        state,
-        _owner: owner,
-        directory,
-        preserve_directory: false,
-        cleanup: TestDirectoryCleanup::default(),
     }
 }
 
@@ -1878,7 +1871,7 @@ fn openapi_artifact_does_not_drift() {
 }
 
 #[test]
-fn phase_4_openapi_exposes_corrected_typed_settings_contract() {
+fn openapi_exposes_typed_settings_contract() {
     let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
     let schemas = &doc["components"]["schemas"];
     assert_eq!(
@@ -2073,7 +2066,7 @@ fn openapi_declares_security_and_operation_ids() {
     assert!(missing.is_empty(), "openapi gaps: {missing:?}");
 }
 
-// ── Phase 3 reminder HTTP surface ──────────────────────────────────────────
+// Reminder HTTP endpoints
 
 async fn reschedule(
     context: &TestContext,
@@ -2524,7 +2517,7 @@ async fn reminder_invalid_failure_code_and_owner_lost_route() {
     assert_eq!(json(sweep).await["marked"], 0);
 }
 
-// ── Phase 3 reminder wake coordinator + ephemeral SSE ──────────────────────
+// Reminder wake coordinator and ephemeral SSE
 
 async fn open_reminder_sse(context: &TestContext) -> Response {
     let response = context
@@ -2917,7 +2910,7 @@ async fn server_state_new_does_not_start_reminder_coordinator() {
     let _ = start_reminder_coordinator;
 }
 
-// ── Phase 3 timeblocking HTTP API ──────────────────────────────────────────
+// Timeblocking HTTP endpoints
 
 async fn mutate_json(
     context: &TestContext,
@@ -3952,7 +3945,7 @@ async fn time_slot_crud_filters_and_membership_operations() {
     );
 }
 
-// ── Phase 3 planning / analytics HTTP API ──────────────────────────────────
+// Planning and analytics HTTP endpoints
 
 async fn get_json(context: &TestContext, uri: &str) -> (StatusCode, Value) {
     let response = context
@@ -5228,7 +5221,7 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
     );
 }
 
-// ── Phase 5 Wave 1: automation credentials and route authorization ─────────
+// Automation credentials and route authorization
 
 #[path = "tests_api/stream_authority.rs"]
 mod stream_authority;
@@ -5328,7 +5321,7 @@ async fn recurrence_preview_requires_read_and_never_changes_the_task_or_revision
 
 #[tokio::test]
 async fn automation_credential_create_list_revoke_idempotent_and_secret() {
-    let mut context = TestContext::new();
+    let context = TestContext::new();
     let (id, token, _) = create_automation_via_api(&context, &["read"]).await;
 
     // Idempotent exact replay (same id/label/scopes/token).
@@ -5407,10 +5400,7 @@ async fn automation_credential_create_list_revoke_idempotent_and_secret() {
         .await;
     assert_eq!(revoked_again.status(), StatusCode::NO_CONTENT);
 
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
-    let context = reopen_test_context(directory);
+    let context = context.reopen();
     let delayed = context
         .request(
             authenticated(Method::POST, "/api/v1/auth/credentials")
@@ -5703,7 +5693,7 @@ async fn malformed_automation_credentials_fail_closed_at_startup() {
     fs::remove_dir_all(directory).unwrap();
 }
 
-// ── Phase 6 Wave 3c/3e: operator AI configuration and basic chat ───────────
+// Operator AI configuration and chat
 
 #[tokio::test]
 async fn ai_response_empty_unknown_and_oversized_context_reject_before_mutation() {
@@ -6360,7 +6350,7 @@ async fn ai_response_fragmented_sse_persists_and_replays_without_second_provider
 async fn ai_nonterminal_preflight_reconciles_after_reopen_without_provider_egress() {
     use tokio::net::TcpListener;
 
-    let mut context = TestContext::new();
+    let context = TestContext::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
     drop(listener);
@@ -6374,11 +6364,7 @@ async fn ai_nonterminal_preflight_reconciles_after_reopen_without_provider_egres
         3,
     )
     .await;
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
-
-    let reopened = reopen_test_context(directory);
+    let reopened = context.reopen();
     assert_eq!(
         reopened
             .state
@@ -6424,7 +6410,7 @@ async fn ai_nonterminal_preflight_reconciles_after_reopen_without_provider_egres
 async fn ai_completed_replay_is_exact_after_restart_without_runtime_or_provider_egress() {
     use tokio::net::TcpListener;
 
-    let mut context = TestContext::new();
+    let context = TestContext::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let fixture = tokio::spawn(async move {
@@ -6463,11 +6449,7 @@ async fn ai_completed_replay_is_exact_after_restart_without_runtime_or_provider_
         )
         .await;
     let expected_replay = response_bytes(expected_replay).await;
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
-
-    let restarted = reopen_test_context(directory);
+    let restarted = context.reopen();
     assert!(!restarted.state.ai_runtime().has_runtime());
     assert_eq!(restarted.state.ai_provider_client_construct_calls(), 0);
     let replay = restarted
@@ -6733,7 +6715,7 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    const SECRET: &str = "phase6-route-secret-marker-never-published";
+    const SECRET: &str = "route-secret-marker-never-published";
     let context = TestContext::new();
     assert!(!context.state.ai_runtime().has_runtime());
     assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
@@ -7829,7 +7811,7 @@ async fn shutdown_invalidates_inflight_epoch_after_commit_and_never_resumes() {
 
 #[tokio::test(start_paused = true)]
 async fn ai_reconfigure_timeout_leaves_database_and_secret_file_unchanged() {
-    const SECRET: &str = "phase6-timeout-secret-marker";
+    const SECRET: &str = "timeout-secret-marker";
     let context = TestContext::new();
     let config = json!({
         "ai": {

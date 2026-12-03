@@ -1,11 +1,6 @@
 //! Storage integration coverage for Phase 2 repository behavior.
 
-use std::{
-    env, fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::SystemTime,
-};
+use std::{fs, path::PathBuf};
 
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use junban_app::{
@@ -25,23 +20,11 @@ use uuid::Uuid;
 
 use super::*;
 
-static TEST_DIR_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new() -> Self {
-        let path = env::temp_dir().join(format!(
-            "junban-storage-test-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            TEST_DIR_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(crate::temp_profile())
     }
 }
 
@@ -1975,8 +1958,7 @@ fn advise_dont_need_pages_succeeds_on_private_synced_file() {
     let directory = TestDir::new();
     let path = directory.0.join("rollback-cache-drop");
     write_private_file(&path, &vec![0x5a; 64 * 1024]).unwrap();
-    let file = fs::File::open(&path).unwrap();
-    file.sync_all().unwrap();
+    let file = sync_existing_file(&path).unwrap();
     advise_dont_need_pages(&file).expect("posix_fadvise DONTNEED on a private synced file");
     // File remains readable after the advice; only cache residency should change.
     let bytes = fs::read(&path).unwrap();
@@ -3541,6 +3523,33 @@ async fn p3_rec_daily_weekly_monthly_yearly_weekdays_every_n() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn daily_reminder_keeps_new_york_wall_time_across_spring_forward() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let mut draft = recurring_draft("Morning task", "daily", Some("2027-03-13"));
+    draft.due_time = Some(LocalDueTime::parse("09:00", "America/New_York").unwrap());
+    draft.remind_at = Some("2027-03-13T13:45:00Z".parse().unwrap()); // 08:45 EST
+    let source = create_draft(&repo, draft).await;
+
+    repo.complete_task(
+        operation(),
+        source,
+        "2027-03-13T14:00:00Z".parse().unwrap(),
+        TemporalContext::new(date(2027, 3, 13), TimeZone::UTC),
+    )
+    .await
+    .unwrap();
+    let next = find_generated(&repo, source).await.unwrap();
+    assert_eq!(next.due_date, Some(date(2027, 3, 14)));
+    // 08:45 EDT is one hour earlier in UTC than the previous day's reminder.
+    assert_eq!(
+        next.remind_at,
+        Some("2027-03-14T12:45:00Z".parse().unwrap())
+    );
 }
 
 #[tokio::test]

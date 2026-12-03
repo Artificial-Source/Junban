@@ -1,0 +1,454 @@
+{
+  "junban-ai": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-domain",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": ["junban-server"],
+    "description": "Optional provider clients and orchestration for Junban",
+    "features": {},
+    "root": "crates/junban-ai",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_ai",
+        "path": "crates/junban-ai/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "provider_authority",
+        "path": "crates/junban-ai/tests/provider_authority.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "provider_contract",
+        "path": "crates/junban-ai/tests/provider_contract.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "provider_runtime",
+        "path": "crates/junban-ai/tests/provider_runtime.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-app": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-domain",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-plugin-sdk",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": ["junban-server", "junban-storage"],
+    "description": "Application use cases and ports for Junban",
+    "features": {},
+    "root": "crates/junban-app",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_app",
+        "path": "crates/junban-app/src/lib.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-cli": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-server",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-storage",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": ["junban-mcp"],
+    "description": "Native Junban command-line client",
+    "features": {},
+    "root": "crates/junban-cli",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_cli",
+        "path": "crates/junban-cli/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban",
+        "path": "crates/junban-cli/src/main.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "cli_auth",
+        "path": "crates/junban-cli/tests/cli_auth.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "cli_human_output",
+        "path": "crates/junban-cli/tests/cli_human_output.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "cli_status",
+        "path": "crates/junban-cli/tests/cli_status.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "cli_wave2",
+        "path": "crates/junban-cli/tests/cli_wave2.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "discovery_session",
+        "path": "crates/junban-cli/tests/discovery_session.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-desktop": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-server",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-storage",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": [],
+    "description": "Local-first task manager with quick capture and native reminders",
+    "features": {
+      "custom-protocol": ["tauri/custom-protocol"]
+    },
+    "root": "src-tauri",
+    "targets": [
+      {
+        "kind": ["bin"],
+        "name": "junban-desktop",
+        "path": "src-tauri/src/main.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["custom-build"],
+        "name": "build-script-build",
+        "path": "src-tauri/build.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-domain": {
+    "dependencies": [],
+    "dependents": ["junban-ai", "junban-app", "junban-server", "junban-storage"],
+    "description": "Pure domain types and rules for Junban",
+    "features": {},
+    "root": "crates/junban-domain",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_domain",
+        "path": "crates/junban-domain/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "invariants",
+        "path": "crates/junban-domain/tests/invariants.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "model",
+        "path": "crates/junban-domain/tests/model.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "parsers",
+        "path": "crates/junban-domain/tests/parsers.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "temporal",
+        "path": "crates/junban-domain/tests/temporal.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-mcp": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-cli",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-server",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "dev",
+        "name": "junban-storage",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": [],
+    "description": "Native Junban MCP stdio server",
+    "features": {},
+    "root": "crates/junban-mcp",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_mcp",
+        "path": "crates/junban-mcp/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-mcp",
+        "path": "crates/junban-mcp/src/main.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "mcp_stdio",
+        "path": "crates/junban-mcp/tests/mcp_stdio.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-plugin-host": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-plugin-sdk",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": [],
+    "description": "Isolated Wasmtime child runtime for Junban plugins",
+    "features": {},
+    "root": "crates/junban-plugin-host",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_plugin_host",
+        "path": "crates/junban-plugin-host/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-plugin-host",
+        "path": "crates/junban-plugin-host/src/main.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "child_process",
+        "path": "crates/junban-plugin-host/tests/child_process.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "containment",
+        "path": "crates/junban-plugin-host/tests/containment.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "process_host",
+        "path": "crates/junban-plugin-host/tests/process_host.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "process_memory_calibration",
+        "path": "crates/junban-plugin-host/tests/process_memory_calibration.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-plugin-sdk": {
+    "dependencies": [],
+    "dependents": ["junban-app", "junban-plugin-host", "junban-server", "junban-storage"],
+    "description": "Portable package, WIT, and protocol contracts for Junban plugins",
+    "features": {
+      "artifact-cli": ["dep:clap", "dep:libc"],
+      "codegen": [],
+      "default": []
+    },
+    "root": "crates/junban-plugin-sdk",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_plugin_sdk",
+        "path": "crates/junban-plugin-sdk/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-plugin-artifact",
+        "path": "crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs",
+        "required_features": ["artifact-cli"]
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-plugin-body-codegen",
+        "path": "crates/junban-plugin-sdk/src/bin/junban-plugin-body-codegen.rs",
+        "required_features": ["codegen"]
+      }
+    ]
+  },
+  "junban-server": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-ai",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-app",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-domain",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-plugin-sdk",
+        "optional": true,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-storage",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": ["junban-cli", "junban-desktop", "junban-mcp"],
+    "description": "Authenticated Axum server for Junban",
+    "features": {
+      "default": ["plugin-sdk"],
+      "plugin-sdk": ["dep:junban-plugin-sdk", "dep:reqwest"]
+    },
+    "root": "crates/junban-server",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_server",
+        "path": "crates/junban-server/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "generate-openapi",
+        "path": "crates/junban-server/src/bin/generate-openapi.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-server",
+        "path": "crates/junban-server/src/main.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "process_lifecycle",
+        "path": "crates/junban-server/tests/process_lifecycle.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["test"],
+        "name": "windows_process_lifecycle",
+        "path": "crates/junban-server/tests/windows_process_lifecycle.rs",
+        "required_features": []
+      }
+    ]
+  },
+  "junban-storage": {
+    "dependencies": [
+      {
+        "kind": "normal",
+        "name": "junban-app",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-domain",
+        "optional": false,
+        "target": null
+      },
+      {
+        "kind": "normal",
+        "name": "junban-plugin-sdk",
+        "optional": false,
+        "target": null
+      }
+    ],
+    "dependents": ["junban-cli", "junban-desktop", "junban-mcp", "junban-server"],
+    "description": "Single-owner SQLite persistence for Junban",
+    "features": {
+      "default": [],
+      "scale-bench": []
+    },
+    "root": "crates/junban-storage",
+    "targets": [
+      {
+        "kind": ["lib"],
+        "name": "junban_storage",
+        "path": "crates/junban-storage/src/lib.rs",
+        "required_features": []
+      },
+      {
+        "kind": ["bin"],
+        "name": "junban-scale-seed",
+        "path": "crates/junban-storage/src/bin/junban-scale-seed.rs",
+        "required_features": ["scale-bench"]
+      }
+    ]
+  }
+}

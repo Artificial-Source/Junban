@@ -1,0 +1,20 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "files": {
+    "inputs.json": "cf76742b79a8b60c10f6508c93503308698af866701d927e640b99b192a15690",
+    "phase1.json": "a3e783b7657ac65c5d9b63499215243f3603eeb928a74b0b5cbf7474a0141a01",
+    "phase1-repeat.json": "35b2c57142f9b95599520a7c265750bb93b48f6e31409d31046c06c478989331",
+    "scale.json": "550b4f2fdd06ee90e1055b5259a69519f095fe0f14f3afd76e40f12e0de55124",
+    "temporal.json": "f64708cba36680e9658921b81b69a19ffbba7809cb783f3c841373eca527f1cd",
+    "phase4.json": "9cd79763cc2bb4fa12a52b2f29ee448f992d7be230ec222271f6c00b9592793a",
+    "automation-raw.json": "46860603f45d9e9214db600a78407eef1c9e24e91d942c8fbf13ae3d0339024e",
+    "automation-original-evaluation.json": "87eb9f8003aa0d78241c92ec1f791d587af31bedea6fae642813a1c100798b7c",
+    "desktop.json": "3dfec984a4516470c03029a8c5af31810f2dd89db7d9780dfa6eed2f5c47ec44",
+    "median-comparison.json": "2d9715c1c43a3164587df59c189d95770ff2d29d813333c91682b33492965ba9",
+    "frames/main-1.png": "7fb5c0cda2408ad6eeab3f824e6b8d35b850d54a83e3c48c6fc2a2577b658760",
+    "frames/main-2.png": "ba58d16d631eca560f27d278956e9cdd5fd7b3bb5c24878cb5080186c0659a1d",
+    "frames/main-3.png": "8aa37f01495ad54496b2dcdc9e125ac757ceeff0748315d7e7b50ac68db6123f",
+    "frames/main-4.png": "50b0cfa54008155ab9005a8ce18e1822ae849b0a76e9ce651b18b9c721fe85e6",
+    "frames/main-5.png": "884b8efcf9b8a2e6042e0bb1f869a932e0003b5e545c33ab1c9df98dcd8f29fe"
+  }
+}

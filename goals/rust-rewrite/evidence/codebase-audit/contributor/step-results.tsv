@@ -1,0 +1,148 @@
+run	job	step	Actions_conclusion	observed_outcome	duration_s	step_url
+47168716416	contributor (windows-2025)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:3:1
+47168716416	contributor (windows-2025)	Frozen install	success	success	10	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:7:1
+47168716416	contributor (windows-2025)	Focused docs edit and diagnosis	success	success	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:8:1
+47168716416	contributor (windows-2025)	Focused task entry	success	success	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:9:1
+47168716416	contributor (windows-2025)	Regenerate both contracts	success	success	174	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:10:1
+47168716416	contributor (windows-2025)	Build hosted setup and tools	success	success	811	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:11:1
+47168716416	contributor (windows-2025)	CLI backup and restart	failure	failure	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:12:1
+47168716416	contributor (windows-2025)	Scoped MCP stdio	success	success	112	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:13:1
+47168716416	contributor (windows-2025)	Recovery status	success	success	82	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:14:1
+47168716416	contributor (windows-2025)	Backup and plugin browser	failure	failure	181	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:15:1
+47168716416	contributor (windows-2025)	Linux hosted benchmark	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:16:1
+47168716416	contributor (windows-2025)	Managed web installer	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:17:1
+47168716416	contributor (windows-2025)	Signed registry integrity	success	success	33	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:18:1
+47168716416	contributor (windows-2025)	Rust guest builds	success	success	92	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:19:1
+47168716416	contributor (windows-2025)	Fresh TypeScript guest and retained reference	success	success	45	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896798#step:21:1
+47168716416	native (macos-15-intel, dmg)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896928#step:3:1
+47168716416	native (macos-15-intel, dmg)	Frozen install	success	success	51	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896928#step:7:1
+47168716416	native (macos-15-intel, dmg)	Linux desktop prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896928#step:8:1
+47168716416	native (macos-15-intel, dmg)	Build unsigned native package	success	success	2167	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896928#step:9:1
+47168716416	native (macos-15-intel, dmg)	Identify built package	success	success	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475896928#step:10:1
+47168716416	native (windows-11-arm, nsis)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897190#step:3:1
+47168716416	native (windows-11-arm, nsis)	Frozen install	success	success	9	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897190#step:7:1
+47168716416	native (windows-11-arm, nsis)	Linux desktop prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897190#step:8:1
+47168716416	native (windows-11-arm, nsis)	Build unsigned native package	success	success	994	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897190#step:9:1
+47168716416	native (windows-11-arm, nsis)	Identify built package	success	success	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897190#step:10:1
+47168716416	native (windows-2025, nsis)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897243#step:3:1
+47168716416	native (windows-2025, nsis)	Frozen install	success	success	11	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897243#step:7:1
+47168716416	native (windows-2025, nsis)	Linux desktop prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897243#step:8:1
+47168716416	native (windows-2025, nsis)	Build unsigned native package	success	success	1266	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897243#step:9:1
+47168716416	native (windows-2025, nsis)	Identify built package	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897243#step:10:1
+47168716416	native (ubuntu-24.04, deb)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897276#step:3:1
+47168716416	native (ubuntu-24.04, deb)	Frozen install	success	success	10	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897276#step:7:1
+47168716416	native (ubuntu-24.04, deb)	Linux desktop prerequisites	success	success	30	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897276#step:8:1
+47168716416	native (ubuntu-24.04, deb)	Build unsigned native package	success	success	717	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897276#step:9:1
+47168716416	native (ubuntu-24.04, deb)	Identify built package	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897276#step:10:1
+47168716416	contributor (macos-15)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:3:1
+47168716416	contributor (macos-15)	Frozen install	success	success	12	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:7:1
+47168716416	contributor (macos-15)	Focused docs edit and diagnosis	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:8:1
+47168716416	contributor (macos-15)	Focused task entry	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:9:1
+47168716416	contributor (macos-15)	Regenerate both contracts	success	success	137	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:10:1
+47168716416	contributor (macos-15)	Build hosted setup and tools	success	success	768	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:11:1
+47168716416	contributor (macos-15)	CLI backup and restart	success	success	3	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:12:1
+47168716416	contributor (macos-15)	Scoped MCP stdio	success	success	120	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:13:1
+47168716416	contributor (macos-15)	Recovery status	success	success	80	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:14:1
+47168716416	contributor (macos-15)	Backup and plugin browser	success	success	32	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:15:1
+47168716416	contributor (macos-15)	Linux hosted benchmark	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:16:1
+47168716416	contributor (macos-15)	Managed web installer	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:17:1
+47168716416	contributor (macos-15)	Signed registry integrity	success	success	28	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:18:1
+47168716416	contributor (macos-15)	Rust guest builds	success	success	82	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:19:1
+47168716416	contributor (macos-15)	Fresh TypeScript guest and retained reference	success	success	22	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897286#step:21:1
+47168716416	contributor (ubuntu-24.04)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:3:1
+47168716416	contributor (ubuntu-24.04)	Frozen install	success	success	5	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:7:1
+47168716416	contributor (ubuntu-24.04)	Focused docs edit and diagnosis	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:8:1
+47168716416	contributor (ubuntu-24.04)	Focused task entry	success	success	2	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:9:1
+47168716416	contributor (ubuntu-24.04)	Regenerate both contracts	success	success	86	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:10:1
+47168716416	contributor (ubuntu-24.04)	Build hosted setup and tools	success	success	445	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:11:1
+47168716416	contributor (ubuntu-24.04)	CLI backup and restart	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:12:1
+47168716416	contributor (ubuntu-24.04)	Scoped MCP stdio	success	success	64	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:13:1
+47168716416	contributor (ubuntu-24.04)	Recovery status	success	success	45	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:14:1
+47168716416	contributor (ubuntu-24.04)	Backup and plugin browser	success	success	36	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:15:1
+47168716416	contributor (ubuntu-24.04)	Linux hosted benchmark	success	success	13	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:16:1
+47168716416	contributor (ubuntu-24.04)	Managed web installer	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:17:1
+47168716416	contributor (ubuntu-24.04)	Signed registry integrity	success	success	21	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:18:1
+47168716416	contributor (ubuntu-24.04)	Rust guest builds	success	success	60	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:19:1
+47168716416	contributor (ubuntu-24.04)	Fresh TypeScript guest and retained reference	success	success	15	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897487#step:21:1
+47168716416	native (macos-15, dmg)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897616#step:3:1
+47168716416	native (macos-15, dmg)	Frozen install	success	success	14	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897616#step:7:1
+47168716416	native (macos-15, dmg)	Linux desktop prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897616#step:8:1
+47168716416	native (macos-15, dmg)	Build unsigned native package	success	success	897	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897616#step:9:1
+47168716416	native (macos-15, dmg)	Identify built package	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47168716416/job/144475897616#step:10:1
+47169590777	starter (ubuntu-24.04)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478960542#step:3:1
+47169590777	starter (ubuntu-24.04)	Frozen install	success	success	5	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478960542#step:7:1
+47169590777	starter (ubuntu-24.04)	Exercise signed Pomodoro	success	success	390	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478960542#step:8:1
+47169590777	starter (ubuntu-24.04)	Rust unsigned starter from guide	success	success	151	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478960542#step:9:1
+47169590777	starter (ubuntu-24.04)	TypeScript unsigned starter from guide	success	success	15	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478960542#step:11:1
+47169590777	starter (macos-15)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961008#step:3:1
+47169590777	starter (macos-15)	Frozen install	success	success	62	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961008#step:7:1
+47169590777	starter (macos-15)	Exercise signed Pomodoro	success	success	593	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961008#step:8:1
+47169590777	starter (macos-15)	Rust unsigned starter from guide	success	success	258	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961008#step:9:1
+47169590777	starter (macos-15)	TypeScript unsigned starter from guide	success	success	23	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961008#step:11:1
+47169590777	diagnostics	Producer never ran (fixture)	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:2:1
+47169590777	diagnostics	Historical unconditional upload	success	failure (expected and asserted)	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:3:1
+47169590777	diagnostics	Conditional upload when producer skipped	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:4:1
+47169590777	diagnostics	Producer ran without writing required result (fixture)	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:5:1
+47169590777	diagnostics	Conditional upload when producer ran without result	success	failure (expected and asserted)	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:6:1
+47169590777	diagnostics	Assert historical error, skipped duplicate and retained gate	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961041#step:7:1
+47169590777	starter (windows-2025)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961242#step:3:1
+47169590777	starter (windows-2025)	Frozen install	success	success	10	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961242#step:7:1
+47169590777	starter (windows-2025)	Exercise signed Pomodoro	success	success	799	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961242#step:8:1
+47169590777	starter (windows-2025)	Rust unsigned starter from guide	success	success	286	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961242#step:9:1
+47169590777	starter (windows-2025)	TypeScript unsigned starter from guide	success	success	87	https://github.com/Artificial-Source/Junban/actions/runs/47169590777/job/144478961242#step:11:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:3:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Frozen install	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:7:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Linux native prerequisites	success	success	522	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:8:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Build and actually install native package	success	success	510	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:9:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Build matching automation tools	success	success	333	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:10:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Explicit scoped MCP on real server	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:11:1
+47171205900	installed (ubuntu-24.04, x86_64-unknown-linux-gnu, deb, true)	Confirmed recovery restore	success	success	360	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749426#step:12:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:3:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Frozen install	success	success	8	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:7:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Linux native prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:8:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Build and actually install native package	success	success	882	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:9:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Build matching automation tools	success	success	711	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:10:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Explicit scoped MCP on real server	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:11:1
+47171205900	installed (macos-15, aarch64-apple-darwin, dmg, true)	Confirmed recovery restore	success	success	627	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749742#step:12:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:3:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Frozen install	success	success	11	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:7:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Linux native prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:8:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Build and actually install native package	success	success	1098	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:9:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Build matching automation tools	success	success	752	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:10:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Explicit scoped MCP on real server	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:11:1
+47171205900	installed (windows-2025, x86_64-pc-windows-msvc, nsis, true)	Confirmed recovery restore	failure	failure	820	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749799#step:12:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:3:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Frozen install	success	success	36	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:7:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Linux native prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:8:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Build and actually install native package	success	success	1834	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:9:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Build matching automation tools	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:10:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Explicit scoped MCP on real server	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:11:1
+47171205900	installed (macos-15-intel, x86_64-apple-darwin, dmg, false)	Confirmed recovery restore	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749816#step:12:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:3:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Frozen install	success	success	12	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:7:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Linux native prerequisites	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:8:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Build and actually install native package	success	success	1222	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:9:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Build matching automation tools	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:10:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Explicit scoped MCP on real server	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:11:1
+47171205900	installed (windows-11-arm, aarch64-pc-windows-msvc, nsis, false)	Confirmed recovery restore	skipped	skipped	0	https://github.com/Artificial-Source/Junban/actions/runs/47171205900/job/144484749937#step:12:1
+47174352453	diagnose	Identify clean source	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47174352453/job/144496035446#step:3:1
+47174352453	diagnose	Private rollback handle durability on NTFS	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47174352453/job/144496035446#step:5:1
+47174352453	diagnose	Underlying storage round trip	failure	failure	94	https://github.com/Artificial-Source/Junban/actions/runs/47174352453/job/144496035446#step:6:1
+47174352453	diagnose	Observe documented restart and inspect remedy	success	success	212	https://github.com/Artificial-Source/Junban/actions/runs/47174352453/job/144496035446#step:7:1
+47180769046	product	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:3:1
+47180769046	product	Frozen install	success	success	12	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:7:1
+47180769046	product	Build Windows release owner and tools	success	success	949	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:8:1
+47180769046	product	Submit exactly one restore then reopen and inspect	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:9:1
+47180769046	product	Confirm real downloaded backup restore in Chromium	success	success	232	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:10:1
+47180769046	product	Recovery boundary accepts a confirmed restore	success	success	224	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:11:1
+47180769046	product	Recover corrupt practice profile in real owner and restart	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094438#step:12:1
+47180769046	round-trip (windows-11-arm)	Identify clean source	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094772#step:3:1
+47180769046	round-trip (windows-11-arm)	Restore and require named positive receipt	success	success	88	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094772#step:5:1
+47180769046	round-trip (windows-11-arm)	Interrupted recovery-only cutover reopens the original task	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094772#step:6:1
+47180769046	round-trip (windows-11-arm)	Rollback snapshot stays intact	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094772#step:7:1
+47180769046	round-trip (windows-11-arm)	Synced private file stays readable	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094772#step:8:1
+47180769046	round-trip (windows-2025)	Identify clean source	success	success	3	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094983#step:3:1
+47180769046	round-trip (windows-2025)	Restore and require named positive receipt	success	success	89	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094983#step:5:1
+47180769046	round-trip (windows-2025)	Interrupted recovery-only cutover reopens the original task	success	success	4	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094983#step:6:1
+47180769046	round-trip (windows-2025)	Rollback snapshot stays intact	success	success	0	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094983#step:7:1
+47180769046	round-trip (windows-2025)	Synced private file stays readable	success	success	1	https://github.com/Artificial-Source/Junban/actions/runs/47180769046/job/144519094983#step:8:1

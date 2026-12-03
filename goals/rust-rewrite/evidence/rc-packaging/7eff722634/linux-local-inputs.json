@@ -1,0 +1,30 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "tree": "dab9624bbc92dadc807bdc907fd42674b54aac16",
+  "base": "78c6d1614525d5c13230d1bcec749b79f71ada15",
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "arch": "x86_64",
+  "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+  "node": "v26.13.1",
+  "pnpm": "12.23.0",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "build": {
+    "profile": "optimized release",
+    "wrapperMemoryLimit": "6G",
+    "ui": "ordinary production, QA isolated",
+    "installer": "Junban_0.1.0_amd64.deb",
+    "installed": "dpkg in private 0700 prefix with real host dependency check"
+  },
+  "sha256": {
+    "installer": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+    "installedDesktop": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+    "installedPluginHost": "ca0523c3d763fedaf22bd3ebd28fdbc1b28a87ac8a18005b22f4333e240e3fa2",
+    "installedCli": "382c1a75f9391264e231b1cfebc4279f04dd161d7a63a21d2c1bbd62bec27519",
+    "installedMcp": "6d4d9a8481213b69f90115f47382c603803a89ac29b529f3ad2f34aadbcb901c",
+    "hostedServer": "89914aae7a80120f7b55c5faae07776987d168a3150f25eff3a28cff10eb585a",
+    "scaleSeeder": "d98afe0bab3c8692bf0dbb539cda26bc63b6d904deec7279590e0e20a0c1460b",
+    "productionManifest": "fe460be5eb77fee802f020802e7b1646819239604fc78daa7903804b62ad7f2b",
+    "qaManifest": "cd29433dbb3b2f4fbfb51771d7b122699596981c24546e5688e0f6aeead8ea07"
+  }
+}

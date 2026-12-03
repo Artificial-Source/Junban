@@ -9,8 +9,8 @@ description = "Pure domain types and rules for Junban"
 publish = false
 
 [dependencies]
-# tzdb-zoneinfo reads the host zoneinfo tree for real IANA/DST evaluation without bundling a database.
-jiff = { workspace = true, features = ["tzdb-zoneinfo"] }
+# Use system zoneinfo on Unix and Jiff's bundled IANA database on Windows.
+jiff = { workspace = true, features = ["tzdb-zoneinfo", "tzdb-bundle-platform"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

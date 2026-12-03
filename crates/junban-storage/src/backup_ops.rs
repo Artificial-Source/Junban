@@ -349,9 +349,7 @@ fn apply_validated_snapshot(
 
 /// Fsync a private rollback snapshot, then advise the kernel to drop its clean pages.
 fn fsync_and_drop_page_cache(path: &Path) -> io::Result<()> {
-    let file = File::open(path)?;
-    file.sync_all()?;
-    advise_dont_need_pages(&file)
+    advise_dont_need_pages(&crate::sync_existing_file(path)?)
 }
 
 fn rollback_live(live: &mut Connection, rollback_path: &Path) -> Result<(), RepositoryError> {
@@ -2871,20 +2869,15 @@ mod tests {
         PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
         WitAuthority, scope_hash,
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_profile() -> (TempDir, ProfileOwner) {
-        let dir = std::env::temp_dir().join(format!(
-            "junban-backup-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let owner = ProfileOwner::open(&dir).unwrap();
-        (TempDir(dir), owner)
+        let dir = temp_dir();
+        let owner = ProfileOwner::open(dir.path()).unwrap();
+        (dir, owner)
+    }
+
+    fn temp_dir() -> TempDir {
+        TempDir(crate::temp_profile())
     }
 
     struct TempDir(PathBuf);
@@ -2897,6 +2890,20 @@ mod tests {
         fn path(&self) -> &Path {
             &self.0
         }
+    }
+
+    #[test]
+    fn syncing_rollback_snapshot_preserves_its_contents() {
+        let dir = temp_dir();
+        let path = dir.path().join("rollback.sqlite3");
+        let contents = b"original rollback contents";
+        crate::create_owner_private_file(&path)
+            .unwrap()
+            .write_all(contents)
+            .unwrap();
+
+        fsync_and_drop_page_cache(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), contents);
     }
 
     #[tokio::test]
@@ -4034,6 +4041,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recovery_retries_after_interrupted_staging_without_losing_live_data() {
+        let (_donor_dir, donor) = temp_profile();
+        let repo = donor.repository();
+        let task_id = TaskId::new();
+        repo.create_task(
+            OperationId::parse(&uuid::Uuid::new_v4().to_string()).unwrap(),
+            task_id,
+            TaskDraft::new(TaskTitle::new("recovered task").unwrap()),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        let dir = temp_dir();
+        let live = dir.path().join(crate::DATABASE_FILE);
+        fs::write(&live, b"damaged original").unwrap();
+        let staged = dir.path().join(crate::RECOVERY_STAGED_FILE);
+        let owner = crate::RecoveryOwner::open(dir.path()).unwrap();
+
+        // Copy a prefix, then inject a read error using a write-only handle.
+        let unreadable = File::options().write(true).open(&live).unwrap();
+        let source = b"partial copy".as_slice().chain(unreadable);
+        assert!(crate::recovery_replace_database_with(dir.path(), source, |_| Ok(())).is_err());
+        assert!(!staged.exists());
+        assert!(!dir.path().join(crate::RECOVERY_CUTOVER_FILE).exists());
+        assert_eq!(fs::read(&live).unwrap(), b"damaged original");
+
+        // A killed process cannot run error cleanup. Its successor, but not a competing
+        // owner, may discard the unpublished prefix.
+        fs::write(&staged, b"interrupted copy").unwrap();
+        assert!(matches!(
+            crate::RecoveryOwner::open(dir.path()),
+            Err(crate::OpenError::AlreadyOwned)
+        ));
+        assert_eq!(fs::read(&staged).unwrap(), b"interrupted copy");
+        drop(owner);
+        let owner = crate::RecoveryOwner::open(dir.path()).unwrap();
+        let candidate = owner.prepare_restore(backup).unwrap();
+        owner.complete_restore(candidate).unwrap();
+        drop(owner);
+
+        let restored = ProfileOwner::open(dir.path()).unwrap();
+        let task = restored.repository().get_task(task_id).await.unwrap();
+        assert_eq!(task.title.as_str(), "recovered task");
+    }
+
+    #[tokio::test]
     async fn recovery_cutover_reconciles_every_rename_boundary_without_empty_profile() {
         let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         for failed_boundary in 0..4 {
@@ -4077,14 +4131,14 @@ mod tests {
                 b"old shm",
             )
             .unwrap();
-            let result =
-                crate::recovery_replace_database_with(dir.path(), &candidate, |boundary| {
-                    if boundary == failed_boundary {
-                        Err(io::Error::other("injected process death boundary"))
-                    } else {
-                        Ok(())
-                    }
-                });
+            let source = File::open(candidate.path()).unwrap();
+            let result = crate::recovery_replace_database_with(dir.path(), source, |boundary| {
+                if boundary == failed_boundary {
+                    Err(io::Error::other("injected process death boundary"))
+                } else {
+                    Ok(())
+                }
+            });
             assert!(result.is_err(), "boundary {failed_boundary} did not fault");
             let marker = dir.path().join(crate::RECOVERY_CUTOVER_FILE);
             assert!(marker.exists());

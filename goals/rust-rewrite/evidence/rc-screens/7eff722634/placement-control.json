@@ -1,0 +1,24 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "identical_installed_payload": {
+    "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+    "binary_sha256": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 99,
+    "revision": "7eff722634410075bd0e223fd3ab1f075644a7d9"
+  },
+  "unsafe_ancestor_mode": "0775",
+  "weak_placement": {
+    "timer_cases": 6,
+    "outcome": "Pomodoro contribution unavailable",
+    "observer_sha256": "7e9fef79be57722be82d560db40ece9e216ac562c61a159c9eb5459d8f3b15d3"
+  },
+  "approved_private_prefix_mode": "0700",
+  "trusted_placement": {
+    "timer_cases": 6,
+    "outcome": "Started and paused signed timer from installed view",
+    "observer_sha256": "46736a7af24ef1da268481de81aca6ae9ed67beb712234984fd8fbe27595fae6"
+  },
+  "policy": "No change to shared directory permissions or application trust policy; only the installed-package root was relocated."
+}

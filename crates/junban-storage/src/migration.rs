@@ -2436,13 +2436,7 @@ fn assert_foreign_keys_clean(connection: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        collections::HashSet,
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{collections::HashSet, fs, path::PathBuf};
 
     use jiff::tz::TimeZone;
     use junban_app::{EventCatchUp, Repository, RepositoryError, TemporalContext};
@@ -2453,7 +2447,6 @@ mod tests {
         ops_types::{post_from_tasks, restore_tasks_inverse},
     };
 
-    static TEST_DB_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     static V7_FAILURE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct TestDb {
@@ -2463,16 +2456,7 @@ mod tests {
 
     impl TestDb {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "junban-migration-{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                TEST_DB_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&dir).unwrap();
+            let dir = crate::temp_profile();
             let path = dir.join(DATABASE_FILE);
             Self { path, _dir: dir }
         }

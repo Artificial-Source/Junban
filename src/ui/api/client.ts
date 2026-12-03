@@ -1056,7 +1056,7 @@ export async function parseTextImport(body: ParseTextImportRequest): Promise<Tex
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: calendar / planning / stats / motivation / nudges / settings
+// Calendar, planning, statistics and motivation
 // ---------------------------------------------------------------------------
 
 /** Bounded calendar range read. Civil `from`/`to` are required by the server. */
@@ -1104,7 +1104,7 @@ export async function getTaskJar(): Promise<TaskJarResponse> {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: time blocks / slots
+// Time blocks and slots
 // ---------------------------------------------------------------------------
 
 export async function listTimeBlocks(
@@ -1253,7 +1253,7 @@ export async function removeTimeSlotTask(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: reminders (user mutations + control-plane delivery)
+// Reminders and delivery leases
 // ---------------------------------------------------------------------------
 
 export async function listTaskReminders(taskId: string): Promise<ReminderListResponse> {
@@ -1324,7 +1324,7 @@ export async function markOwnerLostReminders(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 4 settings / transfer / hosted operations
+// Settings, data transfers and hosted operations
 // ---------------------------------------------------------------------------
 
 const BACKUP_REQUEST_TIMEOUT_MS = 60_000;

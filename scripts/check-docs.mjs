@@ -30,7 +30,7 @@ function walkMarkdown(dir) {
   return files;
 }
 
-const linkRe = /(?<!!)\[([^\]]*)\]\(([^)]+)\)/g;
+const linkRe = /\[[^\]]*\]\(([^)]+)\)/g;
 /** @type {string[]} */
 const errors = [];
 
@@ -39,7 +39,7 @@ for (const file of walkMarkdown(root)) {
   const relFile = path.relative(root, file);
   let match;
   while ((match = linkRe.exec(text)) !== null) {
-    const target = match[2].trim();
+    const target = match[1].trim();
     if (
       target.startsWith("http://") ||
       target.startsWith("https://") ||

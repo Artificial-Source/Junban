@@ -35,6 +35,8 @@ def render(out, manifest, crates, sites, gaps, table):
     prod_sites=Counter(token for _,_,kind,token in sites if kind=='production'); docvis=Counter(vis for _,_,_,vis,_,_ in gaps)
     rows='\n'.join(f'| {k} | {cat[k]:,} | {rs[k]:,} |' for k in ('production','test','generated','tooling'))
     triggers=', '.join(f'{n:,} {k}' for k,n in sorted(counts.items()))
+    timing = (f"Leaf compile: {probe['compile_ns']/1e9:.3f} s; warm exact test: {probe['test_ns']/1e9:.3f} s. "
+              "One observation, not a benchmark distribution." if probe else "Not requested; static inventory only.")
     content=f'''# Junban shape inventory · {out.name}
 
 Revision `{manifest['revision']}`. This is discovery evidence, not a refactor scorecard.
@@ -45,7 +47,7 @@ Revision `{manifest['revision']}`. This is discovery evidence, not a refactor sc
 
 **Findings:** {triggers}. Each has a stable key, evidence, decision and observation in [the ledger](../ledger/{out.name}.tsv). Assignments are questions unless supported by independent behavior evidence. A repeated edit is more informative than a large file.
 
-**Feedback probe:** focused `junban-app` dev leaf compile {probe['compile_ns']/1e9:.3f} s; warm Cargo invocation of one exact service test {probe['test_ns']/1e9:.3f} s. [Manifest](manifest.json) contains commands, environment, cache protocol, toolchain and result. No full suite, clean, feature change or cache purge. This is local feedback latency, not release performance.
+**Feedback probe:** {timing}
 
 ## Reading the inventory
 
@@ -59,11 +61,11 @@ Revision `{manifest['revision']}`. This is discovery evidence, not a refactor sc
 - [Function/test spans](functions.tsv) are inclusive source ranges. Rust measures a definition from its qualifiers through its matched closing brace; required trait declarations have no body. Strings (including raw), chars and comments (including nested block comments) are masked. Test = test attribute, not every helper in a test module. JS/TS uses the existing Prettier TypeScript AST (including callbacks and actual test registrations); Python uses `ast`. A test can meet both span thresholds. Other source types count for LOC; the plan's function/trait/site/doc audit is a Rust source inventory, not a compiled control-flow graph. Macros are not expanded.
 - [Traits](traits.tsv) give direct required and default methods; supertraits are not silently rolled in. [Rust sites](rust-sites.tsv) distinguish unsafe tokens, lint allows, panic macros, unconditional/debug assertions, unwrap/expect and error variants by class. Production tokens: `{dict(sorted(prod_sites.items()))}`. Discovery sites are not proven reachable panics or unsoundness.
 - [Rust doc candidates](rust-doc-gaps.tsv): syntactically visible named declarations/fields, re-exports, visible trait methods and crate roots lacking adjacent source rustdoc. `{dict(sorted(docvis.items()))}`. Visibility is declared, not semantically reachable; re-exports may inherit docs and macros/cfg may change the effective API. Inner crate docs are checked at lib/bin roots separately. These are review candidates, not a `missing_docs` lint count.
-- [Churn](churn.tsv) = added + removed lines per RC-surviving handwritten source path, zeros included. [Co-change](cochange-hotspots.tsv) = number of integration commits touching both files, among all observed pairs. Window: completed Phase 7 `{manifest['history']['command'][-2].split('..')[0]}` (exclusive) through RC `{manifest['baseline']}` (inclusive); {len(h['first_parent_commits'])} first-parent diffs including merges against their first parent, no rename following. Frozen RC population: {h['population']} files, {h['observed_pairs']:,} observed pairs. Cutoffs (ceiling of 10% by descending rank, all ties included): {h['churn_cutoff']} changed lines and {h['cochange_cutoff']} joint commits. Moves, imports and bulk merges contribute; co-change is not causation. Do not slide the window for the after run.
+- [Churn](churn.tsv) counts added + removed lines per surviving handwritten source path; [co-change](cochange-hotspots.tsv) counts joint commits among observed pairs. Window: `{h['command'][-2]}`, {len(h['first_parent_commits'])} first-parent diffs, no rename following, {h['population']} paths at the end revision, {h['observed_pairs']:,} observed pairs. Upper-decile cutoffs including ties: {h['churn_cutoff']} changed lines and {h['cochange_cutoff']} joint commits. Bulk landings contribute; co-change is not causation.
 
 **Scanner tools are not the product toolchain.** Install the locked frontend dependencies using the repository's Node {Path('.node-version').read_text().strip()} (`.node-version`) and pinned pnpm. For the A1 command only, select Python {manifest['python']} as `python3` and Node {manifest['node']} as `node` on `PATH`: these are the host versions used by the inventory and its Prettier parser. Both versions and the parser digest are frozen for the before/after comparison. This does not change the product build requirement or add a shipped Node runtime.
 
-Rerun from the clean audit checkout with its locked pnpm dependencies available: `python3 scripts/audit-shape/scan.py after`. Set `JUNBAN_AUDIT_HEAVY` to the executable single-job, memory-capped wrapper and `JUNBAN_AUDIT_SCRATCH` to a writable private directory outside the checkout. Defaults are `bin/junban-heavy` and `AuditA1` under `${{XDG_CACHE_HOME:-$HOME/.cache}}/junban-overnight`. The scanner acquires exactly one reservation; there is no unwrapped fallback. The raw receipt with local paths stays in scratch. The manifest identifies the wrapper by digest and the target by its fresh-directory protocol. The after comparison still requires the same host/toolchain, wrapper digest, feature sets, cache protocol and exact passing test.
+The raw tables in this directory are local analysis outputs. `--timings` adds a new observation; `--wrapper PATH` optionally runs Cargo through a resource limiter.
 '''
     (out/'README.md').write_text(content)
 
@@ -84,5 +86,6 @@ def compare(out, manifest):
         'before':old['revision'],'after':manifest['revision'],
         'loc_delta':{k:manifest['loc'][k]-v for k,v in old['loc'].items()},
         'rust_loc_delta':{k:manifest['rust_loc'][k]-v for k,v in old['rust_loc'].items()},
-        'timing_delta_seconds':{k:(manifest['probe'][k]-old['probe'][k])/1e9 for k in ('compile_ns','test_ns')},
+        'timing_delta_seconds':({k:(manifest['probe'][k]-old['probe'][k])/1e9 for k in ('compile_ns','test_ns')}
+                                if manifest['probe'] and old['probe'] else None),
     },indent=2)+'\n')

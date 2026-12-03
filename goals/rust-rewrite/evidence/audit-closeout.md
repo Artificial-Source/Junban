@@ -36,7 +36,7 @@ In the [post-fix Windows trial](https://github.com/Artificial-Source/Junban/acti
 
 ## What co-change actually measured
 
-The [baseline](codebase-audit/before/README.md) found 3,133 pairs above the [historical co-change cutoff](codebase-audit/before/cochange-hotspots.tsv). For each pair, count joint commits that touched at most ten paths in the frozen 930-file handwritten population; use the same first-parent diffs and count each path once per commit. This is a way to separate repeated focused edits from large landings, not a second refactor threshold.
+The [baseline](codebase-audit/before/README.md) found 3,133 pairs above the [historical co-change cutoff](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/before/cochange-hotspots.tsv). For each pair, count joint commits that touched at most ten paths in the frozen 930-file handwritten population; use the same first-parent diffs and count each path once per commit. This is a way to separate repeated focused edits from large landings, not a second refactor threshold.
 
 | Focused joint commits | Pairs |
 | --------------------: | ----: |

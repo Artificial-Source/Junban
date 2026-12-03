@@ -1,5 +1,19 @@
 {
   "acquisition": "Before: wrapper probe captured first, then supplied unmodified to collect() on the same RC tree. The entry command runs both stages serially.",
+  "archived_revision": "72424dc68808c36c0abe8159ef38b7df6a38a77c",
+  "archived_tsv_sha256": {
+    "before/churn.tsv": "37f08c3273c7441d142978cd37457d34a223c270c9be50edd8a9d4fd75338d78",
+    "before/cochange-hotspots.tsv": "c6821457b9156bf83009566af514a0c3342b986972db8189614ca4055f71ce3a",
+    "before/entrypoints.tsv": "633dabc57aa6be862a72346a2914c8c317b9475dd9ffe985061d80baf11a2b7c",
+    "before/functions.tsv": "cadf252945de937c7fdbc751fa77d14fe8abd0527037940982911ec5c771a612",
+    "before/module-edges.tsv": "83aa3882d7cd06fd3889317a81b02e5b133a4b01f4ac14d5bd1f3ab1f25c2ae6",
+    "before/modules.tsv": "a829ac3718418b203bea69832abb931ea43afab3b568fca06c5e552116177ffe",
+    "before/repository-areas.tsv": "b715a1f4a1213a313ef47224afc08ebbdb2720c9be968293352f3fc3e977d731",
+    "before/rust-doc-gaps.tsv": "3e81a985b8f06c133dd0d3c493636203d84fbd37a820dc11359ebee077639401",
+    "before/rust-sites.tsv": "09f3a6aabd9842dce4f0de47bd8c10171b0fc9c113883aad2ba4c6a2825352eb",
+    "before/traits.tsv": "39481748ff99fa5fb660511a232aebcd23f287f3c470f9137261304476fc59c8",
+    "ledger/before.tsv": "9b2a98b2fb47819e6ae20cd520c65873dc4acca1a5562d80e76cc0a35fedd7e2"
+  },
   "baseline": "78c6d1614525d5c13230d1bcec749b79f71ada15",
   "cache": "Fresh retained private target per observation; shared Cargo source cache offline, incremental and compiler wrappers off. Warm dev dependencies then compile exactly one cold cfg-distinguished leaf. Warm test harness then run one exact test via Cargo. OS page cache neither cleared nor controlled. Wall times exclude queue and warmups; one observation, not a benchmark distribution.",
   "command": "python3 scripts/audit-shape/scan.py before",

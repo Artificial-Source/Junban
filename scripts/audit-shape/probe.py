@@ -1,4 +1,4 @@
-"""Internal probe: invoked once inside junban-heavy by scan.py."""
+"""Cargo target metadata and the optional warm-dependency, cold-leaf timing observation."""
 import json
 import os
 from pathlib import Path
@@ -13,19 +13,12 @@ def run(*args):
     return subprocess.check_output(args, text=True)
 
 
-def main(dest):
+META = ['cargo', 'metadata', '--locked', '--offline', '--format-version', '1', '--no-deps']
+
+
+def crate_map(wrapper=()):
     root = Path.cwd()
-    env = {key: os.environ[key] for key in (
-        'CARGO_BUILD_JOBS', 'RUST_TEST_THREADS', 'CARGO_INCREMENTAL', 'RUSTC_WRAPPER',
-        'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG', 'JUNBAN_HEAVY_MEM', 'RUSTFLAGS',
-    )}
-    # A never-before-used target, not a cache purge. Retain it on disk. The
-    # compiler wrapper is disabled for warmup AND measurement, so a global
-    # hit for an unchanged leaf cannot masquerade as a compile improvement.
-    target = tempfile.mkdtemp(prefix='target-', dir=dest.parent)
-    os.environ['CARGO_TARGET_DIR'] = target
-    meta_cmd = ['cargo', 'metadata', '--locked', '--offline', '--format-version', '1', '--no-deps']
-    metadata = json.loads(run(*meta_cmd))
+    metadata = json.loads(run(*wrapper, *META))
     crates = {}
     for p in metadata['packages']:
         deps = [{'name': d['name'], 'kind': d['kind'] or 'normal', 'optional': d['optional'],
@@ -36,6 +29,20 @@ def main(dest):
                           required_features=t.get('required-features', [])) for t in p['targets']])
     for name, p in crates.items():
         p['dependents'] = sorted(n for n, other in crates.items() if any(d['name'] == name for d in other['dependencies']))
+    return dict(sorted(crates.items()))
+
+
+def main(dest):
+    env = {key: os.environ[key] for key in (
+        'CARGO_BUILD_JOBS', 'RUST_TEST_THREADS', 'CARGO_INCREMENTAL', 'RUSTC_WRAPPER',
+        'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG', 'JUNBAN_HEAVY_MEM', 'RUSTFLAGS',
+    ) if key in os.environ}
+    # A never-before-used target, not a cache purge. Retain it on disk. The
+    # compiler wrapper is disabled for warmup AND measurement, so a global
+    # hit for an unchanged leaf cannot masquerade as a compile improvement.
+    target = tempfile.mkdtemp(prefix='target-', dir=dest.parent)
+    os.environ['CARGO_TARGET_DIR'] = target
+    crates = crate_map()
 
     common = ['--offline', '--locked', '-p', 'junban-app', '--lib']
     warm = ['cargo', 'build', *common]
@@ -60,9 +67,9 @@ def main(dest):
     if not result:
         raise RuntimeError('probe must execute exactly one passing test: ' + tests)
     record = dict(head=run('git', 'rev-parse', 'HEAD').strip(), platform=platform.platform(),
-                  cpu=next((s.partition(':')[2].strip() for s in Path('/proc/cpuinfo').read_text().splitlines() if s.startswith('model name')), None),
+                  cpu=next((s.partition(':')[2].strip() for s in Path('/proc/cpuinfo').read_text().splitlines() if s.startswith('model name')), None) if Path('/proc/cpuinfo').is_file() else platform.processor(),
                   cargo=run('cargo', '-V').strip(), rustc=run('rustc', '-vV').strip(),
-                  env=env, target=target, metadata=meta_cmd, commands=[warm, compile_cmd, prepare, test_cmd],
+                  env=env, target=target, metadata=META, commands=[warm, compile_cmd, prepare, test_cmd],
                   compile_ns=compile_ns, compiled=built, test_ns=test_ns, result=result, crates=crates)
     dest.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 

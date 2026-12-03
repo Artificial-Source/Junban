@@ -1,6 +1,6 @@
 # Dependencies: declared, linked and distributed
 
-The initial inspection at `d358eeec3bbc080fe1c7f6fdf65cac9a3000e48d` found the same vulnerable downloader in two reachable build-tool locks and five missing first-party license declarations. The follow-up `58f863a81642e7e5bdf93da613f17eb0f14e818b` fixes them. See `hypothesis-153776bedba3af98` and `hypothesis-3aa8da8e1df1a49f` in the [ledger](ledger/before.tsv). These clean dependency checks do not establish corresponding source for bundled engines: the [distribution hold](../audit-closeout.md#open-before-release-bundled-speech-assets) remains material.
+The initial inspection at `d358eeec3bbc080fe1c7f6fdf65cac9a3000e48d` found the same vulnerable downloader in two reachable build-tool locks and five missing first-party license declarations. The follow-up `58f863a81642e7e5bdf93da613f17eb0f14e818b` fixes them. See `hypothesis-153776bedba3af98` and `hypothesis-3aa8da8e1df1a49f` in the [ledger](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/ledger/before.tsv). These clean dependency checks do not establish corresponding source for bundled engines: the [distribution hold](../audit-closeout.md#open-before-release-bundled-speech-assets) remains material.
 
 ## Changes and costs
 

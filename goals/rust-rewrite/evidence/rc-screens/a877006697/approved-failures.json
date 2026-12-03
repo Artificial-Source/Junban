@@ -1,0 +1,21 @@
+{
+  "source": "a87700669739b59d3cf2ae912e5552c18ffab49b",
+  "raw_sha256": "2b940eb9b57483fc8744452208d17515ad519fbddaa78efb003ed69f11483a3b",
+  "stats": {
+    "startTime": "2026-12-03T13:17:13.749Z",
+    "duration": 198225.15999999997,
+    "expected": 124,
+    "skipped": 1,
+    "unexpected": 1,
+    "flaky": 0
+  },
+  "failures": [
+    {
+      "file": "axe.spec.ts",
+      "line": 270,
+      "title": "a11y: command palette combobox is labelled without nested option buttons (P2-A11Y-006)",
+      "actual_status": "failed",
+      "message": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('dialog', { name: 'Command palette' })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" getByRole('dialog', { name: 'Command palette' }) with timeout 5000ms\n  - waiting for getByRole('dialog', { name: 'Command palette' })"
+    }
+  ]
+}

@@ -76,6 +76,38 @@ fn quick_entry_spoken_repeats_remain_rules_without_an_invented_due_date() {
 }
 
 #[test]
+fn quick_entry_keeps_numeric_noun_phrases_with_an_independent_due_date() {
+    let entry = parse_quick_entry("Inspect every 2 pages tomorrow", fixed_today()).unwrap();
+    assert_eq!(entry.title.as_str(), "Inspect every 2 pages");
+    assert_eq!(entry.due_date, Some(date(2026, 7, 16)));
+    assert_eq!(entry.recurrence_rule, None);
+    for input in ["Call every 0 days", "Call every 2 months"] {
+        assert_eq!(
+            parse_quick_entry(input, fixed_today()).unwrap_err().field(),
+            "recurrence_rule",
+        );
+    }
+}
+
+#[test]
+fn quick_entry_rejects_qualified_recurrence_across_metadata() {
+    for input in [
+        "Call every day except Sunday",
+        "Call every day #work except Sunday",
+        "Call every day at 3pm except Sunday",
+        "Call every day at #work 3pm until Sunday",
+    ] {
+        assert_eq!(
+            parse_quick_entry(input, fixed_today()).unwrap_err().field(),
+            "recurrence_rule",
+            "{input}",
+        );
+    }
+    let entry = parse_quick_entry("daily check notes on paper", fixed_today()).unwrap();
+    assert_eq!(entry.title.as_str(), "check notes on paper");
+}
+
+#[test]
 fn quick_entry_deadlines_do_not_steal_the_due_date() {
     for (phrase, expected) in [
         ("deadline next Fri", date(2026, 7, 17)),
@@ -277,6 +309,27 @@ fn quick_entry_weekday_matrix_loop() {
         assert_eq!(bare.due_date, Some(on_or_after), "bare {name}");
         let next = parse_quick_entry(&format!("T next {name}"), today).unwrap();
         assert_eq!(next.due_date, Some(strictly_after), "next {name}");
+    }
+}
+
+#[test]
+fn quick_entry_keeps_month_years_scores_and_elapsed_times_in_titles() {
+    for title in [
+        "File taxes Apr 2026",
+        "Renew passport Mar 2027",
+        "Score 3:1",
+        "Run 10k in 45:30",
+        "Win by 3:1",
+    ] {
+        let entry = parse_quick_entry(title, fixed_today()).unwrap();
+        assert_eq!(entry.title.as_str(), title);
+        assert_eq!((entry.due_date, entry.due_time), (None, None));
+    }
+    for input in ["Meet at 25:00", "Meet at 3:1", "Meet 14:30pm"] {
+        assert_eq!(
+            parse_quick_entry(input, fixed_today()).unwrap_err().field(),
+            "due_time",
+        );
     }
 }
 

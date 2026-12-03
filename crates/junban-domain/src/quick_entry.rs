@@ -181,6 +181,7 @@ where
     let mut deadline_local = None;
     let mut someday = false;
     let mut recurrence_rule = None;
+    let mut recurrence_end = None;
 
     let mut words = input.split_whitespace();
     while let Some(token) = words.next() {
@@ -194,6 +195,19 @@ where
         };
         let field = match effect {
             TokenEffect::Title => {
+                if let Some(start) = recurrence_end
+                    && ["on", "except", "until"]
+                        .iter()
+                        .any(|word| token.eq_ignore_ascii_case(word))
+                {
+                    recurrence_end = None;
+                    if calendar::only_schedule_words(&title_parts[start..], reference) {
+                        return Err(ValidationError::Invalid {
+                            field: "recurrence_rule",
+                            reason: "qualified recurrence rules are not supported",
+                        });
+                    }
+                }
                 title_parts.push(token);
                 continue;
             }
@@ -234,6 +248,7 @@ where
             }
             TokenEffect::Recurrence(rule) => {
                 recurrence_rule = Some(rule);
+                recurrence_end = Some(title_parts.len());
                 Field::RecurrenceRule
             }
         };
@@ -460,6 +475,15 @@ fn trim_temporal_punctuation(token: &str) -> &str {
     token.trim_end_matches(['.', ',', ';', ':', '!', '?'])
 }
 
+fn is_interval_unit(word: &str) -> bool {
+    [
+        "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "week", "weeks",
+        "month", "months", "year", "years",
+    ]
+    .iter()
+    .any(|unit| word.eq_ignore_ascii_case(unit))
+}
+
 fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
     let Some(previous) = prefix.last() else {
         return Ok(());
@@ -467,14 +491,7 @@ fn validate_temporal_phrase(prefix: &[&str]) -> Result<(), ValidationError> {
     // In "every two weeks on Friday", the recurrence marker qualifies the interval
     // rather than the weekday. Do not scan arbitrary earlier words in the title.
     let recurrence_context = match prefix {
-        [interval @ .., unit, on]
-            if on.eq_ignore_ascii_case("on")
-                && [
-                    "day", "days", "week", "weeks", "month", "months", "year", "years",
-                ]
-                .iter()
-                .any(|value| unit.eq_ignore_ascii_case(value)) =>
-        {
+        [interval @ .., unit, on] if on.eq_ignore_ascii_case("on") && is_interval_unit(unit) => {
             interval
         }
         _ => prefix,

@@ -3,18 +3,19 @@
  *
  * @vitest-environment jsdom
  */
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../api/client";
+import { ApiError, NetworkError, applyImport, previewImport } from "../../api/client";
+import { useMutations } from "../../hooks/useMutations";
 import { DataTab } from "./DataTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+let restartReason: string | null;
 const enterRestartRequired = vi.fn();
 const showToast = vi.fn();
 const refreshCatalog = vi.fn();
-const runMutation = vi.fn();
 const restoreBackup = vi.fn();
 const validateBackup = vi.fn();
 const createBackup = vi.fn();
@@ -32,12 +33,20 @@ vi.mock("../../desktop/bridge", () => ({
 }));
 
 vi.mock("../../context/WorkspaceContext", () => ({
-  useWorkspace: () => ({
-    runMutation,
-    showToast,
-    refreshCatalog,
-    enterRestartRequired,
-  }),
+  useFormDraft: <T,>(_key: string, initial: T) => useState(initial),
+  useWorkspace: () => {
+    const mutations = useMutations(() => ({ accepting: true, credential: 1, epoch: null }));
+    return {
+      mutationOperations: mutations.operations,
+      submitMutation: mutations.run,
+      retryMutation: mutations.retry,
+      restartReason,
+      restartRequired: restartReason !== null,
+      showToast,
+      refreshCatalog,
+      enterRestartRequired,
+    };
+  },
 }));
 
 vi.mock("../../api/client", async () => {
@@ -61,10 +70,12 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  enterRestartRequired.mockReset();
+  restartReason = null;
+  enterRestartRequired.mockReset().mockImplementation((reason: string) => {
+    restartReason = reason;
+  });
   showToast.mockReset();
   refreshCatalog.mockReset();
-  runMutation.mockReset();
   restoreBackup.mockReset();
   validateBackup.mockReset();
   createBackup.mockReset();
@@ -226,6 +237,39 @@ describe("DataTab creates a backup", () => {
   });
 });
 
+it("keeps the import file editable when the lost reply cannot be retried", async () => {
+  vi.mocked(previewImport).mockResolvedValue({
+    format: "markdown",
+    content_fingerprint: "fingerprint",
+    drafts: [{ line: 1, title: "Walk the dog", tag_names: [] }],
+    project_names: [],
+    tag_names: [],
+    warnings: [],
+  });
+  vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));
+  mount();
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([hidden])')!;
+  const format = container.querySelector<HTMLSelectElement>("select")!;
+  const file = new File(["- [ ] Walk the dog"], "tasks.md");
+  await act(async () => {
+    format.value = "markdown";
+    format.dispatchEvent(new Event("change", { bubbles: true }));
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => button("Preview").click());
+  await act(async () => button("Apply import").click());
+
+  expect(container.textContent).toContain("Check your list before applying again.");
+  expect(container.textContent).toContain("Selected: tasks.md");
+  expect(input.disabled).toBe(false);
+  expect(button("Apply import").disabled).toBe(false);
+  await act(async () => button("Apply import").click());
+  const keys = vi.mocked(applyImport).mock.calls.map(([, id]) => id);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
 describe("DataTab restore restart-required", () => {
   it.each(["Cancel", "Escape"])(
     "focuses Cancel, and %s never uploads or leaves focus behind",
@@ -248,7 +292,7 @@ describe("DataTab restore restart-required", () => {
     },
   );
 
-  it("calls enterRestartRequired after successful restore with restart_required", async () => {
+  it("shows restart instructions after a successful restore", async () => {
     restoreBackup.mockResolvedValue({ restart_required: true });
     mount();
 
@@ -261,7 +305,7 @@ describe("DataTab restore restart-required", () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
-  it("does not call enterRestartRequired when restore fails", async () => {
+  it("keeps Data available after the owner refuses an invalid backup", async () => {
     restoreBackup.mockRejectedValue(
       new ApiError("Restore rejected", {
         status: 422,
@@ -280,7 +324,7 @@ describe("DataTab restore restart-required", () => {
     expect(container.textContent).not.toContain("Restore complete");
   });
 
-  it("reports known rollback as a failure that still requires restart", async () => {
+  it("keeps rollback instructions and Data actions locked when Data is reopened", async () => {
     restoreBackup.mockRejectedValue(
       new ApiError("Rolled back", {
         status: 503,
@@ -295,7 +339,15 @@ describe("DataTab restore restart-required", () => {
     expect(container.textContent).toContain("Your original tasks and settings are back.");
     expect(container.textContent).toContain("Restart Junban before trying again.");
     expect(container.textContent).not.toContain("Restore complete");
-    expect(enterRestartRequired).not.toHaveBeenCalled();
+    act(() => root.render(null));
+    mount();
+    expect(container.textContent).toContain("Your original tasks and settings are back.");
+    expect(container.textContent).toContain("Stop and start Junban on the computer running it");
+    expect(button("Create backup").disabled).toBe(true);
+    expect(button("Export").disabled).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('input[type="file"]:not([hidden])')?.disabled,
+    ).toBe(true);
     expect(button("Restore a backup…").disabled).toBe(true);
   });
 
@@ -312,7 +364,7 @@ describe("DataTab restore restart-required", () => {
       expect(container.textContent).toContain("Couldn’t confirm the restore.");
       expect(container.textContent).not.toContain("Restore complete");
       expect(container.textContent).not.toContain("Your original tasks and settings are back.");
-      expect(enterRestartRequired).not.toHaveBeenCalled();
+      expect(enterRestartRequired).toHaveBeenCalledTimes(restartRequired ? 1 : 0);
       expect(button("Restore a backup…").disabled).toBe(restartRequired);
     },
   );

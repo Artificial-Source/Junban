@@ -1,0 +1,2240 @@
+{
+  "units": "bytes; PSS as reported by Linux smaps_rollup. VMA counters converted from KiB.",
+  "target_bytes": 250000000,
+  "historical": {
+    "published": {
+      "source": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+      "deb_sha256": "1fd8f36a4658a318842f6107b91ff4c619152e95ebfbef6f763324e4605ceced",
+      "report_sha256": "8d2bac66849522333d0832f5faf3415ba9f1fff6c7b581d6588c572af7959300",
+      "summary": {
+        "settled_bytes": {
+          "min": 243699712,
+          "median": 244172800,
+          "max": 246650880
+        },
+        "render_bytes": {
+          "min": 256801792,
+          "median": 260162560,
+          "max": 261064704
+        },
+        "launch_to_observed_render_ns": {
+          "min": 2446346964,
+          "median": 2485130111,
+          "max": 2502970264
+        },
+        "target_bytes": 250000000,
+        "at_or_below_target": true
+      },
+      "by_process": {
+        "tree": {
+          "Pss": {
+            "min": 243699712,
+            "median": 244172800,
+            "max": 246650880
+          },
+          "Anon": {
+            "min": 95113216,
+            "median": 95473664,
+            "max": 97939456
+          },
+          "File": {
+            "min": 146026496,
+            "median": 146509824,
+            "max": 146794496
+          },
+          "Shmem": {
+            "min": 2199552,
+            "median": 2199552,
+            "max": 2200576
+          }
+        },
+        "WebKitNetworkProcess": {
+          "Pss": {
+            "min": 19826688,
+            "median": 19930112,
+            "max": 20025344
+          },
+          "Anon": {
+            "min": 9887744,
+            "median": 10002432,
+            "max": 10006528
+          },
+          "File": {
+            "min": 9923584,
+            "median": 9938944,
+            "max": 10039296
+          },
+          "Shmem": {
+            "min": 0,
+            "median": 0,
+            "max": 0
+          }
+        },
+        "WebKitWebProcess": {
+          "Pss": {
+            "min": 124019712,
+            "median": 124234752,
+            "max": 126808064
+          },
+          "Anon": {
+            "min": 48914432,
+            "median": 49176576,
+            "max": 51666944
+          },
+          "File": {
+            "min": 75002880,
+            "median": 75081728,
+            "max": 75139072
+          },
+          "Shmem": {
+            "min": 2048,
+            "median": 2048,
+            "max": 2048
+          }
+        },
+        "junban-desktop": {
+          "Pss": {
+            "min": 99534848,
+            "median": 99817472,
+            "max": 100123648
+          },
+          "Anon": {
+            "min": 36081664,
+            "median": 36196352,
+            "max": 36290560
+          },
+          "File": {
+            "min": 61046784,
+            "median": 61382656,
+            "max": 61789184
+          },
+          "Shmem": {
+            "min": 2197504,
+            "median": 2197504,
+            "max": 2198528
+          }
+        }
+      }
+    },
+    "audit": {
+      "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+      "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+      "report_sha256": "3dfec984a4516470c03029a8c5af31810f2dd89db7d9780dfa6eed2f5c47ec44",
+      "summary": {
+        "settled_bytes": {
+          "min": 255090688,
+          "median": 255651840,
+          "max": 256320512
+        },
+        "render_bytes": {
+          "min": 269686784,
+          "median": 270528512,
+          "max": 271183872
+        },
+        "launch_to_observed_render_ns": {
+          "min": 2385598407,
+          "median": 2400261020,
+          "max": 2415635818
+        },
+        "target_bytes": 250000000,
+        "at_or_below_target": false
+      },
+      "by_process": {
+        "tree": {
+          "Pss": {
+            "min": 255090688,
+            "median": 255651840,
+            "max": 256320512
+          },
+          "Anon": {
+            "min": 97406976,
+            "median": 97685504,
+            "max": 97878016
+          },
+          "File": {
+            "min": 155205632,
+            "median": 155876352,
+            "max": 156241920
+          },
+          "Shmem": {
+            "min": 2199552,
+            "median": 2199552,
+            "max": 2200576
+          }
+        },
+        "WebKitNetworkProcess": {
+          "Pss": {
+            "min": 20475904,
+            "median": 20557824,
+            "max": 20708352
+          },
+          "Anon": {
+            "min": 9916416,
+            "median": 9990144,
+            "max": 9994240
+          },
+          "File": {
+            "min": 10557440,
+            "median": 10563584,
+            "max": 10718208
+          },
+          "Shmem": {
+            "min": 0,
+            "median": 0,
+            "max": 0
+          }
+        },
+        "WebKitWebProcess": {
+          "Pss": {
+            "min": 130588672,
+            "median": 130698240,
+            "max": 130735104
+          },
+          "Anon": {
+            "min": 51318784,
+            "median": 51494912,
+            "max": 51646464
+          },
+          "File": {
+            "min": 79086592,
+            "median": 79196160,
+            "max": 79267840
+          },
+          "Shmem": {
+            "min": 2048,
+            "median": 2048,
+            "max": 2048
+          }
+        },
+        "junban-desktop": {
+          "Pss": {
+            "min": 103879680,
+            "median": 104411136,
+            "max": 104913920
+          },
+          "Anon": {
+            "min": 35921920,
+            "median": 36298752,
+            "max": 36343808
+          },
+          "File": {
+            "min": 65559552,
+            "median": 66030592,
+            "max": 66371584
+          },
+          "Shmem": {
+            "min": 2197504,
+            "median": 2197504,
+            "max": 2198528
+          }
+        }
+      }
+    }
+  },
+  "arms": {
+    "published": {
+      "tree": {
+        "Pss": {
+          "min": 252798976,
+          "median": 255192064,
+          "max": 255512576
+        },
+        "Anon": {
+          "min": 95113216,
+          "median": 97484800,
+          "max": 97591296
+        },
+        "File": {
+          "min": 155326464,
+          "median": 155615232,
+          "max": 155746304
+        },
+        "Shmem": {
+          "min": 2199552,
+          "median": 2200576,
+          "max": 2200576
+        }
+      },
+      "WebKitNetworkProcess": {
+        "Pss": {
+          "min": 20435968,
+          "median": 20546560,
+          "max": 20573184
+        },
+        "Anon": {
+          "min": 9834496,
+          "median": 9850880,
+          "max": 9859072
+        },
+        "File": {
+          "min": 10576896,
+          "median": 10710016,
+          "max": 10722304
+        },
+        "Shmem": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        }
+      },
+      "WebKitWebProcess": {
+        "Pss": {
+          "min": 128291840,
+          "median": 130646016,
+          "max": 130917376
+        },
+        "Anon": {
+          "min": 49061888,
+          "median": 51437568,
+          "max": 51732480
+        },
+        "File": {
+          "min": 79182848,
+          "median": 79206400,
+          "max": 79299584
+        },
+        "Shmem": {
+          "min": 2048,
+          "median": 2048,
+          "max": 2048
+        }
+      },
+      "junban-desktop": {
+        "Pss": {
+          "min": 103701504,
+          "median": 104071168,
+          "max": 104430592
+        },
+        "Anon": {
+          "min": 36007936,
+          "median": 36216832,
+          "max": 36323328
+        },
+        "File": {
+          "min": 65495040,
+          "median": 65655808,
+          "max": 65950720
+        },
+        "Shmem": {
+          "min": 2197504,
+          "median": 2198528,
+          "max": 2198528
+        }
+      }
+    },
+    "rc": {
+      "tree": {
+        "Pss": {
+          "min": 254693376,
+          "median": 255499264,
+          "max": 256036864
+        },
+        "Anon": {
+          "min": 97374208,
+          "median": 97492992,
+          "max": 97636352
+        },
+        "File": {
+          "min": 155000832,
+          "median": 155759616,
+          "max": 156199936
+        },
+        "Shmem": {
+          "min": 2199552,
+          "median": 2200576,
+          "max": 2200576
+        }
+      },
+      "WebKitNetworkProcess": {
+        "Pss": {
+          "min": 20475904,
+          "median": 20553728,
+          "max": 20600832
+        },
+        "Anon": {
+          "min": 9846784,
+          "median": 9854976,
+          "max": 9863168
+        },
+        "File": {
+          "min": 10616832,
+          "median": 10702848,
+          "max": 10737664
+        },
+        "Shmem": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        }
+      },
+      "WebKitWebProcess": {
+        "Pss": {
+          "min": 130592768,
+          "median": 130690048,
+          "max": 130820096
+        },
+        "Anon": {
+          "min": 51359744,
+          "median": 51404800,
+          "max": 51613696
+        },
+        "File": {
+          "min": 79073280,
+          "median": 79287296,
+          "max": 79331328
+        },
+        "Shmem": {
+          "min": 2048,
+          "median": 2048,
+          "max": 2048
+        }
+      },
+      "junban-desktop": {
+        "Pss": {
+          "min": 103528448,
+          "median": 104279040,
+          "max": 104655872
+        },
+        "Anon": {
+          "min": 36020224,
+          "median": 36216832,
+          "max": 36294656
+        },
+        "File": {
+          "min": 65286144,
+          "median": 65793024,
+          "max": 66162688
+        },
+        "Shmem": {
+          "min": 2197504,
+          "median": 2198528,
+          "max": 2198528
+        }
+      }
+    },
+    "audit": {
+      "tree": {
+        "Pss": {
+          "min": 253287424,
+          "median": 255621120,
+          "max": 255929344
+        },
+        "Anon": {
+          "min": 95170560,
+          "median": 97583104,
+          "max": 97763328
+        },
+        "File": {
+          "min": 155254784,
+          "median": 155915264,
+          "max": 156006400
+        },
+        "Shmem": {
+          "min": 2199552,
+          "median": 2200576,
+          "max": 2200576
+        }
+      },
+      "WebKitNetworkProcess": {
+        "Pss": {
+          "min": 20433920,
+          "median": 20538368,
+          "max": 20581376
+        },
+        "Anon": {
+          "min": 9846784,
+          "median": 9863168,
+          "max": 9867264
+        },
+        "File": {
+          "min": 10570752,
+          "median": 10675200,
+          "max": 10714112
+        },
+        "Shmem": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        }
+      },
+      "WebKitWebProcess": {
+        "Pss": {
+          "min": 128537600,
+          "median": 130668544,
+          "max": 131018752
+        },
+        "Anon": {
+          "min": 49205248,
+          "median": 51523584,
+          "max": 51716096
+        },
+        "File": {
+          "min": 79134720,
+          "median": 79249408,
+          "max": 79330304
+        },
+        "Shmem": {
+          "min": 2048,
+          "median": 2048,
+          "max": 2048
+        }
+      },
+      "junban-desktop": {
+        "Pss": {
+          "min": 103943168,
+          "median": 104322048,
+          "max": 104657920
+        },
+        "Anon": {
+          "min": 36102144,
+          "median": 36196352,
+          "max": 36306944
+        },
+        "File": {
+          "min": 65549312,
+          "median": 65909760,
+          "max": 66152448
+        },
+        "Shmem": {
+          "min": 2197504,
+          "median": 2198528,
+          "max": 2198528
+        }
+      }
+    },
+    "shortAudit": {
+      "tree": {
+        "Pss": {
+          "min": 253325312,
+          "median": 255079424,
+          "max": 255391744
+        },
+        "Anon": {
+          "min": 95297536,
+          "median": 97464320,
+          "max": 97628160
+        },
+        "File": {
+          "min": 155251712,
+          "median": 155583488,
+          "max": 155827200
+        },
+        "Shmem": {
+          "min": 2199552,
+          "median": 2199552,
+          "max": 2200576
+        }
+      },
+      "WebKitNetworkProcess": {
+        "Pss": {
+          "min": 20423680,
+          "median": 20447232,
+          "max": 20554752
+        },
+        "Anon": {
+          "min": 9842688,
+          "median": 9859072,
+          "max": 9863168
+        },
+        "File": {
+          "min": 10564608,
+          "median": 10594304,
+          "max": 10699776
+        },
+        "Shmem": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        }
+      },
+      "WebKitWebProcess": {
+        "Pss": {
+          "min": 128408576,
+          "median": 130584576,
+          "max": 130703360
+        },
+        "Anon": {
+          "min": 49147904,
+          "median": 51449856,
+          "max": 51544064
+        },
+        "File": {
+          "min": 79090688,
+          "median": 79132672,
+          "max": 79258624
+        },
+        "Shmem": {
+          "min": 2048,
+          "median": 2048,
+          "max": 2048
+        }
+      },
+      "junban-desktop": {
+        "Pss": {
+          "min": 103879680,
+          "median": 104177664,
+          "max": 104370176
+        },
+        "Anon": {
+          "min": 36012032,
+          "median": 36171776,
+          "max": 36294656
+        },
+        "File": {
+          "min": 65576960,
+          "median": 65820672,
+          "max": 66000896
+        },
+        "Shmem": {
+          "min": 2197504,
+          "median": 2197504,
+          "max": 2198528
+        }
+      }
+    }
+  },
+  "paired_audit_minus_rc_bytes": [344064, 411648, -2749440, 335872, 693248],
+  "paired_delta_summary": {
+    "min": -2749440,
+    "median": 344064,
+    "max": 693248
+  },
+  "package_builds": {
+    "rc": {
+      "deb_sha256": "25704defebd9eaff29e97b52934baecb03b3a108f89f0b61d404c4beea8723fd",
+      "binary_sha256": "cd873b8c670bc4e0f5150bd58c43c9b5fe74bda3782b4ff40060b580b9b93fa1",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 82,
+      "revision": "78c6d1614525d5c13230d1bcec749b79f71ada15",
+      "payload_files": 82,
+      "total_bytes": 129747641,
+      "groups": {
+        "usr/bin/junban-desktop": [1, 56342904],
+        "usr/bin/junban-plugin-host": [1, 16483232],
+        "other/.desktop": [1, 215],
+        "other/.png": [6, 22419],
+        "other/.txt": [1, 608],
+        "other/.html": [2, 1529],
+        "other/.svg": [1, 613],
+        "assets/.js": [60, 6558922],
+        "assets/.mjs": [2, 49119],
+        "assets/.onnx": [1, 2327524],
+        "assets/.data": [1, 18077249],
+        "assets/.wasm": [3, 29748902],
+        "assets/.css": [1, 112217],
+        "other/.json": [1, 22188]
+      },
+      "largest_assets": [
+        [18077249, "piper_phonemize-CobbV0n5.data"],
+        [14848852, "ort-wasm-simd-threaded-qh98TCA_.wasm"],
+        [14264838, "ort-wasm-simd-threaded-4byDm7i3.wasm"],
+        [2327524, "silero_vad_v5-Dt9-bTDn.onnx"],
+        [1330122, "kokoro-B-PNQoaf.js"],
+        [1329920, "kokoro-b8stq_qQ.js"],
+        [635212, "piper_phonemize-DqQsg3fG.wasm"],
+        [598791, "main-BjzNEHNX.js"],
+        [524428, "transformers.web-B2eQ_X8O.js"],
+        [521785, "transformers.web-CRVo2NTj.js"],
+        [486106, "transformers.web-CqJE59x5.js"],
+        [434501, "dist-CIBWLyqC.js"]
+      ],
+      "needed": [
+        "libgdk-3.so.0",
+        "libgdk_pixbuf-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libcairo.so.2",
+        "libdbus-1.so.3",
+        "libwebkit2gtk-4.1.so.0",
+        "libgtk-3.so.0",
+        "libsoup-3.0.so.0",
+        "libgio-2.0.so.0",
+        "libjavascriptcoregtk-4.1.so.0",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ]
+    },
+    "audit": {
+      "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+      "binary_sha256": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 99,
+      "revision": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+      "payload_files": 99,
+      "total_bytes": 130219426,
+      "groups": {
+        "usr/bin/junban-desktop": [1, 56341496],
+        "usr/bin/junban-plugin-host": [1, 16483296],
+        "other/.desktop": [1, 215],
+        "other/.png": [6, 22419],
+        "other/.txt": [17, 462106],
+        "other/.html": [2, 1529],
+        "other/.svg": [1, 613],
+        "other/.json": [2, 34007],
+        "assets/.js": [60, 6558776],
+        "assets/.mjs": [2, 49119],
+        "assets/.onnx": [1, 2327524],
+        "assets/.data": [1, 18077249],
+        "assets/.css": [1, 112175],
+        "assets/.wasm": [3, 29748902]
+      },
+      "largest_assets": [
+        [18077249, "piper_phonemize-CobbV0n5.data"],
+        [14848852, "ort-wasm-simd-threaded-qh98TCA_.wasm"],
+        [14264838, "ort-wasm-simd-threaded-4byDm7i3.wasm"],
+        [2327524, "silero_vad_v5-Dt9-bTDn.onnx"],
+        [1330122, "kokoro-B-PNQoaf.js"],
+        [1329920, "kokoro-b8stq_qQ.js"],
+        [635212, "piper_phonemize-DqQsg3fG.wasm"],
+        [598643, "main-8IU1_3Vv.js"],
+        [524428, "transformers.web-B2eQ_X8O.js"],
+        [521785, "transformers.web-CRVo2NTj.js"],
+        [486106, "transformers.web-CqJE59x5.js"],
+        [434501, "dist-CIBWLyqC.js"]
+      ],
+      "needed": [
+        "libgdk-3.so.0",
+        "libgdk_pixbuf-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libcairo.so.2",
+        "libdbus-1.so.3",
+        "libwebkit2gtk-4.1.so.0",
+        "libgtk-3.so.0",
+        "libsoup-3.0.so.0",
+        "libgio-2.0.so.0",
+        "libjavascriptcoregtk-4.1.so.0",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ]
+    },
+    "published": {
+      "deb_sha256": "1fd8f36a4658a318842f6107b91ff4c619152e95ebfbef6f763324e4605ceced",
+      "binary_sha256": "57ebfec16b02e1a150ac7831d1c7da74fb2e7a92e63205926c35099619676247",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 82,
+      "revision": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+      "payload_files": 82,
+      "total_bytes": 129705062,
+      "groups": {
+        "usr/bin/junban-desktop": [1, 56300792],
+        "usr/bin/junban-plugin-host": [1, 16483296],
+        "other/.desktop": [1, 215],
+        "other/.png": [6, 22419],
+        "other/.txt": [1, 608],
+        "other/.html": [2, 1529],
+        "other/.svg": [1, 613],
+        "assets/.js": [60, 6558391],
+        "assets/.mjs": [2, 49119],
+        "assets/.onnx": [1, 2327524],
+        "assets/.data": [1, 18077249],
+        "assets/.wasm": [3, 29748902],
+        "assets/.css": [1, 112217],
+        "other/.json": [1, 22188]
+      },
+      "largest_assets": [
+        [18077249, "piper_phonemize-CobbV0n5.data"],
+        [14848852, "ort-wasm-simd-threaded-qh98TCA_.wasm"],
+        [14264838, "ort-wasm-simd-threaded-4byDm7i3.wasm"],
+        [2327524, "silero_vad_v5-Dt9-bTDn.onnx"],
+        [1330122, "kokoro-B-PNQoaf.js"],
+        [1329920, "kokoro-b8stq_qQ.js"],
+        [635212, "piper_phonemize-DqQsg3fG.wasm"],
+        [598260, "main-Rr-gpXjX.js"],
+        [524428, "transformers.web-B2eQ_X8O.js"],
+        [521785, "transformers.web-CRVo2NTj.js"],
+        [486106, "transformers.web-CqJE59x5.js"],
+        [434501, "dist-CIBWLyqC.js"]
+      ],
+      "needed": [
+        "libgdk-3.so.0",
+        "libgdk_pixbuf-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libcairo.so.2",
+        "libdbus-1.so.3",
+        "libwebkit2gtk-4.1.so.0",
+        "libgtk-3.so.0",
+        "libsoup-3.0.so.0",
+        "libgio-2.0.so.0",
+        "libjavascriptcoregtk-4.1.so.0",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ]
+    }
+  },
+  "same_session_runtime_bytes": 82,
+  "short_runtime_bytes": 54,
+  "equal_install_path_bytes": {
+    "rc": 47,
+    "audit": 47,
+    "published": 47
+  },
+  "shell_atk_socket_too_long_count": {
+    "published_historical": 1,
+    "audit_historical": 1,
+    "long_matched": 1,
+    "short_audit": 0
+  },
+  "by_mapping_category": {
+    "published": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 88064
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 11892736
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 2789376
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 125952
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 5437440
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 83968
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 55760896
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 37521408
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 998400
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 970752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 35100672
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 112640
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 17418240
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 26798080
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 669696
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "installed executable",
+        "median_pss_bytes": 24432640
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named file",
+        "median_pss_bytes": 34299904
+      }
+    ],
+    "rc": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 88064
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 11892736
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 2793472
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 124928
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 5433344
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 86016
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 55760896
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 37488640
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 974848
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 970752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 35189760
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 116736
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 17418240
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 26798080
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 657408
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "installed executable",
+        "median_pss_bytes": 24662016
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named file",
+        "median_pss_bytes": 34233344
+      }
+    ],
+    "audit": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 84992
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 11892736
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 2801664
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 125952
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 5412864
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 87040
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 55728128
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 37607424
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 999424
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 970752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 35138560
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 117760
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 17451008
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 26777600
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 672768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "installed executable",
+        "median_pss_bytes": 24760320
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named file",
+        "median_pss_bytes": 34294784
+      }
+    ],
+    "shortAudit": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 89088
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 11892736
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 2797568
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 120832
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 5331968
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 90112
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 55760896
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 37533696
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 997376
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named caches",
+        "median_pss_bytes": 970752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "other named file",
+        "median_pss_bytes": 35039232
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "AT-SPI and ATK",
+        "median_pss_bytes": 120832
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "WebKit and JavaScriptCore",
+        "median_pss_bytes": 17418240
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "anonymous, device, shmem or unclassified private path",
+        "median_pss_bytes": 26753024
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "fonts, text libraries and font caches",
+        "median_pss_bytes": 641024
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "installed executable",
+        "median_pss_bytes": 24768512
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named caches",
+        "median_pss_bytes": 32768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "other named file",
+        "median_pss_bytes": 34131968
+      }
+    ]
+  },
+  "largest_named_mappings_per_process": {
+    "published": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 9719808
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 2152448
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+        "median_pss_bytes": 646144
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 249856
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6",
+        "median_pss_bytes": 224256
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.35",
+        "median_pss_bytes": 210944
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgcrypt.so.20.7.0",
+        "median_pss_bytes": 193536
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0",
+        "median_pss_bytes": 171008
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 168960
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8",
+        "median_pss_bytes": 167936
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 154624
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libglycin-2.so.0",
+        "median_pss_bytes": 151552
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 41188352
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 14531584
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3329024
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicudata.so.78.2",
+        "median_pss_bytes": 1925120
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 1404928
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0.2802.0",
+        "median_pss_bytes": 1101824
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 879616
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+        "median_pss_bytes": 464896
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 368640
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "$PACKAGE/usr/bin/junban-desktop",
+        "median_pss_bytes": 24432640
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 12028928
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 5389312
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3982336
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/dev/nvidiactl",
+        "median_pss_bytes": 3289088
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 2181120
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 352256
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+        "median_pss_bytes": 310272
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+        "median_pss_bytes": 299008
+      }
+    ],
+    "rc": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 9719808
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 2152448
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+        "median_pss_bytes": 646144
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 249856
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6",
+        "median_pss_bytes": 224256
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.35",
+        "median_pss_bytes": 209920
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgcrypt.so.20.7.0",
+        "median_pss_bytes": 193536
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0",
+        "median_pss_bytes": 171008
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8",
+        "median_pss_bytes": 169984
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 167936
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 154624
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libglycin-2.so.0",
+        "median_pss_bytes": 150528
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 41188352
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 14531584
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3329024
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicudata.so.78.2",
+        "median_pss_bytes": 1925120
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 1404928
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0.2802.0",
+        "median_pss_bytes": 1101824
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 879616
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+        "median_pss_bytes": 458752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 364544
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "$PACKAGE/usr/bin/junban-desktop",
+        "median_pss_bytes": 24662016
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 12028928
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 5389312
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3982336
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/dev/nvidiactl",
+        "median_pss_bytes": 3289088
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 2180096
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 354304
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+        "median_pss_bytes": 288768
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+        "median_pss_bytes": 274432
+      }
+    ],
+    "audit": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 9719808
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 2152448
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+        "median_pss_bytes": 646144
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 249856
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6",
+        "median_pss_bytes": 224256
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.35",
+        "median_pss_bytes": 210944
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgcrypt.so.20.7.0",
+        "median_pss_bytes": 193536
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0",
+        "median_pss_bytes": 171008
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8",
+        "median_pss_bytes": 169984
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 168960
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 154624
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libglycin-2.so.0",
+        "median_pss_bytes": 151552
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 41155584
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 14531584
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3329024
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicudata.so.78.2",
+        "median_pss_bytes": 1925120
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 1404928
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0.2802.0",
+        "median_pss_bytes": 1101824
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 879616
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+        "median_pss_bytes": 466944
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 371712
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "$PACKAGE/usr/bin/junban-desktop",
+        "median_pss_bytes": 24760320
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 12061696
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9092096
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 5389312
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3982336
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/dev/nvidiactl",
+        "median_pss_bytes": 3289088
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 2181120
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 382976
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+        "median_pss_bytes": 311296
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+        "median_pss_bytes": 288768
+      }
+    ],
+    "shortAudit": [
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 9719808
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 2152448
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+        "median_pss_bytes": 635904
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 249856
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6",
+        "median_pss_bytes": 224256
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgcrypt.so.20.7.0",
+        "median_pss_bytes": 208896
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.35",
+        "median_pss_bytes": 206848
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 168960
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8",
+        "median_pss_bytes": 167936
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0",
+        "median_pss_bytes": 164864
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 154624
+      },
+      {
+        "process": "WebKitNetworkProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libglycin-2.so.0",
+        "median_pss_bytes": 147456
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 41188352
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 14531584
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9085952
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3306496
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicudata.so.78.2",
+        "median_pss_bytes": 1925120
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicui18n.so.78.2",
+        "median_pss_bytes": 1404928
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0.2802.0",
+        "median_pss_bytes": 1098752
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libicuuc.so.78.2",
+        "median_pss_bytes": 875520
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+        "median_pss_bytes": 472064
+      },
+      {
+        "process": "WebKitWebProcess",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 372736
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "$PACKAGE/usr/bin/junban-desktop",
+        "median_pss_bytes": 24768512
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+        "median_pss_bytes": 12028928
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libLLVM.so.21.1",
+        "median_pss_bytes": 11180032
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.595.99.02",
+        "median_pss_bytes": 9085952
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libjavascriptcoregtk-4.1.so.0.10.14",
+        "median_pss_bytes": 5389312
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+        "median_pss_bytes": 3914752
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/dev/nvidiactl",
+        "median_pss_bytes": 3289088
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2420.32",
+        "median_pss_bytes": 2181120
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgallium-26.0.8-1ubuntu0.3.so",
+        "median_pss_bytes": 1783808
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+        "median_pss_bytes": 358400
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+        "median_pss_bytes": 324608
+      },
+      {
+        "process": "junban-desktop",
+        "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+        "median_pss_bytes": 295936
+      }
+    ]
+  },
+  "seed": {
+    "seed": ["Baseline apricot", "Measured persimmon"],
+    "seed_cli_sha256": "382c1a75f9391264e231b1cfebc4279f04dd161d7a63a21d2c1bbd62bec27519",
+    "seed_file_hashes": [
+      "33316af1944b61d6ea1d130ac14e2d94f985a66714a9502e1d84776b51b9b348",
+      "62b3c06dbd8f673549866ed45399fcdd01c58af2289cfbe5b34a91e53158b796",
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ]
+  },
+  "driver_sha256": {
+    "original.py": "6d6810e5b57ca8bccee66fd2a8871e13d2c141d0dd831381ce3a1895e04da2a7",
+    "private.sh": "e3f52f73244679f1c33bf113158f0633465f7770ed82eac6828a6d597ae1d517",
+    "paired.py": "60fbcef9b69ade2ef0f9a9c8614433e1a0887cfe931165de0e33363ebbc54c46",
+    "maps.py": "8b8380ee846ce807ad12a214c30aa8e28968f00d097d6ad8fade92dc1f545d74",
+    "accounting.py": "42868c5cfe073b5f6b9a78c6139cc70a58ed490edd823f95343e329b1b50e792",
+    "linux.py": "0529673724e7f3f627711e264d4cad9ef0b6e9933307b4bf7bd59198b3cb5c2b",
+    "extension.js": "d126bfd2e60b53e3f6cb25dcd5a0e84d6bcbcf3f64fe715c57e2e6fd6738826f"
+  },
+  "target_met": {
+    "published": false,
+    "rc": false,
+    "audit": false,
+    "shortAudit": false
+  },
+  "largest_mapping_deltas_audit_minus_rc": [
+    {
+      "process": "junban-desktop",
+      "mapping": "$PACKAGE/usr/bin/junban-desktop",
+      "delta_median_pss_bytes": 98304
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": -64512
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+      "delta_median_pss_bytes": 36864
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+      "delta_median_pss_bytes": 32768
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+      "delta_median_pss_bytes": -32768
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+      "delta_median_pss_bytes": 28672
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libpixman-1.so.0.46.4",
+      "delta_median_pss_bytes": -26624
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": 18432
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": 18432
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0.0.0",
+      "delta_median_pss_bytes": 14336
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebp.so.7.1.10",
+      "delta_median_pss_bytes": -11264
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgstaudio-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": -10240
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/liborc-0.4.so.0.42.0",
+      "delta_median_pss_bytes": -8192
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+      "delta_median_pss_bytes": 8192
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0.0.0",
+      "delta_median_pss_bytes": 7168
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgstaudio-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": 7168
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+      "delta_median_pss_bytes": 7168
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/liborc-0.4.so.0.42.0",
+      "delta_median_pss_bytes": -6144
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgsttag-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": 5120
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebp.so.7.1.10",
+      "delta_median_pss_bytes": 5120
+    }
+  ],
+  "largest_mapping_deltas_rc_minus_published": [
+    {
+      "process": "junban-desktop",
+      "mapping": "$PACKAGE/usr/bin/junban-desktop",
+      "delta_median_pss_bytes": 229376
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": 66560
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+      "delta_median_pss_bytes": -24576
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/liborc-0.4.so.0.42.0",
+      "delta_median_pss_bytes": -23552
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": -21504
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": -18432
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": -18432
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": 18432
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libedit.so.2.0.76",
+      "delta_median_pss_bytes": -16384
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libbrotlienc.so.1.2.0",
+      "delta_median_pss_bytes": 15360
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libsoup-3.0.so.0.7.4",
+      "delta_median_pss_bytes": 13312
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libdrm_intel.so.1.131.0",
+      "delta_median_pss_bytes": -9216
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libpixman-1.so.0.46.4",
+      "delta_median_pss_bytes": 9216
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libsoup-3.0.so.0.7.4",
+      "delta_median_pss_bytes": -8192
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libxslt.so.1.1.45",
+      "delta_median_pss_bytes": 6144
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgstaudio-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": -6144
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libunistring.so.5.2.0",
+      "delta_median_pss_bytes": 6144
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+      "delta_median_pss_bytes": -6144
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libbrotlienc.so.1.2.0",
+      "delta_median_pss_bytes": -5120
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebp.so.7.1.10",
+      "delta_median_pss_bytes": -5120
+    }
+  ],
+  "largest_mapping_deltas_shortAudit_minus_audit": [
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+      "delta_median_pss_bytes": -67584
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": 35840
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+      "delta_median_pss_bytes": -32768
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0.21.10",
+      "delta_median_pss_bytes": 32768
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.595.99.02",
+      "delta_median_pss_bytes": -24576
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.595.99.02",
+      "delta_median_pss_bytes": -22528
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgsttag-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": 21504
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": -18432
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9",
+      "delta_median_pss_bytes": -18432
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0.0.0",
+      "delta_median_pss_bytes": -18432
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libGL.so.1.7.0",
+      "delta_median_pss_bytes": 16384
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgcrypt.so.20.7.0",
+      "delta_median_pss_bytes": 15360
+    },
+    {
+      "process": "WebKitWebProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgstpbutils-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": -15360
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgdk-3.so.0.2420.32",
+      "delta_median_pss_bytes": -15360
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libepoxy.so.0.0.0",
+      "delta_median_pss_bytes": -14336
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libgstaudio-1.0.so.0.2802.0",
+      "delta_median_pss_bytes": -13312
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libnettle.so.8.11",
+      "delta_median_pss_bytes": -10240
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libsoup-3.0.so.0.7.4",
+      "delta_median_pss_bytes": -10240
+    },
+    {
+      "process": "WebKitNetworkProcess",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+      "delta_median_pss_bytes": -10240
+    },
+    {
+      "process": "junban-desktop",
+      "mapping": "/usr/lib/x86_64-linux-gnu/libpixman-1.so.0.46.4",
+      "delta_median_pss_bytes": 9216
+    }
+  ],
+  "long_raw_sha256_uncompressed": "1166f804a71db10f75bcddcea643ae520a9723f1f7afa2b4baedca00fe478f13",
+  "short_raw_sha256_uncompressed": "f410f9ad4de26da0976f995c7f3eb5baaae807d232cf6754471ff827055ffc94"
+}

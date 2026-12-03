@@ -34,10 +34,13 @@ hosted() (
     if [[ ! -s $R1_RUN/hosted-observations.jsonl ]] || grep -q 'INCOMPLETE:' "$R1_RUN/hosted-observations.jsonl"; then failed=1; fi
     exit "$failed"
 )
+record hosted-startup python3 "$PROTOCOL/hosted-startup.py"
 record hosted hosted "$R1_RUN/web" defects provider circuit overlays hosted-extra
 record hosted-optional hosted "$R1_RUN/web-optional" chat
 record approved bash "$PROTOCOL/visual-axe.sh"
 record workflows bash "$PROTOCOL/workflows.sh"
+record restored-browser bash "$PROTOCOL/restored.sh" browser
+record restored-rust bash "$PROTOCOL/restored.sh" rust
 record supplementary bash "$PROTOCOL/supplementary.sh"
 prefix=$(mktemp -d "$INSTALL_TEMPLATE"); trap 'rm -rf --one-file-system -- "$prefix"' EXIT
 [[ $(stat -c %a "$prefix") == 700 ]]; bash scripts/desktop-qa/install-prefix.sh "$DEB" "$prefix/root" > "$R1_RUN/install.log" 2>&1

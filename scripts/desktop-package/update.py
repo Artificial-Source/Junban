@@ -229,6 +229,9 @@ def installed_stage(name, owner, ui, feed, result):
                     DOWNLOAD_FAILURE, "Downloading", "Check for updates",
                 ) if ui.query(pid, text, prefix=True)
             ]
+        elif platform.system() == "Windows":
+            from windows_handoff import observe
+            diagnostic["windows_handoff"] = observe(owner, result)
         raise
 
 
@@ -359,7 +362,7 @@ def main():
     except HostedUiUnavailable as error:
         result["status"] = "not_observed_hosted_runner_limit"
         result["limitation"] = str(error)
-        print(f"::warning::{error}; installed update interaction was not observed")
+        raise
     finally:
         evidence(args.output, result)
         print(json.dumps({k: v for k, v in result.items() if k not in ("installed_a", "expected_b")}, indent=2))

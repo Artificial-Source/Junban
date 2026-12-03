@@ -1,4 +1,4 @@
-import { authenticatedJson, type MutationResponse } from "./client";
+import { authenticatedJson, createTimeBlock } from "./client";
 import type { components } from "./generated";
 
 export type SchedulePreview = components["schemas"]["SchedulePreviewResponse"];
@@ -12,11 +12,8 @@ export function previewSchedule(date: string, signal: AbortSignal) {
 
 export function applyScheduledBlock(preview: SchedulePreview, index: number, operationId: string) {
   const { task_id, title, date, start, end, time_zone } = preview.proposed_blocks[index]!;
-  return authenticatedJson<MutationResponse>("/api/v1/time-blocks", {
-    method: "POST",
-    operationId,
-    headers: { "X-Junban-Event-Epoch": preview.event_epoch },
-    body: {
+  return createTimeBlock(
+    {
       task_id,
       title,
       date,
@@ -25,5 +22,7 @@ export function applyScheduledBlock(preview: SchedulePreview, index: number, ope
       time_zone,
       expected_schedule_revision: preview.revision + index,
     },
-  });
+    operationId,
+    preview.event_epoch,
+  );
 }

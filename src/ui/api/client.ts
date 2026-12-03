@@ -1101,8 +1101,14 @@ export async function listTimeBlocks(
 export async function createTimeBlock(
   body: CreateTimeBlockRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/time-blocks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/time-blocks", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function patchTimeBlock(

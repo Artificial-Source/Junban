@@ -656,7 +656,9 @@ pub struct ExtractedTaskPreview {
 
 #[utoipa::path(post, path = "/api/v1/tasks/extract-preview", operation_id = "preview_extracted_tasks",
     request_body = ExtractPreviewRequest, responses((status = 200, body = Vec<ExtractedTaskPreview>),
-        (status = 413, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
+        (status = 400, body = crate::error::ErrorEnvelope), (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope), (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, description = "Too many action items (too_many_actions)", body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
 pub async fn preview_extracted_tasks(
     Extension(request_id): Extension<RequestId>,
     payload: Result<Json<ExtractPreviewRequest>, JsonRejection>,
@@ -1094,7 +1096,9 @@ pub struct LocalModelActionRequest {
 #[utoipa::path(post, path = "/api/v1/ai/providers/lm_studio/model-action",
     operation_id = "lm_studio_model_action", request_body = LocalModelActionRequest,
     responses((status = 204, description = "Model state confirmed"), (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 403, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)),
+        (status = 400, body = crate::error::ErrorEnvelope), (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope), (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)),
     security(("bearer_auth" = [])))]
 pub async fn lm_studio_model_action(
     State(state): State<ServerState>,

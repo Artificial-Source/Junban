@@ -302,8 +302,6 @@ describe("settings parity integrations", () => {
   ] as const)(
     "applies the %s workspace without resetting independent workflow choices",
     async (preset, views, nudges, power) => {
-      settingsSnapshot.workflow.comments_enabled = false;
-      settingsSnapshot.planning.capacity_minutes = 180;
       act(() => root.render(<FeaturesTab onOpenAiSettings={vi.fn()} />));
       const disclosure = container.querySelector("details")!;
       await act(async () => {
@@ -313,21 +311,18 @@ describe("settings parity integrations", () => {
       const form = container.querySelector<HTMLFormElement>('form[aria-label="Workspace setup"]')!;
       act(() => form.querySelector<HTMLInputElement>(`input[value="${preset}"]`)!.click());
       await act(async () => form.requestSubmit());
-      expect(settingsSnapshot.visible_views).toEqual(views);
-      const activeNudges = settingsSnapshot.features.nudges_enabled
-        ? settingsSnapshot.planning.nudge_rules
-            .filter((rule) => rule.enabled)
-            .map((rule) => rule.kind)
-        : [];
-      expect(activeNudges).toEqual(nudges);
-      expect(settingsSnapshot.workflow).toMatchObject({
-        chords_enabled: power,
-        filters_enabled: power,
-        comments_enabled: false,
+      // This session still sees the original 480-minute capacity. The write must not
+      // contain that stale value or any other section the preset doesn't own.
+      expect(saveSettings.mock.lastCall?.[0]).toEqual({
+        fields: {
+          eat_the_frog_enabled: power,
+          nudges_enabled: preset !== "minimal",
+          ...(preset !== "minimal" && { enabled_nudges: nudges }),
+        },
+        ...(power && { frog_morning_only: true }),
+        visible_views: views,
+        workflow: { chords_enabled: power, filters_enabled: power },
       });
-      expect(settingsSnapshot.features.eat_the_frog_enabled).toBe(power);
-      expect(settingsSnapshot.frog_morning_only).toBe(power);
-      expect(settingsSnapshot.planning.capacity_minutes).toBe(180);
     },
   );
 

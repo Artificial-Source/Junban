@@ -27,9 +27,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::schedule_preview::{DaySchedule, minutes_to_time, occupied_intervals_for_day};
+use crate::schedule_preview::{DaySchedule, minutes_to_time};
 #[cfg(test)]
-use crate::schedule_preview::{clamp_and_merge_intervals, find_gap_for_duration};
+use crate::schedule_preview::{find_gap_for_duration, occupied_intervals_for_day};
 #[cfg(test)]
 use junban_domain::MAX_ENTITY_NAME_CHARS;
 
@@ -1823,10 +1823,6 @@ async fn exec_recall_memories<R: Repository, E: EventSink>(
 
 // ── Scheduling preview + exact apply ────────────────────────────────────────
 
-/// Documented fallback work window when `settings.planning.work_hours` is unset.
-const DEFAULT_WORK_HOURS_START_MINUTE: u16 = 9 * 60;
-const DEFAULT_WORK_HOURS_END_MINUTE: u16 = 17 * 60;
-
 async fn load_work_hours_snapshot<R: Repository, E: EventSink>(
     service: &JunbanService<R, E>,
     ctx: &ToolExecContext,
@@ -1835,17 +1831,10 @@ async fn load_work_hours_snapshot<R: Repository, E: EventSink>(
         Some(configured) => configured,
         None => service.get_settings().await?.planning.work_hours,
     };
-    match configured {
-        Some(hours) => Ok((hours, false)),
-        None => Ok((
-            WorkHours::new(
-                DEFAULT_WORK_HOURS_START_MINUTE,
-                DEFAULT_WORK_HOURS_END_MINUTE,
-            )
-            .expect("default work hours are valid"),
-            true,
-        )),
-    }
+    Ok((
+        configured.unwrap_or(WorkHours::DEFAULT),
+        configured.is_none(),
+    ))
 }
 
 async fn exec_schedule_preview<R: Repository, E: EventSink>(
@@ -1867,7 +1856,7 @@ async fn exec_schedule_preview<R: Repository, E: EventSink>(
         Ok(page) => page,
         Err(error) => return map_app_error(tool, error),
     };
-    let page = match service.list_timeblocking_range(date, date).await {
+    let mut schedule = match DaySchedule::load(service, date, work_hours, ctx.zone()).await {
         Ok(page) => page,
         Err(error) => return map_app_error(tool, error),
     };
@@ -1876,10 +1865,8 @@ async fn exec_schedule_preview<R: Repository, E: EventSink>(
     } else {
         &[]
     };
-    let mut schedule = DaySchedule::new(date, work_hours, &page);
     schedule.fill(
         overdue.iter().chain(&plan.focus_tasks),
-        ctx.zone_name().as_str(),
         30,
         AI_TOOL_AUTO_SCHEDULE_BLOCKS_MAX,
     );
@@ -1893,8 +1880,8 @@ async fn exec_schedule_preview<R: Repository, E: EventSink>(
             "proposed_blocks": proposed,
             "capacity_minutes": plan.capacity_minutes,
             "estimated_total_minutes": plan.estimated_total_minutes,
-            "existing_block_count": page.blocks.len(),
-            "existing_slot_count": page.slots.len(),
+            "existing_block_count": schedule.block_count,
+            "existing_slot_count": schedule.slot_count,
             "work_hours": {
                 "start_minute": work_hours.start_minute,
                 "end_minute": work_hours.end_minute,
@@ -2381,10 +2368,9 @@ async fn exec_availability<R: Repository, E: EventSink>(
         Ok(value) => value,
         Err(error) => return map_app_error("timeblocking_get_availability", error),
     };
-    match service.list_timeblocking_range(date, date).await {
-        Ok(page) => {
-            let occupied = occupied_intervals_for_day(date, &page.blocks, &page.slots, work_hours);
-            let intervals = free_intervals_from_occupied(date, &occupied, work_hours);
+    match DaySchedule::load(service, date, work_hours, ctx.zone()).await {
+        Ok(day) => {
+            let intervals = free_intervals_from_occupied(date, &day.occupied, work_hours);
             ToolResultEnvelope::success(
                 "timeblocking_get_availability",
                 json!({
@@ -2395,7 +2381,7 @@ async fn exec_availability<R: Repository, E: EventSink>(
                         "end_minute": work_hours.end_minute,
                         "defaulted": work_hours_defaulted,
                     },
-                    "revision": page.revision,
+                    "revision": day.revision,
                 }),
             )
         }
@@ -3910,7 +3896,15 @@ mod tests {
             revision: 1,
         };
 
-        let occupied = occupied_intervals_for_day(date, &[block], &[slot], work);
+        let occupied = occupied_intervals_for_day(
+            date,
+            &TimeZone::UTC,
+            work,
+            vec![
+                block.range.instants().unwrap(),
+                slot.range.instants().unwrap(),
+            ],
+        );
         assert_eq!(
             occupied,
             vec![
@@ -3952,13 +3946,16 @@ mod tests {
         assert_eq!(just_over.0, Time::constant(12, 0, 0, 0));
 
         // Adjacent intervals merge.
-        let merged = clamp_and_merge_intervals(
-            vec![
-                (Time::constant(9, 0, 0, 0), Time::constant(10, 0, 0, 0)),
-                (Time::constant(10, 0, 0, 0), Time::constant(11, 0, 0, 0)),
-            ],
-            Time::constant(9, 0, 0, 0),
-            Time::constant(17, 0, 0, 0),
+        let utc = |hour, minute| {
+            TimeZone::UTC
+                .to_timestamp(date.at(hour, minute, 0, 0))
+                .unwrap()
+        };
+        let merged = occupied_intervals_for_day(
+            date,
+            &TimeZone::UTC,
+            work,
+            vec![(utc(9, 0), utc(10, 0)), (utc(10, 0), utc(11, 0))],
         );
         assert_eq!(
             merged,
@@ -3966,11 +3963,8 @@ mod tests {
         );
 
         // Boundary clamp drops out-of-window occupancy.
-        let clamped = clamp_and_merge_intervals(
-            vec![(Time::constant(8, 0, 0, 0), Time::constant(9, 30, 0, 0))],
-            Time::constant(9, 0, 0, 0),
-            Time::constant(17, 0, 0, 0),
-        );
+        let clamped =
+            occupied_intervals_for_day(date, &TimeZone::UTC, work, vec![(utc(8, 0), utc(9, 30))]);
         assert_eq!(
             clamped,
             vec![(Time::constant(9, 0, 0, 0), Time::constant(9, 30, 0, 0))]

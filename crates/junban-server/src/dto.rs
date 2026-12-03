@@ -1588,17 +1588,7 @@ impl From<TimeBlock> for TimeBlockDto {
     fn from(block: TimeBlock) -> Self {
         let id = block.id.to_string();
         let occurrence_key = format!("{id}:{}", block.range.date);
-        let instants = block.range.time_zone.resolve().ok().and_then(|zone| {
-            let resolve = |time| {
-                zone.to_zoned_datetime(block.range.date.to_datetime(time))
-                    .ok()
-                    .map(|zoned| zoned.timestamp())
-            };
-            let start = resolve(block.range.start)?;
-            let end = resolve(block.range.end)?;
-            (start < end).then_some((start, end))
-        });
-        let (start_at, end_at) = instants.unzip();
+        let (start_at, end_at) = block.range.instants().unzip();
         Self {
             id,
             occurrence_key,
@@ -3766,7 +3756,39 @@ impl From<AppSettings> for AppSettingsResponse {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SettingsFieldsDto {
+    pub theme: Option<ThemeDto>,
+    #[schema(value_type = Option<String>)]
+    pub accent: Option<HexColor>,
+    pub work_start_minute: Option<u16>,
+    pub work_end_minute: Option<u16>,
+    pub nudges_enabled: Option<bool>,
+    pub eat_the_frog_enabled: Option<bool>,
+    /// Replace which rules are enabled, preserving their thresholds.
+    pub enabled_nudges: Option<Vec<NudgeRuleKindDto>>,
+}
+
+impl From<SettingsFieldsDto> for junban_domain::SettingsFields {
+    fn from(fields: SettingsFieldsDto) -> Self {
+        Self {
+            theme: fields.theme.map(Into::into),
+            accent: fields.accent,
+            work_start_minute: fields.work_start_minute,
+            work_end_minute: fields.work_end_minute,
+            nudges_enabled: fields.nudges_enabled,
+            eat_the_frog_enabled: fields.eat_the_frog_enabled,
+            enabled_nudges: fields
+                .enabled_nudges
+                .map(|kinds| kinds.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PatchSettingsRequest {
+    /// Change only the supplied controls, after applying any full sections.
+    pub fields: Option<SettingsFieldsDto>,
     #[serde(default)]
     pub appearance: Option<AppearanceSettingsDto>,
     #[serde(default)]
@@ -3902,6 +3924,7 @@ impl PatchSettingsRequest {
             })
             .transpose()?;
         let patch = SettingsPatch {
+            fields: self.fields.map(Into::into),
             capture_shortcut: None,
             appearance,
             date_time,

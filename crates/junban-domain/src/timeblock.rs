@@ -46,6 +46,14 @@ impl CivilTimeRange {
         Ok(range)
     }
 
+    /// Resolve both endpoints using the same compatible DST rule as task due times.
+    pub fn instants(&self) -> Option<(Timestamp, Timestamp)> {
+        let zone = self.time_zone.resolve().ok()?;
+        let start = zone.to_timestamp(self.date.to_datetime(self.start)).ok()?;
+        let end = zone.to_timestamp(self.date.to_datetime(self.end)).ok()?;
+        (start < end).then_some((start, end))
+    }
+
     /// Rejects same-day ranges where end is not strictly after start.
     ///
     /// Public/serde construction can bypass [`Self::new`]; call this before any

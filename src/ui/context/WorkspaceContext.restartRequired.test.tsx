@@ -34,6 +34,7 @@ const subscribeToEventsMock = vi.fn(
 
 const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
   projects: [],
+  project_progress: [],
   sections: [],
   tags: [],
   templates: [],

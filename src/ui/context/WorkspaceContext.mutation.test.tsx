@@ -13,6 +13,7 @@ import { WorkspaceProvider, useFormDraft, useWorkspace } from "./WorkspaceContex
 
 const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
   projects: [],
+  project_progress: [],
   sections: [],
   tags: [],
   templates: [],
@@ -716,6 +717,7 @@ describe("WorkspaceContext mutation receipts", () => {
     await act(async () => {
       release({
         projects: [],
+        project_progress: [],
         sections: [],
         tags: [],
         templates: [],

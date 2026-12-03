@@ -1072,16 +1072,16 @@ export async function getStats(params: StatsParams): Promise<StatsResponse> {
   return getJson<StatsResponse>(`/api/v1/stats${toSimpleQuery(params)}`);
 }
 
-export async function getNudges(): Promise<NudgesResponse> {
-  return getJson<NudgesResponse>("/api/v1/nudges");
+export async function getNudges(signal?: AbortSignal): Promise<NudgesResponse> {
+  return getJson<NudgesResponse>("/api/v1/nudges", { signal });
 }
 
 export async function getDopamineMenu(): Promise<DopamineMenuResponse> {
   return getJson<DopamineMenuResponse>("/api/v1/motivation/dopamine-menu");
 }
 
-export async function getEatTheFrog(): Promise<EatTheFrogResponse> {
-  return getJson<EatTheFrogResponse>("/api/v1/motivation/eat-the-frog");
+export async function getEatTheFrog(params?: { scope: "today" }): Promise<EatTheFrogResponse> {
+  return getJson<EatTheFrogResponse>(`/api/v1/motivation/eat-the-frog${toSimpleQuery(params)}`);
 }
 
 export async function getTaskJar(): Promise<TaskJarResponse> {

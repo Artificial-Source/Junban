@@ -121,7 +121,7 @@ export interface WorkspaceContextValue {
     kind: "success" | "error" | "info",
     message: string,
     options?: string | null | ShowToastOptions,
-  ) => void;
+  ) => string;
   dismissToast: (id: string) => void;
 
   // SSE
@@ -162,6 +162,16 @@ export interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 const RESTORED_NOTICE = "Your data was restored; unsaved changes were cleared.";
+
+function changesProjectProgress(event: CommittedEventDto): boolean {
+  return (
+    (event.event_type.startsWith("task.") && event.event_type !== "task.reordered") ||
+    event.event_type === "template.applied" ||
+    event.event_type === "import.applied" ||
+    (event.event_type === "operation.undone" &&
+      (event.resync.tasks || Boolean(event.affected.task_ids?.length)))
+  );
+}
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const {
@@ -396,13 +406,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // SSE is enabled once we have a token; disabled after restore restart-required cutover.
   const sseEnabled = hasStoredToken() && !restartRequired;
+  const hasProjects = Boolean(catalog?.projects.length);
+  const onCatalogEvent = useCallback(
+    (event: CommittedEventDto) =>
+      hasProjects && changesProjectProgress(event)
+        ? requestCatalogResync()
+        : applyCatalogEventFn(event),
+    [hasProjects, requestCatalogResync, applyCatalogEventFn],
+  );
 
   useSseSubscription(
     {
       onTaskEvent,
       onCommit: acceptCommit,
       onEpoch: observeEpoch,
-      onCatalogEvent: applyCatalogEventFn,
+      onCatalogEvent,
       onSettingsEvent,
       onTaskResync,
       onCatalogResync: requestCatalogResync,
@@ -424,6 +442,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       if (
         event.resync.catalog ||
+        (hasProjects && changesProjectProgress(event)) ||
         event.affected.project_ids?.length ||
         event.affected.section_ids?.length ||
         event.affected.tag_ids?.length ||
@@ -436,7 +455,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         void refreshSettings();
       }
     },
-    [requestCatalogResync, refreshSettings],
+    [hasProjects, requestCatalogResync, refreshSettings],
   );
 
   /** One coalesced task + catalog resync after ambiguous network failure. */

@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::schedule_preview::{DaySchedule, minutes_to_time};
+use crate::schedule_preview::{DaySchedule, ScheduleError, minutes_to_time};
 #[cfg(test)]
 use crate::schedule_preview::{find_gap_for_duration, occupied_intervals_for_day};
 #[cfg(test)]
@@ -1858,7 +1858,7 @@ async fn exec_schedule_preview<R: Repository, E: EventSink>(
     };
     let mut schedule = match DaySchedule::load(service, date, work_hours, ctx.zone()).await {
         Ok(page) => page,
-        Err(error) => return map_app_error(tool, error),
+        Err(error) => return map_schedule_error(tool, error),
     };
     let overdue = if reschedule {
         plan.overdue_tasks.as_slice()
@@ -2385,7 +2385,7 @@ async fn exec_availability<R: Repository, E: EventSink>(
                 }),
             )
         }
-        Err(error) => map_app_error("timeblocking_get_availability", error),
+        Err(error) => map_schedule_error("timeblocking_get_availability", error),
     }
 }
 
@@ -2694,6 +2694,15 @@ fn mutation_result(
                 .with_mutation_meta(mutation.event.operation_id, mutation.event.revision)
         }
         Err(error) => map_app_error(tool, error),
+    }
+}
+
+fn map_schedule_error(tool: &str, error: ScheduleError) -> ToolResultEnvelope {
+    match error {
+        ScheduleError::Read(error) => map_app_error(tool, error),
+        ScheduleError::InvalidReservation { message, .. } => {
+            ToolResultEnvelope::error(tool, "invalid_schedule_reservation", &message)
+        }
     }
 }
 

@@ -48,10 +48,31 @@ impl CivilTimeRange {
 
     /// Resolve both endpoints using the same compatible DST rule as task due times.
     pub fn instants(&self) -> Option<(Timestamp, Timestamp)> {
+        self.resolved_endpoints(self.date)
+            .filter(|(start, end)| start < end)
+    }
+
+    fn resolved_endpoints(&self, occurrence: Date) -> Option<(Timestamp, Timestamp)> {
         let zone = self.time_zone.resolve().ok()?;
-        let start = zone.to_timestamp(self.date.to_datetime(self.start)).ok()?;
-        let end = zone.to_timestamp(self.date.to_datetime(self.end)).ok()?;
-        (start < end).then_some((start, end))
+        let start = zone.to_timestamp(occurrence.to_datetime(self.start)).ok()?;
+        let end = zone.to_timestamp(occurrence.to_datetime(self.end)).ok()?;
+        Some((start, end))
+    }
+
+    /// Include a legacy nonpositive interval on the day of its endpoints so the
+    /// scheduler can report it for correction instead of losing its task links.
+    pub fn occurs_on_day(&self, occurrence: Date, date: Date, zone: &jiff::tz::TimeZone) -> bool {
+        let Some((start, end)) = self.resolved_endpoints(occurrence) else {
+            return date == occurrence;
+        };
+        let first = zone.to_datetime(start).date();
+        let last_instant = if start < end {
+            end - std::time::Duration::from_nanos(1)
+        } else {
+            end
+        };
+        let last = zone.to_datetime(last_instant).date();
+        (first.min(last)..=first.max(last)).contains(&date)
     }
 
     /// Rejects same-day ranges where end is not strictly after start.

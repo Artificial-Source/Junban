@@ -12,7 +12,7 @@ use utoipa::IntoParams;
 use crate::{
     RequestId, ServerState,
     error::ApiError,
-    schedule_preview::{DaySchedule, SchedulePreviewResponse},
+    schedule_preview::{DaySchedule, ScheduleError, SchedulePreviewResponse},
 };
 
 #[derive(Deserialize, IntoParams)]
@@ -56,7 +56,17 @@ pub async fn preview_schedule(
     let hours = settings.planning.work_hours.unwrap_or(WorkHours::DEFAULT);
     let schedule = DaySchedule::load(service, query.date, hours, now.time_zone())
         .await
-        .map_err(err)?;
+        .map_err(|error| match error {
+            ScheduleError::Read(error) => err(error),
+            ScheduleError::InvalidReservation { field, id, message } => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_schedule_reservation",
+                message,
+                false,
+                &request_id,
+            )
+            .with_field(field, id),
+        })?;
     if snapshot.revision != schedule.revision {
         return Err(err(AppError::Conflict));
     }

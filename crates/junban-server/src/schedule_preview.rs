@@ -5,7 +5,7 @@ use std::{
 };
 
 use jiff::{
-    Timestamp, ToSpan,
+    Timestamp,
     civil::{Date, Time},
     tz::{AmbiguousOffset, TimeZone},
 };
@@ -59,6 +59,34 @@ pub struct SchedulePreviewResponse {
     pub event_epoch: String,
 }
 
+#[derive(Debug)]
+pub(crate) enum ScheduleError {
+    Read(AppError),
+    InvalidReservation {
+        field: &'static str,
+        id: String,
+        message: String,
+    },
+}
+
+impl ScheduleError {
+    fn invalid(
+        kind: &'static str,
+        field: &'static str,
+        id: impl std::fmt::Display,
+        range: &CivilTimeRange,
+    ) -> Self {
+        Self::InvalidReservation {
+            field,
+            id: id.to_string(),
+            message: format!(
+                "Correct the {kind} on {} at {}–{} ({}) before scheduling: its end does not follow its start in that time zone.",
+                range.date, range.start, range.end, range.time_zone
+            ),
+        }
+    }
+}
+
 /// Ephemeral first-fit calculation; only the ordinary block create commits a result.
 pub(crate) struct DaySchedule<'z> {
     zone: &'z str,
@@ -79,12 +107,17 @@ impl<'z> DaySchedule<'z> {
         date: Date,
         hours: WorkHours,
         zone: &'z TimeZone,
-    ) -> Result<Self, AppError> {
-        // An occurrence's stored civil date can differ by two days across the date line.
+    ) -> Result<Self, ScheduleError> {
+        let effective_zone = if zone.iana_name().is_some() {
+            zone
+        } else {
+            &TimeZone::UTC
+        };
         let page = service
-            .list_timeblocking_range(date.saturating_sub(2.days()), date.saturating_add(2.days()))
-            .await?;
-        Ok(Self::new(date, hours, zone, &page))
+            .list_schedule_day(date, effective_zone)
+            .await
+            .map_err(ScheduleError::Read)?;
+        Self::new(date, hours, zone, &page)
     }
 
     fn new(
@@ -92,55 +125,38 @@ impl<'z> DaySchedule<'z> {
         hours: WorkHours,
         zone: &'z TimeZone,
         schedule: &TimeblockingRangePage,
-    ) -> Self {
+    ) -> Result<Self, ScheduleError> {
         // The proposal must name the very zone in which we checked availability.
         let (name, zone) = match zone.iana_name() {
             Some(name) => (name, zone),
             None => ("UTC", &TimeZone::UTC),
         };
-        let mut occupied = Vec::new();
+        let mut occupied = Vec::with_capacity(schedule.blocks.len() + schedule.slots.len());
         let mut scheduled = BTreeSet::new();
-        let mut reserve = |range: &CivilTimeRange| {
-            let Some((start, end)) = range.instants() else {
-                return false;
-            };
-            // End is exclusive, even if the owner clock repeats midnight.
-            let first_date = zone.to_datetime(start).date();
-            let last_date = zone
-                .to_datetime(end - std::time::Duration::from_nanos(1))
-                .date();
-            if date < first_date.min(last_date) || date > first_date.max(last_date) {
-                return false;
-            }
-            occupied.push((start, end));
-            true
-        };
-        let mut block_count = 0;
-        let mut slot_count = 0;
         for block in &schedule.blocks {
-            if reserve(&block.range) {
-                scheduled.extend(block.task_id);
-                block_count += 1;
-            }
+            occupied.push(block.range.instants().ok_or_else(|| {
+                ScheduleError::invalid("block", "time_block_id", block.id, &block.range)
+            })?);
+            scheduled.extend(block.task_id);
         }
         for slot in &schedule.slots {
-            if reserve(&slot.range) {
-                scheduled.extend(slot.task_ids.as_slice().iter().copied());
-                slot_count += 1;
-            }
+            occupied.push(slot.range.instants().ok_or_else(|| {
+                ScheduleError::invalid("slot", "time_slot_id", slot.id, &slot.range)
+            })?);
+            scheduled.extend(slot.task_ids.as_slice().iter().copied());
         }
-        Self {
+        Ok(Self {
             date,
             zone: name,
             revision: schedule.revision,
-            block_count,
-            slot_count,
+            block_count: schedule.blocks.len(),
+            slot_count: schedule.slots.len(),
             scheduled,
             blocks: Vec::new(),
             cursor: minutes_to_time(hours.start_minute),
             end: minutes_to_time(hours.end_minute),
             occupied: occupied_intervals_for_day(date, zone, hours, occupied),
-        }
+        })
     }
 
     pub fn fill<'a>(
@@ -454,7 +470,9 @@ mod tests {
         minutes: u32,
     ) -> SchedulePreviewResponse {
         let zone = TimeZone::get(zone).unwrap();
-        let mut review = DaySchedule::new(date, hours, &zone, &page).review(30);
+        let mut review = DaySchedule::new(date, hours, &zone, &page)
+            .unwrap()
+            .review(30);
         let task = Task::new(
             TaskId::new(),
             TaskTitle::new("Unscheduled").unwrap(),
@@ -542,7 +560,8 @@ mod tests {
                 slots: vec![],
                 revision: 1,
             },
-        );
+        )
+        .unwrap();
         let task = |title: &str, priority, due, minutes: Option<u32>| {
             let mut task = Task::new(TaskId::new(), TaskTitle::new(title).unwrap(), due, now, 1);
             task.priority = Some(Priority::new(priority).unwrap());

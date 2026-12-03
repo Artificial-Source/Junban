@@ -52,6 +52,109 @@ async fn review_reserves_locked_work_and_slots_in_their_own_zones() {
 }
 
 #[tokio::test]
+async fn schedule_day_counts_only_overlapping_recurring_occurrences() {
+    let context = TestContext::new();
+    // Five candidate dates produce 2,005 occurrences, but only 401 are on the requested day.
+    let date = jiff::civil::date(2027, 1, 15);
+    let utc = jiff::tz::TimeZone::UTC;
+    let body = json!({"title":"Before work", "date":"2027-01-08", "start":"01:00", "end":"01:15", "time_zone":"UTC", "recurrence_rule":"daily"});
+    for _ in 0..401 {
+        assert_eq!(
+            mutate_json(
+                &context,
+                Method::POST,
+                "/api/v1/time-blocks",
+                body.clone(),
+                None
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+    }
+    let service = &context.state.service;
+    let day = crate::schedule_preview::DaySchedule::load(
+        service,
+        date,
+        junban_domain::WorkHours::DEFAULT,
+        &utc,
+    )
+    .await
+    .unwrap();
+    assert_eq!(day.block_count, 401);
+    assert!(day.occupied.is_empty());
+}
+
+#[tokio::test]
+async fn schedule_day_identifies_an_invalid_linked_reservation_until_corrected() {
+    let mut context = TestContext::new();
+    let task = create_task_payload(
+        &context,
+        json!({"title":"Reserved task","estimated_minutes":60}),
+    )
+    .await;
+    let uri = "/api/v1/time-blocks";
+    let mut block = json!({"title":"Reserved", "date":"2027-03-14", "start":"01:30", "end":"03:00", "time_zone":"America/New_York", "locked":true, "task_id":task_id_from(&task)});
+    let created = mutate_json(&context, Method::POST, uri, block.clone(), None).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = json(created).await["event"]["primary"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A previous version accepted this row. Loading the timeline must still allow correcting it.
+    let directory = context.directory.clone();
+    context.preserve_directory = true;
+    drop(context);
+    rusqlite::Connection::open(directory.join("profile/junban.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE time_blocks SET start_time='02:30:00' WHERE id=?1",
+            [&id],
+        )
+        .unwrap();
+    let context = reopen_test_context(directory);
+    assert_eq!(
+        patch(
+            &context,
+            json!({"fields":{"work_start_minute":540,"work_end_minute":600}})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let instant: jiff::Timestamp = "2027-03-14T07:30:00Z".parse().unwrap();
+    let owner_day = jiff::tz::TimeZone::system().to_datetime(instant).date();
+    let preview_url = format!("/api/v1/time-blocks/schedule-preview?date={owner_day}");
+    let preview = preview_url.as_str();
+    let (status, body) = get_json(&context, preview).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "invalid_schedule_reservation");
+    assert_eq!(body["error"]["fields"]["time_block_id"], id);
+    block["start"] = json!("02:30");
+    assert_eq!(
+        mutate_json(&context, Method::POST, uri, block, None)
+            .await
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        mutate_json(
+            &context,
+            Method::PATCH,
+            &format!("{uri}/{id}"),
+            json!({"end":"04:00"}),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let (status, body) = get_json(&context, preview).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["proposed_blocks"], json!([]));
+}
+
+#[tokio::test]
 async fn preview_errors_use_the_documented_json_envelope() {
     let context = TestContext::new();
     for suffix in ["", "?date=2027-02-30", "?date=not-a-date"] {

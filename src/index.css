@@ -93,10 +93,37 @@
     --text-color-error: CanvasText;
     --color-accent-action: Highlight;
     --color-accent-action-hover: Highlight;
-    --color-on-accent-action: HighlightText;
+    --color-on-accent-action: CanvasText;
     --color-accent-foreground: LinkText;
     --color-accent-foreground-hover: LinkText;
     --color-focus: Highlight;
+  }
+
+  /* Chromium paints a Canvas backplate behind text, even on inverted fills. */
+  .bg-on-surface,
+  .text-on-accent-action {
+    color: CanvasText;
+    background-color: Canvas;
+  }
+
+  .bg-on-surface,
+  .bg-accent-action.text-on-accent-action {
+    border: 1px solid currentColor;
+  }
+
+  :where(.bg-on-surface) .text-surface {
+    color: inherit;
+  }
+
+  button:is(.text-surface, .text-on-accent, .text-on-accent-action) {
+    color: ButtonText;
+    background-color: ButtonFace;
+    border: 1px solid currentColor;
+
+    &:disabled {
+      color: GrayText;
+      opacity: 1;
+    }
   }
 
   :focus-visible:not(:where(#main-content)) {

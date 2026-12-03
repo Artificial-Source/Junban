@@ -188,6 +188,31 @@ test("only a confirmed completion animates, including after the row leaves the l
   expect(await bursts.evaluate((events) => events.length)).toBe(1);
 });
 
+test("initial main focus waits until the workspace's project shortcut is usable", async ({
+  page,
+}) => {
+  const settings = Promise.withResolvers<void>();
+  await page.route("**/api/v1/settings", async (route) => {
+    await settings.promise;
+    await route.continue();
+  });
+  const main = page.getByRole("main");
+  try {
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+    await expect(main.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(main).not.toBeFocused();
+  } finally {
+    settings.resolve();
+  }
+  await expect(main).toBeFocused();
+  await page.keyboard.press("g");
+  await page.keyboard.press("n");
+  const dialog = page.getByRole("dialog", { name: "New Project" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
 test("hidden views and chords stay out of commands without disabling task keys or theme", async ({
   page,
 }) => {

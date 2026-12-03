@@ -166,6 +166,7 @@ pub(crate) fn duplicate_task(
             id: TaskId::new(),
             title,
             status: TaskStatus::Pending,
+            actual_minutes: None,
             completed_at: None,
             cancelled_at: None,
             completion_operation_id: None,
@@ -1716,6 +1717,40 @@ mod tests {
             .unwrap();
         crate::migration::migrate(&mut connection, Path::new("")).unwrap();
         connection
+    }
+
+    #[test]
+    fn duplicate_keeps_estimate_but_not_recorded_work() {
+        use junban_domain::{ActualMinutes, EstimatedMinutes};
+
+        let mut db = database();
+        let now = "2027-01-02T12:00:00Z".parse().unwrap();
+        let source = TaskId::new();
+        let estimate = Some(EstimatedMinutes::new(30).unwrap());
+        let actual = Some(ActualMinutes::new(90).unwrap());
+        let mut draft = TaskDraft::new(TaskTitle::new("Refinish the desk").unwrap());
+        draft.estimated_minutes = estimate;
+        draft.actual_minutes = actual;
+        create_task(&mut db, OperationId::new(), source, draft, now).unwrap();
+        let finish = |db: &mut Connection, id| {
+            let temporal = TemporalContext::new(date(2027, 1, 2), TimeZone::UTC);
+            complete_task(db, OperationId::new(), id, now, temporal).unwrap()
+        };
+        let completed = finish(&mut db, source);
+        let copy = duplicate_task(
+            &mut db,
+            OperationId::new(),
+            source,
+            completed.event.revision,
+            now,
+        )
+        .unwrap();
+        let copy_id = copy.event.affected.task_ids[0];
+        finish(&mut db, copy_id);
+        let finished_copy = get_task(&db, copy_id).unwrap();
+        assert_eq!(finished_copy.estimated_minutes, estimate);
+        assert_eq!(finished_copy.actual_minutes, None);
+        assert_eq!(get_task(&db, source).unwrap().actual_minutes, actual);
     }
 
     #[test]

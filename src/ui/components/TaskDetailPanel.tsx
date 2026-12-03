@@ -238,6 +238,7 @@ export function TaskDetailPanel({
     retryMutation,
     getMutationScope,
     refreshTaskViews,
+    showToast,
   } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
@@ -1108,10 +1109,7 @@ export function TaskDetailPanel({
                         setEditingDescription(true);
                         return;
                       }
-                      // A desktop task link changes only the fragment. Close this overlay
-                      // through the shell, or it would still cover the destination task.
                       if (
-                        !onOpenFullPage ||
                         event.metaKey ||
                         event.ctrlKey ||
                         event.shiftKey ||
@@ -1123,7 +1121,12 @@ export function TaskDetailPanel({
                       const route = parseRoute(
                         link.pathname === "/" ? link.hash.slice(1) : link.pathname,
                       );
-                      if (route?.name === "task") {
+                      if (route?.name !== "task") return;
+                      if (navBlocked) {
+                        event.preventDefault();
+                        showToast("info", "Finish or discard your edits before switching tasks.");
+                      } else if (onOpenFullPage) {
+                        // A desktop fragment alone would leave this overlay over the new page.
                         event.preventDefault();
                         onOpenFullPage(route.taskId);
                       }

@@ -4,7 +4,7 @@ from contextlib import suppress
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 
 root = Path.cwd()
 out = Path(os.environ["R1_RUN"])
@@ -329,6 +329,29 @@ def stats():
     return expect("Estimation Accuracy")
 
 
+def timeline():
+    go("Timeblocking")
+
+    def column_dates():
+        labels = []
+        for node in ui.walk():
+            with suppress(G.Error):
+                text = node.get_text_iface()
+                if text:
+                    label = A.Text.get_text(text, 0, 7) or ""
+                    if re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [1-9]\d?", label):
+                        labels.append(label)
+        return labels
+
+    hit("5D")
+    five = ui.until(
+        "five timeline dates", lambda: dates if len(dates := column_dates()) == 5 else None
+    )
+    hit("3D")
+    ui.until("three timeline dates", lambda: column_dates() == five[:3])
+    return ", ".join(five[:3])
+
+
 scenes = {
     "today": lambda: view("Today", lambda: click_see("Overdue", "Today", target_role="heading")),
     "inbox": keyboard_form,
@@ -360,7 +383,7 @@ scenes = {
     "jar": jar,
     "focus": focus,
     "search": search,
-    "timeblocking": lambda: view("Timeblocking", lambda: click_see("3D", "5D")),
+    "timeblocking": timeline,
     "schedule-preview": lambda: view(
         "Timeblocking", lambda: click_see("Auto-schedule", "Schedule preview", target_role="dialog")
     ),
@@ -431,26 +454,34 @@ def timer():
         setting("Extensions")
         hit("Browse Community Plugins")
         hit("Pomodoro Timer", "button", True)
-        if nodes("Install", "button"):
-            hit("Install", "button")
-            seen("Review permissions", "button")
-            # WebKit replaces the focused Install button. Observe actual focus, not its stale AT-SPI object.
-            trail = []
+        hit("Install", "button")
+        seen("Review permissions", "button")
+        trail = []
+
+        def review_focused():
+            focus = active()
+            if not trail or trail[-1] != focus:
+                trail.append(focus)
+            return focus == ["button", "Review permissions"]
+
+        try:
+            ui.until("Review permissions not focused after Install", review_focused, timeout=3)
+        except TimeoutError:
+            ui.out("import", "-silent", "-window", win, str(out / "after-install-focus.png"))
+            # This is a failure already. Record whether Tab could reach the missing focus.
+            tabs = []
             for _ in range(28):
-                f = active()
-                trail.append(f)
-                if f == ["button", "Review permissions"]:
-                    break
                 key("Tab")
-                time.sleep(0.08)
+                tabs.append(active())
+                if tabs[-1] == ["button", "Review permissions"]:
+                    break
+            (out / "after-install-tabs.json").write_text(json.dumps(tabs) + "\n")
+            raise
+        finally:
             with (out / "after-install-focus.jsonl").open("a") as fp:
                 print(json.dumps(trail), file=fp)
-            if not trail or trail[-1] != ["button", "Review permissions"]:
-                ui.out("import", "-silent", "-window", win, str(out / "after-install-focus.png"))
-                raise ValueError(
-                    "Review permissions unreachable after Install; actual Tab sequence recorded"
-                )
-        hit("Review permissions", "button")
+        key("Return")
+        seen("Plugin Permissions", "dialog")
         hit("Approve", "button")
         for _ in range(6):
             if not nodes(None, "dialog"):

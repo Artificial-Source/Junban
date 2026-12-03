@@ -27,9 +27,11 @@ assert focus_seq[-1]["name"] == "Install", focus_seq
 H.key("Enter")
 H.wait("button", "Review permissions")
 outcome["after_install"] = H.tree().splitlines()[-32:]
-outcome["review_focus"] = H.tab("button", "Review permissions")
+outcome["review_focus"] = H.call(
+    {"action": "waitFocus", "role": "button", "name": "Review permissions"}
+)[0]
 H.key("Enter")
-H.wait("button", "Approve")
+H.wait("dialog", "Plugin Permissions")
 outcome["permission_dialog"] = H.tree().splitlines()[-24:]
 # Leave the comparison workspace inactive; the isolated native witness approves and runs it.
 H.key("Escape")

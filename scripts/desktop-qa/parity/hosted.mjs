@@ -26,13 +26,16 @@ if (process.argv[2] === "send") {
   )
     throw Error("FROZEN/TMPDIR required");
   const require = createRequire(join(root, "package.json"));
-  const { chromium } = require("@playwright/test");
+  const { chromium, expect } = require("@playwright/test");
   const { appUrlWithToken, startServer } = await import(
     pathToFileURL(join(root, "tests/e2e/fixtures.ts"))
   );
   const session = await mkdtemp(join(scratch, "hosted."));
+  await using resources = new AsyncDisposableStack();
   const owner = await startServer({ seed: false });
+  resources.defer(() => owner.cleanup());
   const browser = await chromium.launch({ headless: true });
+  resources.defer(() => browser.close());
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     locale: "en-US",
@@ -80,6 +83,12 @@ if (process.argv[2] === "send") {
     }
     if (op.action === "type") {
       await page.keyboard.type(op.text);
+      return await info();
+    }
+    if (op.action === "waitFocus") {
+      await expect(page.getByRole(op.role, { name: op.name, exact: true })).toBeFocused({
+        timeout: 4000,
+      });
       return await info();
     }
     if (op.action === "tabTo") {
@@ -184,8 +193,6 @@ if (process.argv[2] === "send") {
     await done.promise;
   } finally {
     server.close();
-    await browser.close();
-    await owner.cleanup();
     await rm(socket, { force: true });
   }
 }

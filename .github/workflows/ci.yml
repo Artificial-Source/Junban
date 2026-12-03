@@ -54,6 +54,32 @@ jobs:
       - name: Release build
         run: cargo build --locked --release -p junban-server
 
+  storage:
+    name: Storage (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-lib
+          cache-bin: "false"
+
+      - run: cargo test --locked -p junban-storage --lib
+
   plugin-host-containment:
     name: Plugin host containment (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -150,14 +176,17 @@ jobs:
           cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
           cargo test --locked -p junban-storage --lib anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child
 
-      - name: Restore a complete backup on Windows
+      - name: Verify normal and recovery-only backup restore on Windows
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          restore_test=backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover
-          cargo test --locked -p junban-storage --lib "$restore_test" -- --exact --color never \
-            | tee "$RUNNER_TEMP/restore-test.log"
-          grep -Fx "test $restore_test ... ok" "$RUNNER_TEMP/restore-test.log"
+          for restore_test in \
+            backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover \
+            backup_ops::tests::recovery_cutover_reconciles_every_rename_boundary_without_empty_profile; do
+            cargo test --locked -p junban-storage --lib "$restore_test" -- --exact --color never \
+              | tee "$RUNNER_TEMP/restore-test.log"
+            grep -Fx "test $restore_test ... ok" "$RUNNER_TEMP/restore-test.log"
+          done
 
       # The retained TypeScript guest has a separate, exact toolchain.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

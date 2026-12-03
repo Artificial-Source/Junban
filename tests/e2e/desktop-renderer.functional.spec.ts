@@ -529,7 +529,9 @@ test("a lost restore reply requires a restart without announcing success", async
   await page.goto(`${server.baseUrl}/#/settings/data`);
   const fileChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Restore a backup…" }).click();
-  await (await fileChooser).setFiles({
+  await (
+    await fileChooser
+  ).setFiles({
     name: "original.junban-backup",
     mimeType: "application/octet-stream",
     buffer: await backup.body(),

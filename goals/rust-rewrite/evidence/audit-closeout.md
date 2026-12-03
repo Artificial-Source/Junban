@@ -2,6 +2,12 @@
 
 The comparison starts at [the verified release candidate](https://github.com/Artificial-Source/Junban/pull/38#issuecomment-7385552795), `78c6d1614525d5c13230d1bcec749b79f71ada15`. Its 13 ordinary checks and five native jobs do not count as audit runs. The historical [read-only CLI owner-memory exception](rc-performance/aaba4a721f/owner-attribution/README.md) still requires the owner's decision. Private desktop sessions do not substitute for the [itemized physical checks](../execplan.md#phase-8--thin-tauri-desktop-and-native-lifecycle).
 
+## Open before release: bundled speech assets
+
+The local Piper engine imports `piper_phonemize.wasm` and `piper_phonemize.data` as same-origin assets. The npm package `@diffusionstudio/piper-wasm@1.0.0` declares MIT, but its build instructions clone eSpeak NG and preload the compiled speech data. The package label therefore does not establish the terms or corresponding source of everything in the distributed files. The desktop MPL source notice describes five Rust crates, not those assets.
+
+This is a **material distribution hold**. The owner must decide whether to keep the bundle with verified corresponding sources and notices, fetch it on first use with an explicit network/privacy decision, or replace the engine. A passing manifest audit, package smoke test or unsigned rehearsal does not resolve that decision.
+
 ## What co-change actually measured
 
 The [baseline](codebase-audit/before/README.md) found 3,133 pairs above the [historical co-change cutoff](codebase-audit/before/cochange-hotspots.tsv). For each pair, count joint commits that touched at most ten paths in the frozen 930-file handwritten population; use the same first-parent diffs and count each path once per commit. This is a way to separate repeated focused edits from large landings, not a second refactor threshold.

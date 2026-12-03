@@ -14516,6 +14516,11 @@
           "task_defaults",
           "notifications",
           "features",
+          "workflow",
+          "timeblocking",
+          "favorite_views",
+          "visible_views",
+          "frog_morning_only",
           "planning",
           "keyboard_shortcuts"
         ],
@@ -14529,8 +14534,17 @@
           "date_time": {
             "$ref": "#/components/schemas/DateTimeSettingsDto"
           },
+          "favorite_views": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "features": {
             "$ref": "#/components/schemas/FeatureSettingsDto"
+          },
+          "frog_morning_only": {
+            "type": "boolean"
           },
           "keyboard_shortcuts": {
             "type": "array",
@@ -14546,6 +14560,18 @@
           },
           "task_defaults": {
             "$ref": "#/components/schemas/TaskDefaultsDto"
+          },
+          "timeblocking": {
+            "$ref": "#/components/schemas/TimeblockingSettingsDto"
+          },
+          "visible_views": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowSettingsDto"
           }
         }
       },
@@ -14928,8 +14954,23 @@
       },
       "CatalogResponse": {
         "type": "object",
-        "required": ["projects", "sections", "tags", "templates", "saved_filters", "revision"],
+        "required": [
+          "projects",
+          "project_progress",
+          "sections",
+          "tags",
+          "templates",
+          "saved_filters",
+          "revision"
+        ],
         "properties": {
+          "project_progress": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectProgressDto"
+            },
+            "description": "Direct project totals (pending plus completed); absent projects have zero tasks."
+          },
           "projects": {
             "type": "array",
             "items": {
@@ -15922,6 +15963,19 @@
           }
         }
       },
+      "FavoriteViewPatchDto": {
+        "type": "object",
+        "required": ["view", "favorite"],
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          },
+          "view": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "FeatureSettingsDto": {
         "type": "object",
         "required": [
@@ -16799,6 +16853,17 @@
               }
             ]
           },
+          "favorite_view": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteViewPatchDto",
+                "description": "Add or remove one sidebar favorite without replacing other pins."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "features": {
             "oneOf": [
               {
@@ -16808,6 +16873,9 @@
                 "type": "null"
               }
             ]
+          },
+          "frog_morning_only": {
+            "type": ["boolean", "null"]
           },
           "keyboard_shortcuts": {
             "type": ["array", "null"],
@@ -16839,6 +16907,34 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TaskDefaultsDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeblocking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeblockingPatchDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visible_views": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu."
+          },
+          "workflow": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowPatchDto",
+                "description": "Change only the supplied visibility switches."
               },
               {
                 "type": "null"
@@ -18175,6 +18271,26 @@
           }
         }
       },
+      "ProjectProgressDto": {
+        "type": "object",
+        "required": ["project_id", "completed", "total"],
+        "properties": {
+          "completed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "ProjectViewDto": {
         "type": "string",
         "enum": ["list", "board", "calendar"]
@@ -18267,6 +18383,16 @@
           "due_date": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "due_time": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LocalDueTimeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "estimated_minutes": {
             "type": ["integer", "null"],
@@ -19995,6 +20121,54 @@
           }
         }
       },
+      "TimeblockingPatchDto": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "maximum": 7,
+            "minimum": 1
+          },
+          "default_duration_minutes": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.",
+            "minimum": 0
+          },
+          "grid_interval_minutes": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Grid spacing in minutes: 15, 30 or 60.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "TimeblockingSettingsDto": {
+        "type": "object",
+        "required": ["columns", "grid_interval_minutes", "default_duration_minutes"],
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 7,
+            "minimum": 1
+          },
+          "default_duration_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.",
+            "minimum": 0
+          },
+          "grid_interval_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Grid spacing in minutes: 15, 30 or 60.",
+            "minimum": 0
+          }
+        }
+      },
       "TokenRotationResponse": {
         "type": "object",
         "description": "One-time response after a successful access-token rotation.",
@@ -20418,6 +20592,68 @@
           }
         },
         "additionalProperties": false
+      },
+      "WorkflowPatchDto": {
+        "type": "object",
+        "properties": {
+          "board_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "chords_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "comments_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "deadlines_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "duration_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "filters_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "sections_enabled": {
+            "type": ["boolean", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowSettingsDto": {
+        "type": "object",
+        "required": [
+          "sections_enabled",
+          "board_enabled",
+          "deadlines_enabled",
+          "duration_enabled",
+          "comments_enabled",
+          "chords_enabled",
+          "filters_enabled"
+        ],
+        "properties": {
+          "board_enabled": {
+            "type": "boolean"
+          },
+          "chords_enabled": {
+            "type": "boolean"
+          },
+          "comments_enabled": {
+            "type": "boolean"
+          },
+          "deadlines_enabled": {
+            "type": "boolean"
+          },
+          "duration_enabled": {
+            "type": "boolean"
+          },
+          "filters_enabled": {
+            "type": "boolean"
+          },
+          "sections_enabled": {
+            "type": "boolean"
+          }
+        }
       }
     },
     "securitySchemes": {

@@ -53,6 +53,8 @@ mod ai_authority;
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 
+#[path = "tests_api/rc_preferences.rs"]
+mod rc_preferences;
 #[path = "tests_api/recovery.rs"]
 mod recovery;
 

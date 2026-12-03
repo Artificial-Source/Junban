@@ -1661,19 +1661,21 @@ pub async fn parse_quick_entry_route(
     payload: Result<Json<ParseQuickEntryRequest>, JsonRejection>,
 ) -> Result<Json<QuickEntryDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
-    let as_of_date = server_as_of_date();
-    if payload.include_tokens {
-        let (entry, tokens) =
-            junban_domain::parse_quick_entry_with_tokens(&payload.input, as_of_date)
-                .map_err(|e| validation_error(e, &request_id))?;
-        let mut dto = QuickEntryDto::from(entry);
-        dto.as_of_date = Some(as_of_date);
-        dto.tokens = Some(tokens.into_iter().map(Into::into).collect());
-        return Ok(Json(dto));
-    }
-    let entry = parse_quick_entry(&payload.input, as_of_date)
-        .map_err(|e| validation_error(e, &request_id))?;
-    Ok(Json(entry.into()))
+    let now = ZonedDateTime::now();
+    let (entry, tokens) = if payload.include_tokens {
+        let (entry, tokens) = junban_domain::parse_quick_entry_with_tokens(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, Some(tokens.into_iter().map(Into::into).collect()))
+    } else {
+        let entry = parse_quick_entry(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, None)
+    };
+    let mut dto = QuickEntryDto::from_entry(entry, now.time_zone())
+        .map_err(|error| validation_error(error, &request_id))?;
+    dto.as_of_date = payload.include_tokens.then_some(now.date());
+    dto.tokens = tokens;
+    Ok(Json(dto))
 }
 
 #[utoipa::path(

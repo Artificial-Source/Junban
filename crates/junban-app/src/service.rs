@@ -2943,6 +2943,7 @@ mod tests {
             Box::pin(async {
                 Ok(CatalogSnapshot {
                     projects: Vec::new(),
+                    project_progress: Vec::new(),
                     sections: Vec::new(),
                     tags: Vec::new(),
                     templates: Vec::new(),

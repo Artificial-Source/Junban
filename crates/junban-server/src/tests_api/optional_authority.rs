@@ -71,11 +71,8 @@ async fn list_time_blocks(context: &TestContext, from: &str, to: &str) -> Value 
     json(response).await
 }
 
-fn close_context(mut context: TestContext) {
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
-    fs::remove_dir_all(directory).unwrap();
+fn close_context(context: TestContext) {
+    fs::remove_dir_all(context.into_directory()).unwrap();
 }
 
 #[tokio::test]
@@ -309,7 +306,7 @@ async fn consume_replan_for_recovery(
 }
 
 async fn assert_replan_recovery(legacy: bool, already_committed: bool) {
-    let mut context = TestContext::new();
+    let context = TestContext::new();
     let today = jiff::ZonedDateTime::now().date();
     let previous = today.checked_sub(2.days()).unwrap().to_string();
     let block = create_block(
@@ -343,11 +340,7 @@ async fn assert_replan_recovery(legacy: bool, already_committed: bool) {
     } else {
         None
     };
-    let directory = context.directory.clone();
-    context.preserve_directory = true;
-    drop(context);
-
-    let reopened = reopen_test_context(directory);
+    let reopened = context.reopen();
     reopened.state.recover_ai_dispatches().await.unwrap();
     reopened.state.recover_ai_dispatches().await.unwrap();
     assert_eq!(reopened.state.ai_provider_client_construct_calls(), 0);

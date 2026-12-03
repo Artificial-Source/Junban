@@ -25,7 +25,7 @@ use tower::ServiceExt;
 use super::{
     HOST, TEST_CONTEXT_SEQUENCE, TOKEN, TestContext, authenticated, bearer,
     create_automation_via_api, create_task_payload, default_voice_config, json, operation_header,
-    read_sse_chunk, reopen_test_context, request, response_bytes, task_id_from,
+    read_sse_chunk, request, response_bytes, task_id_from,
 };
 use crate::routes::recovery::{BackupValidationCheckpoint, restore_failure_after_quiescence};
 use crate::{
@@ -311,7 +311,7 @@ async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile(
     assert!(backup.len() > MAX_BODY_BYTES);
 
     let backup = Bytes::from(backup);
-    let mut target = TestContext::new();
+    let target = TestContext::new();
     let sentinel = create_task_payload(&target, json!({ "title": "Keep until restore" })).await;
     let original_path = format!("/api/v1/tasks/{}", task_id_from(&original));
     let sentinel_path = format!("/api/v1/tasks/{}", task_id_from(&sentinel));
@@ -351,10 +351,7 @@ async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile(
         StatusCode::SERVICE_UNAVAILABLE
     );
 
-    let directory = target.directory.clone();
-    target.preserve_directory = true;
-    drop(target);
-    let reopened = reopen_test_context(directory);
+    let reopened = target.reopen();
     let after = reopened.state.service.get_sync_state().await.unwrap();
     assert_ne!(after.event_epoch, before.event_epoch);
     assert_eq!(
@@ -369,6 +366,33 @@ async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile(
         donor.request(get(&original_path)).await.status(),
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn markdown_download_preserves_attachment_headers_and_utf8_bytes() {
+    let context = TestContext::new();
+    create_task_payload(&context, json!({"title": "Café", "description": "Notes"})).await;
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/exports/tasks?format=markdown")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    let expected = "<!-- junban_tasks: markdown v2 -->\n- [ ] Café\n  Notes\n".as_bytes();
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers();
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/markdown; charset=utf-8"
+    );
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"junban-tasks.md\""
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::CONTENT_LENGTH], expected.len().to_string());
+    assert_eq!(response_bytes(response).await, expected);
 }
 
 #[tokio::test]

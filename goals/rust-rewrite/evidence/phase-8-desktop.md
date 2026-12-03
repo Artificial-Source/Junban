@@ -14,6 +14,31 @@ During the corrective run, the registry yanked `pin-project-lite` 0.2.18 and `sh
 
 The [corrective Linux job](https://github.com/Artificial-Source/Junban/actions/runs/47026294644/job/143980222514) tested PR head `729cffe0`, merge `e46b3d73`. Its unsigned deb (`308bedc8c3ced60f8693ecbd32c8f12939bde2f3d977de2fdb1d164e8577c0f5`) passed installed smoke, trust, warnings and lifecycle. The ephemeral signed update (`3fc7ce8d7385e28333dfaf4cfcdb0306aec20786f2bc196c17fae1c928027c37`) opened PID 24548 with the original task; elevation retry and restart-only recovery opened PIDs 24849 and 25156. This artifact predates the main-window WebKit tuning.
 
+The tuned candidate `4e28b56e` passed [all 13 CI jobs](https://github.com/Artificial-Source/Junban/actions/runs/47031575260), including the release browser scenarios, all three exact-reference jobs and Rust supply-chain checks. The preceding candidate's macOS exact-reference job had failed before running its assertions because the npm registry connection timed out; that check passed on the tuned candidate without changing its inputs or lowering its assertions.
+
+On the hosted Windows ARM64 image, a dedicated input desktop let the [real signed-update trial](https://github.com/Artificial-Source/Junban/actions/runs/47025988307/job/143978907948) click the intended Junban window. Signature rejection and cancellation each preserved both binaries and the task. Valid consent fetched the payload and the old process exited successfully; no successor appeared. A [matched installer diagnostic](https://github.com/Artificial-Source/Junban/actions/runs/47035371974) identified two distinct runner conditions: `WWAHost.exe` held the foreground on the default desktop, and the elevated NSIS `RunAsUser` action on a secondary desktop without an Explorer shell returned 1 without creating its child. The identical action on the default desktop returned 0 and created the child. A window, metadata fetch, installer handoff or old-process exit is not a signed-upgrade pass.
+
+### Private GPU comparison (not physical-seat proof)
+
+With the physical compositor locked, a private GPU-backed compositor ran the matched policy comparison against trusted private dpkg installations. Install prefixes were separate from the group-writable build cache so Junban's production install-trust warning did not change the workload. The screen was not unlocked for these measurements. These are **instrumented** runs; a low PSS in this table alone does not establish that the ordinary shipped binary paints or that the same result holds on a physical monitor.
+
+| Main window policy (five launches per arm)      | Median summed PSS, decimal MB |     Range, MB |
+| ----------------------------------------------- | ----------------------------: | ------------: |
+| Default                                         |                        367.14 | 366.54–367.65 |
+| Hardware acceleration Never                     |                        239.68 | 238.74–240.19 |
+| Disable compositing by environment              |                        239.62 | 239.23–240.14 |
+| DocumentViewer cache                            |                        366.82 | 366.41–367.17 |
+| Memory-pressure settings                        |                        354.14 | 353.46–354.51 |
+| Never + DocumentViewer                          |                        239.52 | 238.87–240.35 |
+| Never + pressure                                |                        234.06 | 233.83–234.61 |
+| DocumentViewer + pressure                       |                        354.61 | 353.15–354.72 |
+| Never + DocumentViewer + pressure               |                        234.48 | 233.33–234.62 |
+| Disable compositing + DocumentViewer + pressure |                        234.05 | 233.65–234.54 |
+
+The supported per-view Never setting saved **127.46 MB** against the matched default. The lowest combination saved a further 5.63 MB, not enough to justify global compositing changes or a Wry fork. Cache tuning alone had little effect. The owner’s approximately 250 MB target applies to a settled, correctly rendered main window, not a blank surface, a private benchmark alone or a tray-only owner.
+
+The [full policy measurements](desktop/linux-webkit-gpu-arms.json) and [lowest-combination window captures](desktop/linux-webkit-gpu-combination/frames.json) use the private compositor. The first ordinary build that changed the setting during live navigation [mapped a blank frame](desktop/linux-webkit-late-setting.json), and its [hosted Linux smoke](https://github.com/Artificial-Source/Junban/actions/runs/47031575321/job/143998634427) could not see workspace controls. That build is rejected. Applying the setting before the main window navigates to its original loopback URI kept both seeded rows visible in five alternating ordinary-package launches. The paired default measured **367.53 MB** (366.58–369.05) and the corrected candidate **239.97 MB** (239.77–240.49), with Quick Capture unopened. Full interaction qualification remains separate from these launch measurements.
+
 ## Installed Linux acceptance
 
 The [release deb at `4066eca3`](desktop/linux-4066eca3-package.json), SHA-256 `885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3`, matched all 73 fresh renderer assets. Both Junban and its plugin-host sibling were x86-64 ELF executables. The following witnesses used that package, not a Cargo binary:
@@ -115,7 +140,23 @@ The Xvfb/Openbox native fixture exposed a gesture conflict: starting a window dr
 
 After the owner reviewed the X11 images, renderer `2351c995` removed the duplicate title-bar logo, name and Quit button. Its focused Chromium check saw **Skip to main content**, then **Minimize window**, and a desktop-only, read-only Ctrl+Q/Cmd+Q hint. A separate native Wayland clipboard fixture at `59efecd2` checked delayed paste between two GTK processes with neither `DISPLAY` nor XWayland. No clipboard contents were saved.
 
-**Live Hyprland screenshots: pending owner session.** All three physical outputs reported DPMS off. Window-only exports on the owned Junban surface timed out; no output, unrelated window or lock screen was captured. The session was not woken or unlocked. The native X11 images and renderer checks are not substitutes for these Wayland captures.
+**Physical Hyprland screenshots: pending owner session.** The first attempt found all three outputs powered off; the window-only export timed out. On 2026-12-02 Hyprland itself reported `{"locked":true}` despite logind's negative lock hint. No screen was unlocked or captured. The private GPU compositor and existing X11 images are not substitutes for the requested Hyprland captures.
+
+On an **already unlocked** physical Hyprland session, use an empty workspace on the intended monitor. From the checkout, pass the installed binary and its matching release deb as absolute paths (`BINARY`, `DEB`), and set `JUNBAN_QA_MONITOR` to that monitor's ID:
+
+```bash
+export BINARY DEB JUNBAN_QA_MONITOR
+/home/xn3/.cache/junban-overnight/bin/junban-heavy bash -euc '
+  hyprctl -j locked | jq -e ".locked == false" >/dev/null
+  trap "hyprctl dispatch dpms off >/dev/null" EXIT
+  hyprctl dispatch dpms on >/dev/null
+  bash scripts/desktop-qa/seat-session.sh /usr/bin/python3 -B \
+    src-tauri/tests/window-controls.py "$BINARY" "$DEB" \
+    goals/rust-rewrite/evidence/desktop/window-controls
+'
+```
+
+The driver selects only the dedicated Junban PID and titled Wayland surface; it never captures an entire monitor. `hyprland/` is the intended output directory, **not a link to completed images**.
 
 The [Linux package job at `5540cc29`](https://github.com/Artificial-Source/Junban/actions/runs/46320935268/job/141528645860) passed native Clippy and 11 shell tests. It stopped before installation because the cross-process clipboard test requires explicit isolated-display opt-in. The workflow now sets that opt-in only for the disposable Xvfb command. This job does not establish installed Linux update or restart behavior.
 

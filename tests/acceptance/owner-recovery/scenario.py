@@ -113,11 +113,17 @@ def auth(bins, profile, *args):
     return json.loads(result.stdout)
 
 
-def create(address, headers, title, key):
+@contextmanager
+def send_create(address, headers, title, key):
     with closing(http.client.HTTPConnection(address, timeout=5)) as conn:
         conn.request('POST', '/api/v1/tasks', json.dumps({'title': title}), headers={
             **headers, 'Content-Type': 'application/json', 'Origin': f'http://{address}', 'Idempotency-Key': key,
         })
+        yield conn
+
+
+def create(address, headers, title, key):
+    with send_create(address, headers, title, key) as conn:
         with conn.getresponse() as response:
             require(response.status == 201, f'create/replay returned HTTP {response.status}')
             body = response.read()
@@ -125,6 +131,23 @@ def create(address, headers, title, key):
     require(event['operation_id'] == key, 'receipt did not identify its request')
     return {'title': title, 'task_id': str(uuid.UUID(event['primary']['id'])), 'operation_id': key,
             'revision': event['revision'], 'receipt_sha256': hashlib.sha256(body).hexdigest()}
+
+
+def interrupted_task(original, observed, title):
+    old_sync, old_tasks = original
+    sync, tasks = observed
+    matches = [task for task in tasks if task['title'] == title]
+    require([task for task in tasks if task['title'] != title] == old_tasks,
+            'interrupted write changed earlier tasks')
+    require(len(matches) <= 1 and sync['event_epoch'] == old_sync['event_epoch'] and
+            sync['revision'] == old_sync['revision'] + len(matches),
+            'interrupted write did not leave either zero or one commit')
+    if matches:
+        require(matches[0]['revision'] == sync['revision'] and
+                all(task['id'] != matches[0]['id'] for task in old_tasks),
+                'interrupted task has the wrong revision or reuses an earlier ID')
+        return matches[0]
+    return None
 
 
 def crash_and_reconnect(bins, source, files, report):
@@ -160,24 +183,45 @@ def crash_and_reconnect(bins, source, files, report):
                         committed.append(row)
                     report['sample'] = {'iterations': len(committed), 'duration_seconds': time.monotonic() - start,
                                         'before': before, 'after': sample(proc.pid)}
-                    ledger.write_text(json.dumps(committed))
+                    title, key = 'Task sent just before exit', str(uuid.uuid4())
+                    ledger.write_text(json.dumps({'commits': committed, 'unacknowledged': [title, key]}))
                     original = snapshot(local)
-                    proc.kill()
-                    proc.wait(timeout=5)
+                    # Send the entire request, but take no receipt or other observation
+                    # between send and kill. Either side of the commit is legitimate.
+                    with send_create(address, headers, title, key):
+                        proc.kill()
+                        proc.wait(timeout=5)
 
         # No runtime metadata is removed by the test. Reclaim on the same port so
         # the still-running remote MCP process must reconnect to a different owner.
         with owner(bins, source, address) as (_, second):
             require(first['instance_id'] != second['instance_id'], 'owner instance did not change')
-            require(snapshot(mcp) == original, 'reconnected MCP did not see the committed workspace')
-            committed = json.loads(ledger.read_bytes())
+            reclaimed = snapshot(mcp)
+            recorded = json.loads(ledger.read_bytes())
+            committed = recorded['commits']
+            title, key = recorded['unacknowledged']
+            found = interrupted_task(original, reclaimed, title)
             require(sorted((row['task_id'], row['title']) for row in committed) ==
                     [(task['id'], task['title']) for task in original[1]],
                     'reclaimed task inventory did not match recorded IDs and titles')
             for row in committed:
                 require(create(address, headers, row['title'], row['operation_id']) == row,
                         f'changed receipt for operation {row["operation_id"]}')
-            require(snapshot(local) == original, 'replaying receipts changed the workspace')
+            require(snapshot(local) == reclaimed, 'replaying earlier receipts changed the workspace')
+            receipt = create(address, headers, title, key)
+            applied = snapshot(mcp)
+            task = interrupted_task(original, applied, title)
+            require(task is not None and task['id'] == receipt['task_id'] and
+                    task['revision'] == receipt['revision'], 'replay did not identify exactly one commit')
+            if found is not None:
+                require(applied == reclaimed, 'replay changed an already committed task')
+
+        # If the interrupted write was not committed, its first receipt was issued
+        # by the reclaimed owner. Verify that receipt too, outside that process.
+        with owner(bins, source, address):
+            require(create(address, headers, title, key) == receipt and snapshot(mcp) == applied,
+                    'interrupted write receipt or effect changed across restart')
+            report['interrupted_write'] = {'committed_at_reclaim': found is not None, 'receipt': receipt}
             auth(bins, source, 'revoke', principal['id'], '--confirm', 'revoke')
             call(mcp, 'list_tasks', error='authentication_required')
             report['source'] = {'commits': committed, 'before_instance': first['instance_id'],

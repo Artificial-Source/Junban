@@ -116,7 +116,10 @@ test("visual phase-4: appearance-desktop-dark", async ({ page }) => {
 
 test("visual phase-4: features-desktop-light", async ({ page }) => {
   await openSettings(page, "features", "light", DESKTOP);
-  await expect(page).toHaveScreenshot("features-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["release-candidate", "features-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 test("visual phase-4: keyboard-desktop-dark", async ({ page }) => {
@@ -141,7 +144,10 @@ test("visual phase-4: hosted-desktop-dark", async ({ page }) => {
 
 test("visual phase-4: diagnostics-desktop-light", async ({ page }) => {
   await openSettings(page, "diagnostics", "light", DESKTOP);
-  await expect(page).toHaveScreenshot("diagnostics-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["release-candidate", "diagnostics-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 test("visual phase-4: data-mobile-light", async ({ page }) => {

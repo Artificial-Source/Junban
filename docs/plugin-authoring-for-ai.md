@@ -26,6 +26,8 @@ The default week uses the saved week start and the local calendar of the compute
 
 On an older host without that import, the exact report is unsupported. Task reads and resync snapshots don't include completion timestamps. `updated-at` is the last edit, not the completion time. Due dates, events since enablement and operator HTTP aren't substitutes. A guest that only observes events must label that narrower coverage or decline the report. The small aggregate leaves the existing task-view, event and resync signatures intact for older signed plugins; it does not give an event subscriber later-edited task text.
 
+No tagged Junban release yet identifies this optional import. Use a host from the checkout that supplied `history.wit`; the starter manifest’s `^0.1` range alone does not prove that an older build exports it.
+
 ## 2. Copy and build a starter
 
 These commands assume macOS or Linux with Git, Rustup and Python 3. Tool pins for this checkout (November 2026):
@@ -35,6 +37,8 @@ These commands assume macOS or Linux with Git, Rustup and Python 3. Tool pins fo
 | Junban server, adjacent host and artifact tool | Workspace `rust-toolchain.toml` (Rust **1.100.0**); use all three from the same checkout. |
 | Standalone Rust guest | Rust **1.93.0**, `wasm32-wasip2`, locked `wit-bindgen` **0.51.0**. Use `cargo-audit` to audit this guest's lockfile. |
 | Standalone TypeScript guest | Node.js **24.13.1**, npm **11.18.0**, TypeScript **6.0.3**, JCO **1.42.0** and ComponentizeJS **0.24.0** from its own lockfile. None are required to run Junban. |
+
+For an **unsigned component-only handoff**, skip the host build below. Copy the starter, build the guest and inspect its imports. Give the operator your source and component; signing and testing on a disposable profile still have to happen before you can claim it works in Junban.
 
 Windows can build and run components and verify signed packages, but the artifact tool's private signing operations require a supported Unix host. Build or obtain the **matching** artifact tool, server and adjacent plugin host; don't use a feature-off server or copy a debug host next to a release server. From the Junban checkout root:
 
@@ -62,6 +66,7 @@ cp -R "$starter"/.gitignore "$starter"/Cargo.toml "$starter"/Cargo.lock \
 cd my-plugin
 rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
 cargo +1.93.0 build --locked --release --target wasm32-wasip2
+# If the audit subcommand isn't installed, first run: cargo install --locked cargo-audit
 cargo audit --file Cargo.lock
 export COMPONENT="$PWD/target/wasm32-wasip2/release/junban_starter_panel.wasm"
 ```
@@ -87,6 +92,8 @@ export COMPONENT="$PWD/starter-command.wasm"
 
 `npm run build` regenerates strict bindings from `wit/`, checks `src/` with `tsc`, and runs JCO with `--disable all`. Keep that switch: the TypeScript runtime profile allows **zero WASI imports**. Don't run `npm audit fix --force` to replace the pinned componentizer. The command returns `setKv(key, bytes)`, a one-key effect (not an immediate write), and the view uses `readKv(key)` to show “No check-in yet.” or “Check-in saved.” Host errors aren't treated as missing data. Do not copy the shipped reference's historical lock or its artifact-provenance checker into a new plugin.
 
+If a fresh `npm audit` finds an advisory, keep the report and stop before distributing the package. Check for an updated official starter. If you maintain your own copy, update the affected author-tool dependency and lockfile, then repeat `npm ci`, `npm audit`, build and inspect. Do not suppress an advisory or assume it changes the Junban runtime.
+
 The first build downloads the JS tool graph and its platform build binaries. In a local starter build, the TypeScript package was about 13 MiB versus 132 KiB for Rust. Prefer Rust if package size matters. The npm override for JCO's `minimatch` dependency keeps the author build clear of [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
 
 ### Customize and inspect
@@ -95,7 +102,7 @@ The first build downloads the JS tool graph and its platform build binaries. In 
 - In `wit/world.wit` keep `include junban:plugin/plugin@0.1.0;`. Add/remove only the public `host-*` imports you use. Never edit the dependency files in `wit/deps/junban-plugin/` or generated declarations to invent a signature; copy the dependencies from the matching kit version. Rebuild after any change. In TS, check `generated/interfaces/` after `npm run bindings`.
 - In a TypeScript guest, use extensionless relative imports for local modules (for example `import { week } from "./week"`); JCO bundles the `.ts` file. Keep pure logic in its own module so Node 24 tests can import it directly (for example `./src/week.ts` from a `.mjs` test). Do not try to run the guest entry point or its `junban:` imports under Node.
 - When removing a host import, remove the starter module that uses it as well. For example, delete `src/kv.ts` for a read-only TypeScript panel without `host-storage`: the strict check includes all of `src/`, not just files bundled by the entry point.
-- Inspect the finished component, not just the `.wit` inputs. TS `npm run inspect` calls `jco wit`; use the same binary for Rust, or `wasm-tools component wit "$COMPONENT"` if installed. To get the repo's pinned JCO for the Rust inspection, run `npm --prefix "$JUNBAN_ROOT/plugins/templates/typescript" ci` once, then `"$JUNBAN_ROOT/plugins/templates/typescript/node_modules/.bin/jco" wit "$COMPONENT"`. Expect exactly `junban:plugin/guest@0.1.0` as the export, the type-only `junban:plugin/types@0.1.0`, and just your intended `host-*` imports (`host-tasks` for the Rust starter, `host-storage` for TS). The Rust starter also imports exactly `wasi:io/error`, `wasi:io/streams`, `wasi:cli/environment`, `wasi:cli/exit`, and `wasi:cli/stderr`, all `@0.2.6`. This baseline doesn't inherit the process environment or provide general I/O. Don't ship an extra import even if the guest never calls it.
+- Inspect the finished component, not just the `.wit` inputs. TS `npm run inspect` calls `jco wit`; use the same binary for Rust, or `wasm-tools component wit "$COMPONENT"` if installed. For pinned JCO without modifying the starter, copy the TypeScript starter's `package.json` and `package-lock.json` into an empty tools directory, run `npm ci` there, then run its `node_modules/.bin/jco wit "$COMPONENT"`. Expect exactly `junban:plugin/guest@0.1.0` as the export. `junban:plugin/types@0.1.0` and, for a history guest, `junban:plugin/completion-types@0.1.0` are type-only imports. Check that callable `host-*` imports match your permissions (`host-tasks` for the Rust starter, `host-storage` for TS, `host-completions` for the weekly count). The Rust starter also imports exactly `wasi:io/error`, `wasi:io/streams`, `wasi:cli/environment`, `wasi:cli/exit`, and `wasi:cli/stderr`, all `@0.2.6`. This baseline doesn't inherit the process environment or provide general I/O. Don't ship an extra import even if the guest never calls it.
 
 ## 3. Use the WIT and manifest together
 

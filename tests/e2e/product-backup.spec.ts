@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import type { TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 async function addTask(server: ServerContext, title: string) {
@@ -96,6 +97,52 @@ test("checks a real download on mobile without changing live tasks or requiring 
   }
 });
 
+test("reopening Data replays a lost import reply without adding the tasks twice", async ({
+  page,
+}) => {
+  const server = await startServer({ seed: false });
+  try {
+    const keys: string[] = [];
+    // Keep the owner's checkpoint, but drop the live events as well as the first reply.
+    await page.route("**/api/v1/events?*", (route) => route.abort());
+    await page.route("**/api/v1/imports/apply", async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      if (keys.length === 1) return route.abort("failed");
+      await route.fulfill({ response });
+    });
+    const checkpoint = page.waitForRequest("**/api/v1/events?*");
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/data"));
+    await checkpoint;
+    const section = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Import", exact: true }) });
+    await section.getByLabel("Format").selectOption("markdown");
+    await section.getByLabel("File", { exact: false }).setInputFiles({
+      name: "packing.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("- [ ] Pack spare batteries\n"),
+    });
+    await section.getByRole("button", { name: "Preview", exact: true }).click();
+    await section.getByRole("button", { name: "Apply import" }).click();
+    await expect(section.getByText(/check your list before applying again/i)).toBeVisible();
+
+    const tabs = page.getByRole("navigation", { name: "Settings tabs" });
+    await tabs.getByRole("button", { name: "Appearance" }).click();
+    await tabs.getByRole("button", { name: "Data", exact: true }).click();
+    await expect(section.getByText("Selected: packing.md")).toBeVisible();
+    await section.getByRole("button", { name: "Retry same import" }).click();
+    await expect(section.getByText("Imported 1 task.")).toBeVisible();
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    const { tasks }: TaskListResponse = await (await api(server, "/tasks")).json();
+    expect(tasks.map(({ title }) => title)).toEqual(["Pack spare batteries"]);
+  } finally {
+    await server.cleanup();
+  }
+});
+
 test("cancels without uploading, then restores into a different disposable profile only after consent", async ({
   page,
 }) => {
@@ -137,6 +184,15 @@ test("cancels without uploading, then restores into a different disposable profi
       await dialog.getByRole("button", { name: "Replace tasks and settings" }).click();
       expect(await (await response).json()).toEqual({ restart_required: true });
       await expect(page.getByText("Restore complete. Restart Junban to continue.")).toBeVisible();
+      const tabs = page.getByRole("navigation", { name: "Settings tabs" });
+      await tabs.getByRole("button", { name: "Appearance" }).click();
+      await tabs.getByRole("button", { name: "Data", exact: true }).click();
+      await expect(page.getByText("Restore complete. Restart Junban to continue.")).toBeVisible();
+      await expect(
+        page.getByText(/Stop and start Junban on the computer running it/),
+      ).toBeVisible();
+      await expect(restore).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Create backup" })).toBeDisabled();
       expect(restoreRequests).toEqual(["/api/v1/backup/restore"]);
       expect((await api(target, `/tasks/${original}`)).status).toBe(503);
       expect(await (await api(target, "/recovery/status")).json()).toEqual({

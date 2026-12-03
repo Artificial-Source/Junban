@@ -510,7 +510,7 @@ Use two disposable profiles, two authenticated clients, a project with two secti
   **Baseline disposition:** M.
   **Observed (`2b603c7a80`):** The hidden main window remained hidden for two installed Quick Capture saves. Matched CLI readback verified the original timed recurrence and separate deadline/estimate after Quit, not the prior additional three-title probe. **Disposition:** R1 observed for the current two records; physical shortcut pending owner session.
 - 303 Native reminders → Settings→Features/Hosted, OS notification [src-tauri/src/shell/notifications.rs, src/ui/hooks/useReminderDelivery.ts]  
-  **Existing check:** src-tauri/src/shell/notifications.rs # live_handle_survives_submission_and_saturation_until_close_expiry_or_quit; F # reminder owner lease wake/claim/settle fallback with deterministic interception  
+  **Existing check:** `src-tauri/src/shell/notifications.rs` — `live_handle_survives_submission_and_saturation_until_close_expiry_or_quit`; `src/ui/hooks/useReminderDelivery.test.ts` — “acquires, claims, presents via toast fallback, and settles delivered”.  
   **Manual check:** Grant/deny on real OS; due while visible, hidden, asleep and fully quit; restart and inspect OS notification history ⇒ no alert when stopped, catch-up when running, no duplicate visible alert, fallback as configured. Accepted plugin call is not visible notification proof  
   **Baseline disposition:** M.
   **Observed (`2b603c7a80`):** In-app nudge rendered; no physical OS banner, suspend/resume or notification history witnessed. **Disposition:** Pending owner session / R6.

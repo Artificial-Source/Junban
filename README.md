@@ -10,10 +10,10 @@ Junban is a task planner that keeps your tasks on the computer running it. Captu
 
 Already have a desktop package from the maintainer? Follow the [installation guide](docs/setup.md#open-a-desktop-package). To try the published source in a browser instead, build it with Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**. Running it doesn't require Node.
 
-The clone below selects the published `wave-4-product` branch. If you're reviewing a pull request, check out its exact revision instead, then start at `pnpm install` from that checkout.
+The clone below selects the default branch, `main`. To review a pull request, check out its exact revision before running `pnpm install`.
 
 ```sh
-git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.git
+git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 pnpm install --frozen-lockfile
 pnpm build

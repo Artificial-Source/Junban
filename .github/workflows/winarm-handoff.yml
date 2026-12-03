@@ -34,11 +34,12 @@ jobs:
             SetErrorLevel $0
           SectionEnd
           '@ | Set-Content -Encoding ascii fixture.nsi
-          '@echo started>"%~dp0witness.ok"' | Set-Content -Encoding ascii witness.cmd
+          $python = python3 -c 'import sys; print(sys.executable)'
+          "@`"$python`" -B `"%~dp0probe.py`" witness" | Set-Content -Encoding ascii witness.cmd
           & .\tools\nsis-3.13\Bin\makensis.exe /V2 fixture.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           @'
-          import ctypes as c, pathlib, subprocess, sys, time
+          import ctypes as c, os, pathlib, subprocess, sys, time
           u, k, a = c.windll.user32, c.windll.kernel32, c.windll.advapi32
           token, linked = c.c_void_p(), c.c_void_p()
           assert a.OpenProcessToken(c.c_void_p(-1), 8, c.byref(token))
@@ -49,20 +50,37 @@ jobs:
           elevated = elevation(token)
           has_link = a.GetTokenInformation(token, 19, c.byref(linked), c.sizeof(linked), c.byref(size))
           peer = elevation(linked) if has_link else None
+          witness = pathlib.Path(__file__).resolve().with_name('witness.ok')
+          if sys.argv[1] == 'witness':
+              u.GetThreadDesktop.restype = c.c_void_p
+              desk = u.GetThreadDesktop(k.GetCurrentThreadId()); name = c.create_unicode_buffer(256)
+              assert u.GetUserObjectInformationW(c.c_void_p(desk), 2, name, c.sizeof(name), c.byref(size))
+              witness.write_text(f'desktop={name.value} elevated={elevated}')
+              sys.exit(0)
+          if sys.argv[1] == 'isolated':
+              assert not u.GetShellWindow()
+              shell = subprocess.Popen([str(pathlib.Path(os.environ['WINDIR']) / 'explorer.exe')])
+              for _ in range(200):
+                  if u.GetShellWindow() or shell.poll() is not None: break
+                  time.sleep(.1)
+              shell_pid = c.c_uint32()
+              u.GetWindowThreadProcessId(u.GetShellWindow(), c.byref(shell_pid))
+              print(f'isolated: started Explorer PID={shell.pid} exit={shell.poll()} shell_pid={shell_pid.value}', flush=True)
           hwnd = u.GetForegroundWindow(); cls = c.create_unicode_buffer(256); pid = c.c_uint32()
           u.GetClassNameW(hwnd, cls, 256); u.GetWindowThreadProcessId(hwnd, c.byref(pid))
           k.OpenProcess.restype = c.c_void_p; process = k.OpenProcess(0x1000, False, pid)
           path = c.create_unicode_buffer(1024); length = c.c_uint32(1024)
           k.QueryFullProcessImageNameW(c.c_void_p(process), 0, path, c.byref(length))
           print(f'{sys.argv[1]}: elevated={elevated} linked_elevated={peer} shell_hwnd={u.GetShellWindow()} foreground={hwnd} class={cls.value} exe={pathlib.Path(path.value).name}', flush=True)
-          witness = pathlib.Path('witness.ok'); witness.unlink(missing_ok=True)
+          witness.unlink(missing_ok=True)
           result = subprocess.run([str(pathlib.Path('fixture.exe').resolve())], timeout=15)
           for _ in range(20):
               if witness.exists(): break
               time.sleep(.1)
-          print(f'{sys.argv[1]}: NSIS RunAsUser rc={result.returncode} witnessed={witness.exists()}', flush=True)
+          print(f'{sys.argv[1]}: NSIS RunAsUser rc={result.returncode} witness={witness.read_text() if witness.exists() else None}', flush=True)
           if sys.argv[1] == 'isolated':
-              assert not elevated and result.returncode == 0 and witness.exists()
+              if shell.poll() is None: shell.terminate(); shell.wait(timeout=10)
+              assert result.returncode == 0 and witness.read_text().startswith('desktop=Junban-')
           '@ | Set-Content -Encoding utf8 probe.py
           $python = python3 -c 'import sys; print(sys.executable)'
           & $python -B probe.py default

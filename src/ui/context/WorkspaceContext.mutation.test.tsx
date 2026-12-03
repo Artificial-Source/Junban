@@ -62,6 +62,7 @@ const getSettings = vi.fn(async () => ({
 }));
 const hasStoredToken = vi.fn(() => true);
 let checkpoint: ((epoch: string, revision: number) => void) | undefined;
+let sampleEpoch: ((epoch: string) => void) | undefined;
 let connected: (() => void) | undefined;
 let commitEvent: ((event: CommittedEventDto, epoch: string) => void) | undefined;
 let credentialGeneration = 1;
@@ -83,15 +84,18 @@ vi.mock("../api/client", async () => {
       _resync: unknown,
       options: {
         onCheckpoint?: typeof checkpoint;
+        onEpoch?: typeof sampleEpoch;
         onConnected?: typeof connected;
         onCommit?: typeof commitEvent;
       },
     ) => {
       checkpoint = options.onCheckpoint;
+      sampleEpoch = options.onEpoch;
       connected = options.onConnected;
       commitEvent = options.onCommit;
       return () => {
         checkpoint = undefined;
+        sampleEpoch = undefined;
         connected = undefined;
         commitEvent = undefined;
       };
@@ -328,6 +332,112 @@ describe("WorkspaceContext mutation receipts", () => {
     },
   );
 
+  it.each(["another session", "this session"])(
+    "clears old edits and late file reads once when %s restores the workspace",
+    async (source) => {
+      let change!: (value: string) => void;
+      let ws!: WorkspaceContextValue;
+      function Editor({ name }: { name: string }) {
+        ws = useWorkspace();
+        const [text, setText] = useFormDraft(name, "");
+        change = setText;
+        return createElement("p", null, text);
+      }
+      const open = (name: string) => mount(createElement(Editor, { key: name, name }));
+      open("detail");
+      await act(async () => {
+        change("Old description");
+        sampleEpoch?.("original");
+        checkpoint?.("original", 12);
+        connected?.();
+      });
+      open("import");
+      act(() => change("Old file"));
+      const finishRead = change;
+      const oldSubmit = ws.submitMutation;
+      act(() => sampleEpoch?.("original"));
+      expect(container.textContent).toBe("Old file");
+      act(() => {
+        if (source === "another session") {
+          sampleEpoch?.("restored");
+          checkpoint?.("restored", 1);
+        } else ws.enterRestartRequired("Restart Junban.", true);
+      });
+      act(() => finishRead("Stale preview"));
+      expect(container.textContent).toBe("");
+      open("detail");
+      expect(container.textContent).toBe("");
+      const write = vi.fn();
+      expect((await oldSubmit(write)).status).toBe("rejected");
+      expect(write).not.toHaveBeenCalled();
+      const notices = [...ws.toasts.map((toast) => toast.message), ws.restartReason ?? ""];
+      expect(
+        notices.filter((text) =>
+          text.includes("Your data was restored; unsaved changes were cleared."),
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("keeps unfinished saves ahead of abandoned edits without retaining every visited form", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      type Draft = { text: string; saving?: boolean };
+      let change!: (next: Draft | null) => void;
+      function Editor({ name }: { name: string }) {
+        const [draft, setDraft] = useFormDraft<Draft | null>(name, null, (d) => !!d?.saving);
+        change = setDraft;
+        return createElement("p", null, draft?.text);
+      }
+      const open = (name: string) => mount(createElement(Editor, { key: name, name }));
+      open("sending");
+      await act(async () => change({ text: "Still sending", saving: true }));
+      for (let i = 0; i < 40; i++) {
+        open(`project-${i}`);
+        act(() => change({ text: `Abandoned ${i}` }));
+      }
+      open("project-0");
+      expect(container.textContent).toBe("");
+      open("project-38");
+      expect(container.textContent).toBe("Abandoned 38");
+      act(() => vi.advanceTimersByTime(5 * 60_000));
+      expect(container.textContent).toBe("Abandoned 38");
+      open("project-39");
+      expect(container.textContent).toBe("");
+      open("sending");
+      expect(container.textContent).toBe("Still sending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a new save before sending rather than evicting an existing retry", async () => {
+    const ws = workspace();
+    await act(async () => {
+      checkpoint?.("original", 0);
+      connected?.();
+    });
+    let oldest!: string;
+    let canConfirm = false;
+    const send = vi.fn(async (id: string) => {
+      if (!canConfirm) throw new NetworkError("Reply lost");
+      return mutationWithTask(makeTask(), id);
+    });
+    await act(async () => {
+      for (let i = 0; i < 32; i++) {
+        const result = await ws().submitMutation(send, { replay: true });
+        oldest ??= result.operationId;
+      }
+      const refused = await ws().submitMutation(send, { replay: true });
+      expect(refused.status).toBe("rejected");
+      expect(send).toHaveBeenCalledTimes(32);
+      canConfirm = true;
+      expect((await ws().retryMutation(oldest)).status).toBe("confirmed");
+      expect((await ws().submitMutation(send, { replay: true })).status).toBe("confirmed");
+    });
+    expect(send.mock.calls[32]?.[0]).toBe(oldest);
+  });
+
   it("keeps a pending draft with its eventual retry key when the user changes views", async () => {
     type Draft = { text: string; retry: string | null };
     let type!: (text: string) => void;
@@ -431,14 +541,17 @@ describe("WorkspaceContext mutation receipts", () => {
     const write = vi.fn(async () => {
       throw new NetworkError("Reply lost");
     });
+    const onExpired = vi.fn();
     let id = "";
     await act(async () => {
-      id = (await ws().submitMutation(write, { replay: true })).operationId;
+      id = (await ws().submitMutation(write, { replay: true, onExpired })).operationId;
     });
     await act(async () => connected?.());
     expect(ws().mutationOperations[id]?.canRetry).toBe(false);
     expect((await ws().retryMutation(id)).status).toBe("outcome-unknown");
     expect(write).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledWith(id, "owner-a");
+    expect(onExpired.mock.calls).toEqual([[id]]);
   });
 
   it("keeps an ambiguous draft through other receipts and reuses the exact key and epoch", async () => {
@@ -511,8 +624,9 @@ describe("WorkspaceContext mutation receipts", () => {
           throw new NetworkError("reply lost");
         });
         let id = "";
+        const onExpired = vi.fn();
         await act(async () => {
-          id = (await ws().submitMutation(execute, { replay: true })).operationId;
+          id = (await ws().submitMutation(execute, { replay: true, onExpired })).operationId;
         });
         await act(async () => {
           if (reason === "epoch") checkpoint?.("owner-b", 2);
@@ -523,7 +637,10 @@ describe("WorkspaceContext mutation receipts", () => {
         });
         expect(execute).toHaveBeenCalledOnce();
         expect(ws().mutationOperations[id]?.canRetry).not.toBe(true);
-        expect(ws().toasts).toHaveLength(0);
+        if (reason === "expiry" || reason === "credential") {
+          expect(onExpired.mock.calls).toEqual([[id]]);
+        }
+        expect(ws().toasts.some((toast) => toast.kind === "success")).toBe(false);
       } finally {
         vi.useRealTimers();
       }

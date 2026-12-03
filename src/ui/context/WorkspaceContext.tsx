@@ -79,6 +79,7 @@ type MutationOptions = {
   replay?: boolean;
   scope?: MutationScope;
   onConfirmed?: (receipt: MutationResponse) => void;
+  onExpired?: (operationId: string) => void;
   onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
 };
 
@@ -131,7 +132,7 @@ export interface WorkspaceContextValue {
    * realtime terminal errors and disconnect the subscription until reload.
    * The server is fail-closed; retry banners would contradict DataTab status.
    */
-  enterRestartRequired: (reason: string) => void;
+  enterRestartRequired: (reason: string, restored?: boolean) => void;
   restartReason: string | null;
   restartRequired: boolean;
 
@@ -160,6 +161,8 @@ export interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+const RESTORED_NOTICE = "Your data was restored; unsaved changes were cleared.";
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const {
     catalog,
@@ -182,6 +185,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
+  const [draftGeneration, setDraftGeneration] = useState(0);
+  const currentGeneration = useRef(0);
+  const resetDrafts = useCallback(() => {
+    setDraftGeneration(++currentGeneration.current);
+  }, []);
 
   const [liveUpdates, setLiveUpdates] = useState<LiveUpdatesState>("connected");
   const reconnecting = useRef(false);
@@ -196,11 +204,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const restartRequired = restartReason !== null;
   const getMutationAuthority = useCallback(
     () => ({
-      accepting: hasStoredToken() && !restartRequiredRef.current,
+      accepting:
+        draftGeneration === currentGeneration.current &&
+        hasStoredToken() &&
+        !restartRequiredRef.current,
       credential: getCredentialGeneration(),
-      epoch: streamOpened.current ? streamEpoch.current : null,
+      epoch: streamEpoch.current,
+      streamOpened: streamOpened.current,
     }),
-    [],
+    [draftGeneration],
   );
   const {
     operations: mutationOperations,
@@ -330,8 +342,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!restartRequiredRef.current) setLiveUpdates("connected");
   }, []);
 
-  const onCheckpoint = useCallback(
-    (epoch: string, nextRevision: number) => {
+  const observeEpoch = useCallback(
+    (epoch: string) => {
+      if (restartRequiredRef.current) return;
       if (streamEpoch.current && streamEpoch.current !== epoch) {
         streamOpened.current = false;
         latestEdit.current = 0;
@@ -339,11 +352,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         unknownHistory.current.clear();
         setUndoStack([]);
         setRedoStack([]);
+        resetDrafts();
+        showToast("info", RESTORED_NOTICE);
       }
       streamEpoch.current = epoch;
+    },
+    [invalidateReplay, resetDrafts, showToast],
+  );
+
+  const onCheckpoint = useCallback(
+    (epoch: string, nextRevision: number) => {
+      observeEpoch(epoch);
       setRevision(nextRevision);
     },
-    [invalidateReplay],
+    [observeEpoch],
   );
 
   const retrySync = useCallback(() => {
@@ -359,15 +381,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const enterRestartRequired = useCallback(
-    (reason: string) => {
+    (reason: string, restored = false) => {
+      if (restartRequiredRef.current) return;
       restartRequiredRef.current = true;
       setUndoStack([]);
       setRedoStack([]);
       invalidateReplay();
-      setRestartReason(reason);
+      resetDrafts();
+      setRestartReason(restored ? `${reason} ${RESTORED_NOTICE}` : reason);
       setLiveUpdates("connected");
     },
-    [invalidateReplay],
+    [invalidateReplay, resetDrafts],
   );
 
   // SSE is enabled once we have a token; disabled after restore restart-required cutover.
@@ -377,6 +401,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     {
       onTaskEvent,
       onCommit: acceptCommit,
+      onEpoch: observeEpoch,
       onCatalogEvent: applyCatalogEventFn,
       onSettingsEvent,
       onTaskResync,
@@ -446,6 +471,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       runRaw(execute, {
         replay: options?.replay,
         scope: options?.scope,
+        onExpired: options?.onExpired,
         onOutcomeUnknown: (operationId) => {
           resyncAfterOutcomeUnknown();
           void options?.onOutcomeUnknown?.(operationId);
@@ -677,7 +703,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   return (
     <WorkspaceContext.Provider value={value}>
-      <FormDraftProvider>{children}</FormDraftProvider>
+      <FormDraftProvider key={draftGeneration}>{children}</FormDraftProvider>
     </WorkspaceContext.Provider>
   );
 }

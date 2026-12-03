@@ -608,7 +608,7 @@ function PluginsTabBody({
               Browse Community Plugins
             </button>
             <a
-              href="https://github.com/Artificial-Source/Junban/blob/861587aed6b2f7bf2fe93247033ef8011105c20d/docs/plugin-authoring-for-ai.md"
+              href="https://github.com/Artificial-Source/Junban/blob/1e83ff334adc02dafb7336cf9def2faafa89ae72/docs/plugin-authoring-for-ai.md"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-11 items-center rounded text-sm text-accent-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus md:min-h-6"

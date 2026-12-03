@@ -16,7 +16,8 @@ animations. Record actual browser and font versions with the captures.
   fill but do not submit.
 - `today-desktop-light-readme`: separate **production** entry and disposable profile; five real
   Community garden tasks seeded for the owner's actual civil date, with priorities and workload.
-  No response rewrite, fixture overlay or nudge. Capture-only because the date is intentional.
+  Collapse More views with its real disclosure before the photo. No response rewrite, fixture
+  overlay or nudge. Capture-only because the date is intentional.
 - `live-updates-paused-desktop-light`: one status banner above the planner; last Inbox rows still
   visible under a transport fault.
 - `save-unconfirmed-mobile-dark`: local uncertain-save feedback; draft retained; all five

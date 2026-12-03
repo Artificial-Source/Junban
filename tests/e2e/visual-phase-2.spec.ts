@@ -261,7 +261,7 @@ test("visual phase-2: inbox-org-desktop-dark", async ({ page }) => {
   await expect(page.getByText("Completed setup checklist")).toBeVisible();
   await expect(page.locator('aside[aria-label="Main navigation"]')).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("inbox-org-desktop-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "inbox-org-desktop-dark.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 3: Today organization state — mobile light ────────────────────────
@@ -297,7 +297,10 @@ test("visual phase-2: project-list-desktop-light", async ({ page }) => {
   await expect(page.getByText("Write API reference")).toBeVisible();
   await expect(page.getByText("Review README")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("project-list-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "project-list-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 6: Project board with three sections — desktop Nord ──────────────

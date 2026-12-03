@@ -9,7 +9,7 @@
     "version": "3.10.1"
   },
   "git": "git version 2.53.0",
-  "heavy_wrapper": "/home/xn3/.cache/junban-overnight/bin/junban-heavy",
+  "heavy_wrapper": "$JUNBAN_AUDIT_HEAVY",
   "heavy_wrapper_sha256": "30b0d892c3a0cb18e8bfd698db42465c79a4ef2ccde24e2a45968bd88a37173d",
   "history": {
     "churn_cutoff": 359,
@@ -320,7 +320,7 @@
     "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
     "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 0.00s",
     "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
-    "target": "/home/xn3/.cache/junban-overnight/AuditA1/target-zmuws72i",
+    "target": "$JUNBAN_AUDIT_SCRATCH/target-<fresh>",
     "test_ns": 147594608,
     "workspace_feature_sets": {
       "junban-app": [[]],
@@ -329,12 +329,13 @@
     }
   },
   "probe_invocation": [
-    "/home/xn3/.cache/junban-overnight/bin/junban-heavy",
-    "/usr/bin/python3",
+    "$JUNBAN_AUDIT_HEAVY",
+    "python3",
     "scripts/audit-shape/probe.py",
-    "/home/xn3/.cache/junban-overnight/AuditA1/before-probe.json"
+    "$JUNBAN_AUDIT_SCRATCH/before-probe.json"
   ],
   "python": "3.14.4",
+  "raw_receipt_sha256": "682e1455709b390c99d0b6666e6deab6cc4eb21aea0e600b06903d552747ccef",
   "revision": "78c6d1614525d5c13230d1bcec749b79f71ada15",
   "rust_loc": {
     "generated": 26143,
@@ -348,9 +349,9 @@
     "module_map.py": "2787c636b6943ab5d07bcf93063783786ee7bb743b7637fce79ff979915aa738",
     "policy.py": "f88ef000ee0523a58176d9ab41cbb1f8602dcffd93020cd16d593d3e935d6549",
     "probe.py": "5fe8288b5a836c18d5df8f8543e196861d5640db69d9a7c8ac8e22d4267b8f9c",
-    "report.py": "0c3c4457555cf85827498f95dede4a1fa11e1fd72b1ba2358edf3ed1d72c77a3",
+    "report.py": "38c6952a8b78d62b238e5c83c87c7b7e2a74fda016764355c59c18668829a9f8",
     "rust.py": "61ef54394ee1e213583c2d1afdc47e20ff26754c5c82dd4ffd29adb2659eed5e",
-    "scan.py": "cd1eef0c46271f0a304079e320ec851da0f7ead5011916296e67c61679ccbb01",
+    "scan.py": "d88b967546485380067e3151d7bb321f51632ebdd1544d57fa064c5cbbca9faa",
     "test_rust.py": "f0d0e58471bad030936f51177877dbc8d6b47a68a331404424477111b0e02051"
   },
   "scope": "Git-tracked source at HEAD, clean tracked product inputs; all target and feature branches lexically inventoried. Not a reachability or rustdoc proof.",

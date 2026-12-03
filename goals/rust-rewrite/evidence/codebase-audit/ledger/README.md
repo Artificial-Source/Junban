@@ -2,6 +2,8 @@
 
 [Before](before.tsv) is the immutable discovery register for RC `78c6d16145`. `id` is a hash of the finding kind and its natural key (`subject`), never the measured span, score, or line number. A test that meets both thresholds has two entries; a generated file is not a production-size finding. The 90th-percentile cutoff includes ties, so the number of rows can exceed 10% of the population.
 
+The baseline report was regenerated at the same RC revision from the original private timing receipt (identified by `raw_receipt_sha256`). The `scan.py` and `report.py` hashes changed to encode empty neighbors explicitly and replace host-local paths with configurable labels. The timed `probe.py`, wrapper digest, Cargo invocations, feature sets and cache protocol did not change; the displayed timings are the original observation, not a second sample.
+
 ## First reads for the source owners
 
 | Evidence at the RC                                                                                                                                                                                                                                                                                                    | Decision to test                                                                                                                                                  |

@@ -1,18 +1,15 @@
 import json, socket, os
 from pathlib import Path
 
-P = Path(__file__).resolve().parent
 RUN = Path(os.environ["R1_RUN"])
 assert RUN.is_relative_to(Path(os.environ["SCRATCH"])) and RUN.is_dir()
 
 
-class Surface:
-    def __init__(self, name):
-        self.name = name
+class Hosted:
 
     def call(self, *ops):
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(str(RUN / (self.name + ".sock")))
+            s.connect(str(RUN / "hosted.sock"))
             s.sendall(json.dumps(ops).encode())
             s.shutdown(socket.SHUT_WR)
             d = json.load(s.makefile())
@@ -52,7 +49,7 @@ class Surface:
         return self.call(dict(action="size", width=w, height=h))[0]
 
     def save(self, g, screen, start, end, observation):
-        with (RUN / (self.name + "-observations.jsonl")).open("a") as f:
+        with (RUN / "hosted-observations.jsonl").open("a") as f:
             print(
                 json.dumps(
                     dict(group=g, screen=screen, start=start, end=end, observation=observation),
@@ -65,5 +62,4 @@ class Surface:
         return self.call(dict(action="media", forced=f, motion=m))[0]
 
 
-H = Surface("hosted")
-N = Surface("native")
+H = Hosted()

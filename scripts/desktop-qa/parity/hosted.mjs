@@ -1,11 +1,11 @@
-// Private, out-of-process R1 operator adapter. It observes the production page and
+// Private, out-of-process keyboard adapter. It observes the production page and
 // sends real keyboard input; it never writes DOM/app state or exposes its token.
 import { createRequire } from "node:module";
 import { createServer, createConnection } from "node:net";
 import { appendFile, chmod, mkdtemp, rm } from "node:fs/promises";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
-import { resolve, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const root = process.cwd();
 const scratch = process.env.R1_RUN;
@@ -38,7 +38,7 @@ if (process.argv[2] === "send") {
     locale: "en-US",
     acceptDownloads: true,
   });
-  let page = await context.newPage();
+  const page = await context.newPage();
   const clean = (s) =>
     String(s)
       .replaceAll(owner.token, "[redacted]")
@@ -111,15 +111,6 @@ if (process.argv[2] === "send") {
     if (op.action === "open") {
       if (!/^\/(?!\/)[^#?]*$/.test(op.path)) throw Error("Only local route paths");
       await page.goto(owner.baseUrl + op.path);
-      return await info();
-    }
-    if (op.action === "newTab") {
-      page = await context.newPage();
-      await page.goto(owner.baseUrl);
-      return await info();
-    }
-    if (op.action === "switchTab") {
-      page = context.pages()[op.index];
       return await info();
     }
     if (op.action === "shot") {

@@ -55,6 +55,21 @@ def theme(to):
     raise ValueError("Cannot reach theme " + to)
 
 
+def configurations():
+    for width, height, paint, forced, motion in [
+        (1440, 900, "Light", "none", "no-preference"),
+        (390, 844, "Dark", "none", "reduce"),
+        (1440, 900, "Nord", "none", "reduce"),
+        (390, 844, "Light", "active", "reduce"),
+        (1440, 900, "Dark", "active", "reduce"),
+        (390, 844, "Nord", "none", "no-preference"),
+    ]:
+        H.size(width, height)
+        H.media(forced, motion)
+        theme(paint)
+        yield f"{width}-{paint.lower()}-{forced}-{motion}"
+
+
 def task_from_row(pattern):
     t = waittext("main:").split("- main:")[-1]
     for i in range(15):
@@ -207,18 +222,7 @@ scenes = [
     ("voice", "/settings/voice", lambda: toggle_box("Read AI responses aloud")),
 ]
 if __name__ == "__main__":
-    for width, height, paint, fc, motion in [
-        (1440, 900, "Light", "none", "no-preference"),
-        (390, 844, "Dark", "none", "reduce"),
-        (1440, 900, "Nord", "none", "reduce"),
-        (390, 844, "Light", "active", "reduce"),
-        (1440, 900, "Dark", "active", "reduce"),
-        (390, 844, "Nord", "none", "no-preference"),
-    ]:
-        H.size(width, height)
-        H.media(fc, motion)
-        theme(paint)
-        group = f"{width}-{paint.lower()}-{fc}-{motion}"
+    for group in configurations():
         print("START", group, flush=True)
         for name, path, act in scenes:
             try:

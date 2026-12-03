@@ -4,6 +4,7 @@ import time, threading
 from http.server import ThreadingHTTPServer
 from loopback import LocalProvider
 from drive import H
+from optional_views import exercise
 
 
 with ThreadingHTTPServer(("127.0.0.1", 0), LocalProvider) as server:
@@ -57,4 +58,5 @@ with ThreadingHTTPServer(("127.0.0.1", 0), LocalProvider) as server:
         "Received two loopback SSE chunks; renamed session survived reload. No vendor service.",
     )
     print("Loopback chat and renamed history passed")
+    exercise(LocalProvider.calls)
     server.shutdown()

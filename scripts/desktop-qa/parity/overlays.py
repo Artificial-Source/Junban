@@ -1,5 +1,5 @@
 from drive import H
-from circuit import btn, read, theme, waittext
+from circuit import btn, configurations, read, waittext
 
 
 def pal(q):
@@ -43,18 +43,7 @@ def jar():
     return read("Start This Task")
 
 
-for width, height, paint, fc, motion in [
-    (1440, 900, "Light", "none", "no-preference"),
-    (390, 844, "Dark", "none", "reduce"),
-    (1440, 900, "Nord", "none", "reduce"),
-    (390, 844, "Light", "active", "reduce"),
-    (1440, 900, "Dark", "active", "reduce"),
-    (390, 844, "Nord", "none", "no-preference"),
-]:
-    H.size(width, height)
-    H.media(fc, motion)
-    theme(paint)
-    g = f"{width}-{paint.lower()}-{fc}-{motion}"
+for g in configurations():
     scenes = [
         ("quick-add", "/today", quick),
         ("extraction", "/today", extract),
@@ -66,7 +55,7 @@ for width, height, paint, fc, motion in [
     for n, path, act in scenes:
         try:
             H.open(path)
-            H.wait("radio", "Light") if path == "/settings/appearance" else waittext("button")
+            waittext("button")
             start = H.info()
             obs = act()
             H.save(g, n, start, H.info(), obs)

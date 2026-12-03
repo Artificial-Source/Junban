@@ -2,7 +2,7 @@
 # Run only inside the authorized heavy reservation, from the integration checkout.
 set -euo pipefail
 umask 077
-: "${FROZEN:?Need RcFinish-provided Git SHA}" "${TMPDIR:?Use private RcParity scratch}" "${PLAYWRIGHT_BROWSERS_PATH:?Need absolute browser cache}"
+: "${FROZEN:?expected Git SHA}" "${TMPDIR:?use private scratch}" "${PLAYWRIGHT_BROWSERS_PATH:?absolute browser cache}"
 [[ $TMPDIR == "$SCRATCH"/* && $PLAYWRIGHT_BROWSERS_PATH == /* ]]
 [[ $(git rev-parse HEAD) == "$FROZEN" && $(node --version) == v26.13.1 ]]
 [[ -f dist/index.html && -f target/qa-web/index.html && -x target/release/junban-server && -x target/release/junban-plugin-host ]]

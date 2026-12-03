@@ -8,24 +8,21 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("root", type=Path, help="frozen source checkout")
 parser.add_argument("scratch", type=Path, help="existing output directory")
-parser.add_argument("--artifact", type=Path)
-parser.add_argument("--binary", type=Path)
-parser.add_argument("--cli", type=Path)
-parser.add_argument("--revision", help="expected source checkout SHA")
+parser.add_argument("--artifact", type=Path, required=True)
+parser.add_argument("--binary", type=Path, required=True)
+parser.add_argument("--cli", type=Path, required=True)
+parser.add_argument("--revision", required=True, help="expected source checkout SHA")
 args = parser.parse_args()
 root, scratch = args.root.resolve(strict=True), args.scratch.resolve(strict=True)
 sys.path.insert(0, str(root / "scripts/desktop-qa"))
 import access as ui
 from linux import digest, installed, launch, runtime, quit_app
 
-binary = (args.binary or scratch / "install/usr/bin/junban-desktop").resolve(strict=True)
-cli = (args.cli or root / "target/release/junban").resolve(strict=True)
-if args.artifact:
-    artifact = args.artifact.resolve(strict=True)
-else:
-    (artifact,) = (root / "target/release/bundle/deb").glob("*.deb")
+binary = args.binary.resolve(strict=True)
+cli = args.cli.resolve(strict=True)
+artifact = args.artifact.resolve(strict=True)
 revision = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
-if args.revision and args.revision != revision:
+if args.revision != revision:
     raise ValueError("wrong source checkout revision for this capture witness")
 receipt = installed(argparse.Namespace(binary=binary, artifact=artifact, revision=revision))
 receipt.update(cli_sha256=digest(cli))

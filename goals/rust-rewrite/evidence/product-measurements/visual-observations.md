@@ -1,5 +1,43 @@
 # Product visual observations
 
+## Reviewed product snapshots
+
+The ten affected historical scenes passed on desktop `729cffe0c1c8685cf2cb8bf97a3522cc20c8c010`.
+We rendered the same scenes on product `2097f0fa9387c47e4427c3c07927fc521fced907` before
+selecting new expectations. Both used Playwright 1.65.1, pinned Linux Chromium 159.0.8154.6 and
+Noto Sans (`fonts-noto-core` 20201225-2build1). No historical PNG, mask or tolerance was changed.
+The `wave-4/` subdirectories under the three historical snapshot directories select these ten
+expectations only. The five adjacent Inbox, desktop Calendar Day, mobile AI navigation and two
+Extensions comparisons still used their previous expectations and passed.
+
+- **Today desktop and phone, Upcoming, Nord board:** the labelled composer and Add task button
+  move existing rows or lanes down. Phone Add moves into navigation; there is no second floating Add.
+- **Navigation drawer, Quick Add template:** the drawer groups secondary views; the template popup
+  remains open with the changed composer.
+- **Dark task detail:** the underlying planner moves. The visible editor interior (x=510–943,
+  y=97–827) is unchanged from the matched desktop render, including Markdown description padding.
+- **Phone Calendar Month:** taller period controls precede the same grid, with the changed phone
+  navigation below.
+- **Desktop and phone Data:** backup and separate file check precede import/export; the layout no
+  longer matches the old Export-first screen.
+
+The [product scenes](visual-scenes.md) passed all 17 capture journeys, including both distinct Week
+themes, readable forced-color disclosure and focus, a toast above all five mobile navigation
+targets, and an uncertain write with its original draft. The [18 fixed snapshots](../../../../tests/e2e/product-visual.spec.ts-snapshots/)
+exclude the dated [production Today photograph](../../../../docs/images/today.png). The separate
+[signed starter photograph](extensions-starter-panel.png) shows the real sidebar contribution
+after explicit operator review and enable. It includes the normal transient nudge and is not a
+pixel expectation.
+
+The final capture used QA manifest `ae44ceca5d60aa6fc583fa65527c1ebc80f93d9a330253aceba74ab1a069f4e6`
+and production manifest `b8210c1144820e155434772e849ae4201f59eb85b5c2fe4610b6705103023148`.
+The optimized server SHA-256 was `18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8`.
+The [SHA-256 manifest](visual-sha256.txt) covers all 28 pixel expectations and both photographs;
+run `sha256sum -c goals/rust-rewrite/evidence/product-measurements/visual-sha256.txt` from the root.
+Against these expectations, 26 final Chromium journeys passed; the one skipped journey was the
+capture-only, date-sensitive README photograph, already exercised in the 17-journey capture run.
+Earlier observations below describe previous candidates, not additional authorities.
+
 ## Build and authority
 
 These observations are from optimized `junban-server` and the QA entry built from composed source

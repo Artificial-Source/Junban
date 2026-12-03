@@ -211,6 +211,13 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let origin = &session.origin;
     let url = Url::parse(&format!("{origin}{path}")).expect("loopback address");
+    #[cfg(target_os = "linux")]
+    let (url, workspace_url) = if label == "main" {
+        // Changing compositing during the first navigation can leave WebKit with a blank view.
+        (Url::parse("about:blank").expect("static URL"), Some(url))
+    } else {
+        (url, None)
+    };
     let port = session.owner.address.port();
     let app_nav = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
@@ -324,7 +331,14 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    if label == "capture" {
+    if let Some(url) = workspace_url {
+        window.with_webview(move |platform| {
+            use webkit2gtk::WebViewExt;
+            let view = platform.inner();
+            configure_workspace_view(&view);
+            view.load_uri(url.as_str());
+        })?;
+    } else {
         window.with_webview(|platform| {
             use webkit2gtk::glib::prelude::ObjectExt;
             // A nonresizable GtkWindow substitutes its natural 200px height
@@ -333,8 +347,6 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
                 .inner()
                 .set_property("height-request", CAPTURE_HEIGHT);
         })?;
-    } else {
-        window.with_webview(|platform| configure_workspace_view(&platform.inner()))?;
     }
     show(&window)
 }

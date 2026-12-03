@@ -1,6 +1,8 @@
 # Release candidate parity inventory
 
-Baseline: rewrite `bcedecb4608ce069c27a2069bbe8755eb4b1b140`; legacy behavior `5e2b2b5adc865f401843c5030285293c5fabccc5`. The inventory below names each behavior, its entry point, an existing test if known, and the manual outcome to check. These are baseline source observations and expected outcomes, not tests of a finished candidate. **Observed on an integrated candidate: not yet run for any row.** Never transfer a result across builds or platforms.
+The contract below compares archived Junban `5e2b2b5adc865f401843c5030285293c5fabccc5` with rewrite baseline `bcedecb4608ce069c27a2069bbe8755eb4b1b140`. Its 96 numbered rows cover each ExecPlan inventory bullet once; ten additional rows cover related legacy workflows. Historical gap statements describe that baseline, **not** the current state of the product. The R1 candidate is `f3c2b643867432a4112c6ecf3a23c38d4c649045`. A named test or an expected result below is not evidence that it passed on this candidate.
+
+**Provisional verdict: R1 not clear.** The [106-row result ledger](rc-screens/inventory-results.md) joins each historical contract below to its actual candidate observation, evidence and disposition, including dependencies on later gates. The [hosted report](rc-screens/hosted.md) records 125 passing cases, four failures and one deliberate skip, plus keyboard use of 39 screen paths at each of six width/theme settings. The [installed report](rc-screens/installed.md) separates actual keyboard, capture and drag observations from nonzero private-session teardown and untested physical/other-platform behavior. None of these receipts applies to a replacement package without checking its identity and rerunning affected checks.
 
 [Verified product gaps and decisions](rc-parity-gaps.md) correct the partial-coverage descriptions below. Each `G1`–`G8` is a repair group, not a severity or approval. `C` means baseline source/test coverage, `M` requires manual use, `G` means missing behavior, and `D` requires the referenced existing scope decision. There are 24 distinct product repair rows. Item 211 references 201; item 314 is release evidence, separate from app behavior. The source inventory also distinguishes narrower intentional exceptions within otherwise retained workflows.
 
@@ -93,10 +95,10 @@ Use two disposable profiles, two authenticated clients, a project with two secti
   **Existing check:** W # two tabs merge untouched task fields and the direct task page remains nonmodal; none for working previous/next  
   **Manual check:** Open middle of three tasks, use Previous/Next, open full page, Back, Escape ⇒ adjacent visible task without reopening list and return focus to opener. Candidate labels both arrows unavailable  
   **Baseline disposition:** G4.
-- 211 Filters & Labels/saved filter views → row 201; same paths/test  
-  **Existing check:** Follow saved deep link, delete from another tab, reload ⇒ valid results or true missing state; failing catalog read must not claim deletion  
-  **Manual check:** M for read failures; G3 for management.  
-  **Baseline disposition:**
+- 211 Filters & Labels/saved filter views [V/FiltersLabels.tsx] → Filters & Labels and `/filters/saved/:id` [V/FilterView.tsx]  
+  **Existing check:** E/rc-organization.spec.ts # saved filter edits and deletion follow its open deep link in another tab; V/FilterView.test.tsx # distinguishes loading and recoverable catalog failure from a confirmed missing filter  
+  **Manual check:** Open an existing saved filter, interrupt its catalog read, restore connectivity and Retry. Then delete from a second tab and reload ⇒ a read failure offers Retry without suggesting deletion; successful refresh first shows the matching tasks, then confirms absence after actual deletion.  
+  **Baseline disposition:** G3 for the management workflow shared with 201; M for the independent read-failure check.
 - 212 Productivity [V/Stats.tsx, screenshots/stats-dark.png] → `/stats` [V/Stats.tsx]  
   **Existing check:** V/Stats.test.tsx # renders Rust-derived aggregates for the normal runtime route  
   **Manual check:** Record known completions/actual minutes on two days, select period ⇒ trend, count, time and streaks agree with seeded dates  
@@ -366,8 +368,8 @@ Use two disposable profiles, two authenticated clients, a project with two secti
   **Baseline disposition:** C.
 - 289 Registry search/install → Extensions→Browse [src/ui/plugins/components/PluginBrowser.tsx, plugins/registry/]  
   **Existing check:** E/product-plugin-author.spec.ts # Extensions offers the author guide after Browse on a narrow screen (navigation only); DB/plugin_ops/tests.rs # bundled_install_requires_nonserializable_verified_registry_authority  
-  **Manual check:** Disconnect external network, search Pomodoro and nonsense, inspect signer/digest, install ⇒ genuine matching bundled entry or empty result, installed disabled. Distinguish offline bundled catalog from legacy external community discovery; manually verify any claimed external browsing rather than crediting external file admission  
-  **Baseline disposition:** M.
+  **Manual check:** Disconnect external network, search for Pomodoro and a nonexistent entry, inspect signer/digest, install ⇒ genuine matching bundled entry or empty result; install does not enable. Legacy supported local files and operator-configured remote registries (`docs/backend/PLUGINS.md:284–301`); installing an external package is not browsing a remote registry.  
+  **Baseline disposition:** M for offline browsing/install. D for custom/remote registries: `evidence/phase-7-context-map.md:110,324,660` explicitly scopes the browser to a signed bundled index.
 - 290 Author SDKs → guide and Rust/TS starters [docs/plugin-authoring-for-ai.md, plugins/templates/]  
   **Existing check:** E/product-plugin-author.spec.ts # guide-only ${language} guest shows the exact weekly count, then disappears after disable (Rust and TS instances)  
   **Manual check:** Follow each starter independently; inspect, independently verify publisher, grant read only, enable, check known weekly count, disable ⇒ exact count and panel disappears without restart  
@@ -439,7 +441,7 @@ Use two disposable profiles, two authenticated clients, a project with two secti
   **Manual check:** Inspect fresh disposable Unix mode/Windows ACL, second-user access, default bind and metadata after exit ⇒ only intended owner, no bearer in public output, private data intact  
   **Baseline disposition:** M.
 - 312 Keyboard-only acceptance [docs/guides/ACCESSIBILITY.md] → full screen set, including every Settings category and overlays [src/ui/app/AppLayout.tsx, S/SettingsDialog.tsx]  
-  **Existing check:** E/axe.spec.ts # keyboard: skip link is focusable and functional; # a11y: mobile drawer traps focus, escapes, and restores menu trigger (P2-A11Y-001); E/axe-phase-6.spec.ts # a11y phase-6: call overlay End control is distinct and labelled  
+  **Existing check:** E/axe.spec.ts # keyboard: navigation and skip focus main; the next control keeps its visible focus; # a11y: mobile drawer traps focus, escapes, and restores menu trigger (P2-A11Y-001); E/axe-phase-6.spec.ts # a11y phase-6: call overlay End control is distinct and labelled  
   **Manual check:** Use keyboard and screen reader for connect→capture→edit→plan→backup, plugin consent/cancel and chat Stop; compare approved legacy screens incl. light/dark Today, Details, Board, Calendar, Matrix, Stats, Hosted ⇒ meaningful focus/announcements, operable without pointer; separate visual fixture from real action  
   **Baseline disposition:** M.
 - 313 Source/package docs/install/uninstall [README.md, install.sh, uninstall.sh, docs/guides/SETUP.md] → source build instructions, hosted server and native packages [README.md, docs/{setup,cli,mcp}.md]  

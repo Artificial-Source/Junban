@@ -30,3 +30,18 @@ Source comparison only: rewrite `bcedecb4608ce069c27a2069bbe8755eb4b1b140` again
 | 24 · 313 Install/operate/remove | Legacy `install.sh:79–86,534`, `uninstall.sh:19–50` | No equivalent managed hosted install/launcher/uninstall in the candidate tree. `docs/setup.md` covers source/manual start; `.deb` package smoke is not a managed hosted server/CLI install. Public releases/downloads not approved. | Install from matching local reviewed inputs on Linux; run/status/stop/restart same workspace; install CLI and remove application without deleting profile or overwriting unrelated files. Document five supported desktop packages honestly. |
 
 **Release evidence, not product behavior (314).** `scripts/desktop-package/smoke.py:432–435` and `scan.py:48` already hash installed artifacts; `.github/workflows/desktop.yml:145–153` retains selected JSON/PNGs. Missing: a verified RC **set** with five matched inputs, hashes, SPDX and provenance; this belongs to R6, not to a product toggle or a release upload. R1 also requires the remaining manual rows and screen evidence. No tests, installs, visual checks or measurements are claimed by this comparison.
+
+## What has been exercised so far
+
+These checks ran on the named feature commits, **not on the combined release candidate**. They narrow what remains to be checked; they do not change the matrix to “passed.”
+
+| Rows | Feature commit | Reported observation | Still needs the matched candidate |
+|---|---|---|---|
+| 1, 2, 5, 8 | `f8480002d3` | 14 component tests and three browser cases passed. | Exercise saved changes and project counts across clients with the generated catalog and shell. |
+| 4 | `fe961862f6` | 18 quick-entry parser tests passed. | Save through inline, modal and installed native capture; inspect the persisted local clock and recurrence. |
+| 10, 19 | `2e6b9d1b4c` | 12 settings tests passed. | First-run setup, persisted preferences and real view/command visibility across restart. |
+| 12, 13 | `dc887fd7dd` | 17 component tests passed, including noon and midnight in Kathmandu, timer cleanup and cancellation. Chromium at 390 px exercised drawing a different eligible task and opening the selection from Quick Wins. | Today entry, positive-dread due/overdue selection and real preference changes. |
+| 14–18 | `d069a7991d` | 19 component tests passed. The storage receipt test replayed a committed block after a revision advance and rejected a distinct stale operation. | Offline preview/review, restart after a lost reply, and a recurring block over the New York autumn clock change in the browser. |
+| 20 | `329159afec` | Three focused diagnostics tests passed. | Actual task/plugin totals, manual copy fallback and clear/reload in the browser. |
+| 21–23 | `0fdccfa644` | Focused chat-context and local-transport Rust tests passed, plus three extraction/settings component tests. | Authenticated model action and operator denial, offline extraction from the shell, cancel/review/commit. |
+| 24 | `6d024db774` | Five checks exercised managed hosted installation, ownership and preservation of unrelated files. Real apt/dpkg installed and removed a local amd64 deb in a network-isolated prefix. | Candidate install/restart/remove using reviewed matching inputs. The deb rehearsal did **not** launch a desktop, verify a publisher signature, or clear the five-target package gate. |

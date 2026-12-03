@@ -359,10 +359,13 @@ Measure five independent launches of the same installed, optimized Linux package
 
 ## Matched product surface measurements
 
+The [measured base/product comparison](../goals/rust-rewrite/evidence/product-measurements/summary.md)
+includes the transfer, DOM, discovery and hosted cgroup deltas and links to their raw samples.
+
 Compare the accepted desktop base with the clean composed product revision. Check out both exact
 revisions and use the repository's pinned Node, pnpm, and Rust toolchains. Build each checkout
 independently with `pnpm install --frozen-lockfile`, `pnpm build`, and
-`cargo build --locked --release -p junban-server -p junban-mcp`. Run `pnpm check:release-graph` on
+`cargo build --locked --release -p junban-server -p junban-mcp -p junban-cli -p junban-plugin-host`. Run `pnpm check:release-graph` on
 both release trees. Never substitute `build:qa` for a production measurement.
 
 On Linux, run the paired collector from a checkout containing it, with Playwright Chromium

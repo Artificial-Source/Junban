@@ -199,7 +199,7 @@ test("initial main focus waits until the workspace's project shortcut is usable"
   const main = page.getByRole("main");
   try {
     await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
-    await expect(main.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(main.getByText("Loading workspace…")).toBeVisible();
     await expect(main).not.toBeFocused();
   } finally {
     settings.resolve();

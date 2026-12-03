@@ -6,7 +6,7 @@ The package has no Junban host imports. Its only imported Junban interface is th
 
 ## Check and build
 
-Use Rust 1.93.0 with the `wasm32-wasip2` target:
+Run from the checkout root. Native formatting/tests use the workspace toolchain; the Wasm component specifically uses Rust 1.93.0 with the `wasm32-wasip2` target:
 
 ```sh
 cargo fmt --manifest-path plugins/reference/automation-rust/Cargo.toml -- --check

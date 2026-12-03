@@ -13,7 +13,7 @@ Junban preserves the approved interface, including its accessibility behavior. T
 - Shell isolation follows an actually rendered blocking layer rather than selection state; toast live regions remain outside isolation so status announcements and Undo stay available over dialogs.
 - Screen-reader-meaningful labels, headings, and live updates stay intact for ported views.
 - Search and palette use labelled dialog/listbox semantics with one interactive surface per option.
-- List and board movement have keyboard paths; modifier+Space supports bulk range selection; bulk Move/Tag menus provide arrow, Home, End, Escape, and trigger-focus restoration.
+- In an eligible task row, Space or Ctrl/Cmd+Space toggles that row; Shift+Space selects a range. Enter opens the task. List and board movement have keyboard paths. Bulk Move/Tag menus support arrows, Home, End, Escape and return focus to the trigger.
 - The bulk bar is a named region and pending mutations expose busy/status feedback.
 - Global shortcuts leave editing, text selection and active input composition to the browser; keyboard help shows the current platform binding. Opening an overlay, leaving the window, entering an editor, or pressing Escape cancels a partially entered chord.
 - On phones, Inbox, Today, Add task, Upcoming and Menu remain usable above the safe area, even when a notification is on screen. The drawer and desktop rail expose the same More views links and available review actions.

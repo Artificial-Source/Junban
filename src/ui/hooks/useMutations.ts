@@ -8,6 +8,8 @@ export const UNCONFIRMED_SAVE =
 
 // Keep only a short, conservative portion of the owner's 30-day receipt window.
 const RETAIN_MS = 5 * 60_000;
+const MAX_TRACKED_SAVES = 32;
+class SaveLimitError extends Error {}
 
 export type MutationScope = string;
 export type MutationOutcome =
@@ -38,7 +40,12 @@ export type ExecuteMutation = (
   expectedEventEpoch?: string,
 ) => Promise<MutationResponse>;
 
-type Authority = { credential: number; epoch: string | null; accepting: boolean };
+type Authority = {
+  credential: number;
+  epoch: string | null;
+  streamOpened: boolean;
+  accepting: boolean;
+};
 type Tracked = {
   operation: MutationOperation;
   authority: Authority;
@@ -46,6 +53,7 @@ type Tracked = {
   wallStart: number;
   replay?: ExecuteMutation;
   onConfirmed?: (receipt: MutationResponse, fromStream: boolean) => void;
+  onExpired?: (operationId: string) => void;
   receive?: (receipt: MutationResponse | null) => void;
   expiry?: ReturnType<typeof setTimeout>;
 };
@@ -55,6 +63,7 @@ type Options = {
   replay?: boolean;
   scope?: MutationScope;
   onConfirmed?: Tracked["onConfirmed"];
+  onExpired?: Tracked["onExpired"];
   onOutcomeUnknown?: (operationId: string) => void;
 };
 
@@ -67,6 +76,7 @@ export function isOutcomeUnknown(error: unknown): boolean {
 }
 
 export function formatMutationError(error: unknown): string {
+  if (error instanceof SaveLimitError) return error.message;
   if (error instanceof ApiError) {
     if (error.status === 401) return "This link no longer works. Ask for a new connection link.";
     if (error.status === 403) return "This connection link doesn’t allow that change.";
@@ -81,8 +91,8 @@ export function formatMutationError(error: unknown): string {
   return "Not saved. Check the change and try again.";
 }
 
-function scopeOf({ accepting, credential, epoch }: Authority): MutationScope | null {
-  return accepting && epoch ? `${credential}:${epoch}` : null;
+function scopeOf({ accepting, credential, epoch, streamOpened }: Authority): MutationScope | null {
+  return accepting && streamOpened && epoch ? `${credential}:${epoch}` : null;
 }
 
 function timeRemaining(entry: Tracked): number {
@@ -105,12 +115,13 @@ export function useMutations(getAuthority: () => Authority) {
   }, []);
 
   const forget = useCallback(
-    (operationId: string) => {
+    (operationId: string, expired = false) => {
       const entry = entries.current.get(operationId);
       if (!entry || entry.operation.status === "pending") return;
       clearTimeout(entry.expiry);
       entries.current.delete(operationId);
       publish();
+      if (expired) entry.onExpired?.(operationId);
     },
     [publish],
   );
@@ -202,9 +213,16 @@ export function useMutations(getAuthority: () => Authority) {
         if (entries.current.get(operationId) === entry) {
           entry.operation = { status: "outcome-unknown", canRetry: !!entry.replay };
           const remaining = timeRemaining(entry);
-          if (remaining > 0) entry.expiry = setTimeout(() => forget(operationId), remaining);
-          else entries.current.delete(operationId);
-          publish();
+          if (remaining > 0) {
+            entry.expiry = setTimeout(() => forget(operationId, true), remaining);
+            if (!entry.replay) {
+              entry.onExpired?.(operationId);
+              entry.onExpired = undefined;
+            }
+            publish();
+          } else {
+            forget(operationId, true);
+          }
         }
         if (sameOwner) options.onOutcomeUnknown?.(operationId);
         return unknown;
@@ -229,7 +247,11 @@ export function useMutations(getAuthority: () => Authority) {
       const operationId = generateOperationId();
       const authority = getAuthority();
       const scope = scopeOf(authority);
-      if (!authority.accepting || (options.scope !== undefined && options.scope !== scope)) {
+      if (
+        !mounted.current ||
+        !authority.accepting ||
+        (options.scope !== undefined && options.scope !== scope)
+      ) {
         return Promise.resolve({
           status: "rejected",
           operationId,
@@ -241,6 +263,16 @@ export function useMutations(getAuthority: () => Authority) {
           }),
         });
       }
+      // Backpressure before sending, never evict a form that already has a retry key.
+      if (options.replay && entries.current.size >= MAX_TRACKED_SAVES) {
+        return Promise.resolve({
+          status: "rejected",
+          operationId,
+          error: new SaveLimitError(
+            "Junban is keeping too many recent saves. Check your list and try again in a few minutes.",
+          ),
+        });
+      }
       const entry: Tracked = {
         operation: { status: "pending", canRetry: false },
         authority,
@@ -248,6 +280,7 @@ export function useMutations(getAuthority: () => Authority) {
         wallStart: Date.now(),
         replay: options.replay && scope ? execute : undefined,
         onConfirmed: options.onConfirmed,
+        onExpired: options.onExpired,
       };
       entries.current.set(operationId, entry);
       return dispatch(
@@ -270,7 +303,7 @@ export function useMutations(getAuthority: () => Authority) {
       const entry = entries.current.get(operationId);
       if (!entry) return unknown;
       if (!timeRemaining(entry) || scopeOf(entry.authority) !== scopeOf(getAuthority())) {
-        forget(operationId);
+        forget(operationId, true);
         return unknown;
       }
       if (entry.operation.status === "confirmed") {
@@ -293,7 +326,7 @@ export function useMutations(getAuthority: () => Authority) {
   const acceptCommit = useCallback(
     (event: CommittedEventDto, epoch: string) => {
       const entry = entries.current.get(event.operation_id);
-      if (!entry || entry.operation.status === "confirmed" || !timeRemaining(entry)) return;
+      if (!entry || entry.operation.status === "confirmed") return;
       const current = getAuthority();
       if (
         !current.accepting ||
@@ -311,6 +344,7 @@ export function useMutations(getAuthority: () => Authority) {
         entry.replay = undefined;
         publish();
         entry.onConfirmed?.(receipt, true);
+        entry.onConfirmed = undefined;
       }
     },
     [getAuthority, publish],

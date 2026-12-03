@@ -16,6 +16,7 @@ export interface SseFanOut {
   onSettingsResync?: (resetEpoch: boolean) => void | Promise<void>;
   onReconnect: () => void;
   onConnected: () => void;
+  onEpoch: (epoch: string) => void;
   onCheckpoint: (epoch: string, revision: number) => void;
   onTerminalError: (message: string) => void;
 }
@@ -50,6 +51,7 @@ export function useSseSubscription(fanOut: SseFanOut, attempt: number, enabled: 
       {
         resyncOnStart: true,
         onConnected: () => fanOutRef.current.onConnected(),
+        onEpoch: (epoch) => fanOutRef.current.onEpoch(epoch),
         onCommit: (event, epoch) => fanOutRef.current.onCommit(event, epoch),
         onCheckpoint: (epoch, revision) => fanOutRef.current.onCheckpoint(epoch, revision),
       },

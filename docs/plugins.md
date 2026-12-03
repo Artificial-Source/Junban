@@ -112,7 +112,7 @@ npm audit
 npm run check
 ```
 
-After an intentional source change, run `npm run build` and then `npm run check`. Node, npm, JCO, and ComponentizeJS are author/build/test tools only; Junban never launches them to inspect, install, enable, or run a plugin. TypeScript components have zero WASI imports.
+Use `npm run check` to verify the reference: it builds a fresh component and compares its interfaces without replacing the retained artifact. In this reference directory, `npm run build` writes tracked bindings, WASM and provenance; it does not update the signed package. Node, npm, JCO and ComponentizeJS are build tools only. Junban never launches them to inspect, install, enable or run a plugin. TypeScript components have zero WASI imports.
 
 Use the current package lock for new builds. The signed reference was built with an older lock; compare a fresh build's interfaces, not its bytes. The [build-tool security notes](security.md#typescript-plugin-build-tools) identify the historical inputs. For a new plugin, start from the [author template](plugin-authoring-for-ai.md).
 

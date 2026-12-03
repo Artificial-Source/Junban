@@ -133,11 +133,13 @@ Switching away from a cloud provider that still has a stored credential prompts 
 
 When STT/TTS is **Browser**, you may optionally download and select pinned local packages. Preferences live in browser storage only (`junban.voice.local.v1`) and never hold secrets.
 
-| Package id                    | Role      | Engine pin                           | License (package)                         |
+| Package id                    | Role      | Engine pin                           | Model package license                     |
 | ----------------------------- | --------- | ------------------------------------ | ----------------------------------------- |
 | `whisper-tiny.en-q4`          | Local STT | `@huggingface/transformers@4.3.2`    | OpenAI-Whisper-MIT                        |
 | `kokoro-82m-v1-q8`            | Local TTS | `kokoro-js@1.2.1`                    | Apache-2.0                                |
 | `piper-en_US-ljspeech-medium` | Local TTS | `@mintplex-labs/piper-tts-web@1.0.5` | MIT (LJ Speech source data public domain) |
+
+These licenses describe the model packages you download. They do not cover every library, phonemizer or dictionary bundled with the app. See the [distribution review](../goals/rust-rewrite/evidence/audit-closeout.md#open-before-release-bundled-speech-assets) before redistributing a build.
 
 Rules:
 

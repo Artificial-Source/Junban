@@ -53,4 +53,6 @@ On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](ht
 
 ## Join the project
 
-Junban is [MIT licensed](LICENSE). Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.
+Junban's own code is [MIT licensed](LICENSE). Third-party code and assets retain their own licenses; the [distribution review](goals/rust-rewrite/evidence/audit-closeout.md#open-before-release-bundled-speech-assets) remains open.
+
+Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.

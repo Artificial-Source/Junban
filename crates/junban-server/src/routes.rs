@@ -2556,6 +2556,16 @@ pub struct MotivationDateQuery {
     pub date: Option<String>,
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FrogQuery {
+    /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
+    pub date: Option<String>,
+    /// Set to `today` to consider only tasks due on or before the selected date.
+    pub scope: Option<String>,
+}
+
 fn require_date_param(
     raw: Option<&str>,
     field: &'static str,
@@ -3053,7 +3063,7 @@ pub async fn get_temporal_settings(
     get,
     path = "/api/v1/motivation/eat-the-frog",
     operation_id = "motivation_eat_the_frog",
-    params(MotivationDateQuery),
+    params(FrogQuery),
     responses(
         (status = 200, body = EatTheFrogResponse),
         (status = 401, body = crate::error::ErrorEnvelope),
@@ -3065,13 +3075,26 @@ pub async fn get_temporal_settings(
 pub async fn motivation_eat_the_frog(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
-    Query(query): Query<MotivationDateQuery>,
+    Query(query): Query<FrogQuery>,
 ) -> Result<Json<EatTheFrogResponse>, ApiError> {
     let (today, zone) = server_planning_clock();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
+    let today_only = match query.scope.as_deref() {
+        None | Some("all") => false,
+        Some("today") => true,
+        Some(_) => {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "scope",
+                    reason: "expected all or today",
+                },
+                &request_id,
+            ));
+        }
+    };
     let page = state
         .service
-        .eat_the_frog(date, &zone)
+        .eat_the_frog(date, &zone, today_only)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(EatTheFrogResponse {
@@ -3599,6 +3622,15 @@ fn validate_persisted_host(
 pub async fn get_diagnostics(State(state): State<ServerState>) -> Json<DiagnosticsResponse> {
     Json(DiagnosticsResponse {
         entries: state.diagnostics.snapshot(),
+        counts: state
+            .service
+            .support_counts()
+            .await
+            .ok()
+            .map(|counts| crate::dto::SupportCountsDto {
+                tasks: counts.tasks,
+                plugins: counts.plugins,
+            }),
     })
 }
 

@@ -1972,6 +1972,9 @@ impl Repository for SqliteRepository {
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot> {
         self.request(Command::ListCatalog)
     }
+    fn support_counts(&self) -> RepositoryFuture<'_, junban_app::SupportCounts> {
+        self.request(Command::SupportCounts)
+    }
     fn list_projects_bounded(&self, limit: u32) -> RepositoryFuture<'_, ProjectListPage> {
         mut_cmd!(self, ListProjectsBounded { limit })
     }
@@ -3404,6 +3407,7 @@ enum Command {
         reply: oneshot::Sender<Result<TaskListPage, RepositoryError>>,
     },
     ListCatalog(oneshot::Sender<Result<CatalogSnapshot, RepositoryError>>),
+    SupportCounts(oneshot::Sender<Result<junban_app::SupportCounts, RepositoryError>>),
     ListProjectsBounded {
         limit: u32,
         reply: oneshot::Sender<Result<ProjectListPage, RepositoryError>>,
@@ -4196,6 +4200,19 @@ fn run_worker(
             }
             Command::ListCatalog(reply) => {
                 let _ = reply.send(catalog_ops::list_catalog(connection));
+            }
+            Command::SupportCounts(reply) => {
+                let counts = connection.query_row(
+                    "SELECT (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM plugins)",
+                    [],
+                    |row| {
+                        Ok(junban_app::SupportCounts {
+                            tasks: row.get(0)?,
+                            plugins: row.get(1)?,
+                        })
+                    },
+                );
+                let _ = reply.send(counts.map_err(rows::storage_error));
             }
             Command::ListProjectsBounded { limit, reply } => {
                 let _ = reply.send(catalog_ops::list_projects_bounded(connection, limit));

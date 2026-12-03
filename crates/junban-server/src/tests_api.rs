@@ -4662,6 +4662,21 @@ async fn nudges_stable_order_and_truncation_flags() {
 }
 
 #[tokio::test]
+async fn today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins() {
+    let context = TestContext::new();
+    let overdue = seed_task_with(&context, "Earlier", Some("2026-03-01"), json!({"dread":3})).await;
+    seed_task_with(&context, "Tomorrow", Some("2026-03-03"), json!({"dread":4})).await;
+    let undated = seed_task_with(&context, "Inbox", None, json!({"dread":5})).await;
+    let path = "/api/v1/motivation/eat-the-frog?date=2026-03-02";
+    let (status, all) = get_json(&context, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["task"]["id"], task_id_from(&undated));
+    let (status, today) = get_json(&context, &format!("{path}&scope=today")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(today["task"]["id"], task_id_from(&overdue));
+}
+
+#[tokio::test]
 async fn motivation_ordering_and_temporal_defaults() {
     let context = TestContext::new();
     let today = jiff::ZonedDateTime::now().date().to_string();
@@ -5139,6 +5154,16 @@ async fn generic_settings_cannot_change_the_registered_shortcut() {
     }
     let (_, after) = get_json(&context, "/api/v1/settings").await;
     assert_eq!(after["capture_shortcut"], before["capture_shortcut"]);
+}
+
+#[tokio::test]
+async fn diagnostics_counts_include_inbox_tasks_without_exposing_task_text() {
+    let context = TestContext::new();
+    seed_task_with(&context, "private inbox title", None, json!({})).await;
+    let (status, report) = get_json(&context, "/api/v1/diagnostics").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["counts"], json!({"tasks":1, "plugins":0}));
+    assert!(!report.to_string().contains("private inbox title"));
 }
 
 #[tokio::test]

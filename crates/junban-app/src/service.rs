@@ -393,6 +393,10 @@ where
         self.repository.list_catalog().await.map_err(Into::into)
     }
 
+    pub async fn support_counts(&self) -> Result<crate::SupportCounts, AppError> {
+        self.repository.support_counts().await.map_err(Into::into)
+    }
+
     /// Bounded project page (`limit` clamped into `1..=MAX_BULK_IDS`).
     pub async fn list_projects_bounded(
         &self,
@@ -2036,12 +2040,16 @@ where
         &self,
         date: Date,
         zone: &TimeZone,
+        today_only: bool,
     ) -> Result<EatTheFrogPage, AppError> {
         // Feature visibility is UI-owned; always compute the selection from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self
-            .load_analysis_tasks(as_of, AnalysisTaskScope::Dreaded)
-            .await?;
+        let scope = if today_only {
+            AnalysisTaskScope::DreadedDueThroughToday
+        } else {
+            AnalysisTaskScope::Dreaded
+        };
+        let collected = self.load_analysis_tasks(as_of, scope).await?;
         let task = select_eat_the_frog(&collected.tasks)
             .and_then(|id| collected.tasks.into_iter().find(|task| task.id == id));
         Ok(EatTheFrogPage {
@@ -2942,6 +2950,9 @@ mod tests {
                     revision: 0,
                 })
             })
+        }
+        fn support_counts(&self) -> crate::RepositoryFuture<'_, crate::SupportCounts> {
+            Box::pin(async { Err(RepositoryError::Storage("no stored profile".into())) })
         }
         fn list_projects_bounded(
             &self,

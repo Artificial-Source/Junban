@@ -37,6 +37,13 @@ pub struct SyncState {
     pub revision: u64,
 }
 
+/// Aggregate profile information safe to include in a support report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SupportCounts {
+    pub tasks: u64,
+    pub plugins: u64,
+}
+
 /// Single profile store. Implemented by the SQLite worker owner only.
 pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + 'static {
     /// Subscribe to newly durable commits. A sink is live only while its owner holds a strong reference.
@@ -137,6 +144,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     ) -> RepositoryFuture<'_, TaskListPage>;
 
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot>;
+    fn support_counts(&self) -> RepositoryFuture<'_, SupportCounts>;
 
     /// Bounded project list ordered by `sort_order`, id. `limit` is `1..=MAX_BULK_IDS`.
     fn list_projects_bounded(&self, limit: u32) -> RepositoryFuture<'_, ProjectListPage>;

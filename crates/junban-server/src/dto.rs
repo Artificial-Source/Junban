@@ -2223,6 +2223,16 @@ pub struct HostListRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DiagnosticsResponse {
     pub entries: Vec<crate::diagnostics::DiagnosticEntry>,
+    /// Omitted if the store is unavailable; diagnostic entries remain readable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(inline)]
+    pub counts: Option<SupportCountsDto>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SupportCountsDto {
+    pub tasks: u64,
+    pub plugins: u64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

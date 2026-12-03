@@ -71,6 +71,9 @@ fn analysis_task_sql(scope: &AnalysisTaskScope) -> String {
         }
         AnalysisTaskScope::Pending => "status = 'pending'",
         AnalysisTaskScope::Dreaded => "status = 'pending' AND dread > 0",
+        AnalysisTaskScope::DreadedDueThroughToday => {
+            "status = 'pending' AND dread > 0 AND due_date <= ?2"
+        }
         AnalysisTaskScope::DopamineMenu => {
             "status = 'pending' AND (estimated_minutes <= 15 OR priority IN (3, 4))"
         }
@@ -105,7 +108,7 @@ pub(crate) fn list_analysis_tasks(
         .map_err(storage_error)?;
     let limit = (MAX_ANALYSIS_TASK_READ + 1) as i64;
     let mut rows = match &scope {
-        AnalysisTaskScope::DueThroughToday => {
+        AnalysisTaskScope::DueThroughToday | AnalysisTaskScope::DreadedDueThroughToday => {
             statement.query(params![limit, as_of.as_of_date.to_string()])
         }
         AnalysisTaskScope::EndOfDay { .. } => {

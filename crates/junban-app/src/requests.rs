@@ -250,6 +250,7 @@ pub enum AnalysisTaskScope {
     /// Nudge rules also consider unscheduled tasks and independent deadlines.
     Pending,
     Dreaded,
+    DreadedDueThroughToday,
     DopamineMenu,
 }
 

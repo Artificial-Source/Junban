@@ -39,7 +39,7 @@ pub use plugin_delivery::*;
 pub use plugin_event::*;
 pub use plugin_query::*;
 pub use plugin_resync::*;
-pub use ports::{Repository, RepositoryFuture, SyncState};
+pub use ports::{Repository, RepositoryFuture, SupportCounts, SyncState};
 pub use requests::{
     ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AnalysisTaskScope, AppSettings, BulkAction,
     BulkSchedule, BulkTagChange, CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest,

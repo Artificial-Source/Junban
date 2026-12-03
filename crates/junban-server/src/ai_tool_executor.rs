@@ -1547,7 +1547,7 @@ async fn exec_energy<R: Repository, E: EventSink>(
         Ok(date) => date,
         Err(error) => return validation_error("get_energy_recommendations", error),
     };
-    let frog = service.eat_the_frog(date, ctx.zone()).await;
+    let frog = service.eat_the_frog(date, ctx.zone(), false).await;
     let jar = service.task_jar(date, ctx.zone()).await;
     let menu = service.dopamine_menu(date, ctx.zone()).await;
     match (frog, jar, menu) {

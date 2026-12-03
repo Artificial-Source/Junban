@@ -22,6 +22,10 @@ Feature flags under Settings → **Features** control other product surfaces onl
 3. Save and check the confirmed provider and destination. Unsaved settings do not configure chat or speech.
 4. If the provider needs a credential, enter it for that confirmed configuration. Keys are submitted to the server and never shown again.
 
+**Using LM Studio on this computer?** Start LM Studio yourself and save its loopback address in Settings → AI. Choose an already installed model there and explicitly load it when you want to use it. Unload it when you're finished. These controls are not downloads and do not start a cloud provider.
+
+**Just turning notes into tasks?** Use **Extract tasks from text** instead of chat. Paste your notes, edit the proposed tasks, select the ones to keep and choose their project. Cancel to leave the workspace unchanged, or create just the selected tasks. No provider is needed.
+
 ### Supported chat providers
 
 Canonical wire IDs (snake_case):

@@ -417,6 +417,10 @@ export function AIChatPanel({
             </div>
           </div>
         )}
+        <p className="mx-auto w-full max-w-3xl px-4 pb-1 text-xs text-on-surface-muted">
+          Sending shares your message and a short task, project and schedule snapshot with your
+          configured provider.
+        </p>
 
         {voice.isCallActive ? (
           <div className="max-w-3xl mx-auto w-full px-4 pb-6">

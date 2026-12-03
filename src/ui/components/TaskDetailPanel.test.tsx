@@ -1010,7 +1010,7 @@ describe("TaskDetailPanel", () => {
     expect(deleteTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
   });
 
-  it("sets the parent via search without destroying a dirty draft", async () => {
+  it("sets parent via search without discarding unsaved edits", async () => {
     const parentId = "22222222-2222-4222-8222-222222222222";
     listTasks.mockImplementation(async (params?: { search?: string; parent_id?: string }) => {
       if (params?.search) {
@@ -1084,7 +1084,7 @@ describe("TaskDetailPanel", () => {
     });
   });
 
-  it("shows related task titles and supports adding and removing relations", async () => {
+  it("resolves relation titles and lets the user add or remove a relation", async () => {
     const otherId = "33333333-3333-4333-8333-333333333333";
     mockBlocks = [
       {

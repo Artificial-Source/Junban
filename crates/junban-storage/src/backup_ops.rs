@@ -2869,7 +2869,6 @@ mod tests {
         PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
         WitAuthority, scope_hash,
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_profile() -> (TempDir, ProfileOwner) {
         let dir = temp_dir();
@@ -2878,16 +2877,7 @@ mod tests {
     }
 
     fn temp_dir() -> TempDir {
-        let dir = std::env::temp_dir().join(format!(
-            "junban-backup-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
+        TempDir(crate::temp_profile())
     }
 
     struct TempDir(PathBuf);

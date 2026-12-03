@@ -1,10 +1,6 @@
 //! Focused Phase 6 Wave 1 persistence, secret, restore, and non-undo tests.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::Path};
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
@@ -25,20 +21,7 @@ use crate::ProfileOwner;
 use crate::ai_ops;
 use crate::ai_secrets::AiSecretStore;
 use crate::migration::{self, CURRENT_SCHEMA_VERSION};
-use crate::settings_ops;
-
-fn temp_profile() -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "junban-wave1-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&path).unwrap();
-    path
-}
+use crate::{settings_ops, temp_profile};
 
 fn op() -> OperationId {
     OperationId::parse(&Uuid::new_v4().to_string()).unwrap()

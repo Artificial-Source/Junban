@@ -3,9 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use jiff::{Timestamp, ToSpan};
@@ -27,20 +25,7 @@ use junban_domain::{
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AiSecretStore, ProfileOwner, SqliteRepository};
-
-fn temp_profile() -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "junban-wave3a-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&path).unwrap();
-    path
-}
+use crate::{AiSecretStore, ProfileOwner, SqliteRepository, temp_profile};
 
 fn op() -> OperationId {
     OperationId::parse(&Uuid::new_v4().to_string()).unwrap()

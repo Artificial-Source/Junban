@@ -5824,6 +5824,22 @@ fn table_count(connection: &Connection, table: &str) -> Result<i64, RepositoryEr
 }
 
 #[cfg(test)]
+fn temp_profile() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir();
+    let pid = std::process::id();
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("junban-storage-test-{pid}-{n}"));
+        match fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("cannot create test profile {}: {error}", path.display()),
+        }
+    }
+}
+
+#[cfg(test)]
 mod ai_wave1_tests;
 #[cfg(test)]
 mod ai_wave3a_tests;

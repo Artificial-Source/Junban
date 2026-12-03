@@ -843,10 +843,7 @@ mod tests {
     use crate::ProfileOwner;
     use junban_app::Repository;
     use junban_domain::{OperationId, SortOrder, TaskTitle, content_fingerprint};
-    use std::{
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::path::PathBuf;
 
     struct TempDir(PathBuf);
     impl Drop for TempDir {
@@ -856,14 +853,7 @@ mod tests {
     }
 
     fn repository() -> (TempDir, ProfileOwner, crate::SqliteRepository) {
-        let path = std::env::temp_dir().join(format!(
-            "junban-transfer-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = crate::temp_profile();
         let owner = ProfileOwner::open(&path).unwrap();
         let repository = owner.repository();
         (TempDir(path), owner, repository)

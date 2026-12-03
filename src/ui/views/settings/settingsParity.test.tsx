@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettingsResponse, MutationResponse, TaskDto } from "../../api/client";
 import { QuickAddModal } from "../../components/QuickAddModal";
 import { TaskDetailPanel } from "../../components/TaskDetailPanel";
+import { FeaturesTab } from "./FeaturesTab";
 import { KeyboardTab } from "./KeyboardTab";
 import { TWO_KEY_CHORD_TIMEOUT_MS } from "./keyboardShortcuts";
 import { TemplatesTab } from "./TemplatesTab";
@@ -19,6 +20,27 @@ let settingsSnapshot: AppSettingsResponse;
 
 const baseSettings = (): AppSettingsResponse => ({
   capture_shortcut: { enabled: true, accelerator: "CmdOrCtrl+Shift+Space" },
+  favorite_views: [],
+  visible_views: [
+    "calendar",
+    "completed",
+    "stats",
+    "someday",
+    "cancelled",
+    "matrix",
+    "dopamine-menu",
+  ],
+  frog_morning_only: false,
+  workflow: {
+    sections_enabled: true,
+    board_enabled: true,
+    deadlines_enabled: true,
+    duration_enabled: true,
+    comments_enabled: true,
+    filters_enabled: true,
+    chords_enabled: true,
+  },
+  timeblocking: { columns: 1, grid_interval_minutes: 15, default_duration_minutes: 30 },
   appearance: {
     theme: "light",
     accent: "#3b82f6",
@@ -186,6 +208,7 @@ describe("settings parity integrations", () => {
         ...patch,
         appearance: { ...settingsSnapshot.appearance, ...(patch.appearance ?? {}) },
         features: { ...settingsSnapshot.features, ...(patch.features ?? {}) },
+        workflow: { ...settingsSnapshot.workflow, ...patch.workflow },
         task_defaults: { ...settingsSnapshot.task_defaults, ...(patch.task_defaults ?? {}) },
         keyboard_shortcuts: patch.keyboard_shortcuts ?? settingsSnapshot.keyboard_shortcuts,
       };
@@ -204,6 +227,106 @@ describe("settings parity integrations", () => {
     container.remove();
     vi.useRealTimers();
   });
+
+  it("enables hidden views and workflows together and restores feature defaults without changing reminders", async () => {
+    settingsSnapshot.workflow.deadlines_enabled = false;
+    settingsSnapshot.visible_views = [];
+    settingsSnapshot.notifications.volume_percent = 37;
+    act(() => root.render(<FeaturesTab onOpenAiSettings={vi.fn()} />));
+    const checked = (label: string) => {
+      const controlLabel = Array.from(container.querySelectorAll("label")).find(
+        (item) => item.textContent === label,
+      );
+      const input = controlLabel?.control;
+      if (!(input instanceof HTMLInputElement)) throw new Error(`Missing checkbox: ${label}`);
+      return input.checked;
+    };
+    const button = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)!;
+    expect(checked("Deadlines")).toBe(false);
+    expect(checked("Calendar")).toBe(false);
+    await act(async () => button("Enable all features").click());
+    expect(checked("Deadlines")).toBe(true);
+    expect(checked("Calendar")).toBe(true);
+    expect(checked("Eat the Frog")).toBe(true);
+    await act(async () => button("Restore feature defaults").click());
+    expect(checked("Eat the Frog")).toBe(false);
+    expect(checked("Daily planning")).toBe(true);
+    expect(container.querySelector<HTMLInputElement>("#settings-sound-volume")?.value).toBe("37");
+  });
+
+  it("keeps failed setup choices available to retry and opens AI settings only after confirmation", async () => {
+    const openAi = vi.fn();
+    act(() => root.render(<FeaturesTab onOpenAiSettings={openAi} />));
+    const disclosure = container.querySelector("details")!;
+    await act(async () => {
+      disclosure.open = true;
+      disclosure.dispatchEvent(new Event("toggle"));
+    });
+    expect(saveSettings).not.toHaveBeenCalled();
+    const form = container.querySelector<HTMLFormElement>('form[aria-label="Workspace setup"]')!;
+    act(() => {
+      form.querySelector<HTMLInputElement>('input[value="standard"]')!.click();
+      form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    });
+    saveSettings.mockRejectedValueOnce(new Error("Workspace is read-only"));
+    await act(async () => form.requestSubmit());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Workspace is read-only",
+    );
+    expect(disclosure.open).toBe(true);
+    expect(form.querySelector<HTMLInputElement>('input[value="standard"]')?.checked).toBe(true);
+    expect(openAi).not.toHaveBeenCalled();
+    await act(async () => form.requestSubmit());
+    expect(disclosure.open).toBe(false);
+    expect(openAi).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["minimal", [], [], false],
+    [
+      "standard",
+      ["calendar", "completed", "stats", "someday"],
+      ["overdue", "approaching_deadline"],
+      false,
+    ],
+    [
+      "power",
+      ["calendar", "completed", "stats", "someday", "cancelled", "matrix", "dopamine-menu"],
+      ["overdue", "approaching_deadline", "stale_task", "empty_today", "overloaded_day"],
+      true,
+    ],
+  ] as const)(
+    "applies the %s workspace without resetting independent workflow choices",
+    async (preset, views, nudges, power) => {
+      settingsSnapshot.workflow.comments_enabled = false;
+      settingsSnapshot.planning.capacity_minutes = 180;
+      act(() => root.render(<FeaturesTab onOpenAiSettings={vi.fn()} />));
+      const disclosure = container.querySelector("details")!;
+      await act(async () => {
+        disclosure.open = true;
+        disclosure.dispatchEvent(new Event("toggle"));
+      });
+      const form = container.querySelector<HTMLFormElement>('form[aria-label="Workspace setup"]')!;
+      act(() => form.querySelector<HTMLInputElement>(`input[value="${preset}"]`)!.click());
+      await act(async () => form.requestSubmit());
+      expect(settingsSnapshot.visible_views).toEqual(views);
+      const activeNudges = settingsSnapshot.features.nudges_enabled
+        ? settingsSnapshot.planning.nudge_rules
+            .filter((rule) => rule.enabled)
+            .map((rule) => rule.kind)
+        : [];
+      expect(activeNudges).toEqual(nudges);
+      expect(settingsSnapshot.workflow).toMatchObject({
+        chords_enabled: power,
+        filters_enabled: power,
+        comments_enabled: false,
+      });
+      expect(settingsSnapshot.features.eat_the_frog_enabled).toBe(power);
+      expect(settingsSnapshot.frog_morning_only).toBe(power);
+      expect(settingsSnapshot.planning.capacity_minutes).toBe(180);
+    },
+  );
 
   it("records keyboard conflicts without saving and accepts a free rebind", async () => {
     act(() => {

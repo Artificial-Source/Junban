@@ -12,36 +12,36 @@ Only after those original samples passed the frozen workload-specific predicates
 
 [Independent evaluation of the original raw outliers](automation-original-evaluation.json) applies this candidate's unchanged `evaluate_owner_delta_disposition` to `automation-raw.json`'s `raw_series`, using the second run **only for its `idle_controls`**. Every original failing sample was explained, both controls were flat, and the disposition passed. The decision covers only this candidate's relative write-growth outliers; raw `accepted=false` was preserved and no absolute ceiling was waived.
 
-| Measurement | Raw | Separate decision | Budget |
-| --- | ---: | ---: | ---: |
-| Active-owner CLI p50 / p95 (ms) | 44.54 / 45.35 | 45.50 / 49.75 | p95 ≤150 |
-| No-owner CLI p50 / p95 (ms) | 91.17 / 104.95 | 90.63 / 101.49 | p95 ≤350 |
-| MCP create p50 / p95 (ms) | 0.662 / 3.542 | 0.668 / 3.465 | p95 ≤100 |
-| MCP get p50 / p95 (ms) | 0.265 / 0.325 | 0.258 / 0.317 | p95 ≤75 |
-| Attached MCP max warm / peak (MiB) | 9.4141 / 9.9883 | 9.6445 / 9.9844 | 24 / 32 |
-| Local-owner MCP max warm / peak (MiB) | 13.0430 / 14.0547 | 13.3086 / 13.5586 | 24 / 32 |
+| Measurement                           |               Raw | Separate decision |   Budget |
+| ------------------------------------- | ----------------: | ----------------: | -------: |
+| Active-owner CLI p50 / p95 (ms)       |     44.54 / 45.35 |     45.50 / 49.75 | p95 ≤150 |
+| No-owner CLI p50 / p95 (ms)           |    91.17 / 104.95 |    90.63 / 101.49 | p95 ≤350 |
+| MCP create p50 / p95 (ms)             |     0.662 / 3.542 |     0.668 / 3.465 | p95 ≤100 |
+| MCP get p50 / p95 (ms)                |     0.265 / 0.325 |     0.258 / 0.317 |  p95 ≤75 |
+| Attached MCP max warm / peak (MiB)    |   9.4141 / 9.9883 |   9.6445 / 9.9844 |  24 / 32 |
+| Local-owner MCP max warm / peak (MiB) | 13.0430 / 14.0547 | 13.3086 / 13.5586 |  24 / 32 |
 
 Each run used 20 active-owner and 10 no-owner CLI reads, three attached MCP sessions with 50 creates and 50 exact-ID reads each, three idle samples per MCP ownership mode, and the frozen lifecycle exercises.
 
 ## Hosted and seeded workloads
 
-| Protocol | Fresh profiles | Maximum warm / peak (MiB) | Result |
-| --- | ---: | ---: | --- |
-| [Phase 1](phase1.json) | 5 × 100 tasks | 10.5430 / 10.6055 | Pass |
-| [Phase 1 repeat](phase1-repeat.json) | 5 × 100 tasks | 10.6758 / 11.1484 | Pass |
-| [Scale](scale.json) | 3 × 10,000 tasks | 18.2461 / 18.5234 | Pass |
-| [Temporal](temporal.json) | 5 × 10,000 tasks | 19.3398 / 21.0195 | Pass |
-| [Data](phase4.json) | 3 × 10,000 tasks | 7.6289 post-restore / 27.7031 sample peak | Pass |
+| Protocol                             |   Fresh profiles |                 Maximum warm / peak (MiB) | Result |
+| ------------------------------------ | ---------------: | ----------------------------------------: | ------ |
+| [Phase 1](phase1.json)               |    5 × 100 tasks |                         10.5430 / 10.6055 | Pass   |
+| [Phase 1 repeat](phase1-repeat.json) |    5 × 100 tasks |                         10.6758 / 11.1484 | Pass   |
+| [Scale](scale.json)                  | 3 × 10,000 tasks |                         18.2461 / 18.5234 | Pass   |
+| [Temporal](temporal.json)            | 5 × 10,000 tasks |                         19.3398 / 21.0195 | Pass   |
+| [Data](phase4.json)                  | 3 × 10,000 tasks | 7.6289 post-restore / 27.7031 sample peak | Pass   |
 
 Every Phase 1 sample passed the **24 MiB warm / 32 MiB peak** ceilings, with exactly one server process and no Node marker. Warm medians were 10.3477 and 10.0977 MiB; the difference (0.2500 MiB) was below max(1 MiB, 15% of the first median) = 1.5522 MiB. The first median was +0.4844 MiB versus the [preceding product measurement](../../product-measurements/hosted-candidate.json) of 9.8633 MiB, below the max(2 MiB, 20%) regression threshold of 2 MiB. Relative to the first run on `aaba4a721f` the increase was 0.3633 MiB. Every profile in all four modes cleaned up.
 
 The linked reports retain p50/p95 per operation, every seeded profile's timings and memory snapshots, process identities and exit verdicts. For scale, worst pooled p95 by class was 4.559 ms list/view, 5.613 ms search/filter, 4.356 ms single mutations, and 8.586 ms bulk/reorder (limits 75/100/75/150 ms). Temporal calendar and Stats recorded 41.547 and 22.995 ms p95 (limits 100/150), and bulk recurrence complete/reversal recorded 76.417/152.744 ms (limits 1,000 each). Timeblocking, single recurrence, Nudges and reminder lease/claim also passed.
 
-| Data operation | p50 / p95 (ms) | Median MiB/s | Max attributable peak (MiB) |
-| --- | ---: | ---: | ---: |
-| Export | 480.46 / 491.74 | 1.950 | 10.2695 |
-| Complete backup | 776.08 / 778.19 | 9.076 | 18.9688 |
-| Restore | 1,212.59 / 1,217.89 | 5.808 | 27.6758 |
+| Data operation  |      p50 / p95 (ms) | Median MiB/s | Max attributable peak (MiB) |
+| --------------- | ------------------: | -----------: | --------------------------: |
+| Export          |     480.46 / 491.74 |        1.950 |                     10.2695 |
+| Complete backup |     776.08 / 778.19 |        9.076 |                     18.9688 |
+| Restore         | 1,212.59 / 1,217.89 |        5.808 |                     27.6758 |
 
 All three data samples validated the export and backup, enforced the restart-required response, restored exactly 10,000 tasks, and cleaned up. Data latency and throughput are observations; the absolute unit maximum also counts toward the 32 MiB sample peak ceiling.
 

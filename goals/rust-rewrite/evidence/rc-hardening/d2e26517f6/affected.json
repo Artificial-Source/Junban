@@ -1,0 +1,209 @@
+{
+  "source": "d2e26517f669e24dd71942041e666b76b98d5d51",
+  "build_sha256": {
+    "installer": "5c35dbd73d70484c49b2f04606456c508fdd253cd6e3360e1d8992374cef242d",
+    "installedDesktop": "ab1b8d42daab7b841249572a035bc7a0a07967c1c875bf8e5df97ad77e8474fa",
+    "installedPluginHost": "78f0087cab2d7046c11cfaf4f569ba775539fa0ee0fd10d483bc820cee9992fe",
+    "installedCli": "f3fa9e598e4cb716c3d7acb27848ec61a748cc2630b4f13a2e7293e2e181b29f",
+    "installedMcp": "19bafc042b9d058a3c29a527db8109dbd8b199febbd4dea644de731de5926b98",
+    "hostedServer": "3510e63468ca49422b7b3df17bffde815756145931eb9eecd02b9b542ad8d705",
+    "scaleSeeder": "d98afe0bab3c8692bf0dbb539cda26bc63b6d904deec7279590e0e20a0c1460b",
+    "productionManifest": "602fad4ceee76480d45e76c871474c97d3e9b1561d790bfd34c57ee59dccae69",
+    "qaManifest": "3e95c05e8739d425f3bb7faa17b29152292fb650dd1f4a15872018578e6c564f"
+  },
+  "scope": "Final review delta only; no claim of a new full R1\u2013R4 run.",
+  "case_counts": {
+    "boot-axe": 7,
+    "component": 8,
+    "details-and-bindings": 7,
+    "diagnostics": 2,
+    "planning": 2,
+    "timeline": 1,
+    "preview": 6,
+    "storage": 2
+  },
+  "cases": {
+    "boot-axe": [
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "a11y: command palette combobox is labelled without nested option buttons (P2-A11Y-006)"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "a11y: End of Day dialog name, focus containment, shell inert, keyboard controls"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "axe: Plan My Day open dialog has no serious/critical violations"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "axe: End of Day open dialog has no serious/critical violations"
+      },
+      {
+        "file": "axe.spec.ts",
+        "project": "axe",
+        "case": "axe: Weekly Review open dialog has no serious/critical violations"
+      }
+    ],
+    "component": [
+      {
+        "file": "client.test.ts",
+        "case": "Phase 3 endpoint request shapes keeps a reviewed block retryable until the same operation is confirmed"
+      },
+      {
+        "file": "TaskDetailPanel.test.tsx",
+        "case": "copies a desktop task link that the hash router can follow without credentials"
+      },
+      {
+        "file": "TaskDetailPanel.test.tsx",
+        "case": "TaskDetailPanel keeps comment and subtask drafts when following a task link"
+      },
+      {
+        "file": "TaskDetailPanel.test.tsx",
+        "case": "TaskDetailPanel lets the user recover or discard comment drafts hidden by another client"
+      },
+      {
+        "file": "TaskDetailPanel.test.tsx",
+        "case": "TaskDetailPanel opens the same task as a full page without losing its unsaved description"
+      },
+      {
+        "file": "Timeblocking.test.tsx",
+        "case": "Timeblocking view keeps the schedule usable when the bounded replan preview overflows"
+      },
+      {
+        "file": "Timeblocking.test.tsx",
+        "case": "Timeblocking view surfaces locked replan semantics and awaits replan failures"
+      },
+      {
+        "file": "Timeblocking.test.tsx",
+        "case": "Timeblocking view uses confirmed planning work hours for the timeline bounds"
+      }
+    ],
+    "details-and-bindings": [
+      {
+        "file": "rc-settings-interactions.spec.ts",
+        "project": "functional",
+        "case": "Inbox waits for saved key bindings before dispatching shortcuts"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "j and k focus visible rows; detail arrows guard drafts and return focus to the last row"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "keyboard and pointer menus duplicate independently and copy only the original task URL"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "Undo on Task duplicated removes the copy and its reminder together"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "duplicating February preserves the monthly anchor and empty planning fields"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "a task with a maximum-length title can be duplicated"
+      },
+      {
+        "file": "rc-triage.spec.ts",
+        "project": "functional",
+        "case": "initial main focus waits until the workspace's project shortcut is usable"
+      }
+    ],
+    "diagnostics": [
+      {
+        "file": "rc-diagnostics.spec.ts",
+        "project": "functional",
+        "case": "copies the support report when the startup catalog fails"
+      },
+      {
+        "file": "rc-diagnostics.spec.ts",
+        "project": "functional",
+        "case": "copies a private support report manually and clears retained errors across reloads"
+      }
+    ],
+    "planning": [
+      {
+        "file": "rc-timeblocking.spec.ts",
+        "project": "functional",
+        "case": "without a provider, preview around locked work, cancel, reject a stale schedule and resume reviewed blocks after a lost reply"
+      },
+      {
+        "file": "rc-timeblocking.spec.ts",
+        "project": "functional",
+        "case": "focus uses the recurring occurrence\u2019s actual remaining time across the New York fall fold"
+      }
+    ],
+    "timeline": [
+      {
+        "file": "functional.spec.ts",
+        "project": "functional",
+        "case": "timeblocking Day/Week CRUD move resize replan and slot membership without civil drift"
+      }
+    ],
+    "preview": [
+      "ai_tool_executor::tests::extract_preview_is_read_and_schedule_previews_do_not_mutate",
+      "schedule_preview::tests::review_grid_starts_at_the_first_timeline_cell",
+      "schedule_preview::tests::review_ranks_across_pages_and_reports_grid_aligned_partials_and_omissions",
+      "schedule_preview::tests::review_skips_spring_gap_before_fitting_an_estimate",
+      "tests::rc_preferences::schedule_day_counts_only_overlapping_recurring_occurrences",
+      "tests::rc_preferences::schedule_day_identifies_an_invalid_linked_reservation_until_corrected"
+    ],
+    "storage": [
+      "task_ops::tests::duplicate_keeps_estimate_but_not_recorded_work",
+      "task_ops::tests::duplicate_replays_after_source_changes_but_rejects_a_new_stale_copy"
+    ]
+  },
+  "installed_task_link": "copied and followed via private WebKitGTK clipboard",
+  "stage_exits": {
+    "storage": 0,
+    "preview": 0,
+    "boot-axe": 0,
+    "planning": 0,
+    "details-and-bindings": 0,
+    "diagnostics": 0,
+    "component": 0,
+    "native-link": 0,
+    "timeline": 0
+  },
+  "private_report_sha256": {
+    "boot-axe.json": "ab08a671b99458093cccc81d816f0533e6f8b2e93db376490a3e071e2aee894c",
+    "component.json": "e6d97b2fe63b6bdaee476ee410c2f911a6afd42b8bbf3c46ecec198309c320fe",
+    "details-and-bindings.json": "80fe1379e8800f7687f7fbd3f19e43a92e805db9b131910ec3b4d1f3b8b0c056",
+    "diagnostics.json": "fb6214be93eb6ad3e76e99797d76cb740aacca2dd95b5f8a88f4677ff43a0f31",
+    "planning.json": "3cfd41afc8d52b14dbd4322eec55dae348a86dfde88f7fbe3fb34d165bff8e46",
+    "timeline.json": "81e34279c1da4cc2e0fc8cea530cd424b82cfa12efc6e94da7da7216b2f400f3",
+    "boot-axe.log": "56cea630b5754e9fc682b94757fc28bb5adcbd67e66728b1f7069c3fee6cfb57",
+    "component.log": "4261c077841c37b275b8f0951ac6600426a39078eb97e831ce5ec1161b6f10ea",
+    "details-and-bindings.log": "761f29ddc0b0178cb5b61c3c4e7c569095e3b5b031b378700eaa0b1c1f10d33f",
+    "diagnostics.log": "c27009dfef63354f77ae6ac30a4fb1cacfbc25f353e88b9a66edcee997c3979a",
+    "inputs.log": "da8a4a8041bcc14ab38b813a67e5fed04af1c7987a39068058b510abe44396f3",
+    "native-link.log": "56e6d052d4d37215cb5ec80ef1660c4e9b426f52d3e366ea4bf458932d193a4c",
+    "planning.log": "d8934819ead5a237d28b87f0d7f14ffd904b7c23b1e9e063dc386e81d8eed9eb",
+    "preview.log": "9ad7e4be07528424e23d309ebb6e600c9d57c4435fda0baff82de4230d3c4fdf",
+    "recheck-inputs.log": "da8a4a8041bcc14ab38b813a67e5fed04af1c7987a39068058b510abe44396f3",
+    "storage.log": "607c24d4311140aaa8248677a03b501acc9a160561c6c3279311a590b6d73487",
+    "timeline.log": "9c84430499b1ff9d929f255433ac3ae325b97983f64015862c8c3f982eb8b9b4"
+  }
+}

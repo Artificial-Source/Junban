@@ -2,6 +2,8 @@
 
 Junban is a local-first task planner. Capture a task in a sentence, plan your day, and keep the data in a SQLite profile you control.
 
+![Today shows five Community garden tasks due December 2, including “Confirm pickup with the tool library.”](docs/images/today.png)
+
 [Try it locally](#try-it-locally) · [Connect an AI assistant](#connect-an-ai-assistant) · [Build a plugin](#build-a-plugin)
 
 ## Try it locally
@@ -13,10 +15,12 @@ git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.gi
 cd Junban
 pnpm install --frozen-lockfile
 pnpm build
-cargo run --locked -p junban-server -- --data-dir ./data --web-dir ./dist
+cargo run --locked --bin junban-server -- --data-dir ./data --web-dir ./dist
 ```
 
-The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access and desktop development builds. Those builds aren't publisher-signed releases.
+The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access.
+
+These instructions were [tested from source](https://github.com/Artificial-Source/Junban/tree/69750fc001f1522bc54221d072addbff1b22d9e0). This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
 
 ### Try one task and one backup
 
@@ -30,7 +34,7 @@ Start with a read-only request: **“Show me what's due today, including anythin
 
 ## Build a plugin
 
-Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
+Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** To run a plugin from this source checkout, first run `cargo build --locked -p junban-plugin-host` so the matching host sits beside the server. You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
 
 ## What stays on my computer?
 
@@ -43,7 +47,7 @@ Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/
 
 ## Resource use
 
-Junban measures the optimized hosted server in its own Linux cgroup, excluding the browser. Its **budgets**, not measurements, are 24 MiB warm and 32 MiB peak. These are not desktop-app memory figures. See [workloads, measurements and limitations](docs/performance.md).
+On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72/crates)) used **9.86 MiB warm** (median) and **10.50 MiB peak** (maximum) across five runs of the 100-task workload on Linux with an Intel Core i9-10850K. The measurement covers the server’s cgroup, not the browser or desktop app. The 24 MiB warm and 32 MiB peak figures are **budgets**, not measurements. See the [five samples and build fingerprint](goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json) and [measurement protocol](docs/performance.md).
 
 ## Join the project
 

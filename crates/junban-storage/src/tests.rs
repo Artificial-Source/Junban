@@ -1975,8 +1975,7 @@ fn advise_dont_need_pages_succeeds_on_private_synced_file() {
     let directory = TestDir::new();
     let path = directory.0.join("rollback-cache-drop");
     write_private_file(&path, &vec![0x5a; 64 * 1024]).unwrap();
-    let file = fs::File::open(&path).unwrap();
-    file.sync_all().unwrap();
+    let file = sync_existing_file(&path).unwrap();
     advise_dont_need_pages(&file).expect("posix_fadvise DONTNEED on a private synced file");
     // File remains readable after the advice; only cache residency should change.
     let bytes = fs::read(&path).unwrap();

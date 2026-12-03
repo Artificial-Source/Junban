@@ -667,6 +667,7 @@ async fn invoke_completed(
     command_id: &str,
     values: Vec<NamedValue>,
 ) -> GuestInvocationOutcome {
+    let started = std::time::Instant::now();
     let outcome = terminal(
         supervisor
             .invoke(command_dispatch(plugin, command_id, values))
@@ -674,6 +675,11 @@ async fn invoke_completed(
             .expect("command admitted"),
     )
     .await;
+    eprintln!(
+        "slice2e: {} {command_id} terminal after {:?}",
+        plugin.plugin_id,
+        started.elapsed()
+    );
     wait_quiescent(supervisor).await;
     match outcome {
         InvocationOutcome::Completed(outcome) => *outcome,

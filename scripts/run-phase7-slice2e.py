@@ -131,9 +131,13 @@ def run_harness(host: Path) -> dict[str, Any]:
             "JUNBAN_SLICE2E_CONFORMANCE_COMPONENT": str(conformance),
         }
     )
+    # The frozen invocation deadline includes callbacks served by the parent.
+    # Exercise release code on both sides of the process boundary.
     command = [
         "cargo",
         "test",
+        "--release",
+        "--lib",
         "-p",
         "junban-server",
         TEST_NAME,
@@ -155,6 +159,7 @@ def run_harness(host: Path) -> dict[str, Any]:
     markers: list[str] = []
     for line in process.stdout:
         sys.stdout.write(line)
+        sys.stdout.flush()
         if line.startswith(RESULT_PREFIX):
             markers.append(line.removeprefix(RESULT_PREFIX).strip())
     return_code = process.wait()

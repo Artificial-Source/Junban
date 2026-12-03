@@ -34,7 +34,8 @@ test("without a provider, preview around locked work, cancel, reject a stale sch
       locked: true,
     });
     await create("/tasks", { title: "Review maps", priority: 1, estimated_minutes: 45 });
-    await create("/tasks", { title: "Check bearings", priority: 2, estimated_minutes: 30 });
+    await create("/tasks", { title: "Check bearings", priority: 2, estimated_minutes: 400 });
+    await create("/tasks", { title: "Sort receipts", priority: 4, estimated_minutes: 45 });
     async function blocks() {
       const result = await request.get(`${api}/time-blocks?from=${date}&to=${date}`, { headers });
       return ((await result.json()) as TimeBlockListResponse).time_blocks;
@@ -71,8 +72,10 @@ test("without a provider, preview around locked work, cancel, reject a stale sch
       "10:30 – 11:15",
     );
     await expect(dialog.getByRole("listitem").filter({ hasText: "Check bearings" })).toContainText(
-      "11:15 – 11:45",
+      "11:30 – 17:00",
     );
+    await expect(dialog.getByText("Only 330 of 400 estimated minutes fit.")).toBeVisible();
+    await expect(dialog.getByText("1 task could not fit (45 estimated minutes).")).toBeVisible();
     let dropped = false;
     await page.route("**/api/v1/time-blocks", async (route) => {
       if (

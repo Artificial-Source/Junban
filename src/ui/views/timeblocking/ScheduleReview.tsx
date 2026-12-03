@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, generateOperationId } from "../../api/client";
 import { previewSchedule, applyScheduledBlock, type SchedulePreview } from "../../api/timeblocking";
-import { normalizeCivilTime } from "./timeblockingRange";
+import { civilTimeToMinutes, normalizeCivilTime } from "./timeblockingRange";
 
 export function ScheduleReview({
   date,
@@ -91,24 +91,37 @@ export function ScheduleReview({
       {review &&
         (review.ids.length ? (
           <ol className="divide-y divide-border">
-            {review.preview.proposed_blocks.map((block, i) => (
-              <li
-                key={block.task_id}
-                className="flex items-baseline justify-between gap-3 py-2 text-sm"
-              >
-                <span>{block.title}</span>
-                <span className="shrink-0 text-xs tabular-nums text-on-surface-secondary">
-                  {normalizeCivilTime(block.start)} – {normalizeCivilTime(block.end)}
-                  {i < applied && " · Added"}
-                </span>
-              </li>
-            ))}
+            {review.preview.proposed_blocks.map((block, i) => {
+              const placed = civilTimeToMinutes(block.end)! - civilTimeToMinutes(block.start)!;
+              return (
+                <li
+                  key={block.task_id}
+                  className="flex items-baseline justify-between gap-3 py-2 text-sm"
+                >
+                  <span className="min-w-0">
+                    {block.title}
+                    {placed < block.estimated_minutes && (
+                      <span className="block text-xs text-on-surface-secondary">
+                        Only {placed} of {block.estimated_minutes} estimated minutes fit.
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-on-surface-secondary">
+                    {normalizeCivilTime(block.start)} – {normalizeCivilTime(block.end)}
+                    {i < applied && " · Added"}
+                  </span>
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p>No unscheduled tasks fit in the available time.</p>
         ))}
-      {review?.ids.length === 16 && (
-        <p className="text-xs text-on-surface-secondary">Review up to 16 blocks at a time.</p>
+      {review && review.preview.unplaced_tasks > 0 && (
+        <p className="text-sm text-on-surface-secondary">
+          {review.preview.unplaced_tasks} {review.preview.unplaced_tasks === 1 ? "task" : "tasks"}{" "}
+          could not fit ({review.preview.unplaced_minutes} estimated minutes).
+        </p>
       )}
       {error && (
         <p role="alert" className="text-sm text-error">

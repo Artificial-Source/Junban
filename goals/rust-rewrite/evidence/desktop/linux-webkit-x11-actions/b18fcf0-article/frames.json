@@ -1,0 +1,200 @@
+{
+  "package_sha256": "a9e8abf64dae3f945a6cc6becdfc5fa69c6e09a53f4b7b3cf7ac3d2085cc5417",
+  "environment": "Private Xvfb/Openbox. Only the focused owned client was captured. XTest drag on noninteractive article padding; keyboard Enter on the focused Move button then Enter on the focused destination menuitem. No document event listener or script injection.",
+  "article_rect": [
+    292,
+    237,
+    296,
+    52
+  ],
+  "drag_from": [
+    296,
+    241
+  ],
+  "drag_to": [
+    776,
+    261
+  ],
+  "destination_section_id": "01a23a54-6d7c-707a-ae24-27ee6e17c4da",
+  "observations": {
+    "pointer_before": {
+      "task": {
+        "id": "01a23a54-6dc9-75d3-9af3-80e7af9b2397",
+        "title": "Paint the fence",
+        "section_id": null,
+        "section_id_present": false,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": true,
+      "under_destination": false
+    },
+    "pointer_after": {
+      "task": {
+        "id": "01a23a54-6dc9-75d3-9af3-80e7af9b2397",
+        "title": "Paint the fence",
+        "section_id": null,
+        "section_id_present": false,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": true,
+      "under_destination": false
+    },
+    "keyboard_before": {
+      "task": {
+        "id": "01a23a54-6e17-7310-a34f-525bd71993cb",
+        "title": "Plant the herbs",
+        "section_id": null,
+        "section_id_present": false,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": true,
+      "under_destination": false
+    },
+    "keyboard_after": {
+      "task": {
+        "id": "01a23a54-6e17-7310-a34f-525bd71993cb",
+        "title": "Plant the herbs",
+        "section_id": "01a23a54-6d7c-707a-ae24-27ee6e17c4da",
+        "section_id_present": true,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": false,
+      "under_destination": true
+    }
+  },
+  "shots": {
+    "article-before": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "852c363b0ee0e860abe77c430dd5b1074b4ad4b6ae7c2b33b058ff50beea4110"
+    },
+    "article-after": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "6cfc9f70c696b2d7294e00ae4ebbb13098330784bd75b447e267cbd43f488d7a"
+    },
+    "keyboard-move-menu": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "dbc6129f20b1a6534046ba94fa4c5f8f1af2167bf0fc923d85c9264ed5dc1392"
+    },
+    "keyboard-after": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "00ceaf4d9334c1b43b26c600801738e745e25890f0fc7202fd5c80a2fca5182f"
+    }
+  },
+  "pointer_passed": false,
+  "keyboard_passed": true,
+  "product_revision": "b18fcf0c90320372dd974be458e1f4b4bf55021e"
+}

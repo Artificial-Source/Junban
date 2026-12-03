@@ -41,6 +41,12 @@ The final capture regressions passed 28 detail, eight inline capture and eight m
 
 Four recovery journeys passed on the same production build: Escape discarded an abandoned description before a later due-date save; checking a mobile backup preserved live tasks; replaying an import after reopening Data added no duplicate; and a two-profile restore cancelled without uploading before a separate, confirmed replacement cleared the observing tab’s stale import preview.
 
+### Matched hosted measurements
+
+On 2026-12-03 UTC, the Intel Core i9-10850K host (20 logical CPUs, Linux 7.0.0-44) ran the [desktop-base](product-measurements/hosted-base.json) and [product](product-measurements/hosted-candidate.json) builds through the frozen 100-task workload five times each. Median warm cgroup memory moved from 9.8281 to 9.8633 MiB; maximum warm from 10.5078 to 10.4219 MiB; maximum peak from 10.5078 to 10.4961 MiB. All ten runs used one server process and cleaned up. Neither build approached the 24 MiB maximum warm or 32 MiB peak budgets. No browser or native webview is included.
+
+The [three paired Chromium/MCP samples](product-measurements/paired.json) show a cost the server memory figures do not: the connection screen gained 45,508 bytes and Today gained 45,510 bytes, with no extra transfer on opening Quick Add. The task-row subtrees stayed at 700/1,400 DOM nodes for 100/200 rows; the whole document gained 35 nodes in both cases. MCP `tools/list` increased from 573,795 to 579,314 bytes for the same 75 scoped tools. These are transfer and DOM costs, not resident server memory.
+
 ## User-facing contracts
 
 - **Capture and confirmation:** preview offsets address the exact untrimmed input in UTF-16; plain parser callers receive neither offsets nor a sampled date unless requested. The preview's relative dates and `as_of_date` use the same owner clock sample. A confirmed mutation, not a network write or a list refresh, authorizes Undo. A UI-controlled replay sends its original body, operation ID and event epoch; admission checks the epoch inside the owner's restore barrier. A changed profile must not consume the old idempotency key or create the task there. Notifications can link to the canonical destination; native and hosted paths differ, the destination does not.

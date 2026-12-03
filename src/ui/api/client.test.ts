@@ -104,6 +104,11 @@ function mutationEvent(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function mutationReply(_url: unknown, init: RequestInit) {
+  const operation_id = new Headers(init.headers).get("Idempotency-Key");
+  return Promise.resolve(jsonResponse(200, mutationEvent({ operation_id })));
+}
+
 describe("fragment token bootstrap", () => {
   beforeEach(() => {
     sessionStorage.clear();
@@ -196,6 +201,17 @@ describe("mutation transport retries", () => {
     expect(init.credentials).toBe("same-origin");
     expect(init.headers).toMatchObject({ "Idempotency-Key": operation });
     expect(init.body).toBe(JSON.stringify(body));
+  });
+
+  it.each([
+    ["no content", new Response(null, { status: 204 })],
+    ["missing event", jsonResponse(200, {})],
+    ["another save", jsonResponse(200, mutationEvent({ operation_id: "other" }))],
+  ])("treats %s as an uncertain save before returning to the form", async (_name, response) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    await expect(createTask({ title: "Keep this" }, "my-save")).rejects.toBeInstanceOf(
+      NetworkError,
+    );
   });
 
   it("does not infer permission to replay an operator or provider effect", async () => {
@@ -513,9 +529,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("omits client-generated ids from create bodies", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTask(
@@ -536,9 +550,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("patches tasks, moves with explicit anchors, and posts nested bulk actions", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await patchTask(
@@ -923,6 +935,7 @@ describe("event stream lifecycle", () => {
 
   it("treats sync.resync_required and unknown event types as resync, not fatal", async () => {
     const onEvent = vi.fn();
+    const onCommit = vi.fn();
     const onTerminal = vi.fn();
     const onResync = vi.fn();
     const resyncEvent = {
@@ -954,7 +967,7 @@ describe("event stream lifecycle", () => {
         ),
     );
 
-    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync);
+    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync, { onCommit });
 
     await vi.waitFor(() => expect(onResync).toHaveBeenCalledTimes(2));
     expect(onResync).toHaveBeenNthCalledWith(
@@ -968,6 +981,8 @@ describe("event stream lifecycle", () => {
       "unknown_event_type",
     );
     expect(onEvent).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(unknownEvent, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(onTerminal).not.toHaveBeenCalled();
     cleanup();
   });
@@ -1117,9 +1132,7 @@ describe("Phase 3 endpoint request shapes", () => {
   });
 
   it("creates time blocks and replans with idempotency keys", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTimeBlock(
@@ -1193,9 +1206,7 @@ describe("Phase 3 endpoint request shapes", () => {
   });
 
   it("reschedules and dismisses task reminders with idempotency keys", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await rescheduleReminder(
@@ -1367,13 +1378,14 @@ describe("Phase 4 endpoint request shapes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(200, preview))
-      .mockResolvedValueOnce(jsonResponse(200, mutationEvent({ event_type: "import.applied" })));
+      .mockImplementationOnce(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await previewImport({ format: "json", content: "[]" });
     await applyImport(
       { format: "json", content: "[]", fingerprint: "abc" },
       "22222222-2222-4222-8222-222222222222",
+      "original-epoch",
     );
 
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/imports/preview");
@@ -1382,6 +1394,7 @@ describe("Phase 4 endpoint request shapes", () => {
     expect(applyCall[0]).toBe("/api/v1/imports/apply");
     expect(applyCall[1].headers).toMatchObject({
       "Idempotency-Key": "22222222-2222-4222-8222-222222222222",
+      "X-Junban-Event-Epoch": "original-epoch",
     });
   });
 

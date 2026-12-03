@@ -88,6 +88,14 @@ jobs:
         run: |
           python3 -B scripts/desktop-package/install.py --target "$DESKTOP_TARGET" \
             --bundle-dir target/release/bundle --evidence target/desktop-evidence/package.json
+      - name: Create and verify the package inventory and unsigned provenance
+        shell: bash
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          for action in create verify; do
+            python3 -B scripts/desktop-package/provenance.py "$action" --target "$DESKTOP_TARGET" || exit 1
+          done
       - name: Launch the installed artifact and exercise the real sibling
         shell: bash
         run: |
@@ -160,6 +168,8 @@ jobs:
           name: desktop-evidence-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             target/desktop-evidence/*.json
+            target/desktop-evidence/provenance/sbom.spdx.json
+            target/desktop-evidence/provenance/provenance.unsigned.json
             target/desktop-evidence/*-windows/*.png
           if-no-files-found: warn
           retention-days: 7

@@ -84,6 +84,7 @@ const LOCK_FILE: &str = "profile.lock";
 /// Durable fail-closed flag left by a restore whose apply and rollback both failed.
 pub const RECOVERY_REQUIRED_FILE: &str = "recovery-required.json";
 const RECOVERY_CUTOVER_FILE: &str = "recovery-cutover.json";
+const RECOVERY_STAGED_FILE: &str = ".junban.sqlite3.recovery-new";
 const RECOVERY_MARKER_VERSION: u8 = 1;
 const RECOVERY_CUTOVER_VERSION: u8 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2_500);
@@ -5449,12 +5450,13 @@ fn recovery_replace_database(
     profile_dir: &Path,
     candidate: &StagedFile,
 ) -> Result<(), RepositoryError> {
-    recovery_replace_database_with(profile_dir, candidate, |_| Ok(()))
+    let source = File::open(candidate.path()).map_err(rows::storage_error)?;
+    recovery_replace_database_with(profile_dir, source, |_| Ok(()))
 }
 
 fn recovery_replace_database_with(
     profile_dir: &Path,
-    candidate: &StagedFile,
+    mut source: impl io::Read,
     mut after_rename: impl FnMut(usize) -> io::Result<()>,
 ) -> Result<(), RepositoryError> {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -5471,23 +5473,21 @@ fn recovery_replace_database_with(
     ensure_private_dir(&rollback_dir)
         .map_err(|error| RepositoryError::Storage(error.to_string()))?;
 
-    let staged_name = format!(".{DATABASE_FILE}.recovery-new");
-    let staged = profile_dir.join(&staged_name);
-    if staged.exists() {
-        return Err(RepositoryError::Storage(
-            "an earlier recovery candidate still requires reconciliation".to_owned(),
-        ));
-    }
-    fs::copy(candidate.path(), &staged)
-        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    set_private_file_permissions(&staged)
-        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    sync_existing_file(&staged).map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    let (candidate_len, candidate_sha256, schema_version, event_epoch) =
-        backup_ops::recovery_candidate_identity(&staged, profile_dir)?;
+    let staged = profile_dir.join(RECOVERY_STAGED_FILE);
+    let mut file = create_owner_private_file(&staged).map_err(rows::storage_error)?;
+    let (candidate_len, candidate_sha256, schema_version, event_epoch) = (|| {
+        io::copy(&mut source, &mut file).map_err(rows::storage_error)?;
+        file.sync_all().map_err(rows::storage_error)?;
+        drop(file);
+        backup_ops::recovery_candidate_identity(&staged, profile_dir)
+    })()
+    .inspect_err(|_| {
+        let _ = fs::remove_file(&staged);
+    })?;
+    // Once marker publication starts, only reconciliation may discard the staged file.
     let marker = RecoveryCutoverMarker {
         version: RECOVERY_CUTOVER_VERSION,
-        candidate_file: staged_name,
+        candidate_file: RECOVERY_STAGED_FILE.to_owned(),
         rollback_dir: format!("backups/pre-recovery/{rollback_name}"),
         candidate_len,
         candidate_sha256,
@@ -5511,7 +5511,7 @@ fn write_cutover_marker(
 
 fn validate_cutover_marker_basics(marker: &RecoveryCutoverMarker) -> bool {
     marker.version == RECOVERY_CUTOVER_VERSION
-        && marker.candidate_file == format!(".{DATABASE_FILE}.recovery-new")
+        && marker.candidate_file == RECOVERY_STAGED_FILE
         && marker.schema_version == migration::CURRENT_SCHEMA_VERSION
         && marker.candidate_len > 0
         && marker.candidate_sha256.len() == 64
@@ -5555,7 +5555,13 @@ fn read_cutover_marker(
 
 fn reconcile_recovery_cutover(profile_dir: &Path) -> Result<(), RepositoryError> {
     let Some(marker) = read_cutover_marker(profile_dir)? else {
-        return Ok(());
+        // Opening the recovery owner just acquired the profile lock. Without a marker
+        // no live files have moved, so even a partial copy from a crash is disposable.
+        return match fs::remove_file(profile_dir.join(RECOVERY_STAGED_FILE)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(rows::storage_error(error)),
+        };
     };
     finish_recovery_cutover(profile_dir, &marker, &mut |_| Ok(()))
 }

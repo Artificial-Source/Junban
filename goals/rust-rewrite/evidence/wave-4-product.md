@@ -6,17 +6,17 @@ The work started from desktop source `4d89294` and imported the author kit at `3
 
 ## December verification
 
-**Matched Linux tools.** Built the server, CLI, MCP and plugin host together with `cargo build --locked --release`, default features and no linker overrides; built the signing tool separately with `junban-plugin-sdk/artifact-cli`. The candidate used the desktop dependency corrections from `729cffe` (SHA-2 0.11.3 and pin-project-lite 0.2.19). The CLI and MCP share one catalog: both now disclose that deleting a parent deletes its subtasks, and that completion can cascade or create the next occurrence. The catalog regression passed.
+**Matched Linux tools.** The diagnostic-enabled server, CLI, MCP and plugin host were built together with `cargo build --locked --release`, default features and no linker overrides; the signing tool was built separately with `junban-plugin-sdk/artifact-cli`. The production Rust sources, lockfile and OpenAPI document match [the author-guide revision](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72), including the desktop dependency corrections from `729cffe`. The CLI and MCP share one catalog: both disclose that deleting a parent deletes its subtasks, and that completion can cascade or create the next occurrence. The catalog regression passed.
 
 | Executable               | SHA-256                                                            |
 | ------------------------ | ------------------------------------------------------------------ |
-| `junban-server`          | `3088032695ce0ff23a49a17b1333b0e0ba5fd394f6b1a4f3fa331a90ae84c496` |
-| `junban`                 | `6a6167796f9c4092b42765e5b0aff4868ea5e13441899aed6de185e579e910c0` |
-| `junban-mcp`             | `3dcfc0036b009739478f67679583a5ffefcd09d6e5fd4f19c9265e803fbf5f9a` |
-| `junban-plugin-host`     | `58f48a5773d2f8859bdcc12dacf2d7fbcb3d723be07f840b7121c90d381fc1a9` |
-| `junban-plugin-artifact` | `396185a90fd4929946192f54b01a3adbe9ed544257a2678d75b42f5018e3de62` |
+| `junban-server`          | `18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8` |
+| `junban`                 | `07b4ba71f3c26b4b3aadefd992ce800d7bc9da0bcacdc94b83fcb5375c18e26f` |
+| `junban-mcp`             | `69ab1da06ab3bddf9cd00d1a6945cddf13b79de046934fecda7dfa7fb09f2565` |
+| `junban-plugin-host`     | `b9789e275717f75f3494426e3e37f05de452f75c959bbbf8bddaacfdc76d2c19` |
+| `junban-plugin-artifact` | `f5769c85d0af9e5dee21c117d9e6cf0a8fdf47a77778f0aeb824f27246b3f248` |
 
-**Daily history is tested separately from an author’s weekly total.** The [signed guest fixture](../../../crates/junban-plugin-host/tests/completions/run.sh) passed on the corrected dependency lock. Four tasks were completed before install, immediately before and at two local midnights across the spring-forward weekend in New York. The real guest rendered `2026-03-06..2026-03-11: 4 [0, 1, 2, 1, 0]`. That checks the zero buckets and day assignment, not just the sum.
+**Daily history is tested separately from an author’s weekly total.** The [signed guest fixture](../../../crates/junban-plugin-host/tests/completions/run.sh) passed on the diagnostic-enabled source. It builds a release Wasm guest, signs it in a disposable profile and runs it through the test-profile server and adjacent debug host. Four tasks were completed before install, immediately before and at two local midnights across the spring-forward weekend in New York. The guest panel matched `2026-03-06..2026-03-11: 4 [0, 1, 2, 1, 0]`. That checks zero buckets and day assignment, not just the sum.
 
 **Author-tool audit.** A fresh Terra medium author built a TypeScript weekly-count panel in 8m37s, including its shared build-slot wait, but correctly reported a high-severity transitive `tar` finding rather than claiming a clean audit. The starter now pins Weval’s archive dependency to 8.0.3. From a new standalone copy, `npm ci`, `npm audit` (zero findings), `npm run build` and `npm run inspect` all passed with Node 24.13.1 and npm 11.18.0. The unmodified starter’s component SHA-256 was `657459fcc61d5f1a73acc0e8d953f8b97429805a93877295ffc2adb33bd30cc9`. No historical reference package was regenerated. The guide now distinguishes building an unsigned guest from claiming a working installation, and lists the additional type-only `completion-types` import observed in both author implementations.
 

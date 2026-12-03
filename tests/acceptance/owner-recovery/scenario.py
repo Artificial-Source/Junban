@@ -248,7 +248,11 @@ def import_and_restore(bins, target, files, backed_up, report):
         document = (files / 'tasks.md').read_text()
         preview = call(local, 'preview_import', format='markdown', content=document)
         args = {'format': 'markdown', 'fingerprint': preview['content_fingerprint']}
-        call(local, 'apply_import', **args, content=document + '\n- [ ] Added after preview\n', error='conflict')
+        # A blank separator is invalid in a marked native Markdown export.
+        changed = document.rstrip('\n') + '\n- [ ] Added after preview\n'
+        edited = call(local, 'preview_import', format='markdown', content=changed)
+        require(edited['drafts'][-1]['title'] == 'Added after preview', 'edited import did not add the new task')
+        call(local, 'apply_import', **args, content=changed, error='conflict')
         require(snapshot(local) == before, 'rejected import changed destination data or revision')
         call(local, 'apply_import', **args, content=document)
         imported = snapshot(local)

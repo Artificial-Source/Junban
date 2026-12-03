@@ -51,7 +51,7 @@ def source_and_builder(root):
     commit = checked(OID, git('rev-parse', 'HEAD'), 'source commit')
     tree = checked(OID, git('rev-parse', 'HEAD^{tree}'), 'source tree')
     env = os.environ
-    require(commit == env['GITHUB_SHA'], 'checkout differs from workflow source')
+    require(commit == env['SOURCE_SHA'], 'checkout differs from requested package source')
     require(env['GITHUB_REPOSITORY'] == REPO and env['GITHUB_JOB'] == 'package'
             and env['GITHUB_WORKFLOW_REF'].startswith(f'{REPO}/{WORKFLOW}@refs/'),
             'unexpected workflow identity')

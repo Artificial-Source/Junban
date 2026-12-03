@@ -61,7 +61,7 @@ class OfflineEvidence(unittest.TestCase):
         self.sha = git('rev-parse', 'HEAD')
         self.tree = git('rev-parse', 'HEAD^{tree}')
         self.enterContext(patch.dict(os.environ, {'GITHUB_REPOSITORY': p.REPO,
-            'GITHUB_SHA': self.sha, 'GITHUB_WORKFLOW_SHA': self.sha,
+            'SOURCE_SHA': self.sha, 'GITHUB_WORKFLOW_SHA': self.sha,
             'GITHUB_WORKFLOW_REF': f'{p.REPO}/{p.WORKFLOW}@refs/pull/1/merge',
             'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_JOB': 'package'}))
         self.enterContext(patch.object(p, 'toolchain', return_value={'rustHost': TARGET}))
@@ -124,6 +124,12 @@ class OfflineEvidence(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.run_action('verify')
                 path.write_bytes(before)
+
+    def test_rejects_merge_checkout_when_pull_request_head_was_requested(self):
+        with patch.dict(os.environ, {'SOURCE_SHA': '1' * 40, 'GITHUB_SHA': self.sha}):
+            with self.assertRaisesRegex(p.ScanError, 'requested package source'):
+                self.run_action('create')
+        self.assertFalse(self.out.exists())
 
     def test_rejects_receipt_from_another_source_or_target(self):
         for field, value in [('commit', '0'*40), ('target', 'aarch64-pc-windows-msvc')]:

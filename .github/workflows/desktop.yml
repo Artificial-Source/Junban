@@ -13,6 +13,8 @@ jobs:
   package:
     name: ${{ matrix.target }} (${{ matrix.bundle }})
     runs-on: ${{ matrix.os }}
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     # A cold Intel Mac can spend 75 minutes on the production DMG before building signed A and B.
     timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 150 || 90 }}
     strategy:
@@ -27,7 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - name: Retain the executed workflow for provenance verification
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin "$GITHUB_WORKFLOW_SHA"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.0"
@@ -109,8 +116,6 @@ jobs:
             --output target/desktop-evidence/package-smoke.json
       - name: Observe the installed Linux lifecycle
         if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
-        env:
-          SOURCE_SHA: ${{ github.sha }}
         run: |
           package=target/desktop-evidence/package.json
           binary=$(jq -er '.installed.main' "$package")
@@ -120,8 +125,6 @@ jobs:
             --output "$PWD/target/desktop-evidence/linux-lifecycle.json"
       - name: Reject weakened install placement without losing tasks or plugin configuration
         if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
-        env:
-          SOURCE_SHA: ${{ github.sha }}
         run: |
           package=target/desktop-evidence/package.json
           deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
@@ -131,8 +134,6 @@ jobs:
             --output "$PWD/target/desktop-evidence/linux-install-trust.json"
       - name: Observe the persistent warning and export under weakened install placement
         if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
-        env:
-          SOURCE_SHA: ${{ github.sha }}
         run: |
           package=target/desktop-evidence/package.json
           binary=$(jq -er '.installed.main' "$package")
@@ -165,7 +166,7 @@ jobs:
         if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-evidence-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: desktop-evidence-${{ matrix.target }}-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
           path: |
             target/desktop-evidence/*.json
             target/desktop-evidence/provenance/sbom.spdx.json

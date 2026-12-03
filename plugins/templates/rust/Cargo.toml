@@ -5,6 +5,7 @@ name = "junban-starter-panel"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
+license = "MIT"
 publish = false
 
 [lib]

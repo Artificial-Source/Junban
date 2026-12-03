@@ -108,12 +108,13 @@ The TypeScript reference uses exact Node.js 24.13.1, npm 11.18.0, TypeScript 6.0
 ```sh
 cd plugins/reference/import-typescript
 npm ci
+npm audit
 npm run check
 ```
 
 After an intentional source change, run `npm run build` and then `npm run check`. Node, npm, JCO, and ComponentizeJS are author/build/test tools only; Junban never launches them to inspect, install, enable, or run a plugin. TypeScript components have zero WASI imports.
 
-The package-local audit currently reports the `componentize-js → weval → decompress@4.2.1` advisory and **does not pass**. The bounded build-host disposition, reopening conditions, and unchanged root `pnpm audit --audit-level high` gate are documented in [`security.md`](security.md#typescript-plugin-authoring-audit-disposition).
+Use the current package lock for new builds. The signed reference was built with an older lock; compare a fresh build's interfaces, not its bytes. The [build-tool security notes](security.md#typescript-plugin-build-tools) identify the historical inputs. For a new plugin, start from the [author template](plugin-authoring-for-ai.md).
 
 ## Artifact tool
 

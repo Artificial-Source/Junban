@@ -239,6 +239,12 @@ jobs:
       - name: Audit JavaScript dependencies
         run: pnpm audit:dependencies
 
+      - name: Audit standalone plugin build tools
+        run: |
+          npm --prefix crates/junban-plugin-sdk/consumers/typescript audit --package-lock-only --audit-level=high
+          npm --prefix plugins/reference/import-typescript audit --package-lock-only --audit-level=high
+          npm --prefix plugins/templates/typescript audit --package-lock-only --audit-level=high
+
       - name: Check
         run: pnpm check
 

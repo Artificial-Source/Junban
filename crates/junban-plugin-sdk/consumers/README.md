@@ -1,4 +1,4 @@
-# Phase 7 WIT consumers
+# Plugin WIT consumers
 
 These are build/test authorities for `junban:plugin@0.1.0`, not shipped runtime code or reference plugins. Both target worlds include canonical `plugin` and select `host-tasks`, `host-settings`, `host-storage`, and `host-log`; the TypeScript world additionally selects `host-services` for its hostile import fixture. Their copied `wit/deps` package must byte-match `../../wit/plugin.wit`; the check script enforces that single authority.
 
@@ -22,12 +22,12 @@ Install the TypeScript build-only lock first, then use the cross-platform Python
 ```text
 cd crates/junban-plugin-sdk/consumers/typescript
 npm ci --ignore-scripts
+npm audit
 cd ../../../..
-python3 scripts/check-phase7-sdk-consumers.py --regenerate
 python3 scripts/check-phase7-sdk-consumers.py
 cargo test --locked -p junban-plugin-sdk
 ```
 
-`--regenerate` intentionally updates generated bindings, retained components, and `artifact-provenance.json`. Check mode is nonmutating: it checks Rust binding/artifact reproducibility, regenerates and compares TypeScript bindings, typechecks when the repository compiler is installed, builds a fresh TypeScript component, validates exact retained hashes/imports/exports, and enforces the 32 MiB component ceiling.
+Check mode is nonmutating: it checks Rust binding/artifact reproducibility, regenerates and compares TypeScript bindings, typechecks with the repository compiler, builds fresh TypeScript components, validates exact retained hashes/imports/exports, and enforces the 32 MiB component ceiling. Use the current lock for new builds, not the [original build inputs](../../../docs/security.md#typescript-plugin-build-tools). Do not use `--regenerate` for a freshness check; it overwrites retained files.
 
 ComponentizeJS/Wizer 0.22.0 output is not byte reproducible between invocations. Therefore check mode does not pretend a fresh TypeScript build must byte-match; ordinary Rust tests structurally inspect the exact retained hash-pinned artifact. Provenance records this limitation explicitly. No private signing material or JBP1 signature is involved in these SDK fixtures.

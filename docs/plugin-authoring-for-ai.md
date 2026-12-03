@@ -94,7 +94,7 @@ npm run inspect
 export COMPONENT="$PWD/starter-command.wasm"
 ```
 
-`npm run build` regenerates strict bindings from `wit/`, checks `src/` with `tsc`, and runs JCO with `--disable all`. Keep that switch: the TypeScript runtime profile allows **zero WASI imports**. Don't run `npm audit fix --force` to replace the pinned componentizer. The command returns `setKv(key, bytes)`, a one-key effect (not an immediate write), and the view uses `readKv(key)` to show “No check-in yet.” or “Check-in saved.” Host errors aren't treated as missing data. Do not copy the shipped reference's historical lock or its artifact-provenance checker into a new plugin.
+`npm run build` regenerates strict bindings from `wit/`, checks `src/` with `tsc`, and runs JCO with `--disable all`. Keep that switch: the TypeScript runtime profile allows **zero WASI imports**. Don't run `npm audit fix --force` to replace the pinned componentizer. The command returns `setKv(key, bytes)`, a one-key effect (not an immediate write), and the view uses `readKv(key)` to show “No check-in yet.” or “Check-in saved.” Host errors aren't treated as missing data. Use the starter's lock for a new plugin; the reference's build checks verify its own retained artifact.
 
 If a fresh `npm audit` finds an advisory, keep the report and stop before distributing the package. Check for an updated official starter. If you maintain your own copy, update the affected author-tool dependency and lockfile, then repeat `npm ci`, `npm audit`, build and inspect. Do not suppress an advisory or assume it changes the Junban runtime.
 

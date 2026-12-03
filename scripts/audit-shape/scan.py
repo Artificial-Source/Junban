@@ -23,8 +23,9 @@ import rust
 
 HERE = Path(__file__).resolve().parent
 OUT = Path(P.EVIDENCE)
-SCRATCH = Path('/home/xn3/.cache/junban-overnight/AuditA1')
-HEAVY = SCRATCH.parent / 'bin/junban-heavy'
+CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache') / 'junban-overnight'
+SCRATCH = Path(os.environ.get('JUNBAN_AUDIT_SCRATCH') or CACHE/'AuditA1').expanduser().resolve()
+HEAVY = Path(os.environ.get('JUNBAN_AUDIT_HEAVY') or CACHE/'bin/junban-heavy').expanduser().resolve()
 
 def cmd(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -49,6 +50,12 @@ def clean_inputs():
         sys.exit('Untracked product inputs: use a clean audit worktree')
 
 def timing(phase):
+    if not HEAVY.is_file() or not os.access(HEAVY, os.X_OK):
+        sys.exit('Set JUNBAN_AUDIT_HEAVY to the executable single-job, memory-capped wrapper. No unwrapped probe is allowed.')
+    if SCRATCH.is_relative_to(Path.cwd()):
+        sys.exit('JUNBAN_AUDIT_SCRATCH must be outside the checkout.')
+    if phase == 'after' and sha(HEAVY) != json.loads((OUT/'before/manifest.json').read_text())['heavy_wrapper_sha256']:
+        sys.exit('Configured heavy wrapper differs from the frozen baseline; probe not started.')
     (SCRATCH/'tmp').mkdir(parents=True, exist_ok=True)
     dest = SCRATCH/(phase+'-probe.json')
     settings = dict(TMPDIR=str(SCRATCH/'tmp'), JUNBAN_HEAVY_MEM='6G', CARGO_BUILD_JOBS='6', RUST_TEST_THREADS='4',
@@ -56,7 +63,7 @@ def timing(phase):
     env = os.environ | settings
     for key in ('CARGO_ENCODED_RUSTFLAGS','RUSTC_WORKSPACE_WRAPPER'):
         env.pop(key, None)
-    subprocess.run([HEAVY, '/usr/bin/python3', HERE/'probe.py', dest], env=env, check=True)
+    subprocess.run([HEAVY, sys.executable, HERE/'probe.py', dest], env=env, check=True)
     return json.loads(dest.read_text())
 
 def parser_install():
@@ -92,6 +99,9 @@ def collect(phase, probe):
     js_paths = [p for p in files if Path(p).suffix in P.JS and not P.generator(p)]
     js = json.loads(subprocess.check_output(['node', HERE/'frontend.cjs', install], input=json.dumps(js_paths), text=True))
     jsfiles = js.pop('files')
+    # The raw, private receipt is retained unchanged. Publish its digest, not
+    # the local target path needed only to read the Cargo feature fingerprints.
+    receipt_sha256 = hashlib.sha256((json.dumps(probe, indent=2, sort_keys=True)+'\n').encode()).hexdigest()
     crates = probe.pop('crates')
     feature_sets = defaultdict(set)
     for fingerprint in (Path(probe['target'])/'debug/build').glob('junban-*/*/fingerprint/*lib-*.json'):
@@ -99,6 +109,7 @@ def collect(phase, probe):
         feature_sets[fingerprint.parents[2].name].add(tuple(features))
     if 'junban-app' not in feature_sets: raise ValueError('missing focused-build Cargo feature fingerprints')
     probe['workspace_feature_sets'] = {k:sorted(map(list,v)) for k,v in feature_sets.items()}
+    probe['target'] = '$JUNBAN_AUDIT_SCRATCH/target-<fresh>'
     roots = sorted([(c['root'], n) for n,c in crates.items()] + [(p[:-11], p[:-11]) for p in tracked if p.endswith('/Cargo.toml') and p[:-11] not in {c['root'] for c in crates.values()}], key=lambda t:-len(t[0]))
     targets = {t['path'] for c in crates.values() for t in c['targets'] if set(t['kind']) & {'bin','lib','proc-macro','cdylib'}}
     # Include separately locked guest library roots, not integration tests.
@@ -160,7 +171,7 @@ def collect(phase, probe):
         if min(loc.values())<0 or sum(loc.values())!=n: raise ValueError('invalid LOC partition: '+p)
         totals.update(loc)
         if p.endswith('.rs'): rs_totals.update(loc)
-        inventory.append((p,owner(p,roots),cat,n,*(loc[x] for x in ('production','test','generated','tooling')),','.join(sorted(deps[p])),','.join(sorted(rev[p]))))
+        inventory.append((p,owner(p,roots),cat,n,*(loc[x] for x in ('production','test','generated','tooling')),','.join(sorted(deps[p])) or '[]',','.join(sorted(rev[p])) or '[]'))
         if loc['production']>=2000:
             finding('file',p,p,loc['production'],'Inspect change authority before splitting','production physical LOC >= 2000')
         for a,b,name,test in info.get('functions',[]):
@@ -188,8 +199,9 @@ def collect(phase, probe):
         finding('hypothesis',key,f'{p}:{match}' if match else p,who,reason,'anchor present; assigned for assessment' if match else 'original anchor absent; trace replacement against baseline')
 
     manifest=dict(revision=head,tree=cmd('git','rev-parse','HEAD^{tree}'),baseline=P.BASE,history=hist,
-        command='python3 scripts/audit-shape/scan.py '+phase,heavy_wrapper=str(HEAVY),heavy_wrapper_sha256=sha(HEAVY),
-        probe_invocation=[str(HEAVY),'/usr/bin/python3','scripts/audit-shape/probe.py',str(SCRATCH/(phase+'-probe.json'))],
+        command='python3 scripts/audit-shape/scan.py '+phase,heavy_wrapper='$JUNBAN_AUDIT_HEAVY',heavy_wrapper_sha256=sha(HEAVY),
+        probe_invocation=['$JUNBAN_AUDIT_HEAVY','python3','scripts/audit-shape/probe.py',f'$JUNBAN_AUDIT_SCRATCH/{phase}-probe.json'],
+        raw_receipt_sha256=receipt_sha256,
         acquisition='Before: wrapper probe captured first, then supplied unmodified to collect() on the same RC tree. The entry command runs both stages serially.',
         features='Native host; Cargo default features for junban-app, dev profile for compilation, test profile for exact service test. Workspace features observed from private target fingerprints.',
         scanner={p.name:sha(p) for p in sorted(HERE.iterdir()) if p.suffix in {'.py','.cjs'}},

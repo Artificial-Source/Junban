@@ -67,6 +67,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`../goals/rust-rewrite/evidence/wave-2-quality.md`](../goals/rust-rewrite/evidence/wave-2-quality.md): quality regressions, cross-surface checks and explicit carry-forward decisions
 - [`../goals/rust-rewrite/evidence/phase-7-review-ledger.md`](../goals/rust-rewrite/evidence/phase-7-review-ledger.md): Phase 7 specialist findings and closure evidence
 - [`../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md`](../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md): independent legacy-rendered Phase 7 Extensions/plugin visual authorities and manifest
+- [`../goals/rust-rewrite/evidence/wave-4-product.md`](../goals/rust-rewrite/evidence/wave-4-product.md): capture and recovery behavior, plugin author trials, scoped automation, and hosted product measurements
 - [`../dogfood-output/phase-2/report.md`](../dogfood-output/phase-2/report.md): Phase 2 browser and recovery dogfood findings
 - [`performance.md`](performance.md): hosted memory and scale harness commands
 

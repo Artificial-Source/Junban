@@ -426,8 +426,8 @@ Keep the five-sample warm median, maximum warm/current and maximum peak for each
 pass/fail verdict. Exclude credentials, request bodies and local profile paths from published
 evidence. Apply the frozen regression rule to median growth; the 24/32 MiB ceilings remain absolute.
 Do not compare this cgroup figure to MCP PID RSS, browser RSS, or Linux desktop whole-tree PSS.
-On the shared build host, run builds, the paired collector and each hosted benchmark separately
-through the machine-wide `junban-heavy` wrapper.
+Run builds and measurements one at a time on an otherwise idle host; concurrent builds or
+benchmark runs would make the memory and timing samples incomparable.
 
 ## Measurement rules
 

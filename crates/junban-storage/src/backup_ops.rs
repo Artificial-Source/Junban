@@ -33,6 +33,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -197,6 +198,7 @@ pub(crate) fn prepare_restore(
     }
     sync_candidate(&file).map_err(storage_error)?;
     drop(file);
+    let sidecars = CandidateSidecars(candidate.path());
     let validated = open_and_validate_payload(candidate.path(), &manifest, profile_dir)?;
 
     // The candidate carries its fresh epoch through the SQLite backup cutover. There is no
@@ -222,6 +224,7 @@ pub(crate) fn prepare_restore(
     checkpoint_wal(&validated)?;
     validate_payload(&validated, &manifest)?;
     drop(validated);
+    drop(sidecars);
     Ok(candidate)
 }
 
@@ -235,6 +238,7 @@ pub(crate) fn restore_backup(
     candidate: StagedFile,
 ) -> Result<(), RepositoryError> {
     ensure_backup_dir(profile_dir)?;
+    let _sidecars = CandidateSidecars::for_private_candidate(candidate.path(), profile_dir);
     let validated = open_catalog_verified(candidate.path(), profile_dir)?;
     validate_recovery_database(&validated)?;
 
@@ -265,7 +269,7 @@ pub(crate) fn restore_backup(
         Err(apply_error) => match rollback_live(connection, &rollback_path) {
             Ok(()) => {
                 let _ = fs::remove_file(&rollback_path);
-                Err(apply_error)
+                Err(RepositoryError::RestoreRolledBack(apply_error.to_string()))
             }
             Err(rollback_error) => {
                 // Fail closed across process death even when the damaged SQLite file remains
@@ -279,6 +283,38 @@ pub(crate) fn restore_backup(
                 })
             }
         },
+    }
+}
+
+/// SQLite may create sidecars even on a read-only open of a WAL-mode candidate
+/// and leave them behind on close. Keep this guard outside the connection's scope.
+struct CandidateSidecars<'a>(&'a Path);
+
+impl<'a> CandidateSidecars<'a> {
+    fn for_private_candidate(path: &'a Path, profile_dir: &Path) -> Option<Self> {
+        let dir = path.parent()?;
+        let name = path.file_name()?.to_str()?;
+        if dir.file_name() == Some(OsStr::new(BACKUPS_DIR))
+            && dir.parent() == Some(profile_dir)
+            && name.starts_with(".candidate-")
+            && name.ends_with(".sqlite3")
+        {
+            Some(Self(path))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for CandidateSidecars<'_> {
+    fn drop(&mut self) {
+        let mut sidecar = OsString::with_capacity(self.0.as_os_str().len() + "-journal".len());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            sidecar.push(self.0);
+            sidecar.push(suffix);
+            let _ = fs::remove_file(&sidecar);
+            sidecar.clear();
+        }
     }
 }
 
@@ -3938,7 +3974,7 @@ mod tests {
         let prepared = repo.prepare_restore(backup).await.unwrap();
         FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
         let error = repo.restore_backup(prepared).await.unwrap_err();
-        assert!(matches!(error, RepositoryError::Storage(_)));
+        assert!(matches!(error, RepositoryError::RestoreRolledBack(_)));
         let copied_epoch = POST_COPY_EPOCH.lock().unwrap().clone().unwrap();
         assert_ne!(copied_epoch, epoch_before);
 

@@ -364,6 +364,13 @@ where
             .await
     }
 
+    pub async fn count_completed(
+        &self,
+        window: Option<junban_plugin_sdk::private_body_types::CompletionWindow>,
+    ) -> Result<junban_plugin_sdk::private_body_types::CompletionSummary, PluginQueryError> {
+        self.repository.count_completed(window).await
+    }
+
     pub async fn query_plugin_projects(
         &self,
         request: junban_plugin_sdk::private_body_types::CatalogQuery,
@@ -1325,9 +1332,10 @@ where
         apply: TransferApply,
     ) -> Result<CommittedMutation, AppError> {
         let fresh = preview_transfer(apply.format, &apply.content).map_err(map_transfer_error)?;
-        if fresh.content_fingerprint != apply.fingerprint
-            || !validate_preview_matches_apply(&fresh, &apply)
-        {
+        if fresh.content_fingerprint != apply.fingerprint {
+            return Err(AppError::ImportFingerprintMismatch);
+        }
+        if !validate_preview_matches_apply(&fresh, &apply) {
             return Err(AppError::Conflict);
         }
         self.repository
@@ -2084,7 +2092,12 @@ where
         if staged.is_empty() || staged.len() > junban_plugin_sdk::PACKAGE_BYTES_MAX as u64 {
             return Err(AppError::OperationTooLarge);
         }
-        crate::PluginPackageAdmission::inspect(staged).map_err(|_| AppError::Conflict)
+        crate::PluginPackageAdmission::inspect(staged).map_err(|error| match error {
+            junban_plugin_sdk::SdkError::HostImport(import) => {
+                AppError::UnsupportedPluginImport(import)
+            }
+            _ => AppError::Conflict,
+        })
     }
 
     /// Publish a private staged package while the caller retains the global
@@ -2691,7 +2704,15 @@ mod tests {
         }
     }
 
-    impl crate::PluginQueryRepository for FakeRepository {}
+    impl crate::PluginQueryRepository for FakeRepository {
+        fn count_completed(
+            &self,
+            _: Option<junban_plugin_sdk::private_body_types::CompletionWindow>,
+        ) -> crate::PluginQueryFuture<'_, junban_plugin_sdk::private_body_types::CompletionSummary>
+        {
+            Box::pin(async { Err(PluginQueryError::Unavailable) })
+        }
+    }
 
     impl crate::PluginRepository for FakeRepository {
         fn retry_due_plugin(

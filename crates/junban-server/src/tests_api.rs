@@ -503,6 +503,123 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
 }
 
 #[tokio::test]
+async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
+    let context = TestContext::new();
+    let sync = get_json(&context, "/api/v1/sync-state").await.1;
+    let epoch = sync["event_epoch"].as_str().unwrap();
+    let operation = Uuid::new_v4().to_string();
+    let submit = |epoch: &str| {
+        operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-junban-event-epoch", epoch)
+            .body(Body::from(r#"{"title":"Check saved task"}"#))
+            .unwrap()
+    };
+    let stale = context.request(submit("previous-workspace")).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "event_reset_required");
+    let accepted = context.request(submit(epoch)).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let replay = context.request(submit(epoch)).await;
+    assert_eq!(json(accepted).await, json(replay).await);
+    assert_eq!(
+        list_titles(&context, "search=Check").await,
+        ["Check saved task"]
+    );
+}
+
+#[tokio::test]
+async fn task_date_error_names_only_the_field_not_the_input() {
+    let context = TestContext::new();
+    let response = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"title":"task","due_date":"private-canary"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(
+        body["error"]["fields"]["due_date"],
+        "use a real YYYY-MM-DD date"
+    );
+    assert!(!body.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
+async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
+    let context = TestContext::new();
+    let input = "𝄞 rehearsal 2090-07-21 p2";
+    let parse = |body: Value| {
+        authenticated(Method::POST, "/api/v1/parse/quick-entry")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let plain = json(context.request(parse(json!({"input": input}))).await).await;
+    assert!(plain.get("tokens").is_none() && plain.get("as_of_date").is_none());
+    let with_tokens = context
+        .request(parse(json!({"input": input, "include_tokens": true})))
+        .await;
+    assert_eq!(with_tokens.status(), StatusCode::OK);
+    let mut rich = json(with_tokens).await;
+    let fields = rich.as_object_mut().unwrap();
+    let tokens = fields.remove("tokens").unwrap();
+    let date = fields.remove("as_of_date").unwrap();
+    assert!(date.as_str().unwrap().parse::<jiff::civil::Date>().is_ok());
+    assert_eq!(rich["due_date"], "2090-07-21");
+    assert_eq!(rich, plain);
+    let offset = "𝄞 rehearsal ".encode_utf16().count();
+    assert_eq!(
+        tokens,
+        json!([
+            {"field": "due_date", "start": offset, "end": offset + 10},
+            {"field": "priority", "start": offset + 11, "end": offset + 13},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
+    let context = TestContext::new();
+    let preview = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"format":"markdown","content":"- [ ] Original"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let fingerprint = json(preview).await["content_fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let apply = context.request(
+        operation_header(authenticated(Method::POST, "/api/v1/imports/apply"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "format": "markdown", "content": "- [ ] Different", "fingerprint": fingerprint
+            }).to_string()))
+            .unwrap()
+    ).await;
+    assert_eq!(apply.status(), StatusCode::CONFLICT);
+    let error = json(apply).await;
+    assert_eq!(error["error"]["code"], "conflict");
+    assert_eq!(
+        error["error"]["fields"]["fingerprint"],
+        "The file changed. Preview it again."
+    );
+    assert!(list_titles(&context, "search=Different").await.is_empty());
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context
@@ -5124,6 +5241,63 @@ async fn create_automation_via_api(
 }
 
 #[tokio::test]
+async fn recurrence_preview_requires_read_and_never_changes_the_task_or_revision() {
+    let context = TestContext::new();
+    let (_, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_, data_token, _) = create_automation_via_api(&context, &["data"]).await;
+    let created = create_task(&context, "Review subscription").await;
+    let uri = format!(
+        "/api/v1/tasks/{}/recurrence-preview",
+        task_id_from(&created)
+    );
+    let revision = created["event"]["snapshot"]["task"]["revision"]
+        .as_u64()
+        .unwrap();
+    let before = get_json(&context, "/api/v1/sync-state").await.1;
+    let preview = |token: &str, base_revision| {
+        bearer(Method::POST, &uri, token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "base_revision": base_revision, "recurrence_rule": "monthly",
+                    "due_date": "2090-01-31", "due_time": null,
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        context
+            .request(preview(&data_token, revision))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        context
+            .request(preview(&read_token, revision + 1))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let response = context.request(preview(&read_token, revision)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["base_revision"], revision);
+    assert_eq!(
+        body["occurrences"],
+        json!([
+            {"due_date": "2090-02-28"}, {"due_date": "2090-03-31"}, {"due_date": "2090-04-30"},
+        ])
+    );
+    assert_eq!(get_json(&context, "/api/v1/sync-state").await.1, before);
+    assert_eq!(
+        list_titles(&context, "status=pending").await,
+        ["Review subscription"]
+    );
+}
+
+#[tokio::test]
 async fn automation_credential_create_list_revoke_idempotent_and_secret() {
     let mut context = TestContext::new();
     let (id, token, _) = create_automation_via_api(&context, &["read"]).await;
@@ -8551,20 +8725,13 @@ async fn cancelled_ai_memory_mutation_still_completes_owned_worker() {
 }
 
 #[cfg(feature = "plugin-sdk")]
-async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledPlugin {
-    use ed25519_dalek::SigningKey;
-    use junban_app::{
-        PluginInstallSource, PluginPackageAdmission, PluginPackageAuthority, StagedFile,
-        TrustPublisherRequest,
-    };
+fn command_plugin_package(component: &[u8], key: &ed25519_dalek::SigningKey) -> Vec<u8> {
     use junban_plugin_sdk::{
         Capability, CommandDeclaration, HttpMethod, HttpOrigin, HttpScope, Permission,
         PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
         WitAuthority, pack_package, signer_key_id,
     };
 
-    let component = include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
-    let key = SigningKey::from_bytes(&[41; 32]);
     let public_key = key.verifying_key().to_bytes();
     let manifest = RuntimeManifest {
         schema_version: 1,
@@ -8622,7 +8789,20 @@ async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledP
         settings: Vec::new(),
         services: Vec::new(),
     };
-    let bytes = pack_package(&manifest, component, &key).unwrap();
+    pack_package(&manifest, component, key).unwrap()
+}
+
+#[cfg(feature = "plugin-sdk")]
+async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledPlugin {
+    use junban_app::{
+        PluginInstallSource, PluginPackageAdmission, PluginPackageAuthority, StagedFile,
+        TrustPublisherRequest,
+    };
+
+    let component = include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public_key = key.verifying_key().to_bytes();
+    let bytes = command_plugin_package(component, &key);
     let package = PluginPackageAuthority::inspect(&bytes).unwrap();
     context
         .state
@@ -9121,6 +9301,53 @@ async fn first_enable_route_lazily_starts_one_durable_event_worker() {
     context.state.shutdown_plugin_runtime().await;
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn inspect_reports_missing_host_interface_without_installing() {
+    let context = TestContext::new();
+    let mut guest =
+        include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm").to_vec();
+    // Equal-length WIT names preserve all component section and string lengths.
+    let provided = b"junban:plugin/host-tasks@0.1.0";
+    let missing = b"junban:plugin/host-notes@0.1.0";
+    let mut rest = guest.as_mut_slice();
+    while let Some(start) = rest
+        .windows(provided.len())
+        .position(|name| name == provided)
+    {
+        let (prefix, suffix) = rest.split_at_mut(start + provided.len());
+        prefix[start..].copy_from_slice(missing);
+        rest = suffix;
+    }
+    let bytes = command_plugin_package(&guest, &ed25519_dalek::SigningKey::from_bytes(&[41; 32]));
+    let response = context
+        .request(
+            authenticated(Method::POST, "/api/v1/plugins/packages/inspect")
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await;
+    let status = response.status();
+    let body = json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "unsupported_plugin_import");
+    assert_eq!(
+        body["error"]["message"],
+        "This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide."
+    );
+
+    let inventory = context
+        .request(
+            authenticated(Method::GET, "/api/v1/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inventory.status(), StatusCode::OK);
+    assert_eq!(json(inventory).await["plugins"], json!([]));
 }
 
 #[cfg(feature = "plugin-sdk")]

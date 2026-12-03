@@ -1,4 +1,4 @@
-//! Recovery-mode handlers and backup restore cutover.
+//! Backup validation, restore cutover and recovery-mode handlers.
 
 use std::{
     fs, io,
@@ -168,16 +168,110 @@ pub(crate) async fn recovery_api_unavailable(
     )
 }
 
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct BackupValidationCheckpoint {
+    pub(crate) reached: Arc<tokio::sync::Notify>,
+    pub(crate) release: Arc<tokio::sync::Notify>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/backup/validate",
+    operation_id = "validate_backup",
+    request_body(content_type = "application/octet-stream"),
+    responses(
+        (status = 204, description = "Backup passed restore preparation without replacing live data"),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 408, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 415, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub(crate) async fn validate_backup(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    #[cfg(test)] checkpoint: Option<Extension<BackupValidationCheckpoint>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<StatusCode, ApiError> {
+    let mut content_types = headers.get_all(header::CONTENT_TYPE).iter();
+    if !content_types.next().is_some_and(|value| {
+        value
+            .as_bytes()
+            .eq_ignore_ascii_case(b"application/octet-stream")
+    }) || content_types.next().is_some()
+    {
+        return Err(ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+            "backup checks require application/octet-stream",
+            false,
+            &request_id,
+        ));
+    }
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > crate::MAX_BACKUP_BODY_BYTES as u64)
+    {
+        return Err(backup_upload_too_large(&request_id));
+    }
+
+    let artifact_permit = staged_artifact_permit(&state, &request_id)?;
+    let (upload, artifact_permit) =
+        stage_restore_upload(&state.profile_dir, body, artifact_permit, &request_id).await?;
+    let worker_request_id = request_id.clone();
+    // The SQLite actor can finish preparing a candidate after the HTTP waiter
+    // is gone. Keep the artifact permit until that candidate is discarded.
+    tokio::spawn(async move {
+        let result = state.service.prepare_restore(upload).await;
+        #[cfg(test)]
+        if result.is_ok()
+            && let Some(Extension(checkpoint)) = checkpoint
+        {
+            checkpoint.reached.notify_one();
+            checkpoint.release.notified().await;
+        }
+        drop(result.map_err(|error| ApiError::from_app(error, &worker_request_id))?);
+        drop(artifact_permit);
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+    .map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "backup_validation_unavailable",
+            "backup check did not complete",
+            true,
+            &request_id,
+        )
+    })?
+}
+
 pub(super) async fn restore_backup(
     state: ServerState,
     request_id: RequestId,
     body: Body,
 ) -> Result<Json<RestoreResponse>, ApiError> {
     let artifact_permit = staged_artifact_permit(&state, &request_id)?;
-    let mut restore_permit = state
+    let restore_permit = state
         .try_begin_restore()
         .ok_or_else(|| restore_conflict(&request_id))?;
-    let upload = stage_restore_upload(&state.profile_dir, body, &request_id).await?;
+    let (upload, (artifact_permit, mut restore_permit)) = stage_restore_upload(
+        &state.profile_dir,
+        body,
+        (artifact_permit, restore_permit),
+        &request_id,
+    )
+    .await?;
     let worker_request_id = request_id.clone();
     // Upload cancellation is harmless. Once the owned worker starts, the response
     // future is only a waiter; it cannot release either permit or skip cutover.
@@ -298,11 +392,12 @@ pub(crate) async fn recovery_restore_backup(
     Extension(request_id): Extension<RequestId>,
     body: Body,
 ) -> Result<Json<RestoreResponse>, ApiError> {
-    let mut permit = state
+    let permit = state
         .try_begin_restore()
         .ok_or_else(|| restore_conflict(&request_id))?;
     let owner = state.owner();
-    let upload = stage_restore_upload(owner.profile_dir(), body, &request_id).await?;
+    let (upload, mut permit) =
+        stage_restore_upload(owner.profile_dir(), body, permit, &request_id).await?;
     let worker_request_id = request_id.clone();
     // One blocking worker owns preflight, cutover, and the terminal state.
     tokio::task::spawn_blocking(move || {
@@ -332,6 +427,16 @@ pub(crate) async fn recovery_restore_backup(
     })
     .await
     .map_err(|_| restore_worker_failed(&request_id))?
+}
+
+fn backup_upload_too_large(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "payload_too_large",
+        "backup upload exceeds the allowed size",
+        false,
+        request_id,
+    )
 }
 
 fn restore_conflict(request_id: &RequestId) -> ApiError {
@@ -370,15 +475,16 @@ impl Drop for StagedPathGuard {
     }
 }
 
-async fn stage_restore_upload(
+async fn stage_restore_upload<P: Send + 'static>(
     profile_dir: &Path,
     mut body: Body,
+    permit: P,
     request_id: &RequestId,
-) -> Result<StagedFile, ApiError> {
-    // The blocking worker owns the guard as soon as the file exists. Cancelling
-    // the awaiting request cannot leave behind a file created by that worker.
+) -> Result<(StagedFile, P), ApiError> {
+    // Keep admission in the blocking job too: on cancellation it must drop
+    // the open handle and clean up the path before releasing the permit.
     let backups_dir = profile_dir.join("backups");
-    let (file, staged_guard) = tokio::task::spawn_blocking(move || {
+    let opened = tokio::task::spawn_blocking(move || {
         ensure_private_dir(&backups_dir)?;
         let path = backups_dir.join(format!(
             ".restore-upload-{}.junban-backup",
@@ -392,7 +498,7 @@ async fn stage_restore_upload(
             options.mode(0o600);
         }
         let file = options.open(&path)?;
-        Ok::<_, io::Error>((file, StagedPathGuard(Some(path))))
+        Ok::<_, io::Error>((file, StagedPathGuard(Some(path)), permit))
     })
     .await
     .map_err(io::Error::other)
@@ -406,7 +512,10 @@ async fn stage_restore_upload(
             request_id,
         )
     })?;
-    let mut file = tokio::fs::File::from_std(file);
+    // Locals drop in reverse declaration order if the upload is cancelled.
+    let permit = opened.2;
+    let staged_guard = opened.1;
+    let mut file = tokio::fs::File::from_std(opened.0);
 
     let mut len = 0usize;
     while let Some(frame) = body.frame().await {
@@ -427,13 +536,7 @@ async fn stage_restore_upload(
         };
         len = len.saturating_add(data.len());
         if len > crate::MAX_BACKUP_BODY_BYTES {
-            return Err(ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "payload_too_large",
-                "backup upload exceeds the allowed size",
-                false,
-                request_id,
-            ));
+            return Err(backup_upload_too_large(request_id));
         }
         if file.write_all(&data).await.is_err() {
             return Err(ApiError::new(
@@ -460,5 +563,5 @@ async fn stage_restore_upload(
             request_id,
         ));
     }
-    Ok(staged_guard.into_staged(len as u64))
+    Ok((staged_guard.into_staged(len as u64), permit))
 }

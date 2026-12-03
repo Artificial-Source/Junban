@@ -498,3 +498,30 @@ async fn prepared_response_setup_survives_receiver_drop_at_every_barrier() {
     drop(provider_barrier_tx);
     assert_eq!(provider_fixture.await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn local_model_action_requires_operator_and_confirmed_target_before_egress() {
+    let context = TestContext::new();
+    let uri = "/api/v1/ai/providers/lm_studio/model-action";
+    let body =
+        json!({"expected_base_url":"http://127.0.0.1:1234/v1","model":"installed/key","load":true});
+    let (_, scoped, _) = create_automation_via_api(&context, &["read", "write", "data"]).await;
+    let denied = context
+        .request(
+            bearer(Method::POST, uri, &scoped)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    // Operator credentials alone cannot authorize using a caller-supplied
+    // destination; this profile still has its default, disabled configuration.
+    let unconfigured = mutate_json(&context, Method::POST, uri, body, None).await;
+    assert_eq!(unconfigured.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(unconfigured).await["error"]["code"],
+        "model_action_stale"
+    );
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+}

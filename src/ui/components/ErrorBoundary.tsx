@@ -1,4 +1,9 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ReactNode } from "react";
+import { recordFrontendError } from "../lib/supportReport";
+
+let mountedBoundaries = 0;
+const onScriptError = () => recordFrontendError("script_error");
+const onUnhandledRejection = () => recordFrontendError("unhandled_rejection");
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -9,7 +14,6 @@ interface ErrorBoundaryState {
   hasError: boolean;
 }
 
-/** Minimal error boundary for Phase 1. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
@@ -20,8 +24,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return { hasError: true };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("ErrorBoundary caught:", error, info);
+  componentDidMount(): void {
+    if (++mountedBoundaries === 1) {
+      window.addEventListener("error", onScriptError);
+      window.addEventListener("unhandledrejection", onUnhandledRejection);
+    }
+  }
+
+  componentWillUnmount(): void {
+    if (--mountedBoundaries === 0) {
+      window.removeEventListener("error", onScriptError);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    }
+  }
+
+  componentDidCatch(): void {
+    recordFrontendError("render_error");
   }
 
   render(): ReactNode {

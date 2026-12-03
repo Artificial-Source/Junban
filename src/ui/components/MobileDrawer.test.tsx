@@ -125,13 +125,22 @@ describe("MobileDrawer accessibility (P2-A11Y-001)", () => {
     });
     expect(document.activeElement).toBe(focusables[focusables.length - 1]);
 
-    // Escape dismisses and restores the opener.
+    // A nested control can consume Escape instead of closing the drawer.
+    const active = document.activeElement!;
+    const handled = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    handled.preventDefault();
+    await act(async () => active.dispatchEvent(handled));
+    expect(main.inert).toBe(true);
+
     await act(async () => {
-      document.dispatchEvent(
+      active.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
-
     expect(main.inert).toBe(false);
     expect(document.activeElement).toBe(opener);
   });

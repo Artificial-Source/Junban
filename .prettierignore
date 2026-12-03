@@ -9,5 +9,6 @@ test-results
 dogfood-output
 goals/rust-rewrite/evidence/*.json
 goals/rust-rewrite/evidence/desktop/**/*.json
+goals/rust-rewrite/evidence/product-measurements/*.json
 crates/junban-plugin-sdk/consumers/rust/generated
 crates/junban-plugin-sdk/consumers/typescript/generated

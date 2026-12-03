@@ -67,6 +67,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`../goals/rust-rewrite/evidence/wave-2-quality.md`](../goals/rust-rewrite/evidence/wave-2-quality.md): quality regressions, cross-surface checks and explicit carry-forward decisions
 - [`../goals/rust-rewrite/evidence/phase-7-review-ledger.md`](../goals/rust-rewrite/evidence/phase-7-review-ledger.md): Phase 7 specialist findings and closure evidence
 - [`../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md`](../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline/README.md): independent legacy-rendered Phase 7 Extensions/plugin visual authorities and manifest
+- [`../goals/rust-rewrite/evidence/wave-4-product.md`](../goals/rust-rewrite/evidence/wave-4-product.md): capture and recovery behavior, plugin author trials, scoped automation, and hosted product measurements
 - [`../dogfood-output/phase-2/report.md`](../dogfood-output/phase-2/report.md): Phase 2 browser and recovery dogfood findings
 - [`performance.md`](performance.md): hosted memory and scale harness commands
 
@@ -76,6 +77,7 @@ This directory contains canonical documentation for the active Rust implementati
 - [`security.md`](security.md): standing security posture and supply-chain policy
 - [`ai-and-voice.md`](ai-and-voice.md): optional cloud AI chat, tools/approvals, and browser-local or cloud speech
 - [`plugins.md`](plugins.md): portable package, trust, isolated runtime, registry, and operator API behavior
+- [`plugin-authoring-for-ai.md`](plugin-authoring-for-ai.md): prompt, Rust and TypeScript starters, and safe build-to-install workflow
 - [`cli.md`](cli.md): native CLI setup, catalog, commands, JSON contract, and credentials
 - [`mcp.md`](mcp.md): native MCP stdio server, scopes, resources, prompts, and lifecycle
 - [`accessibility.md`](accessibility.md): accessibility contract for UI phases

@@ -26,6 +26,8 @@ TAURI = ROOT / "node_modules/@tauri-apps/cli/tauri.js"
 A = "0.1.90"
 B = "0.1.91"
 TITLE = "Installed updater persistence check"
+# Enabled plugin panels can push Settings below the fold; Search stays at the top of the workspace.
+WORKSPACE_MARKER = "Search"
 DOWNLOAD_FAILURE = "Download or signature verification failed."
 
 
@@ -204,7 +206,7 @@ def run_successor(owner, ui, before, previous_pid, expected, task, expected_asse
         if owner.instance == before or old.wait(timeout=15) != 0:
             raise RuntimeError("previous owner did not exit after admitting a distinct replacement")
         ui.witness_task_window(pid, TITLE)
-        ui.observe(pid, "Settings")
+        ui.observe(pid, WORKSPACE_MARKER)
         same_version(owner, expected, task)
         if asset_manifest(expected_assets) != expected["assets_sha256"]:
             raise RuntimeError("installed update did not preserve the exact production dist")
@@ -292,13 +294,13 @@ def run_cases(directory, target, bundles, production, result):
             task = add_task(owner, TITLE)
             tests["pre_update_handshake"] = activate(owner)
             ui.witness_task_window(owner.pid, TITLE)
-            ui.observe(owner.pid, "Settings")
+            ui.observe(owner.pid, WORKSPACE_MARKER)
             opener.wait(timeout=15)
             test_preinstall(owner, ui, feed, offer, old, task, faults, tests)
         with (Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner,
               installed_stage("valid_upgrade", owner, ui, feed, result), contextlib.ExitStack() as handoff):
             old_pid, instance = owner.pid, owner.instance
-            if ui.query(old_pid, "Settings"):
+            if ui.query(old_pid, WORKSPACE_MARKER):
                 raise RuntimeError("hidden updater fixture already had a visible workspace")
             opened = owner.launch()
             ui.witness_task_window(old_pid, TITLE)

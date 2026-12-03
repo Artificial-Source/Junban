@@ -2,6 +2,8 @@
 
 This shipped reference demonstrates Junban's TypeScript component authoring path and typed list bindings. Its only command, `bulk-complete`, returns the existing `domain-mutation/bulk-tasks` effect with action `complete` for 1–500 unique canonical task IDs. It declares no events, surfaces, settings, dependencies, or services and imports no host capability interface.
 
+For a new plugin, copy the [standalone TypeScript starter](../../templates/typescript/) and follow the [authoring guide](../../../docs/plugin-authoring-for-ai.md#typescript-bounded-check-in-command-and-tools-view). Use the new starter's lockfile and run `npm audit` there. The older pinned graph below preserves this shipped reference and is not a starting point for new plugins.
+
 ## Author build and checks
 
 Node.js is author-only build and test tooling. It is not required by Junban, `junban-plugin-host`, the retained WebAssembly component, or a packaged plugin at runtime.

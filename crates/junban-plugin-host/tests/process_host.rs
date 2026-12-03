@@ -1587,6 +1587,75 @@ fn process_cancellation_drains_loaded_and_replacement_stores_without_touching_si
 }
 
 #[test]
+fn signed_registry_references_still_load_and_execute_in_the_child() {
+    let registry = junban_plugin_sdk::parse_and_verify_registry(
+        include_bytes!("../../../plugins/registry/index.jri"),
+        include_bytes!("../../../plugins/registry/root-public-key.bin"),
+    )
+    .unwrap();
+    let entries = &registry.index().entries;
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.runtime_profile == RuntimeProfile::Rust)
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.runtime_profile == RuntimeProfile::Typescript)
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/registry");
+    for entry in entries {
+        let envelope = std::fs::read(root.join(&entry.filename)).unwrap();
+        let package = junban_plugin_sdk::verify_package(&envelope).unwrap();
+        junban_plugin_sdk::validate_registry_package_agreement(entry, &package).unwrap();
+        let inspection =
+            junban_plugin_sdk::inspect_component(package.component_bytes, &package.manifest)
+                .unwrap();
+        let grants = package.manifest.permissions;
+        let permission_hash = canonical_permission_hash(&grants).unwrap();
+        let fence = plugin_fence(&entry.plugin_id, LOAD_INVOCATION);
+        let mut host = HostProcess::spawn();
+        host.hello();
+        host.send(
+            &ParentFrame::Load {
+                fence: fence.clone(),
+                package_sha256: package.identities.package_sha256,
+                component_sha256: package.identities.component_sha256,
+                import_export_fingerprint: inspection.import_export_fingerprint.clone(),
+                runtime_profile: entry.runtime_profile,
+                component_size: package.identities.component_size,
+                grants,
+                permission_hash: permission_hash.clone(),
+                limits: RuntimeLimits::for_profile(entry.runtime_profile),
+            },
+            package.component_bytes,
+        );
+        assert_eq!(
+            host.receive().0,
+            ChildFrame::Loaded {
+                fence,
+                import_export_fingerprint: inspection.import_export_fingerprint,
+            }
+        );
+        let invocation = send_plugin_request(
+            &mut host,
+            &entry.plugin_id,
+            &invocation_id(3),
+            &permission_hash,
+            InvocationRequest::activate(None),
+        );
+        let (frame, bytes) = host.receive();
+        assert!(matches!(&frame, ChildFrame::Outcome { fence, .. } if fence == &invocation));
+        assert_eq!(
+            expect_outcome(frame, &bytes),
+            InvocationOutcome::Activate(body::WitResult::Ok(()))
+        );
+        host.shutdown();
+    }
+}
+
+#[test]
 #[ignore = "requires an optimized wasm32-wasip2 Pomodoro build without list-kv and monotonic-ms"]
 fn optimized_trimmed_pomodoro_loads_activates_and_renders() {
     let component =

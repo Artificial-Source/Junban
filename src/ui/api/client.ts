@@ -63,6 +63,8 @@ import type {
   PatchTimeSlotRequest,
   ProfileResponse,
   QuickEntryDto,
+  RecurrencePreviewRequest,
+  RecurrencePreviewResponse,
   RelationListResponse,
   ReleaseReminderLeaseRequest,
   ReminderDeliveryLeaseDto,
@@ -112,6 +114,10 @@ const TOKEN_STORAGE_KEY = "junban-access-token";
 const TOKEN_INVALIDATED = "junban:token-invalidated";
 let tokenGeneration = 0;
 let desktopToken: string | null = null;
+
+export function getCredentialGeneration(): number {
+  return tokenGeneration;
+}
 
 /** Set the native launch bearer for this document only. */
 export function setDesktopToken(token: string): void {
@@ -438,8 +444,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 /**
- * Retry only ambiguous network failures, once, with the same key/body.
- * HTTP error envelopes and aborts are never retried.
+ * Retry an explicitly repeatable read once. Never use this to resolve an
+ * ambiguous write: only its owner knows the credential, epoch, body and key.
  */
 async function withNetworkRetry<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -510,22 +516,20 @@ async function sendJsonNoIdempotency<T>(
     body?: unknown;
   },
 ): Promise<T> {
-  return withNetworkRetry(async () => {
-    const headers =
-      options.body === undefined
-        ? authHeaders()
-        : { ...authHeaders(), "Content-Type": "application/json" };
-    return rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  });
+  const headers =
+    options.body === undefined
+      ? authHeaders()
+      : { ...authHeaders(), "Content-Type": "application/json" };
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -541,31 +545,47 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   );
 }
 
-async function sendMutation<T>(
+/** Both HTTP replies and prepared writes must prove which change committed. */
+export function verifyMutationReceipt(body: unknown, operationId: string): MutationResponse {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("event" in body) ||
+    !isCommittedEvent(body.event) ||
+    body.event.operation_id !== operationId
+  ) {
+    throw new NetworkError("The server did not confirm this save.", false);
+  }
+  return body as MutationResponse;
+}
+
+async function sendMutation(
   path: string,
   options: {
     method: "POST" | "PUT" | "PATCH" | "DELETE";
     operationId: string;
     body?: unknown;
     json?: boolean;
+    expectedEventEpoch?: string;
   },
-): Promise<T> {
+): Promise<MutationResponse> {
   const headers =
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
-  return withNetworkRetry(async () => {
-    return rawFetch(
-      path,
-      {
-        method: options.method,
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      undefined,
-      parseResponse<T>,
-    );
-  });
+  if (options.expectedEventEpoch !== undefined) {
+    headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
+  }
+  return rawFetch(
+    path,
+    {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    undefined,
+    async (response) => verifyMutationReceipt(await parseResponse(response), options.operationId),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -592,9 +612,8 @@ export type AuthenticatedRequestOptions = {
    */
   timeoutMs?: number | null;
   /**
-   * Retry one ambiguous network failure with the same headers/body.
-   * Default: true for non-GET. Streaming POSTs must pass false — never
-   * auto-replay after an ambiguous dispatch.
+   * Opt in to one retry for a repeatable GET. A lost effect response never
+   * silently re-dispatches provider, plugin, or workspace authority.
    */
   retryNetwork?: boolean;
 };
@@ -624,7 +643,7 @@ export async function authenticatedFetch(
   options: AuthenticatedRequestOptions = {},
 ): Promise<Response> {
   const method = options.method ?? "GET";
-  const retryNetwork = options.retryNetwork ?? method !== "GET";
+  const retryNetwork = options.retryNetwork === true && method === "GET";
   const run = () =>
     rawFetch(
       path,
@@ -662,7 +681,7 @@ export async function authenticatedJson<T>(
       { timeoutMs: options.timeoutMs },
       parseResponse<T>,
     );
-  return (options.retryNetwork ?? method !== "GET") ? withNetworkRetry(run) : run();
+  return options.retryNetwork === true && method === "GET" ? withNetworkRetry(run) : run();
 }
 
 /**
@@ -725,16 +744,23 @@ export async function getTask(
 export async function createTask(
   body: CreateTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTask(
   taskId: string,
   body: PatchTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation(`/api/v1/tasks/${taskId}`, { method: "PATCH", operationId, body });
+  return sendMutation(`/api/v1/tasks/${taskId}`, {
+    method: "PATCH",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function deleteTask(taskId: string, operationId: string): Promise<MutationResponse> {
@@ -837,8 +863,9 @@ export async function deleteSection(
 export async function createTag(
   body: CreateTagRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tags", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tags", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTag(
@@ -878,8 +905,14 @@ export async function deleteTemplate(
 export async function applyTemplate(
   body: ApplyTemplateRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/templates/apply", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/templates/apply", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function createSavedFilter(
@@ -970,10 +1003,27 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // Parsers (read-only; no idempotency key)
 // ---------------------------------------------------------------------------
 
-export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
+export async function parseQuickEntry(
+  body: ParseQuickEntryRequest,
+  signal?: AbortSignal,
+): Promise<QuickEntryDto> {
   return authenticatedJson("/api/v1/parse/quick-entry", {
     method: "POST",
     body,
+    signal,
+    retryNetwork: false,
+  });
+}
+
+export function previewTaskRecurrence(
+  taskId: string,
+  body: RecurrencePreviewRequest,
+  signal?: AbortSignal,
+): Promise<RecurrencePreviewResponse> {
+  return authenticatedJson(`/api/v1/tasks/${taskId}/recurrence-preview`, {
+    method: "POST",
+    body,
+    signal,
     retryNetwork: false,
   });
 }
@@ -1193,21 +1243,25 @@ export async function rescheduleReminder(
   taskId: string,
   body: RescheduleReminderRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/reschedule`, {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
 export async function dismissReminder(
   taskId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/dismiss`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1321,11 +1375,13 @@ export async function previewImport(body: ImportPreviewRequest): Promise<Transfe
 export async function applyImport(
   body: ImportApplyRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation("/api/v1/imports/apply", {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
@@ -1348,24 +1404,34 @@ export async function createBackup(): Promise<DownloadArtifact> {
   });
 }
 
-/** Restore a complete backup artifact. Server responds with restart_required. */
-export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
-  const upload = () =>
-    rawFetch(
-      "/api/v1/backup/restore",
-      {
-        method: "POST",
-        headers: {
-          ...authHeaders(),
-          "Content-Type": "application/octet-stream",
-        },
-        body,
-      },
-      { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
-      parseResponse<RestoreResponse>,
-    );
-  // The desktop reconciles an unconfirmed cutover through health, not a second upload.
-  return isDesktop() ? upload() : withNetworkRetry(upload);
+function uploadBackup<T>(
+  path: string,
+  body: Blob,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  return rawFetch(
+    path,
+    {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/octet-stream" },
+      body,
+    },
+    { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
+    consume,
+  );
+}
+
+export function validateBackup(file: File): Promise<void> {
+  return uploadBackup("/api/v1/backup/validate", file, async (response) => {
+    await throwIfNotOk(response);
+    if (response.status !== 204)
+      throw new NetworkError("Couldn't confirm the backup check.", false);
+  });
+}
+
+/** Never automatically replay a possibly committed restore on either transport. */
+export function restoreBackup(body: Blob): Promise<RestoreResponse> {
+  return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
 }
 
 /** Effective Host allowlist (CLI + persisted). */
@@ -1380,7 +1446,7 @@ export async function putHosts(body: HostListRequest): Promise<HostListResponse>
 
 /** Rotate the access token. The new token is shown once. */
 export async function rotateToken(operationId: string): Promise<TokenRotationResponse> {
-  return sendMutation("/api/v1/auth/rotate", {
+  return authenticatedJson("/api/v1/auth/rotate", {
     method: "POST",
     operationId,
   });
@@ -1404,10 +1470,12 @@ export async function clearDiagnostics(): Promise<void> {
 export async function undoOperation(
   sourceOperationId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/operations/${sourceOperationId}/undo`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1472,6 +1540,8 @@ export function subscribeToEvents(
   options?: {
     resyncOnStart?: boolean;
     onConnected?: () => void;
+    onEpoch?: (epoch: string) => void;
+    onCommit?: (event: CommittedEventDto, epoch: string) => void;
     onCheckpoint?: (epoch: string, revision: number) => void;
   },
 ): () => void {
@@ -1498,6 +1568,8 @@ export function subscribeToEvents(
       return null;
     }
     if (signal.aborted) return null;
+    // Fence obsolete forms before awaiting any list or settings refresh.
+    options?.onEpoch?.(sync.event_epoch);
     if (reason) await resync(all, reason);
     if (signal.aborted) return null;
     const revision = reason ? sync.revision : initialSince;
@@ -1511,6 +1583,7 @@ export function subscribeToEvents(
         checkpoint ??= await sample(options?.resyncOnStart ? "stream_restarted" : undefined);
         if (!checkpoint || signal.aborted) return;
         const { epoch, revision } = checkpoint;
+        const credential = getCredentialGeneration();
         const query = new URLSearchParams({ event_epoch: epoch, since: String(revision) });
         const response = await rawFetch(
           `/api/v1/events?${query}`,
@@ -1567,6 +1640,7 @@ export function subscribeToEvents(
             } else {
               // Leave the checkpoint untouched and reopen for retained-log catch-up.
               if (data.revision !== applied + 1) throw new Error("Noncontiguous event stream");
+              if (credential === getCredentialGeneration()) options?.onCommit?.(data, epoch);
               if (isKnownEventType(data.event_type)) {
                 await onEvent({ id: String(data.revision), event: frame.event, data });
               } else {

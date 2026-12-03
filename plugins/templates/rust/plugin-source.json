@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "starter-panel",
+  "name": "Pending Task Preview",
+  "description": "Shows one pending task in the sidebar without modifying any tasks.",
+  "version": "0.1.0",
+  "publisher": { "id": "local-author", "name": "Local Author" },
+  "license": "MIT",
+  "junban_compatibility": "^0.1",
+  "wit": { "package": "junban:plugin", "world": "plugin", "version": "0.1.0" },
+  "runtime_profile": "rust",
+  "permissions": [
+    { "capability": "tasks:read", "scope": {} },
+    { "capability": "ui:panel", "scope": {} }
+  ],
+  "dependencies": [],
+  "commands": [],
+  "subscriptions": [],
+  "surfaces": [
+    {
+      "id": "pending-preview",
+      "kind": "panel",
+      "title": "Pending Task Preview",
+      "icon": null,
+      "location": "sidebar",
+      "actions": []
+    }
+  ],
+  "settings": [],
+  "services": []
+}

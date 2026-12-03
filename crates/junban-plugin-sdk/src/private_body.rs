@@ -1,8 +1,7 @@
 //! Typed canonical bodies for the private parent↔child protocol.
 //!
-//! These envelopes are not a guest ABI. `wit/plugin.wit` remains the only
-//! public guest contract; the generated serde values here preserve that WIT
-//! identity while the private protocol binds each body to one closed kind.
+//! These envelopes are not a guest ABI. The generated serde values preserve
+//! public WIT types while the private protocol binds each body to one closed kind.
 
 use std::io::Write;
 
@@ -13,25 +12,25 @@ use crate::{
     ParentFrame, SdkError,
     error::Result,
     private_body_types::{
-        GuestActivateArgument, GuestActivateResult, GuestCallServiceArgument,
-        GuestCallServiceResult, GuestDeactivateArgument, GuestDeactivateResult,
-        GuestHandleEventArgument, GuestHandleEventResult, GuestHandleSurfaceActionArgument,
-        GuestHandleSurfaceActionResult, GuestInvokeCommandArgument, GuestInvokeCommandResult,
-        GuestRenderSurfaceArgument, GuestRenderSurfaceResult, GuestResyncArgument,
-        GuestResyncResult, GuestValidateSettingsArgument, GuestValidateSettingsResult,
-        HostClockMonotonicMsArguments, HostClockMonotonicMsResult, HostClockWallNowArguments,
-        HostClockWallNowResult, HostHttpRequestArguments, HostHttpRequestResult,
-        HostLogLogArguments, HostLogLogResult, HostProjectsQueryProjectsArguments,
-        HostProjectsQueryProjectsResult, HostServicesCallServiceArguments,
-        HostServicesCallServiceResult, HostSettingsGetSettingsArguments,
-        HostSettingsGetSettingsResult, HostStorageGetKvArguments, HostStorageGetKvResult,
-        HostStorageListKvArguments, HostStorageListKvResult, HostTagsQueryTagsArguments,
-        HostTagsQueryTagsResult, HostTasksQueryTasksArguments, HostTasksQueryTasksResult, Id,
-        InvocationContext, deserialize_present_option,
+        CompletionSummary, CompletionWindow, GuestActivateArgument, GuestActivateResult,
+        GuestCallServiceArgument, GuestCallServiceResult, GuestDeactivateArgument,
+        GuestDeactivateResult, GuestHandleEventArgument, GuestHandleEventResult,
+        GuestHandleSurfaceActionArgument, GuestHandleSurfaceActionResult,
+        GuestInvokeCommandArgument, GuestInvokeCommandResult, GuestRenderSurfaceArgument,
+        GuestRenderSurfaceResult, GuestResyncArgument, GuestResyncResult,
+        GuestValidateSettingsArgument, GuestValidateSettingsResult, HostClockMonotonicMsArguments,
+        HostClockMonotonicMsResult, HostClockWallNowArguments, HostClockWallNowResult, HostError,
+        HostHttpRequestArguments, HostHttpRequestResult, HostLogLogArguments, HostLogLogResult,
+        HostProjectsQueryProjectsArguments, HostProjectsQueryProjectsResult,
+        HostServicesCallServiceArguments, HostServicesCallServiceResult,
+        HostSettingsGetSettingsArguments, HostSettingsGetSettingsResult, HostStorageGetKvArguments,
+        HostStorageGetKvResult, HostStorageListKvArguments, HostStorageListKvResult,
+        HostTagsQueryTagsArguments, HostTagsQueryTagsResult, HostTasksQueryTasksArguments,
+        HostTasksQueryTasksResult, Id, InvocationContext, WitResult, deserialize_present_option,
     },
     protocol::{
-        HOST_CALLBACK_BODY_BYTES_MAX, HOST_OUTCOME_BODY_BYTES_MAX, HOST_REQUEST_BODY_BYTES_MAX,
-        validate_child_frame, validate_parent_frame,
+        HOST_OUTCOME_BODY_BYTES_MAX, HOST_REQUEST_BODY_BYTES_MAX, validate_child_frame,
+        validate_parent_frame,
     },
     util::{hex, sha256},
 };
@@ -269,6 +268,8 @@ impl InvocationOutcome {
 pub enum HostCallRequest {
     #[serde(rename = "query-tasks")]
     QueryTasks(HostTasksQueryTasksArguments),
+    #[serde(rename = "count-completed")]
+    CountCompleted(Option<CompletionWindow>),
     #[serde(rename = "query-projects")]
     QueryProjects(HostProjectsQueryProjectsArguments),
     #[serde(rename = "query-tags")]
@@ -296,6 +297,7 @@ impl HostCallRequest {
     pub const fn kind(&self) -> HostCallKind {
         match self {
             Self::QueryTasks(_) => HostCallKind::QueryTasks,
+            Self::CountCompleted(_) => HostCallKind::CountCompleted,
             Self::QueryProjects(_) => HostCallKind::QueryProjects,
             Self::QueryTags(_) => HostCallKind::QueryTags,
             Self::GetSettings(_) => HostCallKind::GetSettings,
@@ -312,7 +314,7 @@ impl HostCallRequest {
     /// Build one kind-derived callback request and canonical argument body.
     pub fn into_child_message(self, callback: CallbackFence) -> Result<TypedChildMessage> {
         let kind = self.kind();
-        let body = encode_canonical(&self, HOST_CALLBACK_BODY_BYTES_MAX)?;
+        let body = encode_canonical(&self, kind.request_body_limit())?;
         let frame = ChildFrame::CapabilityRequest {
             callback,
             kind,
@@ -331,6 +333,8 @@ impl HostCallRequest {
 pub enum HostCallReply {
     #[serde(rename = "query-tasks")]
     QueryTasks(HostTasksQueryTasksResult),
+    #[serde(rename = "count-completed")]
+    CountCompleted(WitResult<CompletionSummary, HostError>),
     #[serde(rename = "query-projects")]
     QueryProjects(HostProjectsQueryProjectsResult),
     #[serde(rename = "query-tags")]
@@ -360,6 +364,7 @@ impl HostCallReply {
     pub const fn kind(&self) -> HostCallKind {
         match self {
             Self::QueryTasks(_) => HostCallKind::QueryTasks,
+            Self::CountCompleted(_) => HostCallKind::CountCompleted,
             Self::QueryProjects(_) => HostCallKind::QueryProjects,
             Self::QueryTags(_) => HostCallKind::QueryTags,
             Self::GetSettings(_) => HostCallKind::GetSettings,
@@ -376,10 +381,9 @@ impl HostCallReply {
 
     #[must_use]
     pub const fn branch(&self) -> CapabilityReplyKind {
-        use crate::private_body_types::WitResult;
-
         match self {
             Self::QueryTasks(WitResult::Ok(_))
+            | Self::CountCompleted(WitResult::Ok(_))
             | Self::QueryProjects(WitResult::Ok(_))
             | Self::QueryTags(WitResult::Ok(_))
             | Self::GetSettings(WitResult::Ok(_))
@@ -391,6 +395,7 @@ impl HostCallReply {
             | Self::MonotonicMs(_)
             | Self::Log(_) => CapabilityReplyKind::Success,
             Self::QueryTasks(WitResult::Err(_))
+            | Self::CountCompleted(WitResult::Err(_))
             | Self::QueryProjects(WitResult::Err(_))
             | Self::QueryTags(WitResult::Err(_))
             | Self::GetSettings(WitResult::Err(_))
@@ -402,15 +407,33 @@ impl HostCallReply {
         }
     }
 
+    fn validate_counts(&self) -> Result<()> {
+        if let Self::CountCompleted(WitResult::Ok(summary)) = self
+            && (!(1..=31).contains(&summary.daily.len())
+                || summary
+                    .daily
+                    .iter()
+                    .copied()
+                    .try_fold(0u32, u32::checked_add)
+                    != Some(summary.count))
+        {
+            return Err(SdkError::Protocol {
+                field: "daily completion counts",
+            });
+        }
+        Ok(())
+    }
+
     /// Build one kind/branch-derived callback reply. Cancellation is the sole
     /// callback reply with an empty body and binds the SHA-256 of empty bytes.
     pub fn into_parent_message(self, callback: CallbackFence) -> Result<TypedParentMessage> {
+        self.validate_counts()?;
         let kind = self.kind();
         let result = self.branch();
         let body = if result == CapabilityReplyKind::Cancelled {
             Vec::new()
         } else {
-            encode_canonical(&self, HOST_CALLBACK_BODY_BYTES_MAX)?
+            encode_canonical(&self, kind.reply_body_limit())?
         };
         let frame = ParentFrame::CapabilityReply {
             callback,
@@ -492,7 +515,7 @@ pub fn decode_invocation_outcome(kind: InvocationKind, body: &[u8]) -> Result<In
 
 /// Decode and exact-match one host-call request body to its header kind.
 pub fn decode_host_call_request(kind: HostCallKind, body: &[u8]) -> Result<HostCallRequest> {
-    let request: HostCallRequest = decode_canonical(body, HOST_CALLBACK_BODY_BYTES_MAX)?;
+    let request: HostCallRequest = decode_canonical(body, kind.request_body_limit())?;
     if request.kind() != kind {
         return Err(SdkError::Protocol { field: "body kind" });
     }
@@ -513,7 +536,7 @@ pub fn decode_host_call_reply(
         }
         return Ok(HostCallReply::Cancelled(kind));
     }
-    let reply: HostCallReply = decode_canonical(body, HOST_CALLBACK_BODY_BYTES_MAX)?;
+    let reply: HostCallReply = decode_canonical(body, kind.reply_body_limit())?;
     if reply.kind() != kind {
         return Err(SdkError::Protocol { field: "body kind" });
     }
@@ -522,6 +545,7 @@ pub fn decode_host_call_reply(
             field: "body branch",
         });
     }
+    reply.validate_counts()?;
     Ok(reply)
 }
 

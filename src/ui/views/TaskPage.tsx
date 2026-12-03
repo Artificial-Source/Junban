@@ -5,7 +5,7 @@
 import { FileQuestion } from "lucide-react";
 import { useTaskRecord } from "../hooks/useTaskDetail";
 import { TaskDetailPanel } from "../components/TaskDetailPanel";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
 
 export function TaskPage({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const { task, authorityEpoch, loading, error, retry } = useTaskRecord(taskId);

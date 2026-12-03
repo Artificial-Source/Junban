@@ -743,7 +743,7 @@ test("bad bearer recovers the current tab without signing out another tab", asyn
   await open(other, "/today");
   await expect(main(other).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await open(page, "/today", "deliberately-invalid-test-bearer");
-  await expect(page.getByText(/connection link is no longer valid/i)).toBeVisible();
+  await expect(page.getByText(/this link no longer works/i)).toBeVisible();
   await expect(page).toHaveURL(/\/today$/);
   await other.reload();
   await expect(main(other).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
@@ -766,8 +766,11 @@ test("phone nudge never covers navigation and the touch drawer exposes five miss
     await open(page, "/stats");
     await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "Mobile navigation" });
-    for (const name of ["Inbox", "Today", "AI Assistant", "Upcoming", "Open navigation menu"]) {
-      const target = nav.getByRole(name === "Open navigation menu" ? "button" : "link", { name });
+    for (const name of ["Inbox", "Today", "Add task", "Upcoming", "Open navigation menu"]) {
+      const target = nav.getByRole(
+        name === "Open navigation menu" || name === "Add task" ? "button" : "link",
+        { name },
+      );
       await expect(target).toBeVisible();
       expect(
         await target.evaluate((element) => {

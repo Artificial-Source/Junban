@@ -8,10 +8,10 @@ import tray
 from linux import launch, quit_app, require, runtime
 
 
-def action(name):
+def action(name, role='push button'):
     frame = ui.observe('Junban', role='frame', onscreen=False)
-    button = ui.observe(name, role='push button', onscreen=False, root=frame)
-    require(button.do_action(0), 'Junban accessibility action rejected: ' + name)
+    control = ui.observe(name, role=role, onscreen=False, root=frame)
+    require(control.do_action(0), 'Junban accessibility action rejected: ' + name)
 
 
 def run(args, report):
@@ -41,7 +41,7 @@ def run(args, report):
                                                     detail='native Wayland only; installed --quick-capture produced accessible Task entry')
                 # Activate installed controls, never inject DOM/commands.
                 tray.menu('Show Junban')
-                action('Settings')
+                action('Settings', role='link')
                 action('Keyboard')
                 ui.observe('Global shortcuts are unavailable on Wayland.', prefix=True, onscreen=False)
                 disabled = ui.observe('Record shortcut', role='push button', onscreen=False)

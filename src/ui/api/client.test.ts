@@ -29,6 +29,7 @@ import {
   applyImport,
   exportTasks,
   createBackup,
+  validateBackup,
   restoreBackup,
   getHosts,
   putHosts,
@@ -101,6 +102,11 @@ function mutationEvent(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
   };
+}
+
+function mutationReply(_url: unknown, init: RequestInit) {
+  const operation_id = new Headers(init.headers).get("Idempotency-Key");
+  return Promise.resolve(jsonResponse(200, mutationEvent({ operation_id })));
 }
 
 describe("fragment token bootstrap", () => {
@@ -184,25 +190,56 @@ describe("mutation transport retries", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("retries one transport failure with the same idempotency key and body", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockRejectedValueOnce(new TypeError("connection reset"))
-      .mockResolvedValueOnce(jsonResponse(201, mutationEvent()));
+  it("does not replay an unfenced mutation on a lost response", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
     vi.stubGlobal("fetch", fetchMock);
-
     const body = { title: "Retry task", due_date: null };
-    await createTask(body, "11111111-1111-4111-8111-111111111111");
+    const operation = "11111111-1111-4111-8111-111111111111";
+    await expect(createTask(body, operation)).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(init.credentials).toBe("same-origin");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": operation });
+    expect(init.body).toBe(JSON.stringify(body));
+  });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [, init] of fetchMock.mock.calls) {
-      const requestInit = init as RequestInit;
-      expect(requestInit.credentials).toBe("same-origin");
-      expect(requestInit.headers).toMatchObject({
-        "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
-      });
-      expect(requestInit.body).toBe(JSON.stringify(body));
-    }
+  it.each([
+    ["no content", new Response(null, { status: 204 })],
+    ["missing event", jsonResponse(200, {})],
+    ["another save", jsonResponse(200, mutationEvent({ operation_id: "other" }))],
+  ])("treats %s as an uncertain save before returning to the form", async (_name, response) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    await expect(createTask({ title: "Keep this" }, "my-save")).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+  });
+
+  it("does not infer permission to replay an operator or provider effect", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      authenticatedJson("/api/v1/plugins/community-policy", {
+        method: "PUT",
+        body: { enabled: false },
+        retryNetwork: true,
+      }),
+    ).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a fenced write single-shot so only its caller can replay it", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    const operation = "11111111-1111-4111-8111-111111111111";
+    const epoch = "22222222-2222-4222-8222-222222222222";
+    await expect(createTask({ title: "Keep my draft" }, operation, epoch)).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({
+      "Idempotency-Key": operation,
+      "X-Junban-Event-Epoch": epoch,
+    });
   });
 
   it("does not retry an HTTP error envelope", async () => {
@@ -344,7 +381,7 @@ describe("mutation transport retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("times out hanging ordinary fetches once per attempt and retries mutations with the same key", async () => {
+  it("reports an ordinary write timeout without dispatching a second request", async () => {
     vi.useFakeTimers();
     const body = { title: "Hanging create" };
     const opId = "22222222-2222-4222-8222-222222222222";
@@ -365,7 +402,7 @@ describe("mutation transport retries", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const pending = createTask(body, opId);
-    // Attach rejection handler before advancing timers so the retry rejection is not unhandled.
+    // Attach the handler before advancing the synthetic deadline.
     const expectation = expect(pending).rejects.toMatchObject({
       name: "NetworkError",
       message: "Request timed out",
@@ -374,11 +411,9 @@ describe("mutation transport retries", () => {
     } satisfies Partial<NetworkError>);
 
     await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
-    await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
     await expectation;
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const [, init] of fetchMock.mock.calls) {
       const requestInit = init as RequestInit;
       expect(requestInit.headers).toMatchObject({ "Idempotency-Key": opId });
@@ -494,9 +529,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("omits client-generated ids from create bodies", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTask(
@@ -517,9 +550,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("patches tasks, moves with explicit anchors, and posts nested bulk actions", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await patchTask(
@@ -904,6 +935,7 @@ describe("event stream lifecycle", () => {
 
   it("treats sync.resync_required and unknown event types as resync, not fatal", async () => {
     const onEvent = vi.fn();
+    const onCommit = vi.fn();
     const onTerminal = vi.fn();
     const onResync = vi.fn();
     const resyncEvent = {
@@ -935,7 +967,7 @@ describe("event stream lifecycle", () => {
         ),
     );
 
-    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync);
+    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync, { onCommit });
 
     await vi.waitFor(() => expect(onResync).toHaveBeenCalledTimes(2));
     expect(onResync).toHaveBeenNthCalledWith(
@@ -949,6 +981,8 @@ describe("event stream lifecycle", () => {
       "unknown_event_type",
     );
     expect(onEvent).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(unknownEvent, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(onTerminal).not.toHaveBeenCalled();
     cleanup();
   });
@@ -1098,9 +1132,7 @@ describe("Phase 3 endpoint request shapes", () => {
   });
 
   it("creates time blocks and replans with idempotency keys", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTimeBlock(
@@ -1174,9 +1206,7 @@ describe("Phase 3 endpoint request shapes", () => {
   });
 
   it("reschedules and dismisses task reminders with idempotency keys", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await rescheduleReminder(
@@ -1348,13 +1378,14 @@ describe("Phase 4 endpoint request shapes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(200, preview))
-      .mockResolvedValueOnce(jsonResponse(200, mutationEvent({ event_type: "import.applied" })));
+      .mockImplementationOnce(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await previewImport({ format: "json", content: "[]" });
     await applyImport(
       { format: "json", content: "[]", fingerprint: "abc" },
       "22222222-2222-4222-8222-222222222222",
+      "original-epoch",
     );
 
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/imports/preview");
@@ -1363,6 +1394,7 @@ describe("Phase 4 endpoint request shapes", () => {
     expect(applyCall[0]).toBe("/api/v1/imports/apply");
     expect(applyCall[1].headers).toMatchObject({
       "Idempotency-Key": "22222222-2222-4222-8222-222222222222",
+      "X-Junban-Event-Epoch": "original-epoch",
     });
   });
 
@@ -1398,6 +1430,28 @@ describe("Phase 4 endpoint request shapes", () => {
     expect(backup.blob.size).toBe(3);
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/exports/tasks?format=csv");
     expect(fetchMock.mock.calls[1]![0]).toBe("/api/v1/backup");
+  });
+
+  it("checks the selected file without a restore or a success receipt from any other status", async () => {
+    const file = new File(["same bytes"], "selected.junban-backup");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(validateBackup(file)).resolves.toBeUndefined();
+    await expect(validateBackup(file)).rejects.toThrow();
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(url).toBe("/api/v1/backup/validate");
+      expect(init.body).toBe(file);
+    }
+  });
+
+  it("does not replay a restore if the response is lost", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(restoreBackup(new Blob(["backup"]))).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("restores backups, manages hosts, rotates tokens, and clears diagnostics", async () => {

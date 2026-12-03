@@ -13,7 +13,7 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(20_000);
   await page.goto(`${origin}/today#access_token=${encodeURIComponent(token)}`);
-  const box = page.getByPlaceholder("Add a task for today...");
+  const box = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
   phase = "write from hosted Chromium";
   await box.fill(hostedTitle);
   await box.press("Enter");

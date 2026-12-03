@@ -1,10 +1,6 @@
-/**
- * Mobile bottom navigation bar.
- * Preserves the legacy layout with Inbox/Today on the left, Upcoming on the right,
- * and the raised center AI control that navigates to /ai-chat.
- */
+/** Five mobile navigation targets, with capture in the primary action slot. */
 import type { MouseEvent } from "react";
-import { Inbox, CalendarDays, Clock, Menu, MessageCircle } from "lucide-react";
+import { Inbox, CalendarDays, Clock, Menu, MessageCircle, Plus } from "lucide-react";
 import { routeToPath, type View } from "../hooks/useRouting";
 import { appHref } from "../lib/routeLocation";
 import { isPhase6VisualFixture } from "../lib/phase6VisualFixture";
@@ -12,6 +8,7 @@ import { isPhase6VisualFixture } from "../lib/phase6VisualFixture";
 interface BottomNavBarProps {
   currentView: View;
   onNavigate: (view: View) => void;
+  onAddTask: () => void;
   onMenuOpen: () => void;
   /** Whether the navigation drawer is open (for aria-expanded). */
   menuOpen?: boolean;
@@ -32,6 +29,7 @@ const RIGHT_ITEMS = [{ id: "upcoming" as const, label: "Upcoming", icon: Clock }
 export function BottomNavBar({
   currentView,
   onNavigate,
+  onAddTask,
   onMenuOpen,
   menuOpen = false,
   menuId,
@@ -75,8 +73,8 @@ export function BottomNavBar({
         href={appHref(routeToPath({ name: item.id }))}
         onClick={(event) => followRoute(event, item.id)}
         aria-current={isActive ? "page" : undefined}
-        className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
-          isActive ? "text-accent-foreground" : "text-on-surface-muted"
+        className={`flex min-h-[44px] flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${
+          isActive ? "text-accent-foreground" : "text-on-surface-muted hover:text-on-surface"
         }`}
       >
         <span className="relative">
@@ -90,12 +88,12 @@ export function BottomNavBar({
         {phase6Fixture && typeof count === "number" && count > 0 ? (
           <span className="text-[10px] font-medium leading-none">{count}</span>
         ) : null}
-        <span className="text-[10px] font-medium">{item.label}</span>
+        <span className={`text-[10px] ${isActive ? "font-bold" : "font-medium"}`}>
+          {item.label}
+        </span>
       </a>
     );
   };
-
-  const aiActive = currentView === "ai-chat";
 
   return (
     <nav
@@ -109,28 +107,32 @@ export function BottomNavBar({
       >
         {LEFT_ITEMS.map(renderNavItem)}
 
-        {/* Center AI control — raised orb at runtime; flat icon under Phase 6 capture authority. */}
-        <div className="flex-1 flex items-center justify-center">
-          <a
-            href={appHref(routeToPath({ name: "ai-chat" }))}
-            onClick={(event) => followRoute(event, "ai-chat")}
-            aria-label="AI Assistant"
-            aria-current={aiActive ? "page" : undefined}
-            className={
-              phase6Fixture
-                ? `flex flex-col items-center justify-center min-h-[44px] transition-colors ${
-                    aiActive ? "text-accent-foreground" : "text-on-surface-muted"
-                  }`
-                : `-mt-5 w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-all active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 ${
-                    aiActive
-                      ? "bg-accent-action text-on-accent-action shadow-accent-action/30"
-                      : "bg-accent-action text-on-accent-action shadow-accent-action/20"
-                  }`
-            }
+        {phase6Fixture ? (
+          <div className="flex flex-1 items-center justify-center">
+            <a
+              href={appHref(routeToPath({ name: "ai-chat" }))}
+              onClick={(event) => followRoute(event, "ai-chat")}
+              aria-label="AI Assistant"
+              aria-current={currentView === "ai-chat" ? "page" : undefined}
+              className={`flex min-h-[44px] items-center justify-center transition-colors ${
+                currentView === "ai-chat" ? "text-accent-foreground" : "text-on-surface-muted"
+              }`}
+            >
+              <MessageCircle size={20} aria-hidden="true" />
+            </a>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onAddTask}
+            aria-label="Add task"
+            className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center focus-visible:outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-focus focus-visible:[&>span]:ring-offset-2 focus-visible:[&>span]:ring-offset-surface"
           >
-            <MessageCircle size={phase6Fixture ? 20 : 22} aria-hidden="true" />
-          </a>
-        </div>
+            <span className="-mt-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-action text-on-accent-action shadow-md transition-[background-color,scale] hover:bg-accent-action-hover active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100">
+              <Plus size={22} aria-hidden="true" />
+            </span>
+          </button>
+        )}
 
         {RIGHT_ITEMS.map(renderNavItem)}
         <button
@@ -140,7 +142,7 @@ export function BottomNavBar({
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined}
           aria-haspopup="dialog"
-          className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-on-surface-muted transition-colors"
+          className="flex min-h-[44px] flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 text-on-surface-muted transition-colors hover:text-on-surface focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
         >
           <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
           <span className="text-[10px] font-medium">Menu</span>

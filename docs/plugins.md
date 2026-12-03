@@ -71,6 +71,8 @@ Mutations require an `Idempotency-Key` UUID and use Junban's normal receipt/even
 
 ## Authoring
 
+Start with the [AI plugin-authoring guide and external starters](plugin-authoring-for-ai.md) for a new Rust or TypeScript plugin, from choosing permissions to testing a signed package on a disposable profile. The commands below are for the retained reference builds.
+
 The author inputs are the public WIT under `crates/junban-plugin-sdk/wit/`, a component, and a versioned `plugin-source.json`. The Rust artifact tool is the only source-manifest-to-canonical-runtime-manifest and JBP1/JRI1 construction authority. Do not hand-maintain a runtime manifest or add derived `component_sha256` or `publisher.key_id` fields to the source manifest.
 
 ### Rust component path

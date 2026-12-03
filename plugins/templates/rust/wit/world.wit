@@ -1,0 +1,6 @@
+package junban:starter-panel@0.1.0;
+
+world starter-panel {
+  include junban:plugin/plugin@0.1.0;
+  import junban:plugin/host-tasks@0.1.0;
+}

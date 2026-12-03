@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "starter-command",
+  "name": "Starter Check-in",
+  "description": "Saves one check-in flag in isolated plugin storage and shows it in Tools.",
+  "version": "0.1.0",
+  "publisher": { "id": "local-author", "name": "Local Author" },
+  "license": "MIT",
+  "junban_compatibility": "^0.1",
+  "wit": { "package": "junban:plugin", "world": "plugin", "version": "0.1.0" },
+  "runtime_profile": "typescript",
+  "permissions": [
+    { "capability": "commands", "scope": {} },
+    { "capability": "storage", "scope": {} },
+    { "capability": "ui:view", "scope": {} }
+  ],
+  "dependencies": [],
+  "commands": [
+    {
+      "id": "save-check-in",
+      "title": "Save starter check-in",
+      "description": "Save one flag in this plugin's local storage.",
+      "icon": null,
+      "inputs": []
+    }
+  ],
+  "subscriptions": [],
+  "surfaces": [
+    {
+      "id": "check-in",
+      "kind": "view",
+      "title": "Starter Check-in",
+      "icon": null,
+      "location": "tools",
+      "actions": []
+    }
+  ],
+  "settings": [],
+  "services": []
+}

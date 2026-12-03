@@ -176,6 +176,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             path: "/api/v1/backup/restore",
             access: RouteAccess::OperatorOnly,
         },
+        ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/backup/validate",
+            access: RouteAccess::OperatorOnly,
+        },
         // Plugin administration and execution are never automation surfaces.
         #[cfg(feature = "plugin-sdk")]
         ClassifiedRoute {
@@ -557,6 +562,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
         ClassifiedRoute {
             method: "GET",
             path: "/api/v1/tasks/{task_id}",
+            access: RouteAccess::Scope(AutomationScope::Read),
+        },
+        ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/tasks/{task_id}/recurrence-preview",
             access: RouteAccess::Scope(AutomationScope::Read),
         },
         ClassifiedRoute {

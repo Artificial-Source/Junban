@@ -12,8 +12,16 @@ pub const IMPORT_AUTHORITIES: &[ImportAuthority] = &[
         capability: None,
     },
     ImportAuthority {
+        interface: "junban:plugin/completion-types@0.1.0",
+        capability: None,
+    },
+    ImportAuthority {
         interface: "junban:plugin/host-clock@0.1.0",
         capability: None,
+    },
+    ImportAuthority {
+        interface: "junban:plugin/host-completions@0.1.0",
+        capability: Some(Capability::TasksRead),
     },
     ImportAuthority {
         interface: "junban:plugin/host-http@0.1.0",

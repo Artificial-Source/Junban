@@ -35,7 +35,7 @@ mod tests {
 
     use wasmtime::{Engine, Store, component::ComponentType};
 
-    use crate::bindings::junban::plugin::types as binding;
+    use crate::bindings::junban::plugin::{completion_types, types as binding};
 
     use super::{
         HOSTCALL_TRANSFER_FUEL, HOSTCALL_TRANSFER_MARGIN_BYTES, LIST_ELEMENT_SIZE32_MAX,
@@ -66,6 +66,11 @@ mod tests {
             direction: Direction::ImportArgument,
             function: "query-tasks",
             bytes: 10_139,
+        },
+        Bound {
+            direction: Direction::ImportArgument,
+            function: "count-completed",
+            bytes: 2 * "YYYY-MM-DD".len(),
         },
         Bound {
             direction: Direction::ImportArgument,
@@ -174,14 +179,14 @@ mod tests {
             .iter()
             .filter(|bound| bound.direction == Direction::ExportResult)
             .count();
-        assert_eq!((imports, exports), (11, 9));
+        assert_eq!((imports, exports), (12, 9));
         assert_eq!(
             BOUNDS
                 .iter()
                 .map(|bound| bound.function)
                 .collect::<BTreeSet<_>>()
                 .len(),
-            19,
+            20,
             "call-service is intentionally present in both directions",
         );
 
@@ -212,6 +217,10 @@ mod tests {
     #[test]
     fn hand_calculated_flat_bytes_match_generated_abi() {
         assert_eq!(<String as ComponentType>::SIZE32, LIST_ELEMENT_SIZE32_MAX);
+        assert_eq!(
+            <completion_types::CompletionWindow as ComponentType>::SIZE32,
+            16,
+        );
         assert_eq!(
             <binding::NamedValue as ComponentType>::SIZE32,
             NAMED_VALUE_SIZE32

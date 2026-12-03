@@ -1,6 +1,7 @@
 //! Authenticated `/api/v1` route handlers.
 
 pub(crate) mod recovery;
+pub(crate) mod recurrence_preview;
 
 use std::{
     fs, io,
@@ -424,9 +425,11 @@ pub async fn get_sync_state(
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTasksQuery {
-    /// Exact built-in view preset. Structured filters are applied in addition.
+    /// Apply a view preset plus any filters. Today includes pending tasks due today or earlier.
     pub view: Option<TaskViewPresetDto>,
+    /// Search title and description for text. Check the returned titles and IDs before editing.
     pub search: Option<String>,
+    /// Comma-separated pending, completed, or cancelled. Omit for no additional status filter.
     pub status: Option<String>,
     /// Omitted = any; `-` = null; UUID = exact match.
     pub project_id: Option<String>,
@@ -439,7 +442,7 @@ pub struct ListTasksQuery {
     /// Task priority P1 (highest) through P4 (lowest).
     #[param(minimum = 1, maximum = 4)]
     pub priority: Option<u8>,
-    /// Civil due date filter (`YYYY-MM-DD`).
+    /// Match exactly this civil due date (YYYY-MM-DD), not overdue dates.
     #[param(value_type = Option<String>, format = Date)]
     pub due_on: Option<String>,
     /// Inclusive upper bound on due date (`YYYY-MM-DD`).
@@ -449,8 +452,10 @@ pub struct ListTasksQuery {
     #[param(value_type = Option<String>, format = Date)]
     pub due_after: Option<String>,
     pub someday: Option<bool>,
+    /// True matches pending tasks due strictly before the owner's current civil date.
     pub overdue: Option<bool>,
     pub sort: Option<TaskSortDto>,
+    /// Pass the previous page's next_cursor with unchanged filters and sort.
     pub cursor: Option<String>,
     /// Page size in `1..=100`. Defaults to 100 when omitted.
     #[param(minimum = 1, maximum = 100)]
@@ -667,7 +672,7 @@ pub async fn create_task(
     payload: Result<Json<CreateTaskRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
-    let payload = extract_json(payload, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
     let draft = payload.into_draft(&request_id)?;
     let mutation = state
         .service
@@ -735,7 +740,7 @@ pub async fn patch_task(
 ) -> Result<Json<MutationResponse>, ApiError> {
     let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
-    let payload = extract_json(payload, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
     let patch = payload.into_patch(&request_id)?;
     let mutation = state
         .service
@@ -1656,6 +1661,15 @@ pub async fn parse_quick_entry_route(
 ) -> Result<Json<QuickEntryDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
     let as_of_date = server_as_of_date();
+    if payload.include_tokens {
+        let (entry, tokens) =
+            junban_domain::parse_quick_entry_with_tokens(&payload.input, as_of_date)
+                .map_err(|e| validation_error(e, &request_id))?;
+        let mut dto = QuickEntryDto::from(entry);
+        dto.as_of_date = Some(as_of_date);
+        dto.tokens = Some(tokens.into_iter().map(Into::into).collect());
+        return Ok(Json(dto));
+    }
     let entry = parse_quick_entry(&payload.input, as_of_date)
         .map_err(|e| validation_error(e, &request_id))?;
     Ok(Json(entry.into()))
@@ -1805,7 +1819,7 @@ pub async fn events(
     Ok(response)
 }
 
-fn event_reset_required(request_id: &RequestId) -> ApiError {
+pub(crate) fn event_reset_required(request_id: &RequestId) -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "event_reset_required",
@@ -1913,7 +1927,7 @@ pub struct ListTimeBlocksQuery {
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTimeSlotsQuery {
-    /// Civil date filter (`YYYY-MM-DD`). Defaults to server-local today.
+    /// One civil date (YYYY-MM-DD). Omit to use the owner's current local date.
     #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
     /// Optional project filter. Use `-` for unscoped slots.

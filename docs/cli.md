@@ -44,9 +44,9 @@ junban tool call export_tasks --input '{"format":"json"}' --output ./tasks.json
 { "version": 1, "tools": [/* deterministic order by name */] }
 ```
 
-Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. The catalog currently exposes **87** operations covering tasks, organization, parsing, user reminders, planning/motivation, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery lease/claim/settle, SSE streams, principal discovery, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow. MCP consumes the same catalog; see [`mcp.md`](mcp.md).
+Each tool has a stable OpenAPI operation-id name, description, self-contained input and result JSON Schemas, required access (`read` / `write` / `data` / `operator`), read/mutation kind, timeout class, and safety annotations. Look for `examples` in `input_schema` and replace example UUIDs with IDs read from your workspace. The catalog exposes **87** operations covering tasks, organization, parsing, user reminders, planning, timeblocking, settings/sync, import/export/backup, and operator controls. Reminder delivery, event streams, principal discovery, backup rehearsal, recurrence preview, and raw credential creation are intentionally excluded. Credentials are created only through the secret-safe `auth create --write-token` flow. MCP consumes the same catalog; see [`mcp.md`](mcp.md).
 
-Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
+Export and backup tools use HTTP reads but are marked destructive because they write files. They refuse to replace an existing file unless you opt in with `--overwrite` (or `overwrite: true` in generic tool JSON), not `--confirm`. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 
 Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or semicolon in a name round-trips. Older `tags` columns retain their delimiter rules. Native Markdown exports start with `<!-- junban_tasks: markdown v2 -->` to distinguish indented multiline descriptions from ordinary unmarked Markdown. Keep the header when reimporting an export. Both LF and CRLF documents are supported; the header's line ending determines the separator for description blocks. Neither format is a complete profile backup.
 
@@ -59,8 +59,9 @@ All of these reduce to the shared catalog/session:
 | `task list\|get\|add\|edit\|complete\|uncomplete\|cancel\|reopen\|delete\|bulk\|undo`       | Exact task UUIDs; civil dates `YYYY-MM-DD`          |
 | `project list\|add\|edit\|archive\|delete`                                                  | Exact project UUIDs                                 |
 | `tag list\|add\|edit\|delete`                                                               | Exact tag UUIDs                                     |
-| `reminder list\|snooze\|dismiss`                                                            | Requires `--task-id`; snooze needs RFC 3339 instant |
-| `plan daily\|end-of-day\|weekly\|calendar\|stats\|nudges\|eat-the-frog\|task-jar\|dopamine` | Optional `--date`                                   |
+| `reminder list\|snooze\|dismiss`                                                            | Requires `--task-id`; `snooze` sets the first or replaces an existing reminder without changing the due date |
+| `plan daily\|end-of-day\|weekly\|nudges\|eat-the-frog\|task-jar\|dopamine`                   | Optional `--date`                                   |
+| `plan calendar\|stats`                                                                     | Require inclusive `--from` and `--to` civil dates   |
 | `data export\|import-preview\|import\|backup\|restore`                                      | File paths for bodies/artifacts                     |
 | `status`                                                                                    | Owner connectivity                                  |
 | `auth create\|list\|revoke`                                                                 | Operator credential admin                           |
@@ -75,12 +76,13 @@ All of these reduce to the shared catalog/session:
 Examples:
 
 ```bash
-junban task add "Ship Wave 2" --due-date 2030-01-15
+junban task add "Return library books" --due-date 2030-01-15
 junban --json task list --view today
-junban task complete <task-uuid>
-junban task delete <task-uuid> --confirm delete
-junban project add "Rewrite"
+junban --json tool call list_tasks --input '{"status":"pending","due_on":"2030-01-15"}'
+junban project add "Finance" --color '#2D6A4F'
 junban plan daily --date 2030-01-15
+junban plan calendar --from 2030-01-14 --to 2030-01-20
+junban plan stats --from 2030-01-14 --to 2030-01-20
 junban data export --format json --output ./tasks.json
 junban data backup --output ./profile.junban-backup
 junban data restore --input ./profile.junban-backup --confirm restore
@@ -88,10 +90,22 @@ junban data restore --input ./profile.junban-backup --confirm restore
 
 Human mutations print one compact receipt with the event, exact resource ID, revision, and operation ID; lists and planning commands print bounded rows/summaries. Use `--json` for complete typed documents and automation, or generic `tool call` when directly inspecting catalog payloads.
 
+### Import in two steps
+
+Preview without writing. Review `warnings` and `drafts`, then copy the returned `content_fingerprint` into `--fingerprint`. Keep the same file bytes and format between the two commands. Preview again after editing the file.
+
+```bash
+junban --json data import-preview --format markdown --file ./tasks.md
+# Set FINGERPRINT to the content_fingerprint from the reviewed JSON response.
+junban data import --format markdown --file ./tasks.md --fingerprint "$FINGERPRINT"
+```
+
 ## JSON and error contract
 
 - Success with `--json`: exactly one JSON value on stdout, trailing newline, nothing else.
+- `--json --help` and `--json --version` succeed with `{"help":"…"}` and `{"version":"…"}`, respectively; no server is needed.
 - Failure with `--json`: exactly one JSON object `{"error":{"code","message",...}}` on stdout; exit code non-zero.
+- Command-line parse failures use `error.code: "argument_parse_failed"` and a top-level `usage` command. Neither includes raw argument values.
 - Human mode: concise stdout for success; diagnostics on stderr.
 - Error fields may include `request_id`, `retryable`, and `details` when the server provided them.
 - Exit codes: `0` success, `1` runtime, `2` usage, `3` busy, `4` auth.
@@ -103,7 +117,9 @@ If publication succeeds but the directory cannot be synced, `output_durability_u
 ## IDs, dates, and instants
 
 - Resource IDs are exact UUID strings. There is no fuzzy project/tag name lookup.
+- For a task named in a request, use `list_tasks` with `search`, check for an exact title match and resolve its ID. Use `get_catalog` for project/tag IDs.
 - Civil dates use `YYYY-MM-DD`.
+- Today includes overdue pending tasks. For an exact day, use `due_on` with the date you want, or use the owner's `as_of_date` from a task-list response for today. `status` accepts `pending`, `completed`, `cancelled` or a comma-separated combination; omitting it adds no filter beyond the selected view. Follow `next_cursor` with the same filters and sort before mutating a set of tasks.
 - Instants use RFC 3339 with an offset or `Z`.
 
 ## Destructive confirmation
@@ -118,7 +134,7 @@ Non-interactive only. No browser or native prompts.
 | rotate operator token        | `--confirm rotate-token` |
 | revoke automation credential | `--confirm revoke`       |
 
-Generic `tool call` uses the same `confirm` field inside JSON input when the catalog requires it. Bulk task deletion and the delete variant of time-block replanning require `confirm:"delete"`; ordinary moves do not. The wrapper consumes the confirmation before sending the HTTP request. `reschedule_reminder` sets the first reminder or replaces an existing one; it does not require changing the task's due date.
+Generic `tool call` uses the same `confirm` field inside JSON input when the catalog requires it. Bulk task deletion and the delete variant of time-block replanning require `confirm:"delete"`; ordinary moves do not. The wrapper consumes the confirmation before sending the HTTP request.
 
 ## Credentials
 

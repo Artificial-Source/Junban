@@ -1234,15 +1234,15 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
     let imported = component.clone();
     let mut wrong_import_abi = imported.clone();
     replace_all_equal(&mut wrong_import_abi, b"query-tasks", b"query-fasks");
-    assert!(matches!(
+    assert_eq!(
         inspect_component(
             &wrong_import_abi,
             &consumer_manifest(&wrong_import_abi, RuntimeProfile::Rust),
-        ),
-        Err(SdkError::ComponentAuthority {
-            field: "import ABI"
-        })
-    ));
+        )
+        .unwrap_err()
+        .to_string(),
+        "This plugin needs `host-tasks` (`query-fasks`), which this version of Junban does not provide."
+    );
     let mut unknown_import = imported.clone();
     replace_all_equal(
         &mut unknown_import,
@@ -1250,12 +1250,12 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
         b"evilxx:plugin/host-tasks@0.1.0",
     );
     let unknown_manifest = consumer_manifest(&unknown_import, RuntimeProfile::Rust);
-    assert!(matches!(
-        inspect_component(&unknown_import, &unknown_manifest),
-        Err(SdkError::ComponentAuthority {
-            field: "unknown import"
-        })
-    ));
+    assert_eq!(
+        inspect_component(&unknown_import, &unknown_manifest)
+            .unwrap_err()
+            .to_string(),
+        "This plugin needs `evilxx:plugin/host-tasks@0.1.0`, which this version of Junban does not provide."
+    );
     let mut no_grant = valid_manifest(&imported);
     no_grant
         .permissions
@@ -1880,7 +1880,7 @@ fn protocol_exhausts_invocation_modes_host_calls_and_grants() {
         InvocationMode::Resync,
         InvocationMode::Service,
     ];
-    assert_eq!(HOST_CALL_KINDS.len(), 11);
+    assert_eq!(HOST_CALL_KINDS.len(), 12);
     for kind in HOST_CALL_KINDS {
         let grants = kind.capability().map_or_else(Vec::new, |capability| {
             let scope = match capability {
@@ -2219,7 +2219,7 @@ fn product_entrypoint_fingerprint_and_linkage_marker_are_stable() {
     assert_eq!(authority.fingerprint, PRODUCT_ENTRYPOINT_FINGERPRINT);
     assert_eq!(authority.marker, product_linkage_marker());
     assert!(authority.authority_type_sizes.iter().all(|size| *size > 0));
-    assert_eq!(IMPORT_AUTHORITIES.len(), 10);
+    assert_eq!(IMPORT_AUTHORITIES.len(), 12);
     assert_eq!(DECLARATION_AUTHORITIES.len(), 7);
     assert_eq!(OUTCOME_AUTHORITIES.len(), 15);
     assert_eq!(import_authority("unknown:plugin/import@0.1.0"), None);

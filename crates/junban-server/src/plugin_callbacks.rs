@@ -118,6 +118,10 @@ pub struct PluginLiveAuthority {
 pub trait PluginCallbackPort: Send + Sync + 'static {
     fn authority(&self, plugin_id: PluginId) -> PluginCallbackFuture<PluginLiveAuthority>;
     fn query_tasks(&self, request: wit::TaskQuery) -> PluginCallbackFuture<wit::TaskPage>;
+    fn count_completed(
+        &self,
+        window: Option<wit::CompletionWindow>,
+    ) -> PluginCallbackFuture<wit::CompletionSummary>;
     fn query_projects(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::ProjectPage>;
     fn query_tags(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::TagPage>;
     fn settings(&self, plugin_id: PluginId) -> PluginCallbackFuture<Vec<PluginSetting>>;
@@ -162,6 +166,19 @@ impl PluginCallbackPort for AppService {
         Box::pin(async move {
             service
                 .query_plugin_tasks(request)
+                .await
+                .map_err(map_query_error)
+        })
+    }
+
+    fn count_completed(
+        &self,
+        window: Option<wit::CompletionWindow>,
+    ) -> PluginCallbackFuture<wit::CompletionSummary> {
+        let service = self.clone();
+        Box::pin(async move {
+            service
+                .count_completed(window)
                 .await
                 .map_err(map_query_error)
         })
@@ -668,6 +685,10 @@ impl PluginCallbackAdapter {
             HostCallRequest::QueryTasks(query) => {
                 let page = self.port.query_tasks(query).await;
                 PendingPluginCallbackDispatch::Reply(HostCallReply::QueryTasks(map_wit(page)))
+            }
+            HostCallRequest::CountCompleted(window) => {
+                let result = self.port.count_completed(window).await;
+                PendingPluginCallbackDispatch::Reply(HostCallReply::CountCompleted(map_wit(result)))
             }
             HostCallRequest::QueryProjects(query) => {
                 let page = self.port.query_projects(query).await;
@@ -2779,6 +2800,7 @@ mod tests {
             permission(Capability::TasksRead),
         ];
         let requests = vec![
+            HostCallRequest::CountCompleted(None),
             HostCallRequest::QueryTasks(wit::TaskQuery {
                 task_id: None,
                 project_id: None,
@@ -3256,6 +3278,22 @@ mod tests {
             })
         }
 
+        fn count_completed(
+            &self,
+            window: Option<wit::CompletionWindow>,
+        ) -> PluginCallbackFuture<wit::CompletionSummary> {
+            Box::pin(async move {
+                let window = window.ok_or(PluginCallbackError::InvalidInput)?;
+                Ok(wit::CompletionSummary {
+                    as_of_date: "2026-03-09".to_owned(),
+                    from: window.from,
+                    before: window.before,
+                    count: 7,
+                    daily: vec![1; 7],
+                })
+            })
+        }
+
         fn query_projects(
             &self,
             _request: wit::CatalogQuery,
@@ -3624,6 +3662,45 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn completion_count_requires_live_read_authority_before_and_after_query() {
+        for (grants, change_epoch, error) in [
+            (vec![Capability::TasksRead], false, None),
+            (
+                vec![Capability::TasksWrite],
+                false,
+                Some(PluginCallbackError::PermissionDenied),
+            ),
+            (
+                vec![Capability::TasksRead],
+                true,
+                Some(PluginCallbackError::StaleAuthority),
+            ),
+        ] {
+            let mut state = callback_state(&grants);
+            let request = HostCallRequest::CountCompleted(Some(wit::CompletionWindow {
+                from: "2026-03-08".to_owned(),
+                before: "2026-03-15".to_owned(),
+            }));
+            let (frame, body) = callback_message(&state, request);
+            let (adapter, _, _) = fixture_adapter(&state, Vec::new(), change_epoch);
+            let result = adapter.dispatch_message(&mut state, &frame, &body).await;
+            if let Some(error) = error {
+                assert_eq!(result, Err(error));
+            } else {
+                assert!(matches!(
+                    result,
+                    Ok(PluginCallbackDispatch::Reply(EncodedPluginCallbackReply {
+                        reply: HostCallReply::CountCompleted(WitResult::Ok(
+                            wit::CompletionSummary { count: 7, .. }
+                        )),
+                        ..
+                    }))
+                ));
+            }
+        }
     }
 
     #[tokio::test]

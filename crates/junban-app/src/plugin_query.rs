@@ -15,8 +15,8 @@ use junban_domain::{ProjectId, SectionId, TagId, TaskId};
 use junban_plugin_sdk::{
     CallbackFence, HostCallRequest,
     private_body_types::{
-        CatalogQuery, ProjectPage, ProjectViewRecord, TagPage, TagView, TaskPage, TaskQuery,
-        TaskStatus, TaskView,
+        CatalogQuery, CompletionSummary, CompletionWindow, ProjectPage, ProjectViewRecord, TagPage,
+        TagView, TaskPage, TaskQuery, TaskStatus, TaskView,
     },
 };
 use thiserror::Error;
@@ -159,7 +159,7 @@ pub type PluginQueryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, PluginQueryError>> + Send + 'a>>;
 
 /// Storage-only port for ordinary plugin reads. Each implementation call owns
-/// exactly one complete page transaction.
+/// one complete read transaction.
 pub trait PluginQueryRepository: Send + Sync + 'static {
     fn query_plugin_tasks(
         &self,
@@ -181,6 +181,13 @@ pub trait PluginQueryRepository: Send + Sync + 'static {
     ) -> PluginQueryFuture<'_, PluginTagQueryPage> {
         Box::pin(async { Err(PluginQueryError::Unavailable) })
     }
+
+    /// Exact count of retained completed tasks by effective completion date.
+    /// `None` selects the current owner-local week. Over-budget reads fail closed.
+    fn count_completed(
+        &self,
+        window: Option<CompletionWindow>,
+    ) -> PluginQueryFuture<'_, CompletionSummary>;
 }
 
 fn validate_cursor_input(cursor: Option<&str>) -> Result<(), PluginQueryError> {

@@ -403,6 +403,31 @@ it("copies a desktop task link that the hash router can follow without credentia
 });
 
 describe("TaskDetailPanel", () => {
+  it("keeps comment and subtask drafts when following a task link", async () => {
+    const target = "22222222-2222-4222-8222-222222222222";
+    const task = makeTask({ description: `[Read the plan](${location.origin}/#/tasks/${target})` });
+    const openTask = vi.fn();
+    render(<TaskDetailPanel task={task} onClose={() => {}} onOpenFullPage={openTask} />);
+    await act(() => vi.dynamicImportSettled());
+    const link = container.querySelector<HTMLAnchorElement>("a")!;
+    for (const field of [
+      container.querySelector<HTMLInputElement>('input[placeholder="Add a comment…"]')!,
+      container.querySelector<HTMLInputElement>("#new-subtask-title")!,
+    ]) {
+      act(() => setInputValue(field, "Check the measurements"));
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      act(() => {
+        link.dispatchEvent(click);
+      });
+      expect(click.defaultPrevented).toBe(true);
+      expect(openTask).not.toHaveBeenCalled();
+      expect(field.value).toBe("Check the measurements");
+      act(() => setInputValue(field, ""));
+    }
+    act(() => link.click());
+    expect(openTask).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
   it("lets the user recover or discard comment drafts hidden by another client", () => {
     const task = makeTask();
     comments = [

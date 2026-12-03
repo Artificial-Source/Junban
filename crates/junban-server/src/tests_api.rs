@@ -8725,20 +8725,13 @@ async fn cancelled_ai_memory_mutation_still_completes_owned_worker() {
 }
 
 #[cfg(feature = "plugin-sdk")]
-async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledPlugin {
-    use ed25519_dalek::SigningKey;
-    use junban_app::{
-        PluginInstallSource, PluginPackageAdmission, PluginPackageAuthority, StagedFile,
-        TrustPublisherRequest,
-    };
+fn command_plugin_package(component: &[u8], key: &ed25519_dalek::SigningKey) -> Vec<u8> {
     use junban_plugin_sdk::{
         Capability, CommandDeclaration, HttpMethod, HttpOrigin, HttpScope, Permission,
         PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
         WitAuthority, pack_package, signer_key_id,
     };
 
-    let component = include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
-    let key = SigningKey::from_bytes(&[41; 32]);
     let public_key = key.verifying_key().to_bytes();
     let manifest = RuntimeManifest {
         schema_version: 1,
@@ -8796,7 +8789,20 @@ async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledP
         settings: Vec::new(),
         services: Vec::new(),
     };
-    let bytes = pack_package(&manifest, component, &key).unwrap();
+    pack_package(&manifest, component, key).unwrap()
+}
+
+#[cfg(feature = "plugin-sdk")]
+async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledPlugin {
+    use junban_app::{
+        PluginInstallSource, PluginPackageAdmission, PluginPackageAuthority, StagedFile,
+        TrustPublisherRequest,
+    };
+
+    let component = include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public_key = key.verifying_key().to_bytes();
+    let bytes = command_plugin_package(component, &key);
     let package = PluginPackageAuthority::inspect(&bytes).unwrap();
     context
         .state
@@ -9295,6 +9301,53 @@ async fn first_enable_route_lazily_starts_one_durable_event_worker() {
     context.state.shutdown_plugin_runtime().await;
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn inspect_reports_missing_host_interface_without_installing() {
+    let context = TestContext::new();
+    let mut guest =
+        include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm").to_vec();
+    // Equal-length WIT names preserve all component section and string lengths.
+    let provided = b"junban:plugin/host-tasks@0.1.0";
+    let missing = b"junban:plugin/host-notes@0.1.0";
+    let mut rest = guest.as_mut_slice();
+    while let Some(start) = rest
+        .windows(provided.len())
+        .position(|name| name == provided)
+    {
+        let (prefix, suffix) = rest.split_at_mut(start + provided.len());
+        prefix[start..].copy_from_slice(missing);
+        rest = suffix;
+    }
+    let bytes = command_plugin_package(&guest, &ed25519_dalek::SigningKey::from_bytes(&[41; 32]));
+    let response = context
+        .request(
+            authenticated(Method::POST, "/api/v1/plugins/packages/inspect")
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await;
+    let status = response.status();
+    let body = json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "unsupported_plugin_import");
+    assert_eq!(
+        body["error"]["message"],
+        "This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide."
+    );
+
+    let inventory = context
+        .request(
+            authenticated(Method::GET, "/api/v1/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inventory.status(), StatusCode::OK);
+    assert_eq!(json(inventory).await["plugins"], json!([]));
 }
 
 #[cfg(feature = "plugin-sdk")]

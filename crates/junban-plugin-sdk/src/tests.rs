@@ -1234,17 +1234,15 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
     let imported = component.clone();
     let mut wrong_import_abi = imported.clone();
     replace_all_equal(&mut wrong_import_abi, b"query-tasks", b"query-fasks");
-    assert!(matches!(
+    assert_eq!(
         inspect_component(
             &wrong_import_abi,
             &consumer_manifest(&wrong_import_abi, RuntimeProfile::Rust),
-        ),
-        Err(SdkError::ComponentImportAbi {
-            interface: "host-tasks",
-            member: "function",
-            reason: "unknown function"
-        })
-    ));
+        )
+        .unwrap_err()
+        .to_string(),
+        "This plugin needs `host-tasks` (`query-fasks`), which this version of Junban does not provide."
+    );
     let mut unknown_import = imported.clone();
     replace_all_equal(
         &mut unknown_import,
@@ -1252,12 +1250,12 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
         b"evilxx:plugin/host-tasks@0.1.0",
     );
     let unknown_manifest = consumer_manifest(&unknown_import, RuntimeProfile::Rust);
-    assert!(matches!(
-        inspect_component(&unknown_import, &unknown_manifest),
-        Err(SdkError::ComponentAuthority {
-            field: "unknown import"
-        })
-    ));
+    assert_eq!(
+        inspect_component(&unknown_import, &unknown_manifest)
+            .unwrap_err()
+            .to_string(),
+        "This plugin needs `evilxx:plugin/host-tasks@0.1.0`, which this version of Junban does not provide."
+    );
     let mut no_grant = valid_manifest(&imported);
     no_grant
         .permissions

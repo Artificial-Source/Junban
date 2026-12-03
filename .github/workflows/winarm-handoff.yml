@@ -16,7 +16,7 @@ jobs:
         run: |
           $source = "$pwd/scripts/desktop-package/windows-desktop.c"
           Set-Location $env:RUNNER_TEMP
-          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows $source -luser32 -o launcher.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows $source -luser32 -ladvapi32 -o launcher.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Invoke-WebRequest https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip -OutFile nsis.zip
           Invoke-WebRequest https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll -OutFile nsis_tauri_utils.dll
@@ -61,6 +61,8 @@ jobs:
               if witness.exists(): break
               time.sleep(.1)
           print(f'{sys.argv[1]}: NSIS RunAsUser rc={result.returncode} witnessed={witness.exists()}', flush=True)
+          if sys.argv[1] == 'isolated':
+              assert not elevated and result.returncode == 0 and witness.exists()
           '@ | Set-Content -Encoding utf8 probe.py
           $python = python3 -c 'import sys; print(sys.executable)'
           & $python -B probe.py default

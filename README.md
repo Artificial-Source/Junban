@@ -1,14 +1,14 @@
 # Junban
 
-Junban is a local-first task planner. Capture a task in a sentence, plan your day, and keep the data in a SQLite profile you control.
+Junban is a task planner that keeps your tasks on the computer running it. Capture a task in a sentence and plan your day without an account.
 
 ![Today shows five Community garden tasks due December 2, including “Confirm pickup with the tool library.”](docs/images/today.png)
 
-[Try it locally](#try-it-locally) · [Connect an AI assistant](#connect-an-ai-assistant) · [Build a plugin](#build-a-plugin)
+[Install and open Junban](docs/setup.md) · [Plan your first day](docs/user-guide.md) · [Back up or restore](docs/backup-restore.md)
 
 ## Try it locally
 
-No account is required. The hosted app runs on your own computer. Building it requires Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**; running it does not require Node.
+Already have a desktop package from the maintainer? Follow the [installation guide](docs/setup.md#open-a-desktop-package). To try the published source in a browser instead, build it with Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**. Running it doesn't require Node.
 
 ```sh
 git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.git
@@ -18,7 +18,9 @@ pnpm build
 cargo run --locked --bin junban-server -- --data-dir ./data --web-dir ./dist
 ```
 
-The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access.
+Open `data/access-token` privately. In **your browser's address bar only**, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This gives full control of your workspace. Don't share the link or put it in a command, chat or screenshot.
+
+Stop Junban with **Ctrl-C**. Rerun the last command from the same folder to reopen the same tasks. To use them on another device, see [private access over Tailnet](docs/setup.md#use-over-tailnet).
 
 These instructions were [tested from source](https://github.com/Artificial-Source/Junban/tree/69750fc001f1522bc54221d072addbff1b22d9e0). This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
 
@@ -47,7 +49,7 @@ Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/
 
 ## Resource use
 
-On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72/crates)) used **9.86 MiB warm** (median) and **10.50 MiB peak** (maximum) across five runs of the 100-task workload on Linux with an Intel Core i9-10850K. The measurement covers the server’s cgroup, not the browser or desktop app. The 24 MiB warm and 32 MiB peak figures are **budgets**, not measurements. See the [five samples and build fingerprint](goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json) and [measurement protocol](docs/performance.md).
+On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72/crates)) used **9.86 MiB warm** (median) and **10.50 MiB peak** (maximum) across five runs of the 100-task workload on Linux with an Intel Core i9-10850K. The measurement covers the server’s cgroup, not the browser or desktop app. The 24 MiB warm and 32 MiB peak figures are **budgets**, not measurements. See the [five samples and build fingerprint for that run](https://github.com/Artificial-Source/Junban/blob/af0cc8346249a850c60afc5c0e9f50882b6352c1/goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json) and [measurement protocol](docs/performance.md).
 
 ## Join the project
 

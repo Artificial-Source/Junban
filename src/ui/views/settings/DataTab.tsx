@@ -7,7 +7,11 @@ import type { DataAction } from "./data/shared";
 
 export function DataTab() {
   const { restartRequired } = useWorkspace();
-  const [busy, setBusy] = useFormDraft<DataAction | null>("data.busy", null);
+  const [busy, setBusy] = useFormDraft<DataAction | null>(
+    "data.busy",
+    null,
+    (action) => action !== null,
+  );
   const section = { busy, setBusy, disabled: busy !== null || restartRequired };
 
   return (

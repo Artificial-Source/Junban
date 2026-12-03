@@ -3,19 +3,33 @@
  *
  * @vitest-environment jsdom
  */
-import { act, createElement, useState } from "react";
+import { act, createContext, createElement, useContext, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, NetworkError, applyImport, previewImport } from "../../api/client";
+import {
+  ApiError,
+  NetworkError,
+  applyImport,
+  previewImport,
+  type CommittedEventDto,
+} from "../../api/client";
+import { FormDraftProvider, useFormDraft } from "../../context/FormDrafts";
+import type { WorkspaceContextValue } from "../../context/WorkspaceContext";
 import { useMutations } from "../../hooks/useMutations";
 import { DataTab } from "./DataTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let restartReason: string | null;
+let epoch: string | null;
+type Writes = Pick<
+  WorkspaceContextValue,
+  "mutationOperations" | "submitMutation" | "retryMutation" | "forgetMutation"
+>;
+const WriteContext = createContext<Writes | null>(null);
+let commitEvent: (event: CommittedEventDto, epoch: string) => void;
 const enterRestartRequired = vi.fn();
 const showToast = vi.fn();
-const refreshCatalog = vi.fn();
 const restoreBackup = vi.fn();
 const validateBackup = vi.fn();
 const createBackup = vi.fn();
@@ -33,20 +47,14 @@ vi.mock("../../desktop/bridge", () => ({
 }));
 
 vi.mock("../../context/WorkspaceContext", () => ({
-  useFormDraft: <T,>(_key: string, initial: T) => useState(initial),
-  useWorkspace: () => {
-    const mutations = useMutations(() => ({ accepting: true, credential: 1, epoch: null }));
-    return {
-      mutationOperations: mutations.operations,
-      submitMutation: mutations.run,
-      retryMutation: mutations.retry,
-      restartReason,
-      restartRequired: restartReason !== null,
-      showToast,
-      refreshCatalog,
-      enterRestartRequired,
-    };
-  },
+  useFormDraft,
+  useWorkspace: () => ({
+    ...useContext(WriteContext),
+    restartReason,
+    restartRequired: restartReason !== null,
+    showToast,
+    enterRestartRequired,
+  }),
 }));
 
 vi.mock("../../api/client", async () => {
@@ -71,11 +79,13 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   restartReason = null;
+  epoch = "original-workspace";
+  vi.mocked(applyImport).mockReset();
+  vi.mocked(previewImport).mockReset();
   enterRestartRequired.mockReset().mockImplementation((reason: string) => {
     restartReason = reason;
   });
   showToast.mockReset();
-  refreshCatalog.mockReset();
   restoreBackup.mockReset();
   validateBackup.mockReset();
   createBackup.mockReset();
@@ -91,11 +101,35 @@ afterEach(() => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-function mount() {
+function Workspace({ visible }: { visible: boolean }) {
+  const tracker = useMutations(() => ({
+    accepting: true,
+    credential: 1,
+    epoch,
+    streamOpened: epoch !== null,
+  }));
+  const writes: Writes = {
+    mutationOperations: tracker.operations,
+    submitMutation: tracker.run,
+    retryMutation: tracker.retry,
+    forgetMutation: tracker.forget,
+  };
+  useEffect(() => {
+    commitEvent = tracker.acceptCommit;
+  }, [tracker.acceptCommit]);
+  return (
+    <WriteContext.Provider value={writes}>
+      <FormDraftProvider>{visible && <DataTab />}</FormDraftProvider>
+    </WriteContext.Provider>
+  );
+}
+
+function mount(visible = true) {
   act(() => {
-    root.render(createElement(DataTab));
+    root.render(createElement(Workspace, { visible }));
   });
 }
 
@@ -237,7 +271,16 @@ describe("DataTab creates a backup", () => {
   });
 });
 
-it("keeps the import file editable when the lost reply cannot be retried", async () => {
+async function chooseImport(file: File) {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([hidden])')!;
+  await act(async () => {
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  return input;
+}
+
+async function previewFile() {
   vi.mocked(previewImport).mockResolvedValue({
     format: "markdown",
     content_fingerprint: "fingerprint",
@@ -246,28 +289,103 @@ it("keeps the import file editable when the lost reply cannot be retried", async
     tag_names: [],
     warnings: [],
   });
-  vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));
   mount();
-  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([hidden])')!;
   const format = container.querySelector<HTMLSelectElement>("select")!;
-  const file = new File(["- [ ] Walk the dog"], "tasks.md");
   await act(async () => {
     format.value = "markdown";
     format.dispatchEvent(new Event("change", { bubbles: true }));
-    Object.defineProperty(input, "files", { value: [file] });
-    input.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  const input = await chooseImport(new File(["- [ ] Walk the dog"], "tasks.md"));
   await act(async () => button("Preview").click());
-  await act(async () => button("Apply import").click());
+  return input;
+}
 
-  expect(container.textContent).toContain("Check your list before applying again.");
-  expect(container.textContent).toContain("Selected: tasks.md");
-  expect(input.disabled).toBe(false);
-  expect(button("Apply import").disabled).toBe(false);
+async function loseImportReply() {
+  const input = await previewFile();
+  vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));
   await act(async () => button("Apply import").click());
-  const keys = vi.mocked(applyImport).mock.calls.map(([, id]) => id);
-  expect(keys).toHaveLength(2);
-  expect(keys[1]).not.toBe(keys[0]);
+  return input;
+}
+
+it("does not offer an abandoned import preview when Data is reopened the next day", async () => {
+  vi.useFakeTimers();
+  await previewFile();
+  expect(button("Apply import").disabled).toBe(false);
+  mount(false);
+  act(() => {
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+  });
+  mount();
+  expect(container.textContent).not.toContain("tasks.md");
+  expect(button("Apply import").disabled).toBe(true);
+});
+
+it("asks for the file again when import cannot be retried", async () => {
+  epoch = null;
+  const input = await loseImportReply();
+  expect(container.textContent).toContain("Check your list before applying again.");
+  expect(container.textContent).not.toContain("Selected: tasks.md");
+  expect(input.disabled).toBe(false);
+  expect(button("Apply import").disabled).toBe(true);
+});
+
+it.each(["confirmed", "expired"] as const)(
+  "reopening Data cannot submit the previous file after an unmounted import is %s",
+  async (outcome) => {
+    vi.useFakeTimers();
+    await loseImportReply();
+    expect(button("Retry same import").disabled).toBe(false);
+    mount(false);
+    if (outcome === "confirmed") {
+      const [, id] = vi.mocked(applyImport).mock.calls[0]!;
+      act(() =>
+        commitEvent(
+          {
+            revision: 1,
+            operation_id: id,
+            event_type: "import.applied",
+            occurred_at: "2026-07-23T10:00:00Z",
+            affected: {},
+            resync: { tasks: true, catalog: true, settings: false },
+          },
+          epoch!,
+        ),
+      );
+    }
+    act(() => {
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+    });
+    mount();
+    expect(container.textContent).not.toContain("tasks.md");
+    expect(container.textContent).not.toContain("1 task ready");
+    expect(button("Apply import").disabled).toBe(true);
+    if (outcome === "expired") {
+      expect(container.textContent).toContain("Check your list before applying again.");
+    } else {
+      expect(container.textContent).not.toContain("Check your list before applying again.");
+    }
+  },
+);
+
+it("clears an uncertain file without implying that the import was cancelled", async () => {
+  await loseImportReply();
+  await act(async () => button("Clear file").click());
+  expect(container.textContent).toContain("Check your list before applying again.");
+  mount(false);
+  mount();
+  expect(container.textContent).not.toContain("tasks.md");
+  expect(button("Apply import").disabled).toBe(true);
+});
+
+it("rejects an oversized file before reading its contents", async () => {
+  mount();
+  const file = new File([], "archive.json");
+  Object.defineProperty(file, "size", { value: 8 * 1024 * 1024 + 1 });
+  const read = vi.spyOn(file, "text");
+  await chooseImport(file);
+  expect(container.textContent).toContain("Choose a file of 8 MiB or less.");
+  expect(button("Preview").disabled).toBe(true);
+  expect(read).not.toHaveBeenCalled();
 });
 
 describe("DataTab restore restart-required", () => {

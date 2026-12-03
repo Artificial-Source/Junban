@@ -1,0 +1,199 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "raw_sha256": "4e4e954a05e50e3ab3b06add60a60ae99f8ba6de3960303de072f304c7ef35cb",
+  "observed": {
+    "schema": 1,
+    "mode": "lifecycle",
+    "platform": "x86_64-unknown-linux-gnu",
+    "verdict": "passed",
+    "environment": {
+      "kernel": "7.0.0-44-generic",
+      "os": "Ubuntu 26.04.1 LTS",
+      "webkit": "2.52.6-0ubuntu0.26.04.2",
+      "display_server": "2:21.1.22-1ubuntu1.3",
+      "window_manager": "Openbox 3.6.1",
+      "graphics_environment": {
+        "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+        "GDK_SCALE": "1",
+        "GDK_DPI_SCALE": "1"
+      },
+      "cpu": "x86_64",
+      "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+      "compositor": "private Xvfb + Openbox, no compositing manager",
+      "load_average_at_start": [
+        1.7578125,
+        3.0244140625,
+        2.8759765625
+      ],
+      "display_class": "stand-in (X11 CI desktop)",
+      "tray": "private StatusNotifierWatcher client of actual installed menu",
+      "requested_webkit_disable_compositing_mode": false
+    },
+    "artifact": {
+      "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+      "binary_sha256": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 99,
+      "revision": "7eff722634410075bd0e223fd3ab1f075644a7d9"
+    },
+    "observations": {
+      "main": {
+        "classification": "real",
+        "pid": 2012316,
+        "verified": "keyboard task create + read committed row via AT-SPI",
+        "screenshot": {
+          "sha256": "c26dcf3d6d5f8f8415e2edfa7e02f63bd980eeb74764034b0f73c977b005f7f6"
+        }
+      },
+      "titlebar_double_click": {
+        "classification": "real",
+        "method": "two XTest Button1 clicks 90ms apart",
+        "before": [
+          1200,
+          800
+        ],
+        "maximized": true,
+        "restored": true,
+        "maximized_size": [
+          1440,
+          1000
+        ],
+        "restored_size": [
+          1200,
+          800
+        ]
+      },
+      "close_restore": {
+        "classification": "real",
+        "tray_client": "stand-in",
+        "labels": [
+          "Show Junban",
+          "Hide Junban",
+          "Quick Capture",
+          "separator",
+          "Quit Junban"
+        ],
+        "listener_remained_open": true,
+        "same_pid": 2012316
+      },
+      "no_replace_export": {
+        "classification": "real",
+        "file": "junban-tasks (1).json",
+        "bytes": 161,
+        "sha256": "d1fbcef9568b1b0f91f72918b38f6c422673799ecf4c0a1fae0107f9691745d4",
+        "preserved_existing": true
+      },
+      "theme_screens": {
+        "classification": "real",
+        "screenshots": {
+          "Light_hosted": {
+            "sha256": "91b141243af993840cac6f1729fffdcefdfbc7051d010f7dc67113af8724ee15"
+          },
+          "Light_main": {
+            "sha256": "f55f12ce594926c3792e5306d077e886693a5b1f631dde87c4f4dfaa33fa88e9"
+          },
+          "Light_capture": {
+            "sha256": "c6d0cb9b43acabca5df0b2589d408cc9386f6ec2336b795c00e9d5da7495b5db",
+            "geometry": "WINDOW=4194560\nX=380\nY=430\nWIDTH=680\nHEIGHT=140\nSCREEN=0"
+          },
+          "Dark_hosted": {
+            "sha256": "b489ce70eded79d8211f9a601aac6601bd78a0b6f74aef8e15ce97f52d56d540"
+          },
+          "Dark_main": {
+            "sha256": "b87f28499382602d54440bec20c8837ee73ea13c16a46c0a81920c32d95e0be2"
+          },
+          "Dark_capture": {
+            "sha256": "2e1244449a3fab852c89bd927145998ec813d8c7835a4fb40bc6a931407c0cfa",
+            "geometry": "WINDOW=4194560\nX=380\nY=430\nWIDTH=680\nHEIGHT=140\nSCREEN=0"
+          }
+        },
+        "limitation": "observed synthetic screens, not approval of parity"
+      },
+      "capture_geometry": {
+        "classification": "real",
+        "opened": [
+          380,
+          430,
+          680,
+          140
+        ],
+        "reopened": [
+          380,
+          430,
+          680,
+          140
+        ],
+        "expected": [
+          380,
+          430,
+          680,
+          140
+        ],
+        "moved_before_hide": [
+          0,
+          0
+        ],
+        "matched": true
+      },
+      "os_registration": {
+        "classification": "real",
+        "command": [
+          "/usr/bin/env",
+          "<verified installed desktop>",
+          "--hidden"
+        ],
+        "screenshot": {
+          "sha256": "6a3b85f92aa41692d1b300c45ff3b8a47d84776193e91a35b10c9f4948431118"
+        }
+      },
+      "quit": {
+        "classification": "real",
+        "pid": 2012316,
+        "no_surviving_product_tree": true,
+        "metadata_removed": true,
+        "listener_closed": true
+      },
+      "hidden_login_launch": {
+        "classification": "stand-in",
+        "command": [
+          "/usr/bin/env",
+          "<verified installed desktop>",
+          "--hidden"
+        ],
+        "detail": "executed registered OS entry; no actual login or first-frame flash observation"
+      },
+      "capture": {
+        "classification": "real",
+        "shortcut": "Ctrl+Shift+Space (X11)",
+        "verified": "autofocused submission before main, exact command reopen, Escape, committed row in main",
+        "screenshot": {
+          "sha256": "2e1244449a3fab852c89bd927145998ec813d8c7835a4fb40bc6a931407c0cfa"
+        }
+      },
+      "backup_download": {
+        "classification": "real",
+        "bytes": 606502,
+        "sha256": "f7f771bf33c88d0e798f0bcce8b4dc0fa6015f0c89579bfb97da1cb6ece75234"
+      },
+      "picker_restore_restart": {
+        "classification": "real",
+        "previous_pid": 2013329,
+        "new_pid": 2015851,
+        "visible": true,
+        "original_launch_hidden": true,
+        "pre_backup_task_present": true,
+        "post_backup_task_absent": true
+      }
+    },
+    "unwitnessed": {
+      "gnome_banner_lifetime": "No unlocked GNOME Shell in this Xvfb session; daemon submission is not a witnessed banner.",
+      "wayland": "X11 input and --quick-capture do not prove native Wayland shortcut unavailability.",
+      "mic_consent": "No interactive device/OS consent flow in this private Xvfb session.",
+      "login": "Not an actual OS login.",
+      "visual_reference": "Screenshots are installed current synthetic UI; capture is not a signed-off comparison.",
+      "accessibility": "AT-SPI names and real keyboard input are not a complete accessibility audit."
+    },
+    "window_evidence": "Digests of private X11 application-window captures; image files retained locally only."
+  }
+}

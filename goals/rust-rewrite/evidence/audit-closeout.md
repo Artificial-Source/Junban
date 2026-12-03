@@ -2,6 +2,14 @@
 
 The comparison starts at [the verified release candidate](https://github.com/Artificial-Source/Junban/pull/38#issuecomment-7385552795), `78c6d1614525d5c13230d1bcec749b79f71ada15`. Its 13 ordinary checks and five native jobs do not count as audit runs. The historical [read-only CLI owner-memory exception](rc-performance/aaba4a721f/owner-attribution/README.md) still requires the owner's decision. Private desktop sessions do not substitute for the [itemized physical checks](../execplan.md#phase-8--thin-tauri-desktop-and-native-lifecycle).
 
+## Rehearsal results
+
+On `7eff722634`, [R1–R6 receipts](codebase-audit/closeout.md) record 299 named screen and workflow checks passed, one intentional skip, and no missing RC case. All four conformance surfaces agreed; installed restore and lifecycle checks, the Linux package inspection, and the hosted/seeded memory protocols passed. The [inventory comparison](codebase-audit/comparison.md) accounts for every one of the 3,504 original finding IDs.
+
+**Desktop RAM target NOT MET on this head:** 255.65 MB median settled process-tree PSS versus the 250 MB target. All five current launches were above the target (255.09–256.32 MB). The [earlier RC sample](rc-performance/2b603c7a80/desktop.json) was 244.17 MB. The [new five samples](rc-performance/7eff722634/desktop.json) remain part of the record. This is distinct from the historical read-only CLI owner-growth exception; neither a small hosted process nor a successful installer can clear it. A matched RC/audit attribution is separate from the original measurement.
+
+The initial installed-screen run placed Junban below a group-writable ancestor. The signed timer was unavailable in all six configurations. We installed the **same** sealed package in a temporary private directory with trusted ancestors; all six timer cases then started and paused the signed contribution. See the [paired install receipts](rc-screens/7eff722634/placement-control.json). Shared permissions and product policy were not changed.
+
 ## Open before release: bundled speech assets
 
 The shipped content, not the JavaScript wrapper's license field, determines what needs review:

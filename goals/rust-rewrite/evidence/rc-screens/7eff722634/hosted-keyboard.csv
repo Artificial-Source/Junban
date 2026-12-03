@@ -1,0 +1,293 @@
+configuration,screen,path,width,height,theme,forced_colors,reduced_motion,focus_after,observed
+1440-dark-active-reduce,provider-priority,/settings/ai,1440,900,dark,True,True,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+1440-light-none-no-preference,today,/today,1440,900,,False,False,Overdue,Overdue expanded: true → false
+1440-light-none-no-preference,inbox,/inbox,1440,900,,False,False,Task title,Close task details
+1440-light-none-no-preference,upcoming,/upcoming,1440,900,,False,False,Overdue,Overdue expanded: true → false
+1440-light-none-no-preference,someday,/someday,1440,900,,False,False,Task title,Close task details
+1440-light-none-no-preference,completed,/completed,1440,900,,False,False,Filter by project,"- option ""Website Redesign"" [selected]"
+1440-light-none-no-preference,cancelled,/cancelled,1440,900,,False,False,Task title,Close task details
+1440-light-none-no-preference,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,1440,900,,False,False,Drafting,Rename section Drafting
+1440-light-none-no-preference,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,1440,900,,False,False,Backlog,Move Review accessibility audit findings to section
+1440-light-none-no-preference,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,1440,900,,False,False,Next week,Calendar week
+1440-light-none-no-preference,calendar,/calendar,1440,900,,False,False,Next week,Calendar week
+1440-light-none-no-preference,matrix,/matrix,1440,900,,False,False,Schedule,Move
+1440-light-none-no-preference,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,,False,False,Set reminder,reminder
+1440-light-none-no-preference,labels,/filters,1440,900,,False,False,Filters & Labels,Filters & Labels
+1440-light-none-no-preference,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,1440,900,,False,False,Task title,Close task details
+1440-light-none-no-preference,search,/search,1440,900,,False,False,Search tasks,calendar timezone
+1440-light-none-no-preference,stats,/stats,1440,900,,False,False,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+1440-light-none-no-preference,quick-wins,/dopamine-menu,1440,900,,False,False,Task title,Close task details
+1440-light-none-no-preference,timeblocking,/timeblocking,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM","""3D"" [pressed]"
+1440-light-none-no-preference,review-plan,/today,1440,900,,False,False,Next,Review Overdue
+1440-light-none-no-preference,review-eod,/today,1440,900,,False,False,Next,Today's Wins
+1440-light-none-no-preference,review-weekly,/today,1440,900,,False,False,Close,Weekly Review
+1440-light-none-no-preference,disabled-chat,/settings/ai,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+1440-light-none-no-preference,essentials,/settings/essentials,1440,900,,False,False,,Confirm before deleting: True → False → toggled back
+1440-light-none-no-preference,appearance,/settings/appearance,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Reduce animations: False → True → toggled back
+1440-light-none-no-preference,features,/settings/features,1440,900,,False,False,,Time estimates: True → False → toggled back
+1440-light-none-no-preference,keyboard,/settings/keyboard,1440,900,,False,False,Cancel,Cancel
+1440-light-none-no-preference,templates,/settings/templates,1440,900,,False,False,"e.g., Bug Report","button ""Update"""
+1440-light-none-no-preference,extensions,/settings/plugins,1440,900,,False,False,Browse Community Plugins,Pomodoro
+1440-light-none-no-preference,data,/settings/data,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Backup
+1440-light-none-no-preference,hosted,/settings/hosted,1440,900,,False,False,Cancel,alertdialog
+1440-light-none-no-preference,diagnostics,/settings/diagnostics,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",System information
+1440-light-none-no-preference,ai,/settings/ai,1440,900,,False,False,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+1440-light-none-no-preference,voice,/settings/voice,1440,900,,False,False,,Read AI responses aloud: True → False → toggled back
+390-dark-none-reduce,today,/today,390,844,dark,False,True,Overdue,Overdue expanded: true → false
+390-dark-none-reduce,inbox,/inbox,390,844,dark,False,True,Task title,Close task details
+390-dark-none-reduce,upcoming,/upcoming,390,844,dark,False,True,Overdue,Overdue expanded: true → false
+390-dark-none-reduce,someday,/someday,390,844,dark,False,True,Task title,Close task details
+390-dark-none-reduce,completed,/completed,390,844,dark,False,True,Filter by project,"- option ""Website Redesign"" [selected]"
+390-dark-none-reduce,cancelled,/cancelled,390,844,dark,False,True,Task title,Close task details
+390-dark-none-reduce,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,390,844,dark,False,True,Drafting,Rename section Drafting
+390-dark-none-reduce,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,390,844,dark,False,True,Backlog,Move Review accessibility audit findings to section
+390-dark-none-reduce,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,390,844,dark,False,True,Next week,Calendar week
+390-dark-none-reduce,calendar,/calendar,390,844,dark,False,True,Next week,Calendar week
+390-dark-none-reduce,matrix,/matrix,390,844,dark,False,True,Schedule,Move
+390-dark-none-reduce,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,390,844,dark,False,True,Set reminder,reminder
+390-dark-none-reduce,labels,/filters,390,844,dark,False,True,Filters & Labels,Filters & Labels
+390-dark-none-reduce,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,390,844,dark,False,True,Task title,Close task details
+390-dark-none-reduce,search,/search,390,844,dark,False,True,Search tasks,calendar timezone
+390-dark-none-reduce,stats,/stats,390,844,dark,False,True,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+390-dark-none-reduce,quick-wins,/dopamine-menu,390,844,dark,False,True,Task title,Close task details
+390-dark-none-reduce,timeblocking,/timeblocking,390,844,dark,False,True,3D,"""3D"" [pressed]"
+390-dark-none-reduce,review-plan,/today,390,844,dark,False,True,Next,Review Overdue
+390-dark-none-reduce,review-eod,/today,390,844,dark,False,True,Next,Today's Wins
+390-dark-none-reduce,review-weekly,/today,390,844,dark,False,True,Close,Weekly Review
+390-dark-none-reduce,disabled-chat,/settings/ai,390,844,dark,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+390-dark-none-reduce,essentials,/settings/essentials,390,844,dark,False,True,,Confirm before deleting: True → False → toggled back
+390-dark-none-reduce,appearance,/settings/appearance,390,844,reduce-motion dark,False,True,,Reduce animations: False → True → toggled back
+390-dark-none-reduce,features,/settings/features,390,844,dark,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Time estimates: True → False → toggled back
+390-dark-none-reduce,keyboard,/settings/keyboard,390,844,dark,False,True,Cancel,Cancel
+390-dark-none-reduce,templates,/settings/templates,390,844,dark,False,True,"e.g., Bug Report","button ""Update"""
+390-dark-none-reduce,extensions,/settings/plugins,390,844,dark,False,True,Browse Community Plugins,Pomodoro
+390-dark-none-reduce,data,/settings/data,390,844,dark,False,True,Creating backup…,Backup
+390-dark-none-reduce,hosted,/settings/hosted,390,844,dark,False,True,Cancel,alertdialog
+390-dark-none-reduce,diagnostics,/settings/diagnostics,390,844,dark,False,True,Refresh,System information
+390-dark-none-reduce,ai,/settings/ai,390,844,dark,False,True,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+390-dark-none-reduce,voice,/settings/voice,390,844,dark,False,True,,Read AI responses aloud: True → False → toggled back
+1440-nord-none-reduce,today,/today,1440,900,nord,False,True,Overdue,Overdue expanded: true → false
+1440-nord-none-reduce,inbox,/inbox,1440,900,nord,False,True,Task title,Close task details
+1440-nord-none-reduce,upcoming,/upcoming,1440,900,nord,False,True,Overdue,Overdue expanded: true → false
+1440-nord-none-reduce,someday,/someday,1440,900,nord,False,True,Task title,Close task details
+1440-nord-none-reduce,completed,/completed,1440,900,nord,False,True,Filter by project,"- option ""Website Redesign"" [selected]"
+1440-nord-none-reduce,cancelled,/cancelled,1440,900,nord,False,True,Task title,Close task details
+1440-nord-none-reduce,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,1440,900,nord,False,True,Drafting,Rename section Drafting
+1440-nord-none-reduce,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,1440,900,nord,False,True,Backlog,Move Review accessibility audit findings to section
+1440-nord-none-reduce,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,1440,900,nord,False,True,Next week,Calendar week
+1440-nord-none-reduce,calendar,/calendar,1440,900,nord,False,True,Next week,Calendar week
+1440-nord-none-reduce,matrix,/matrix,1440,900,nord,False,True,Schedule,Move
+1440-nord-none-reduce,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,nord,False,True,Set reminder,reminder
+1440-nord-none-reduce,labels,/filters,1440,900,nord,False,True,Filters & Labels,Filters & Labels
+1440-nord-none-reduce,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,1440,900,nord,False,True,Task title,Close task details
+1440-nord-none-reduce,search,/search,1440,900,nord,False,True,Search tasks,calendar timezone
+1440-nord-none-reduce,stats,/stats,1440,900,nord,False,True,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+1440-nord-none-reduce,quick-wins,/dopamine-menu,1440,900,nord,False,True,Task title,Close task details
+1440-nord-none-reduce,timeblocking,/timeblocking,1440,900,nord,False,True,3D,"""3D"" [pressed]"
+1440-nord-none-reduce,review-plan,/today,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Review Overdue
+1440-nord-none-reduce,review-eod,/today,1440,900,nord,False,True,Next,Today's Wins
+1440-nord-none-reduce,review-weekly,/today,1440,900,nord,False,True,Close,Weekly Review
+1440-nord-none-reduce,disabled-chat,/settings/ai,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+1440-nord-none-reduce,essentials,/settings/essentials,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Confirm before deleting: True → False → toggled back
+1440-nord-none-reduce,appearance,/settings/appearance,1440,900,reduce-motion nord,False,True,,Reduce animations: False → True → toggled back
+1440-nord-none-reduce,features,/settings/features,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Time estimates: True → False → toggled back
+1440-nord-none-reduce,keyboard,/settings/keyboard,1440,900,nord,False,True,Cancel,Cancel
+1440-nord-none-reduce,templates,/settings/templates,1440,900,nord,False,True,"e.g., Bug Report","button ""Update"""
+1440-nord-none-reduce,extensions,/settings/plugins,1440,900,nord,False,True,Browse Community Plugins,Pomodoro
+1440-nord-none-reduce,data,/settings/data,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Backup
+1440-nord-none-reduce,hosted,/settings/hosted,1440,900,nord,False,True,Cancel,alertdialog
+1440-nord-none-reduce,diagnostics,/settings/diagnostics,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",System information
+1440-nord-none-reduce,ai,/settings/ai,1440,900,nord,False,True,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+1440-nord-none-reduce,voice,/settings/voice,1440,900,nord,False,True,,Read AI responses aloud: True → False → toggled back
+390-light-active-reduce,today,/today,390,844,,True,True,Overdue,Overdue expanded: true → false
+390-light-active-reduce,inbox,/inbox,390,844,,True,True,Task title,Close task details
+390-light-active-reduce,upcoming,/upcoming,390,844,,True,True,Overdue,Overdue expanded: true → false
+390-light-active-reduce,someday,/someday,390,844,,True,True,Task title,Close task details
+390-light-active-reduce,completed,/completed,390,844,,True,True,Filter by project,"- option ""Website Redesign"" [selected]"
+390-light-active-reduce,cancelled,/cancelled,390,844,,True,True,Task title,Close task details
+390-light-active-reduce,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,390,844,,True,True,Drafting,Rename section Drafting
+390-light-active-reduce,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,390,844,,True,True,Backlog,Move Review accessibility audit findings to section
+390-light-active-reduce,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,390,844,,True,True,Next week,Calendar week
+390-light-active-reduce,calendar,/calendar,390,844,,True,True,Next week,Calendar week
+390-light-active-reduce,matrix,/matrix,390,844,,True,True,Schedule,Move
+390-light-active-reduce,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,390,844,,True,True,Set reminder,reminder
+390-light-active-reduce,labels,/filters,390,844,,True,True,Filters & Labels,Filters & Labels
+390-light-active-reduce,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,390,844,,True,True,Task title,Close task details
+390-light-active-reduce,search,/search,390,844,,True,True,Search tasks,calendar timezone
+390-light-active-reduce,stats,/stats,390,844,,True,True,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+390-light-active-reduce,quick-wins,/dopamine-menu,390,844,,True,True,Task title,Close task details
+390-light-active-reduce,timeblocking,/timeblocking,390,844,,True,True,3D,"""3D"" [pressed]"
+390-light-active-reduce,review-plan,/today,390,844,,True,True,Next,Review Overdue
+390-light-active-reduce,review-eod,/today,390,844,,True,True,Next,Today's Wins
+390-light-active-reduce,review-weekly,/today,390,844,,True,True,Close,Weekly Review
+390-light-active-reduce,disabled-chat,/settings/ai,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+390-light-active-reduce,essentials,/settings/essentials,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Confirm before deleting: True → False → toggled back
+390-light-active-reduce,appearance,/settings/appearance,390,844,reduce-motion,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Reduce animations: False → True → toggled back
+390-light-active-reduce,features,/settings/features,390,844,,True,True,,Time estimates: True → False → toggled back
+390-light-active-reduce,keyboard,/settings/keyboard,390,844,,True,True,Cancel,Cancel
+390-light-active-reduce,templates,/settings/templates,390,844,,True,True,"e.g., Bug Report","button ""Update"""
+390-light-active-reduce,extensions,/settings/plugins,390,844,,True,True,Browse Community Plugins,Pomodoro
+390-light-active-reduce,data,/settings/data,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Backup
+390-light-active-reduce,hosted,/settings/hosted,390,844,,True,True,Cancel,alertdialog
+390-light-active-reduce,diagnostics,/settings/diagnostics,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",System information
+390-light-active-reduce,ai,/settings/ai,390,844,,True,True,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+390-light-active-reduce,voice,/settings/voice,390,844,,True,True,,Read AI responses aloud: True → False → toggled back
+1440-dark-active-reduce,today,/today,1440,900,dark,True,True,Overdue,Overdue expanded: true → false
+1440-dark-active-reduce,inbox,/inbox,1440,900,dark,True,True,Task title,Close task details
+1440-dark-active-reduce,upcoming,/upcoming,1440,900,dark,True,True,Overdue,Overdue expanded: true → false
+1440-dark-active-reduce,someday,/someday,1440,900,dark,True,True,Task title,Close task details
+1440-dark-active-reduce,completed,/completed,1440,900,dark,True,True,Filter by project,"- option ""Website Redesign"" [selected]"
+1440-dark-active-reduce,cancelled,/cancelled,1440,900,dark,True,True,Task title,Close task details
+1440-dark-active-reduce,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,1440,900,dark,True,True,Drafting,Rename section Drafting
+1440-dark-active-reduce,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,1440,900,dark,True,True,Backlog,Move Review accessibility audit findings to section
+1440-dark-active-reduce,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,1440,900,dark,True,True,Next week,Calendar week
+1440-dark-active-reduce,calendar,/calendar,1440,900,dark,True,True,Next week,Calendar week
+1440-dark-active-reduce,matrix,/matrix,1440,900,dark,True,True,Schedule,Move
+1440-dark-active-reduce,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,dark,True,True,Set reminder,reminder
+1440-dark-active-reduce,labels,/filters,1440,900,dark,True,True,Filters & Labels,Filters & Labels
+1440-dark-active-reduce,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,1440,900,dark,True,True,Task title,Close task details
+1440-dark-active-reduce,search,/search,1440,900,dark,True,True,Search tasks,calendar timezone
+1440-dark-active-reduce,stats,/stats,1440,900,dark,True,True,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+1440-dark-active-reduce,quick-wins,/dopamine-menu,1440,900,dark,True,True,Task title,Close task details
+1440-dark-active-reduce,timeblocking,/timeblocking,1440,900,dark,True,True,3D,"""3D"" [pressed]"
+1440-dark-active-reduce,review-plan,/today,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Review Overdue
+1440-dark-active-reduce,review-eod,/today,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Today's Wins
+1440-dark-active-reduce,review-weekly,/today,1440,900,dark,True,True,Close,Weekly Review
+1440-dark-active-reduce,disabled-chat,/settings/ai,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+1440-dark-active-reduce,essentials,/settings/essentials,1440,900,dark,True,True,,Confirm before deleting: True → False → toggled back
+1440-dark-active-reduce,appearance,/settings/appearance,1440,900,reduce-motion dark,True,True,,Reduce animations: False → True → toggled back
+1440-dark-active-reduce,features,/settings/features,1440,900,dark,True,True,,Time estimates: True → False → toggled back
+1440-dark-active-reduce,keyboard,/settings/keyboard,1440,900,dark,True,True,Cancel,Cancel
+1440-dark-active-reduce,templates,/settings/templates,1440,900,dark,True,True,"e.g., Bug Report","button ""Update"""
+1440-dark-active-reduce,extensions,/settings/plugins,1440,900,dark,True,True,Browse Community Plugins,Pomodoro
+1440-dark-active-reduce,data,/settings/data,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Backup
+1440-dark-active-reduce,hosted,/settings/hosted,1440,900,dark,True,True,Cancel,alertdialog
+1440-dark-active-reduce,diagnostics,/settings/diagnostics,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",System information
+1440-dark-active-reduce,ai,/settings/ai,1440,900,dark,True,True,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+1440-dark-active-reduce,voice,/settings/voice,1440,900,dark,True,True,,Read AI responses aloud: True → False → toggled back
+390-nord-none-no-preference,today,/today,390,844,nord,False,False,Overdue,Overdue expanded: true → false
+390-nord-none-no-preference,inbox,/inbox,390,844,nord,False,False,Task title,Close task details
+390-nord-none-no-preference,upcoming,/upcoming,390,844,nord,False,False,Overdue,Overdue expanded: true → false
+390-nord-none-no-preference,someday,/someday,390,844,nord,False,False,Task title,Close task details
+390-nord-none-no-preference,completed,/completed,390,844,nord,False,False,Filter by project,"- option ""Website Redesign"" [selected]"
+390-nord-none-no-preference,cancelled,/cancelled,390,844,nord,False,False,Task title,Close task details
+390-nord-none-no-preference,project-list,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9,390,844,nord,False,False,Drafting,Rename section Drafting
+390-nord-none-no-preference,project-board,/projects/01a23d86-c106-75cd-82de-314d3869ed96/board,390,844,nord,False,False,Backlog,Move Review accessibility audit findings to section
+390-nord-none-no-preference,project-calendar,/projects/01a23d86-c108-71a4-a1ed-0bfd5308fea9/calendar,390,844,nord,False,False,Next week,Calendar week
+390-nord-none-no-preference,calendar,/calendar,390,844,nord,False,False,Next week,Calendar week
+390-nord-none-no-preference,matrix,/matrix,390,844,nord,False,False,Schedule,Move
+390-nord-none-no-preference,task-page,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,390,844,nord,False,False,Set reminder,reminder
+390-nord-none-no-preference,labels,/filters,390,844,nord,False,False,Filters & Labels,Filters & Labels
+390-nord-none-no-preference,saved-filter,/filters/saved/01a23d86-c155-71ee-9c59-778c8f7b615e,390,844,nord,False,False,Task title,Close task details
+390-nord-none-no-preference,search,/search,390,844,nord,False,False,Search tasks,calendar timezone
+390-nord-none-no-preference,stats,/stats,390,844,nord,False,False,ProductivityToday3tasks completedThis Week3tasks completedStreak1conse,Estimation Accuracy
+390-nord-none-no-preference,quick-wins,/dopamine-menu,390,844,nord,False,False,Task title,Close task details
+390-nord-none-no-preference,timeblocking,/timeblocking,390,844,nord,False,False,3D,"""3D"" [pressed]"
+390-nord-none-no-preference,review-plan,/today,390,844,nord,False,False,Next,Review Overdue
+390-nord-none-no-preference,review-eod,/today,390,844,nord,False,False,Next,Today's Wins
+390-nord-none-no-preference,review-weekly,/today,390,844,nord,False,False,Close,Weekly Review
+390-nord-none-no-preference,disabled-chat,/settings/ai,390,844,nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",AI Assistant
+390-nord-none-no-preference,essentials,/settings/essentials,390,844,nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Confirm before deleting: True → False → toggled back
+390-nord-none-no-preference,appearance,/settings/appearance,390,844,reduce-motion nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Reduce animations: False → True → toggled back
+390-nord-none-no-preference,features,/settings/features,390,844,nord,False,False,,Time estimates: True → False → toggled back
+390-nord-none-no-preference,keyboard,/settings/keyboard,390,844,nord,False,False,Cancel,Cancel
+390-nord-none-no-preference,templates,/settings/templates,390,844,nord,False,False,"e.g., Bug Report","button ""Update"""
+390-nord-none-no-preference,extensions,/settings/plugins,390,844,nord,False,False,Browse Community Plugins,Pomodoro
+390-nord-none-no-preference,data,/settings/data,390,844,nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Backup
+390-nord-none-no-preference,hosted,/settings/hosted,390,844,nord,False,False,Cancel,alertdialog
+390-nord-none-no-preference,diagnostics,/settings/diagnostics,390,844,nord,False,False,Refresh,System information
+390-nord-none-no-preference,ai,/settings/ai,390,844,nord,False,False,None (disabled)OpenAIAnthropicOpenRouterOllamaLM StudioDeepSeekGeminiM,"- option ""OpenAI"" [selected]"
+390-nord-none-no-preference,voice,/settings/voice,390,844,nord,False,False,,Read AI responses aloud: True → False → toggled back
+1440-light-none-no-preference,quick-add,/today,1440,900,,False,False,Templates,Ship feature
+1440-light-none-no-preference,extraction,/today,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+1440-light-none-no-preference,row-menu,/inbox,1440,900,,False,False,Edit,menu
+1440-light-none-no-preference,focus,/today,1440,900,,False,False,Exit Focus Mode,"dialog ""Focus mode"""
+1440-light-none-no-preference,jar,/dopamine-menu,1440,900,,False,False,Shake Again,Start This Task
+1440-light-none-no-preference,search-overlay,/today,1440,900,,False,False,Search tasks,Search tasks
+390-dark-none-reduce,quick-add,/today,390,844,dark,False,True,Templates,Ship feature
+390-dark-none-reduce,extraction,/today,390,844,dark,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+390-dark-none-reduce,row-menu,/inbox,390,844,dark,False,True,Close,menu
+390-dark-none-reduce,focus,/today,390,844,dark,False,True,Exit Focus Mode,"dialog ""Focus mode"""
+390-dark-none-reduce,jar,/dopamine-menu,390,844,dark,False,True,Shake Again,Start This Task
+390-dark-none-reduce,search-overlay,/today,390,844,dark,False,True,Search tasks,Search tasks
+1440-nord-none-reduce,quick-add,/today,1440,900,nord,False,True,Templates,Ship feature
+1440-nord-none-reduce,extraction,/today,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+1440-nord-none-reduce,row-menu,/inbox,1440,900,nord,False,True,Edit,menu
+1440-nord-none-reduce,focus,/today,1440,900,nord,False,True,Exit Focus Mode,"dialog ""Focus mode"""
+1440-nord-none-reduce,jar,/dopamine-menu,1440,900,nord,False,True,Shake Again,Start This Task
+1440-nord-none-reduce,search-overlay,/today,1440,900,nord,False,True,Search tasks,Search tasks
+390-light-active-reduce,quick-add,/today,390,844,,True,True,Templates,Ship feature
+390-light-active-reduce,extraction,/today,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+390-light-active-reduce,row-menu,/inbox,390,844,,True,True,Close,menu
+390-light-active-reduce,focus,/today,390,844,,True,True,Exit Focus Mode,"dialog ""Focus mode"""
+390-light-active-reduce,jar,/dopamine-menu,390,844,,True,True,Shake Again,Start This Task
+390-light-active-reduce,search-overlay,/today,390,844,,True,True,Search tasks,Search tasks
+1440-dark-active-reduce,quick-add,/today,1440,900,dark,True,True,Templates,Ship feature
+1440-dark-active-reduce,extraction,/today,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+1440-dark-active-reduce,row-menu,/inbox,1440,900,dark,True,True,Edit,menu
+1440-dark-active-reduce,focus,/today,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM","dialog ""Focus mode"""
+1440-dark-active-reduce,jar,/dopamine-menu,1440,900,dark,True,True,Shake Again,Start This Task
+1440-dark-active-reduce,search-overlay,/today,1440,900,dark,True,True,Search tasks,Search tasks
+390-nord-none-no-preference,quick-add,/today,390,844,nord,False,False,Templates,Ship feature
+390-nord-none-no-preference,extraction,/today,390,844,nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Return a book
+390-nord-none-no-preference,row-menu,/inbox,390,844,nord,False,False,Close,menu
+390-nord-none-no-preference,focus,/today,390,844,nord,False,False,Exit Focus Mode,"dialog ""Focus mode"""
+390-nord-none-no-preference,jar,/dopamine-menu,390,844,nord,False,False,Shake Again,Start This Task
+390-nord-none-no-preference,search-overlay,/today,390,844,nord,False,False,Search tasks,Search tasks
+1440-extra,estimate-dread,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,nord,False,False,Task title,Reloaded 45 minutes and dread 5
+1440-extra,subtask,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,nord,False,False,Task title,Created child; present on re-opened parent
+1440-extra,comment,/tasks/01a23d86-c113-70a7-a575-0f408d0787d0,1440,900,nord,False,False,Task title,New comment survived reload; Activity opened
+1440-extra,enabled-chat,/ai-chat,1440,900,,False,False,Hide chat history,Received two loopback SSE chunks; renamed session survived reload. No vendor service.
+320-light-active-reduce,short-data,/settings/data,320,240,,True,True,Restore a backup…,Nudge expired without changing Restore keyboard focus
+1440-light-none-no-preference,enabled-chat,/ai-chat,1440,900,,False,False,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+1440-light-none-no-preference,enabled-timer,/ext/pomodoro/timer,1440,900,,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 05:00
+390-dark-none-reduce,enabled-chat,/ai-chat,390,844,dark,False,True,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+390-dark-none-reduce,enabled-timer,/ext/pomodoro/timer,390,844,dark,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 25:00
+1440-nord-none-reduce,enabled-chat,/ai-chat,1440,900,nord,False,True,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+1440-nord-none-reduce,enabled-timer,/ext/pomodoro/timer,1440,900,nord,False,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 05:00
+390-light-active-reduce,enabled-chat,/ai-chat,390,844,,True,True,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+390-light-active-reduce,enabled-timer,/ext/pomodoro/timer,390,844,,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 25:00
+1440-dark-active-reduce,enabled-chat,/ai-chat,1440,900,dark,True,True,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+1440-dark-active-reduce,enabled-timer,/ext/pomodoro/timer,1440,900,dark,True,True,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 05:00
+390-nord-none-no-preference,enabled-chat,/ai-chat,390,844,nord,False,False,Show chat history,Loopback request and reply; reopened renamed history with keyboard
+390-nord-none-no-preference,enabled-timer,/ext/pomodoro/timer,390,844,nord,False,False,"
+    Skip to main contentJunbanAdd taskSearchCtrl+KInboxTodayUpcomingM",Skip changed displayed interval to 25:00

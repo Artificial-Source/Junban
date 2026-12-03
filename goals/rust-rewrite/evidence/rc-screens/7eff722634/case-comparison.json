@@ -1,0 +1,62 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "historical_rc_inventory": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+  "fields_compared": {
+    "cases.csv": [
+      "group",
+      "case",
+      "result"
+    ],
+    "hosted-keyboard.csv": [
+      "configuration",
+      "screen"
+    ],
+    "installed-keyboard.csv": [
+      "configuration",
+      "screen"
+    ]
+  },
+  "inventories": {
+    "cases.csv": {
+      "previous_count": 297,
+      "current_count": 300,
+      "not_selected_under_previous_name": [],
+      "new": [
+        [
+          "restored",
+          "copies the support report when the startup catalog fails",
+          "passed"
+        ],
+        [
+          "restored-rust",
+          "tests::rc_preferences::schedule_day_identifies_an_invalid_linked_reservation_until_corrected",
+          "passed"
+        ],
+        [
+          "restored-rust",
+          "tests::rc_preferences::schedule_day_counts_only_overlapping_recurring_occurrences",
+          "passed"
+        ]
+      ]
+    },
+    "hosted-keyboard.csv": {
+      "previous_count": 252,
+      "current_count": 252,
+      "not_selected_under_previous_name": [],
+      "new": []
+    },
+    "installed-keyboard.csv": {
+      "previous_count": 264,
+      "current_count": 264,
+      "not_selected_under_previous_name": [],
+      "new": []
+    }
+  },
+  "equivalent_case_titles": {
+    "sets parent via focused search without destroying a dirty draft (P2-FE-008)": "sets parent via search without discarding unsaved edits",
+    "creates a subtask with parent_id through create mutation (P2-FE-008)": "creates a subtask with the open task as parent",
+    "resolves relation titles and supports add/remove (P2-FE-008)": "resolves relation titles and lets the user add or remove a relation",
+    "board move control is keyboard-operable across sections (P2-FE-008)": "board move control is keyboard-operable across sections",
+    "confirmed density changes task-row spacing (P4-UI-R1)": "confirmed density changes task-row spacing"
+  }
+}

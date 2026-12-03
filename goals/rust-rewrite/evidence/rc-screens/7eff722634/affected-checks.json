@@ -1,0 +1,52 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "comparison_source": "f1f1f5e4b7f51a5cbe2365a411f87ec34ac89f43",
+  "approved_report_sha256": "4dd14e75658f53df5538a6b93d3ca5a3d42af8aa133959324fc7778c8d920efe",
+  "approved_stats": {
+    "startTime": "2026-12-03T20:10:53.426Z",
+    "duration": 196538.423,
+    "expected": 125,
+    "skipped": 1,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "previously_ambiguous_dialog_checks": [
+    {
+      "file": "axe.spec.ts",
+      "title": "a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls",
+      "result": "passed"
+    },
+    {
+      "file": "axe.spec.ts",
+      "title": "a11y: End of Day dialog name, focus containment, shell inert, keyboard controls",
+      "result": "passed"
+    },
+    {
+      "file": "axe.spec.ts",
+      "title": "a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls",
+      "result": "passed"
+    },
+    {
+      "file": "axe.spec.ts",
+      "title": "axe: Plan My Day open dialog has no serious/critical violations",
+      "result": "passed"
+    },
+    {
+      "file": "axe.spec.ts",
+      "title": "axe: End of Day open dialog has no serious/critical violations",
+      "result": "passed"
+    },
+    {
+      "file": "axe.spec.ts",
+      "title": "axe: Weekly Review open dialog has no serious/critical violations",
+      "result": "passed"
+    }
+  ],
+  "provider": {
+    "exit": 0,
+    "configuration": "1440-dark-active-reduce",
+    "observed": "- option \"OpenAI\" [selected]",
+    "log_sha256": "4a3c4a4d8ea5e60dddfc8c58e851e2a7cd60753317a267cd54d024df6d9d5c3e"
+  },
+  "other_failures": []
+}

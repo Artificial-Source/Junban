@@ -1,0 +1,10 @@
+{
+  "first_median_mib": 9.8047,
+  "second_median_mib": 9.6562,
+  "rc_median_mib": 10.3477,
+  "rc_source": "2b603c7a80f48ad9b3985ce9b253ff171540231f",
+  "same_commit_variance_limit_mib": 1.470705,
+  "phase_regression_limit_mib": 2.06954,
+  "variance_passed": true,
+  "regression_passed": true
+}

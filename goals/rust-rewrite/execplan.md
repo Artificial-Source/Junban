@@ -824,8 +824,9 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - [ ] Phase 10 codebase excellence, DX and documentation audit.
   - [x] Captured the [before inventory](evidence/codebase-audit/before/README.md) on the immutable RC before changing product code. Rust accounted for 136,439 handwritten production lines, 104,418 test lines and 26,143 generated lines. The [discovery register](evidence/codebase-audit/ledger/README.md) distinguishes change candidates from generated exclusions and historical co-change; these are not 3,504 defects.
   - [x] Integrated the [Rust ownership cleanup](evidence/codebase-audit/rust.md), [retired renderer paths](evidence/codebase-audit/renderer.md), [dependency and guest build fixes](evidence/codebase-audit/dependencies.md) and [three clean contributor journeys](evidence/codebase-audit/contributor/README.md). The contributor trial found a real Windows restore failure that the RC had not exercised. After repairing the non-truncating flush, both Windows architectures passed normal and recovery-only storage cases; the x64 CLI, browser and restarted recovery-only server also passed. The [original failure and post-fix evidence](evidence/audit-closeout.md#windows-restore-a-defect-the-release-gates-missed) are distinct from final-head packaging or permission to release.
-  - [ ] Revalidate each named pre-audit candidate and complete only evidence-justified fixes or explicit ledger dispositions.
-  - [ ] Capture the end Rust shape inventory, verify structural-change invariants and complete the integrated review before release approval.
+  - [x] Completed the [end inventory and stable-ID dispositions](evidence/codebase-audit/comparison.md): 19 fixed, 3,480 retained and five exception rows. Signed guest bytes, wire contracts, and all pre-existing image authorities matched the RC.
+  - [x] Reran the [integrated closeout](evidence/codebase-audit/closeout.md) on the frozen audit product. The 250 MB desktop target was **not met**: 255.65 MB median. Keep this separate from the historical read-only owner-memory exception, unresolved speech-source decision, late toast and owner-only physical checks.
+  - [ ] Complete the independent integrated review before release approval.
 
 ## Plan review ledger
 

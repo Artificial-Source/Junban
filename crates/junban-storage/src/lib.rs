@@ -986,6 +986,14 @@ fn protect_owner_only_windows(file: &File, directory: bool) -> io::Result<()> {
     result
 }
 
+/// Flush an existing file without truncating it; retain the handle for optional cache advice.
+fn sync_existing_file(path: &Path) -> io::Result<File> {
+    // Windows requires write access for FlushFileBuffers.
+    let file = File::options().write(true).open(path)?;
+    file.sync_all()?;
+    Ok(file)
+}
+
 /// Advise the kernel that clean pages for `file` may leave the page cache.
 ///
 /// Used after restore stages a private rollback snapshot (fsync'd, then dropped
@@ -5474,9 +5482,7 @@ fn recovery_replace_database_with(
         .map_err(|error| RepositoryError::Storage(error.to_string()))?;
     set_private_file_permissions(&staged)
         .map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    File::open(&staged)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    sync_existing_file(&staged).map_err(|error| RepositoryError::Storage(error.to_string()))?;
     let (candidate_len, candidate_sha256, schema_version, event_epoch) =
         backup_ops::recovery_candidate_identity(&staged, profile_dir)?;
     let marker = RecoveryCutoverMarker {

@@ -349,9 +349,7 @@ fn apply_validated_snapshot(
 
 /// Fsync a private rollback snapshot, then advise the kernel to drop its clean pages.
 fn fsync_and_drop_page_cache(path: &Path) -> io::Result<()> {
-    let file = File::open(path)?;
-    file.sync_all()?;
-    advise_dont_need_pages(&file)
+    advise_dont_need_pages(&crate::sync_existing_file(path)?)
 }
 
 fn rollback_live(live: &mut Connection, rollback_path: &Path) -> Result<(), RepositoryError> {
@@ -2874,6 +2872,12 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_profile() -> (TempDir, ProfileOwner) {
+        let dir = temp_dir();
+        let owner = ProfileOwner::open(dir.path()).unwrap();
+        (dir, owner)
+    }
+
+    fn temp_dir() -> TempDir {
         let dir = std::env::temp_dir().join(format!(
             "junban-backup-test-{}-{}",
             std::process::id(),
@@ -2883,8 +2887,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
-        let owner = ProfileOwner::open(&dir).unwrap();
-        (TempDir(dir), owner)
+        TempDir(dir)
     }
 
     struct TempDir(PathBuf);
@@ -2897,6 +2900,20 @@ mod tests {
         fn path(&self) -> &Path {
             &self.0
         }
+    }
+
+    #[test]
+    fn syncing_rollback_snapshot_preserves_its_contents() {
+        let dir = temp_dir();
+        let path = dir.path().join("rollback.sqlite3");
+        let contents = b"original rollback contents";
+        crate::create_owner_private_file(&path)
+            .unwrap()
+            .write_all(contents)
+            .unwrap();
+
+        fsync_and_drop_page_cache(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), contents);
     }
 
     #[tokio::test]

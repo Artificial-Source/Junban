@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run from the repository root: python3 scripts/audit-shape/scan.py before|after."""
+"""Inventory a clean Junban checkout. Results go outside the checkout; timing is opt-in."""
 import argparse
 import ast
 from collections import Counter, defaultdict
@@ -18,14 +18,11 @@ sys.dont_write_bytecode = True
 import history
 import module_map
 import policy as P
+import probe as cargo_probe
 import report
 import rust
 
 HERE = Path(__file__).resolve().parent
-OUT = Path(P.EVIDENCE)
-CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache') / 'junban-overnight'
-SCRATCH = Path(os.environ.get('JUNBAN_AUDIT_SCRATCH') or CACHE/'AuditA1').expanduser().resolve()
-HEAVY = Path(os.environ.get('JUNBAN_AUDIT_HEAVY') or CACHE/'bin/junban-heavy').expanduser().resolve()
 
 def cmd(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -42,34 +39,30 @@ def dump(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
 
 def clean_inputs():
-    if Path.cwd() != HERE.parent.parent:
-        sys.exit('Run from the checked-out repository root')
+    if Path.cwd() != Path(cmd('git','rev-parse','--show-toplevel')):
+        sys.exit('Select the root of a clean Git checkout with --source')
     scope = ['--','.',':(exclude)scripts/audit-shape/**',':(exclude)'+P.EVIDENCE+'/**']
     subprocess.run(['git','diff','--quiet','HEAD',*scope], check=True)
     if cmd('git','ls-files','--others','--exclude-standard',*scope):
         sys.exit('Untracked product inputs: use a clean audit worktree')
 
-def timing(phase):
-    if not HEAVY.is_file() or not os.access(HEAVY, os.X_OK):
-        sys.exit('Set JUNBAN_AUDIT_HEAVY to the executable single-job, memory-capped wrapper. No unwrapped probe is allowed.')
-    if SCRATCH.is_relative_to(Path.cwd()):
-        sys.exit('JUNBAN_AUDIT_SCRATCH must be outside the checkout.')
-    if phase == 'after' and sha(HEAVY) != json.loads((OUT/'before/manifest.json').read_text())['heavy_wrapper_sha256']:
-        sys.exit('Configured heavy wrapper differs from the frozen baseline; probe not started.')
-    (SCRATCH/'tmp').mkdir(parents=True, exist_ok=True)
-    dest = SCRATCH/(phase+'-probe.json')
-    settings = dict(TMPDIR=str(SCRATCH/'tmp'), JUNBAN_HEAVY_MEM='6G', CARGO_BUILD_JOBS='6', RUST_TEST_THREADS='4',
+def timing(phase, scratch, wrapper):
+    (scratch/'tmp').mkdir(parents=True, exist_ok=True)
+    dest = scratch/(phase+'-probe.json')
+    settings = dict(TMPDIR=str(scratch/'tmp'), CARGO_BUILD_JOBS='6', RUST_TEST_THREADS='4',
                     CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0', CARGO_INCREMENTAL='0', RUSTC_WRAPPER='', RUSTFLAGS='')
     env = os.environ | settings
+    if wrapper: env['JUNBAN_HEAVY_MEM']='6G'
+    else: env.pop('JUNBAN_HEAVY_MEM', None)
     for key in ('CARGO_ENCODED_RUSTFLAGS','RUSTC_WORKSPACE_WRAPPER'):
         env.pop(key, None)
-    subprocess.run([HEAVY, sys.executable, HERE/'probe.py', dest], env=env, check=True)
+    subprocess.run([*wrapper, sys.executable, HERE/'probe.py', dest], env=env, check=True)
     return json.loads(dest.read_text())
 
 def parser_install():
     # A clean linked worktree may share the primary worktree's frozen install.
     primary = cmd('git','worktree','list','--porcelain').splitlines()[0].removeprefix('worktree ')
-    base = next((p for p in (Path.cwd(), Path(primary)) if (p/'node_modules/prettier').exists()), None)
+    base = next((p for p in (Path.cwd(), HERE.parent.parent, Path(primary)) if (p/'node_modules/prettier').exists()), None)
     if not base: sys.exit('Install the locked pnpm dependencies first (Prettier parser required).')
     return base
 
@@ -88,9 +81,10 @@ def owner(path, roots):
     if path.startswith('openapi/'): return 'junban-server'
     return 'contributor tooling'
 
-def collect(phase, probe):
+def collect(phase, output, start, end, wrapper, timed):
     head = cmd('git','rev-parse','HEAD')
-    if probe['head'] != head: sys.exit('Timing receipt does not match checked out HEAD')
+    probe = timing(phase, output/'probe', wrapper) if timed else None
+    if probe and probe['head'] != head: sys.exit('Timing receipt does not match checked out HEAD')
     tracked = cmd('git','ls-tree','-r','--name-only',head).splitlines()
     files = sorted(filter(P.source, tracked))
     file_set = set(files)
@@ -99,22 +93,19 @@ def collect(phase, probe):
     js_paths = [p for p in files if Path(p).suffix in P.JS and not P.generator(p)]
     js = json.loads(subprocess.check_output(['node', HERE/'frontend.cjs', install], input=json.dumps(js_paths), text=True))
     jsfiles = js.pop('files')
-    # The raw, private receipt is retained unchanged. Publish its digest, not
-    # the local target path needed only to read the Cargo feature fingerprints.
-    receipt_sha256 = hashlib.sha256((json.dumps(probe, indent=2, sort_keys=True)+'\n').encode()).hexdigest()
-    crates = probe.pop('crates')
-    feature_sets = defaultdict(set)
-    for fingerprint in (Path(probe['target'])/'debug/build').glob('junban-*/*/fingerprint/*lib-*.json'):
-        features = json.loads(json.loads(fingerprint.read_text())['features'])
-        feature_sets[fingerprint.parents[2].name].add(tuple(features))
-    if 'junban-app' not in feature_sets: raise ValueError('missing focused-build Cargo feature fingerprints')
-    probe['workspace_feature_sets'] = {k:sorted(map(list,v)) for k,v in feature_sets.items()}
-    probe['target'] = '$JUNBAN_AUDIT_SCRATCH/target-<fresh>'
+    crates = probe.pop('crates') if probe else cargo_probe.crate_map(wrapper)
+    if probe:
+        feature_sets = defaultdict(set)
+        for fp in (Path(probe['target'])/'debug/build').glob('junban-*/*/fingerprint/*lib-*.json'):
+            feature_sets[fp.parents[2].name].add(tuple(json.loads(json.loads(fp.read_text())['features'])))
+        if 'junban-app' not in feature_sets: raise ValueError('missing focused-build Cargo feature fingerprints')
+        probe['workspace_feature_sets'] = {k:sorted(map(list,v)) for k,v in feature_sets.items()}
+        probe['target'] = 'fresh private target'
     roots = sorted([(c['root'], n) for n,c in crates.items()] + [(p[:-11], p[:-11]) for p in tracked if p.endswith('/Cargo.toml') and p[:-11] not in {c['root'] for c in crates.values()}], key=lambda t:-len(t[0]))
     targets = {t['path'] for c in crates.values() for t in c['targets'] if set(t['kind']) & {'bin','lib','proc-macro','cdylib'}}
     # Include separately locked guest library roots, not integration tests.
     targets.update(root+'/src/lib.rs' for root,_ in roots if root+'/src/lib.rs' in file_set)
-    out = OUT/phase; ledger_dir = OUT/'ledger'; out.mkdir(parents=True, exist_ok=True); ledger_dir.mkdir(exist_ok=True)
+    out = output/phase; ledger_dir = output/'ledger'; out.mkdir(parents=True, exist_ok=True); ledger_dir.mkdir(exist_ok=True)
     def table(name, columns, rows): tsv(out/(name+'.tsv'),columns,rows)
     ledger, counts = [], Counter()
     def finding(kind, identity, evidence, metric, decision, result):
@@ -189,32 +180,28 @@ def collect(phase, probe):
         if p.startswith(P.EXCLUDED): continue
         gen=P.generator(p) or P.non_source_artifact(p)
         if gen: finding('generated',p,p,nlines.get(p,'non-source'),'Edit/regenerate at authority: '+gen,'excluded from handwritten thresholds')
-    hist,churn,cochange = history.history()
+    hist,churn,cochange = history.history(start, end)
     for p,_,_,score,touches,hot in churn:
-        if hot: finding('churn',p,P.BASE[:10]+':'+p,score,'Read integration diffs; churn is not a defect',f'{touches} first-parent changes')
+        if hot: finding('churn',p,end[:10]+':'+p,score,'Read integration diffs; churn is not a defect',f'{touches} first-parent changes')
     for a,b,n,ta,tb in cochange:
-        finding('cochange',a+' + '+b,P.BASE[:10]+':'+a+' + '+b,n,'Trace a shared edit; large landing commits can couple unrelated files',f'{n} joint changes of {ta} / {tb}')
+        finding('cochange',a+' + '+b,end[:10]+':'+a+' + '+b,n,'Trace a shared edit; large landing commits can couple unrelated files',f'{n} joint changes of {ta} / {tb}')
     for key,who,p,regex,reason in P.HYPOTHESES:
         match = next((i for i,s in enumerate(Path(p).read_text().splitlines(),1) if re.search(regex,s)),None) if Path(p).is_file() else None
         finding('hypothesis',key,f'{p}:{match}' if match else p,who,reason,'anchor present; assigned for assessment' if match else 'original anchor absent; trace replacement against baseline')
 
-    manifest=dict(revision=head,tree=cmd('git','rev-parse','HEAD^{tree}'),baseline=P.BASE,history=hist,
-        command='python3 scripts/audit-shape/scan.py '+phase,heavy_wrapper='$JUNBAN_AUDIT_HEAVY',heavy_wrapper_sha256=sha(HEAVY),
-        probe_invocation=['$JUNBAN_AUDIT_HEAVY','python3','scripts/audit-shape/probe.py',f'$JUNBAN_AUDIT_SCRATCH/{phase}-probe.json'],
-        raw_receipt_sha256=receipt_sha256,
-        acquisition='Before: wrapper probe captured first, then supplied unmodified to collect() on the same RC tree. The entry command runs both stages serially.',
-        features='Native host; Cargo default features for junban-app, dev profile for compilation, test profile for exact service test. Workspace features observed from private target fingerprints.',
-        scanner={p.name:sha(p) for p in sorted(HERE.iterdir()) if p.suffix in {'.py','.cjs'}},
-        inputs={p:sha(p) for p in ['Cargo.lock','Cargo.toml','pnpm-lock.yaml','package.json','rust-toolchain.toml']},
+    manifest=dict(revision=head,tree=cmd('git','rev-parse','HEAD^{tree}'),baseline=end,history=hist,
+        wrapper_sha256=sha(wrapper[0]) if wrapper else None,
         python=platform.python_version(),node=cmd('node','--version'),git=cmd('git','--version'),frontend_parser=js,
-        probe=probe,source_files=len(files),loc=totals,rust_loc=rs_totals,triggers=counts,
-        scope='Git-tracked source at HEAD, clean tracked product inputs; all target and feature branches lexically inventoried. Not a reachability or rustdoc proof.',
-        cache='Fresh retained private target per observation; shared Cargo source cache offline, incremental and compiler wrappers off. Warm dev dependencies then compile exactly one cold cfg-distinguished leaf. Warm test harness then run one exact test via Cargo. OS page cache neither cleared nor controlled. Wall times exclude queue and warmups; one observation, not a benchmark distribution.')
-    if phase=='after':
-        before=json.loads((OUT/'before/manifest.json').read_text())
-        fixed=['history','scanner','frontend_parser','heavy_wrapper_sha256','baseline','python','node','git']
+        scanner={p.name:sha(p) for p in sorted(HERE.iterdir()) if p.suffix in {'.py','.cjs'}},
+        probe=probe,source_files=len(files),loc=totals,rust_loc=rs_totals,triggers=counts)
+    compare = phase=='after' and (output/'before/manifest.json').exists()
+    if compare:
+        before=json.loads((output/'before/manifest.json').read_text())
+        fixed=['history','scanner','frontend_parser','baseline','python','node','git']
         diff=[k for k in fixed if manifest[k]!=before[k]]
-        diff += ['probe.'+k for k in ('platform','cpu','rustc','cargo','env','commands','metadata','workspace_feature_sets') if probe[k]!=before['probe'][k]]
+        if probe and before['probe']:
+            diff += ['probe.'+k for k in ('platform','cpu','rustc','cargo','env','commands','metadata','workspace_feature_sets') if probe[k]!=before['probe'][k]]
+            if manifest['wrapper_sha256']!=before['wrapper_sha256']: diff.append('wrapper')
         if diff: sys.exit('incomparable inputs: '+', '.join(diff))
     table('modules','path owner category physical production test generated tooling direct_modules reverse_modules',inventory)
     table('module-edges','from to kind line',sorted(edges))
@@ -230,17 +217,28 @@ def collect(phase, probe):
     table('repository-areas','area tracked_files scanned_sources',[(a,n,sum(p.startswith(a+'/') if a!='(root)' else '/' not in p for p in files)) for a,n in sorted(by_area.items())])
     dump(out/'manifest.json',manifest)
     report.render(out,manifest,crates,sites,gaps,table)
-    if phase=='after': report.compare(out,manifest)
+    if compare: report.compare(out,manifest)
     subprocess.run([install/'node_modules/.bin/prettier','--write',*sorted(out.glob('*.json')),out/'README.md'],check=True)
-    print(json.dumps({'revision':head,'loc':totals,'rust_loc':rs_totals,'triggers':counts,'compile_seconds':probe['compile_ns']/1e9,'test_seconds':probe['test_ns']/1e9},indent=2))
+    print(json.dumps({k:manifest[k] for k in ('revision','loc','rust_loc','triggers')},indent=2))
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('phase',choices=['before','after']); phase=parser.parse_args().phase
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase',choices=['before','after'])
+    parser.add_argument('--output',type=Path,required=True,help='Scratch output directory outside the source checkout')
+    parser.add_argument('--source',type=Path,default=Path.cwd(),help='Clean checkout to measure (default: current directory)')
+    parser.add_argument('--history',required=True,metavar='START..END',help='Fixed first-parent churn window; END defines the path cohort')
+    parser.add_argument('--timings',action='store_true',help='Also build and run the focused Rust test (default: metadata only)')
+    parser.add_argument('--wrapper',type=Path,help='Optional executable to wrap Cargo metadata or the complete timing probe')
+    args=parser.parse_args()
+    output=args.output.resolve()
+    wrapper=[args.wrapper.expanduser().resolve()] if args.wrapper else []
+    os.chdir(args.source)
     clean_inputs()
-    if phase=='before' and cmd('git','rev-parse','HEAD')!=P.BASE: sys.exit('Before must run at the frozen RC; run after at the reviewed audit head.')
-    if phase=='after': subprocess.run(['git','merge-base','--is-ancestor',P.BASE,'HEAD'],check=True)
-    probe=timing(phase)
-    collect(phase,probe)
+    if output.is_relative_to(Path.cwd()): parser.error('use an output directory outside the source checkout')
+    endpoints=args.history.split('..')
+    if len(endpoints)!=2 or not all(endpoints): parser.error('history must be START..END')
+    start,end=(cmd('git','rev-parse','--verify',ref+'^{commit}') for ref in endpoints)
+    collect(args.phase,output,start,end,wrapper,args.timings)
 
 if __name__=='__main__': main()

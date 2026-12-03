@@ -1,5 +1,21 @@
 {
   "acquisition": "Before: wrapper probe captured first, then supplied unmodified to collect() on the same RC tree. The entry command runs both stages serially.",
+  "archived_revision": "72424dc68808c36c0abe8159ef38b7df6a38a77c",
+  "archived_tsv_sha256": {
+    "after/churn.tsv": "37f08c3273c7441d142978cd37457d34a223c270c9be50edd8a9d4fd75338d78",
+    "after/cochange-hotspots.tsv": "c6821457b9156bf83009566af514a0c3342b986972db8189614ca4055f71ce3a",
+    "after/entrypoints.tsv": "633dabc57aa6be862a72346a2914c8c317b9475dd9ffe985061d80baf11a2b7c",
+    "after/functions.tsv": "c506ad3952993cdb178fabde75ea8246415f6aa9b3c2edf113ed9eeb0c0ec4fe",
+    "after/module-edges.tsv": "402a0d45ea072b5f2ddfe2e0e5924fcd13430f4e6ae660350b6b9549e76c427d",
+    "after/modules.tsv": "b2d92cd52be8f3bb22d504ca22754d30527c41696b052e1236902a838ae75224",
+    "after/repository-areas.tsv": "ae21be4905e2de2bf095d5cc171f291c54f557f2a9fc81fe1ee6d04011370fe8",
+    "after/rust-doc-gaps.tsv": "2ccfe65df84f572294189fd0dd4286137d55ec4f08e8045a558bd81f8a260830",
+    "after/rust-sites.tsv": "8f36bd03f49f325ea51e7206b9e0ddb039e4212135fe2eada42083e3c48823fe",
+    "after/traits.tsv": "39481748ff99fa5fb660511a232aebcd23f287f3c470f9137261304476fc59c8",
+    "ledger/after.tsv": "742a4bb8c6b6e33bdcb13998d0be0205816a42323448c9621a35f2a81a7901f9",
+    "ledger/comparison.tsv": "ea05d749c3e01b53b765be840db0ebbd739e1d758dd2e6676ebb828fe2eecabc",
+    "ledger/dispositions.tsv": "effdb9d5f6106e41ed42fea9f3c1beac45f192ca0e6a35c4875440e50e8b45a2"
+  },
   "baseline": "78c6d1614525d5c13230d1bcec749b79f71ada15",
   "cache": "Fresh retained private target per observation; shared Cargo source cache offline, incremental and compiler wrappers off. Warm dev dependencies then compile exactly one cold cfg-distinguished leaf. Warm test harness then run one exact test via Cargo. OS page cache neither cleared nor controlled. Wall times exclude queue and warmups; one observation, not a benchmark distribution.",
   "command": "python3 scripts/audit-shape/scan.py after",

@@ -2,7 +2,7 @@
 
 **The audit removed an unused task-list implementation, not a storage boundary.** The renderer no longer has `useTasks` or its private harness. The two long functions that disappeared belonged to those files. Today and Inbox still use `useViewTasks` → `useTaskQuery`; burst coalescing and ambiguous-write coverage moved to tests of that live path. The one SQLite writer, eight-slot queue and commit → publish → reply order remain. Distribution is still on hold.
 
-[Before](before/README.md): `78c6d1614525d5c13230d1bcec749b79f71ada15`. [After](after/README.md): `7658f13cf17b3db3e5867de58e5cbf9fe10cfd1c`. The [stable-ID decisions](ledger/dispositions.tsv) are the review result; the [scanner join](ledger/comparison.tsv) records measurements, not decisions.
+[Before](before/README.md): `78c6d1614525d5c13230d1bcec749b79f71ada15`. [After](after/README.md): `7658f13cf17b3db3e5867de58e5cbf9fe10cfd1c`. The [stable-ID decisions](ledger/dispositions.tsv) are the review result; the [scanner join](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/ledger/comparison.tsv) records measurements, not decisions.
 
 ## What changed
 
@@ -14,7 +14,7 @@
 | Tooling                |            42,212 → 42,271 |    +59 |             2,271 → 2,271 |     0 |
 | Total                  |          459,240 → 458,158 | −1,082 |         269,271 → 269,252 |   −19 |
 
-The 344-line hook and its 488-line harness account for most of the change. The functional browser suite lost 184 test lines, but retained authenticated CRUD, cross-tab reversal and the real reminder lifecycle. Conversely, the staged-download child added 57 production lines while the routes root lost 69; the shared reader/permit lifetime and exact 55-byte HTTP response, not either line count, justify the extraction. The audit added both a 56-line package-source verifier and a separate 56-line test. [Renderer outcomes](renderer.md) · [Rust outcomes](rust.md) · [module-level LOC](after/modules.tsv).
+The 344-line hook and its 488-line harness account for most of the change. The functional browser suite lost 184 test lines, but retained authenticated CRUD, cross-tab reversal and the real reminder lifecycle. Conversely, the staged-download child added 57 production lines while the routes root lost 69; the shared reader/permit lifetime and exact 55-byte HTTP response, not either line count, justify the extraction. The audit added both a 56-line package-source verifier and a separate 56-line test. [Renderer outcomes](renderer.md) · [Rust outcomes](rust.md) · [module-level LOC](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/after/modules.tsv).
 
 | Inventory                                        |     Before |      After | Delta |
 | ------------------------------------------------ | ---------: | ---------: | ----: |
@@ -31,7 +31,7 @@ The 344-line hook and its 488-line harness account for most of the change. The f
 | Rust unsafe/allow/panic-family site rows         |     20,976 |     20,985 |    +9 |
 | Rust source doc-gap candidates                   |      7,089 |      7,091 |    +2 |
 
-The additional site rows are seven test `assert_eq!` and two test `.unwrap()` occurrences. Production counts did not change: 56 `unsafe` tokens, 85 lint allows and three explicit `panic!` sites; other panic-capable calls and assertions are listed separately. The additional doc candidates are `pub(super)` helpers `open` and `attachment` in `routes/staged_download.rs`, not newly exported public APIs. All nine crate-root candidates remain. These are source classifications, not a reachability or safety proof. [Sites](after/rust-sites.tsv) · [doc candidates](after/rust-doc-gaps.tsv) · [trait counts](after/traits.tsv).
+The additional site rows are seven test `assert_eq!` and two test `.unwrap()` occurrences. Production counts did not change: 56 `unsafe` tokens, 85 lint allows and three explicit `panic!` sites; other panic-capable calls and assertions are listed separately. The additional doc candidates are `pub(super)` helpers `open` and `attachment` in `routes/staged_download.rs`, not newly exported public APIs. All nine crate-root candidates remain. These are source classifications, not a reachability or safety proof. [Sites](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/after/rust-sites.tsv) · [doc candidates](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/after/rust-doc-gaps.tsv) · [trait counts](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/after/traits.tsv).
 
 ## Measured feedback time
 
@@ -44,7 +44,7 @@ The additional site rows are seven test `assert_eq!` and two test `.unwrap()` oc
 
 ## Decisions, not just threshold crossings
 
-Every one of the **3,504 distinct before IDs** has a disposition, reason and evidence in [dispositions.tsv](ledger/dispositions.tsv), including the two IDs with no after match. There are no new after IDs. `fixed` means a demonstrated cost/defect was addressed (which can predate A1); `retained` means keep the boundary, test, historical signal or generated artifact for the stated reason; `exception` means the listed issue is **open**, not waived. A large function can remain above threshold after the specific problem is fixed. Findings overlap: a single case can trigger both function and test thresholds.
+The original review covered **3,504 distinct before IDs**. The [371 non-co-change decisions](ledger/dispositions.tsv) include both IDs with no after match. The [co-change assessment](../audit-closeout.md#what-co-change-actually-measured) summarizes all 3,133 historical pairs; their full [archived decisions](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/ledger/dispositions.tsv) remain available by revision. There are no new after IDs. `fixed` means a demonstrated cost/defect was addressed (which can predate A1); `retained` means keep the boundary, test, historical signal or generated artifact for the stated reason; `exception` means the issue is **open**, not waived. Findings overlap: a test can trigger both span thresholds.
 
 | Baseline family     |  Fixed |  Retained | Exception |     Total |
 | ------------------- | -----: | --------: | --------: | --------: |
@@ -61,6 +61,23 @@ Every one of the **3,504 distinct before IDs** has a disposition, reason and evi
 - **History:** The window stayed frozen: 219 first-parent diffs, 930 handwritten files, cutoff 359 added/deleted lines and two joint commits. Each churn row names the largest contributing landing, its `+`/`−` counts and the current path status. For each co-change pair the review intersects its two commit sets and selects a smallest landing (ascending commit hash for ties). “Focused” means at most ten touched paths in the frozen cohort, not ten in the whole repository. This reproduces the [closeout sample](../audit-closeout.md#what-co-change-actually-measured): 2,794 pairs had no focused landing, 275 had one, 55 two, five three, three four, and one seven. That last pair is a Python native driver and its Windows UIA adapter: the seven focused edits crossed a real OS boundary. Changes to a DTO and its route, or to an implementation and its tests, likewise warrant inspecting the contract, not merging files to lower a historical score.
 - **Interfaces and tests:** Keep the 118-required-method `Repository` and typed SQLite dispatch: duplicating a task and changing a paging cursor demonstrate both the repeated edits and the distinct time/ownership/transaction roles. Fix the duplicated fake defaults, staged download response and nine fixture-reopen recipes instead. In React, remove the unused owner, shortcut/routing indirection and duplicate scenarios; keep dirty-draft recovery, keyboard focus, stream cancellation/authorization and timeblocking's range/revision owner. All 17 oversized tests retain a named failure they guard, not just their length. [Rust](rust.md) · [renderer](renderer.md).
 - **Generated/dependency boundary:** Retain derived declarations and copied WIT at their generators. The root frontend lock and two live guest JS locks were regenerated for admitted updates and a vulnerable downloader; the workspace Rust lock, signed registry and retained components were not rewritten. Three independent current npm audits and five standalone Rust license checks passed. Fresh TS guest WIT and runtime behavior were checked; fresh TS bytes differ from the retained signed payload. Artifact identity and distribution clearance are different decisions. [Dependency report](dependencies.md) · [retained digests](dependencies/retained-bytes.sha256) · [guest rebuilds](contributor/guest-rebuilds.tsv).
+
+## Reproduce the inventory
+
+From a full checkout with the public toolchain and locked pnpm install (`pnpm install --frozen-lockfile`), run the current scanner on the two clean source trees. No private wrapper, Cargo build or test is needed for the counts: the default only asks Cargo for workspace metadata. Use the original Git history, not a shallow clone; if the audit revisions are not yet in your clone, fetch PR 39 (`git fetch origin refs/pull/39/head`). Output stays outside the repository.
+
+```sh
+out=$(mktemp -d)
+window=b19608248ac82334f470f114e44ccb2ed490234c..78c6d1614525d5c13230d1bcec749b79f71ada15
+git worktree add --detach "$out/rc" 78c6d1614525d5c13230d1bcec749b79f71ada15
+git worktree add --detach "$out/audit" 7658f13cf17b3db3e5867de58e5cbf9fe10cfd1c
+python3 scripts/audit-shape/scan.py before --source "$out/rc" --output "$out/results" --history "$window"
+python3 scripts/audit-shape/scan.py after --source "$out/audit" --output "$out/results" --history "$window"
+git worktree remove "$out/rc"
+git worktree remove "$out/audit"
+```
+
+The 23 generated TSVs can be checked against `archived_tsv_sha256` in the two committed manifests (paths are relative to `$out/results`). The 24th digest, `ledger/dispositions.tsv`, identifies the original **review decisions**, not scanner output. New reports identify their own scanner and parser; the committed manifests still identify the original scanner and timing receipts. For another clean revision, select its checkout and history window instead. Add `--timings` only to collect a new cold-leaf/warm-test observation, or `--wrapper /path/to/limiter` to serialize Cargo. Neither a static replay nor new timings replace historical wall-clock evidence.
 
 ## Which checkout supplied the behavior evidence?
 

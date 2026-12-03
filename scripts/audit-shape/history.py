@@ -3,12 +3,12 @@ from collections import Counter
 from itertools import combinations
 from math import ceil
 import subprocess
-from policy import BASE, HISTORY_START, source, generator
+from policy import source, generator
 
 
-def history():
-    population = {p for p in subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', BASE], text=True).splitlines() if source(p) and not generator(p)}
-    cmd = ['git','log','--first-parent','--diff-merges=first-parent','--no-renames','--numstat','--format=@%H',HISTORY_START+'..'+BASE,'--']
+def history(start, end):
+    population = {p for p in subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', end], text=True).splitlines() if source(p) and not generator(p)}
+    cmd = ['git','log','--first-parent','--diff-merges=first-parent','--no-renames','--numstat','--format=@%H',start+'..'+end,'--']
     totals, touches, pairs = Counter(), Counter(), Counter()
     added, removed = Counter(), Counter()
     commits, changed = [], set()

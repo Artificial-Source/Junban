@@ -2,8 +2,6 @@
 from pathlib import PurePosixPath as P
 import re
 
-BASE = '78c6d1614525d5c13230d1bcec749b79f71ada15'
-HISTORY_START = 'b19608248ac82334f470f114e44ccb2ed490234c'  # completed Phase 7
 EVIDENCE = 'goals/rust-rewrite/evidence/codebase-audit'
 EXCLUDED = ('goals/', 'dogfood-output/', 'scripts/audit-shape/')
 JS = {'.ts', '.tsx', '.mjs', '.js', '.cjs', '.jsx'}

@@ -1075,6 +1075,9 @@ impl AppSettings {
         if let Some(voice) = &patch.voice {
             next.voice = voice.clone();
         }
+        if let Some(fields) = &patch.fields {
+            fields.apply(&mut next)?;
+        }
         next.validate()?;
         Ok(next)
     }
@@ -1160,10 +1163,76 @@ fn validate_keyboard_shortcuts(shortcuts: &[KeyboardShortcut]) -> Result<(), Val
 
 // ── Patch ───────────────────────────────────────────────────────────────────
 
-/// Section-level settings patch. `None` leaves a section unchanged; `Some` replaces it.
+/// Individual controls shared by workspace setup and the timeline. Unspecified controls
+/// are read from the current settings inside the write transaction.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsFields {
+    pub theme: Option<Theme>,
+    pub accent: Option<HexColor>,
+    pub work_start_minute: Option<u16>,
+    pub work_end_minute: Option<u16>,
+    pub nudges_enabled: Option<bool>,
+    pub eat_the_frog_enabled: Option<bool>,
+    pub enabled_nudges: Option<Vec<NudgeRuleKind>>,
+}
+
+impl SettingsFields {
+    fn apply(&self, settings: &mut AppSettings) -> Result<(), ValidationError> {
+        if let Some(theme) = self.theme {
+            settings.appearance.theme = theme;
+        }
+        if let Some(accent) = &self.accent {
+            settings.appearance.accent.clone_from(accent);
+        }
+        if let Some(enabled) = self.nudges_enabled {
+            settings.features.nudges_enabled = enabled;
+        }
+        if let Some(enabled) = self.eat_the_frog_enabled {
+            settings.features.eat_the_frog_enabled = enabled;
+        }
+        if self.work_start_minute.is_some() || self.work_end_minute.is_some() {
+            let hours = settings.planning.work_hours.unwrap_or(WorkHours::DEFAULT);
+            settings.planning.work_hours = Some(WorkHours::new(
+                self.work_start_minute.unwrap_or(hours.start_minute),
+                self.work_end_minute.unwrap_or(hours.end_minute),
+            )?);
+        }
+        if let Some(enabled) = &self.enabled_nudges {
+            for (index, kind) in enabled.iter().enumerate() {
+                if enabled[..index].contains(kind) {
+                    return Err(ValidationError::Duplicate {
+                        field: "enabled_nudges",
+                    });
+                }
+            }
+            for kind in NudgeRuleKind::ALL {
+                let active = enabled.contains(&kind);
+                if let Some(rule) = settings
+                    .planning
+                    .nudge_rules
+                    .iter_mut()
+                    .find(|rule| rule.kind == kind)
+                {
+                    rule.enabled = active;
+                } else {
+                    settings
+                        .planning
+                        .nudge_rules
+                        .push(NudgeRuleSettings::new(kind, active, None));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Complete sections retain replacement semantics; field edits merge into the result.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<SettingsFields>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<AppearanceSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1242,7 +1311,8 @@ impl SettingsPatch {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.appearance.is_none()
+        self.fields.is_none()
+            && self.appearance.is_none()
             && self.date_time.is_none()
             && self.task_defaults.is_none()
             && self.notifications.is_none()

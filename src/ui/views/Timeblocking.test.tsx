@@ -239,7 +239,11 @@ beforeEach(() => {
   configuredWorkHours = null;
   preferences = { columns: 1, grid_interval_minutes: 15, default_duration_minutes: 30 };
   saveSettings.mockImplementation(async (patch) => {
-    if (patch.planning) configuredWorkHours = patch.planning.work_hours;
+    if (patch.fields)
+      configuredWorkHours = {
+        start_minute: patch.fields.work_start_minute ?? configuredWorkHours?.start_minute ?? 540,
+        end_minute: patch.fields.work_end_minute ?? configuredWorkHours?.end_minute ?? 1020,
+      };
     preferences = { ...preferences, ...patch.timeblocking };
     return mutationResponse();
   });
@@ -429,6 +433,17 @@ describe("Timeblocking view", () => {
     );
     await click(button("Previous"));
     expect(listTimeBlocks).toHaveBeenLastCalledWith({ from: "2026-07-29", to: "2026-08-02" });
+  });
+
+  it("saves a duration edit without reverting a grid change from another session", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    await click(button("Timeblocking settings"));
+    preferences = { ...preferences, grid_interval_minutes: 60 };
+    render(createElement(Timeblocking, {}));
+    container.querySelector<HTMLSelectElement>('select[name="duration"]')!.value = "45";
+    await click(button("Save settings"));
+    expect(preferences).toMatchObject({ grid_interval_minutes: 60, default_duration_minutes: 45 });
   });
 
   it("reopens minute-accurate gear preferences and uses them for a snapped unsized gesture", async () => {

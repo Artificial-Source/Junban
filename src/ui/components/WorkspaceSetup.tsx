@@ -108,15 +108,14 @@ function SetupForm({
     (accent !== undefined && accent !== settings.appearance.accent);
   async function apply() {
     if (appearanceChanged || preset) {
+      const patch = preset ? workspacePresetPatch(preset) : {};
       const ok = await state.savePatch("workspace-setup", {
-        ...(preset && workspacePresetPatch(preset, settings)),
-        ...(appearanceChanged && {
-          appearance: {
-            ...settings.appearance,
-            theme: theme ?? settings.appearance.theme,
-            accent: accent ?? settings.appearance.accent,
-          },
-        }),
+        ...patch,
+        fields: {
+          ...patch.fields,
+          ...(theme !== undefined && theme !== settings.appearance.theme && { theme }),
+          ...(accent !== undefined && accent !== settings.appearance.accent && { accent }),
+        },
       });
       if (!ok) return;
     }

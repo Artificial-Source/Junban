@@ -1,4 +1,4 @@
-import type { AppSettingsResponse, NudgeRuleKindDto, PatchSettingsRequest } from "../api/client";
+import type { NudgeRuleKindDto, PatchSettingsRequest } from "../api/client";
 
 export const OPTIONAL_VIEWS = [
   { id: "calendar", label: "Calendar" },
@@ -39,10 +39,7 @@ const NUDGE_KINDS: NudgeRuleKindDto[] = [
   "overloaded_day",
 ];
 
-export function workspacePresetPatch(
-  preset: WorkspacePreset,
-  { features, planning }: Pick<AppSettingsResponse, "features" | "planning">,
-): PatchSettingsRequest {
+export function workspacePresetPatch(preset: WorkspacePreset): PatchSettingsRequest {
   const power = preset === "power";
   return {
     visible_views: power
@@ -51,17 +48,13 @@ export function workspacePresetPatch(
         ? ["calendar", "completed", "stats", "someday"]
         : [],
     workflow: { chords_enabled: power, filters_enabled: power },
-    features: { ...features, eat_the_frog_enabled: power, nudges_enabled: preset !== "minimal" },
     ...(power && { frog_morning_only: true }),
-    ...(preset !== "minimal" && {
-      planning: {
-        ...planning,
-        nudge_rules: NUDGE_KINDS.map((kind) => ({
-          kind,
-          enabled: power || kind === "overdue" || kind === "approaching_deadline",
-          threshold: planning.nudge_rules.find((rule) => rule.kind === kind)?.threshold ?? null,
-        })),
-      },
-    }),
+    fields: {
+      eat_the_frog_enabled: power,
+      nudges_enabled: preset !== "minimal",
+      ...(preset !== "minimal" && {
+        enabled_nudges: power ? NUDGE_KINDS : ["overdue", "approaching_deadline"],
+      }),
+    },
   };
 }

@@ -1,6 +1,7 @@
 use axum::{
     Extension, Json,
-    extract::{Query, State},
+    extract::{Query, State, rejection::QueryRejection},
+    http::StatusCode,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use junban_app::{AppError, TaskListAsOf};
@@ -23,13 +24,26 @@ pub struct ScheduleDateQuery {
 
 #[utoipa::path(get, path = "/api/v1/time-blocks/schedule-preview", operation_id = "preview_schedule",
     params(ScheduleDateQuery), responses((status = 200, body = SchedulePreviewResponse),
-    (status = 401, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope)),
+    (status = 400, body = crate::error::ErrorEnvelope), (status = 401, body = crate::error::ErrorEnvelope),
+    (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope),
+    (status = 413, body = crate::error::ErrorEnvelope), (status = 422, body = crate::error::ErrorEnvelope),
+    (status = 503, body = crate::error::ErrorEnvelope)),
     security(("bearer_auth" = [])))]
 pub async fn preview_schedule(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
-    Query(query): Query<ScheduleDateQuery>,
+    query: Result<Query<ScheduleDateQuery>, QueryRejection>,
 ) -> Result<Json<SchedulePreviewResponse>, ApiError> {
+    let Query(query) = query.map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("date", "use a real YYYY-MM-DD date")
+    })?;
     let service = &state.service;
     let err = |error| ApiError::from_app(error, &request_id);
     let now = ZonedDateTime::now();
@@ -39,19 +53,14 @@ pub async fn preview_schedule(
     let settings = service.get_settings().await.map_err(err)?;
     let mut candidates = TaskQuery::new().with_status(TaskStatus::Pending);
     candidates.limit = Some(100);
-    let schedule = service
-        .list_timeblocking_range(query.date, query.date)
+    let hours = settings.planning.work_hours.unwrap_or(WorkHours::DEFAULT);
+    let schedule = DaySchedule::load(service, query.date, hours, now.time_zone())
         .await
         .map_err(err)?;
     if snapshot.revision != schedule.revision {
         return Err(err(AppError::Conflict));
     }
-    let hours = settings.planning.work_hours.unwrap_or(WorkHours {
-        start_minute: 540,
-        end_minute: 1020,
-    });
-    let mut review = DaySchedule::new(query.date, hours, &schedule)
-        .review(u32::from(settings.timeblocking.grid_interval_minutes));
+    let mut review = schedule.review(u32::from(settings.timeblocking.grid_interval_minutes));
     loop {
         let tasks = service
             .list_tasks(candidates.clone(), as_of)
@@ -70,8 +79,5 @@ pub async fn preview_schedule(
         };
         candidates.cursor = Some(cursor);
     }
-    Ok(Json(review.finish(
-        now.time_zone().iana_name().unwrap_or("UTC"),
-        snapshot,
-    )))
+    Ok(Json(review.finish(snapshot)))
 }

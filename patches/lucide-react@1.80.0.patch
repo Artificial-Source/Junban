@@ -1,7 +1,7 @@
 diff --git a/dist/esm/icons/brain.mjs b/dist/esm/icons/brain.mjs
 --- a/dist/esm/icons/brain.mjs
 +++ b/dist/esm/icons/brain.mjs
-@@ -12,13 +12,13 @@
+@@ -5,13 +5,13 @@
    size: 24,
    node: [
      ["path", { d: "M12 18V5", key: "adv99a" }],
@@ -25,7 +25,7 @@ diff --git a/dist/esm/icons/brain.mjs b/dist/esm/icons/brain.mjs
 diff --git a/dist/esm/icons/calendar.mjs b/dist/esm/icons/calendar.mjs
 --- a/dist/esm/icons/calendar.mjs
 +++ b/dist/esm/icons/calendar.mjs
-@@ -11,10 +11,10 @@
+@@ -4,10 +4,10 @@
    name: "calendar",
    size: 24,
    node: [
@@ -43,7 +43,7 @@ diff --git a/dist/esm/icons/calendar.mjs b/dist/esm/icons/calendar.mjs
 diff --git a/dist/esm/icons/calendar-check.mjs b/dist/esm/icons/calendar-check.mjs
 --- a/dist/esm/icons/calendar-check.mjs
 +++ b/dist/esm/icons/calendar-check.mjs
-@@ -11,11 +11,11 @@
+@@ -4,11 +4,11 @@
    name: "calendar-check",
    size: 24,
    node: [
@@ -63,7 +63,7 @@ diff --git a/dist/esm/icons/calendar-check.mjs b/dist/esm/icons/calendar-check.m
 diff --git a/dist/esm/icons/calendar-clock.mjs b/dist/esm/icons/calendar-clock.mjs
 --- a/dist/esm/icons/calendar-clock.mjs
 +++ b/dist/esm/icons/calendar-clock.mjs
-@@ -11,12 +11,12 @@
+@@ -4,12 +4,12 @@
    name: "calendar-clock",
    size: 24,
    node: [
@@ -85,7 +85,7 @@ diff --git a/dist/esm/icons/calendar-clock.mjs b/dist/esm/icons/calendar-clock.m
 diff --git a/dist/esm/icons/calendar-days.mjs b/dist/esm/icons/calendar-days.mjs
 --- a/dist/esm/icons/calendar-days.mjs
 +++ b/dist/esm/icons/calendar-days.mjs
-@@ -11,16 +11,16 @@
+@@ -4,16 +4,16 @@
    name: "calendar-days",
    size: 24,
    node: [
@@ -115,7 +115,7 @@ diff --git a/dist/esm/icons/calendar-days.mjs b/dist/esm/icons/calendar-days.mjs
 diff --git a/dist/esm/icons/calendar-off.mjs b/dist/esm/icons/calendar-off.mjs
 --- a/dist/esm/icons/calendar-off.mjs
 +++ b/dist/esm/icons/calendar-off.mjs
-@@ -11,12 +11,12 @@
+@@ -4,12 +4,12 @@
    name: "calendar-off",
    size: 24,
    node: [
@@ -137,7 +137,7 @@ diff --git a/dist/esm/icons/calendar-off.mjs b/dist/esm/icons/calendar-off.mjs
 diff --git a/dist/esm/icons/calendar-range.mjs b/dist/esm/icons/calendar-range.mjs
 --- a/dist/esm/icons/calendar-range.mjs
 +++ b/dist/esm/icons/calendar-range.mjs
-@@ -11,14 +11,14 @@
+@@ -4,14 +4,14 @@
    name: "calendar-range",
    size: 24,
    node: [
@@ -163,7 +163,7 @@ diff --git a/dist/esm/icons/calendar-range.mjs b/dist/esm/icons/calendar-range.m
 diff --git a/dist/esm/icons/circle-check.mjs b/dist/esm/icons/circle-check.mjs
 --- a/dist/esm/icons/circle-check.mjs
 +++ b/dist/esm/icons/circle-check.mjs
-@@ -12,7 +12,7 @@
+@@ -5,7 +5,7 @@
    size: 24,
    node: [
      ["circle", { cx: "12", cy: "12", r: "10", key: "1mglay" }],
@@ -175,7 +175,7 @@ diff --git a/dist/esm/icons/circle-check.mjs b/dist/esm/icons/circle-check.mjs
 diff --git a/dist/esm/icons/file-question-mark.mjs b/dist/esm/icons/file-question-mark.mjs
 --- a/dist/esm/icons/file-question-mark.mjs
 +++ b/dist/esm/icons/file-question-mark.mjs
-@@ -11,15 +11,9 @@
+@@ -4,15 +4,9 @@
    name: "file-question-mark",
    size: 24,
    node: [
@@ -197,7 +197,7 @@ diff --git a/dist/esm/icons/file-question-mark.mjs b/dist/esm/icons/file-questio
 diff --git a/dist/esm/icons/file-text.mjs b/dist/esm/icons/file-text.mjs
 --- a/dist/esm/icons/file-text.mjs
 +++ b/dist/esm/icons/file-text.mjs
-@@ -11,14 +11,8 @@
+@@ -4,14 +4,8 @@
    name: "file-text",
    size: 24,
    node: [
@@ -217,7 +217,7 @@ diff --git a/dist/esm/icons/file-text.mjs b/dist/esm/icons/file-text.mjs
 diff --git a/dist/esm/icons/rocket.mjs b/dist/esm/icons/rocket.mjs
 --- a/dist/esm/icons/rocket.mjs
 +++ b/dist/esm/icons/rocket.mjs
-@@ -11,22 +11,10 @@
+@@ -4,22 +4,10 @@
    name: "rocket",
    size: 24,
    node: [
@@ -247,7 +247,7 @@ diff --git a/dist/esm/icons/rocket.mjs b/dist/esm/icons/rocket.mjs
 diff --git a/dist/esm/icons/trophy.mjs b/dist/esm/icons/trophy.mjs
 --- a/dist/esm/icons/trophy.mjs
 +++ b/dist/esm/icons/trophy.mjs
-@@ -11,12 +11,12 @@
+@@ -4,12 +4,12 @@
    name: "trophy",
    size: 24,
    node: [
@@ -267,7 +267,7 @@ diff --git a/dist/esm/icons/trophy.mjs b/dist/esm/icons/trophy.mjs
 diff --git a/dist/esm/icons/zap.mjs b/dist/esm/icons/zap.mjs
 --- a/dist/esm/icons/zap.mjs
 +++ b/dist/esm/icons/zap.mjs
-@@ -11,13 +11,7 @@
+@@ -4,13 +4,7 @@
    name: "zap",
    size: 24,
    node: [
@@ -285,7 +285,7 @@ diff --git a/dist/esm/icons/zap.mjs b/dist/esm/icons/zap.mjs
 diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 --- a/dist/cjs/lucide-react.js
 +++ b/dist/cjs/lucide-react.js
-@@ -4377,13 +4377,13 @@
+@@ -4418,13 +4418,13 @@
    size: 24,
    node: [
      ["path", { d: "M12 18V5", key: "adv99a" }],
@@ -305,8 +305,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M6.003 5.125a4 4 0 0 0-2.526 5.77", key: "q97ue3" }]
    ]
  };
- __iconData$sR.node;
-@@ -5030,11 +5030,11 @@
+ __iconData$t1.node;
+@@ -5051,11 +5051,11 @@
    name: "calendar-check",
    size: 24,
    node: [
@@ -322,8 +322,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "m9 16 2 2 4-4", key: "19s6y9" }]
    ]
  };
- __iconData$sh.node;
-@@ -5074,12 +5074,12 @@
+ __iconData$su.node;
+@@ -5115,12 +5115,12 @@
    name: "calendar-clock",
    size: 24,
    node: [
@@ -341,8 +341,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["circle", { cx: "16", cy: "16", r: "6", key: "qoo3c4" }]
    ]
  };
- __iconData$se.node;
-@@ -5111,16 +5111,16 @@
+ __iconData$sq.node;
+@@ -5152,16 +5152,16 @@
    name: "calendar-days",
    size: 24,
    node: [
@@ -368,8 +368,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M16 18h.01", key: "kzsmim" }]
    ]
  };
- __iconData$sc.node;
-@@ -5197,12 +5197,12 @@
+ __iconData$so.node;
+@@ -5238,12 +5238,12 @@
    name: "calendar-off",
    size: 24,
    node: [
@@ -387,8 +387,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "m2 2 20 20", key: "1ooewy" }]
    ]
  };
- __iconData$s7.node;
-@@ -5242,14 +5242,14 @@
+ __iconData$sj.node;
+@@ -5283,14 +5283,14 @@
    name: "calendar-range",
    size: 24,
    node: [
@@ -410,8 +410,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M17 18h.01", key: "1bdyru" }]
    ]
  };
- __iconData$s4.node;
-@@ -5321,10 +5321,10 @@
+ __iconData$sg.node;
+@@ -5362,10 +5362,10 @@
    name: "calendar",
    size: 24,
    node: [
@@ -425,8 +425,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M3 10h18", key: "8toen8" }]
    ]
  };
- __iconData$r$.node;
-@@ -7221,7 +7221,7 @@
+ __iconData$sb.node;
+@@ -7274,7 +7274,7 @@
    size: 24,
    node: [
      ["circle", { cx: "12", cy: "12", r: "10", key: "1mglay" }],
@@ -435,7 +435,7 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
    ],
    aliases: ["check-circle-2"]
  };
-@@ -12522,15 +12522,9 @@
+@@ -12601,15 +12601,9 @@
    name: "file-question-mark",
    size: 24,
    node: [
@@ -454,7 +454,7 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
    ],
    aliases: ["file-question"]
  };
-@@ -12719,14 +12713,8 @@
+@@ -12823,14 +12817,8 @@
    name: "file-text",
    size: 24,
    node: [
@@ -471,7 +471,7 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
      ["path", { d: "M10 9H8", key: "b1mrlr" }],
      ["path", { d: "M16 13H8", key: "t4e002" }],
      ["path", { d: "M16 17H8", key: "z1uh3a" }]
-@@ -24885,22 +24873,10 @@
+@@ -25078,22 +25066,10 @@
    name: "rocket",
    size: 24,
    node: [
@@ -497,8 +497,8 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5", key: "qeys4" }]
    ]
  };
- __iconData$9m.node;
-@@ -32023,12 +31999,12 @@
+ __iconData$9q.node;
+@@ -32293,12 +32269,12 @@
    name: "trophy",
    size: 24,
    node: [
@@ -515,7 +515,7 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
    ]
  };
  __iconData$2l.node;
-@@ -34212,13 +34188,7 @@
+@@ -34450,13 +34426,7 @@
    name: "zap",
    size: 24,
    node: [
@@ -529,4 +529,4 @@ diff --git a/dist/cjs/lucide-react.js b/dist/cjs/lucide-react.js
 +    ["path", { d: "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z", key: "1xq2db" }]
    ]
  };
- __iconData$f.node;
+ __iconData$h.node;

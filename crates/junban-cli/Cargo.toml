@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 cap-fs-ext = "3.4.6"
 cap-std = "3.4.6"
-clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+clap.workspace = true
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 jiff = { workspace = true }
 junban-server = { path = "../junban-server", version = "0.1.0" }
@@ -28,7 +28,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util"] }
 url = { version = "2.5.9", default-features = false }
 uuid = { workspace = true }
 
@@ -40,9 +40,6 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 axum.workspace = true
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
-uuid = { workspace = true }
 
 [lints]
 workspace = true

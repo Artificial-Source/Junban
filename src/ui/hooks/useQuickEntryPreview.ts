@@ -19,6 +19,8 @@ function parseMessage(error: unknown) {
       {
         deadline: "deadline",
         due_date: "date",
+        due_time: "time",
+        time_zone: "time zone",
         recurrence_rule: "repeat rule",
         priority: "priority",
         dread: "dread level",

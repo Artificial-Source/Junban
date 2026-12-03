@@ -38,6 +38,9 @@ pub async fn discover_models(
 ) -> Result<Vec<DiscoveredModel>, ProviderError> {
     run.check_live()?;
     let descriptor = endpoint.descriptor;
+    if descriptor.preset == crate::ProviderPreset::LmStudio {
+        return crate::lm_studio::discover(factory, endpoint, run).await;
+    }
     if !descriptor
         .capabilities
         .contains(ProviderCapability::ModelDiscovery)
@@ -126,7 +129,7 @@ async fn discover_once(
     parse_models_body_for_request(&text, descriptor, active_secret)
 }
 
-async fn read_success_body_bounded(
+pub(crate) async fn read_success_body_bounded(
     mut response: reqwest::Response,
     run: &RunCancel,
 ) -> Result<String, ProviderError> {

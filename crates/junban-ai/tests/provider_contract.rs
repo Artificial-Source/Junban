@@ -17,6 +17,84 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 #[tokio::test]
+async fn lm_studio_actions_use_installed_key_and_actual_instance_only_on_loopback() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let runtime = junban_ai::ProviderRuntime::new();
+    let model = ModelId::new("installed/key").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let endpoint =
+        ProviderEndpoint::resolve(descriptor(ProviderPreset::LmStudio), Some(&base), None).unwrap();
+    let mut other = endpoint.clone();
+    other.base_url = "https://example.com/v1".into();
+    assert!(
+        runtime
+            .set_lm_studio_loaded(&other, &model, true, &RunCancel::new())
+            .await
+            .is_err()
+    );
+    assert!(!runtime.is_client_constructed());
+    let fixture = tokio::spawn(async move {
+        for (expected, body, reply) in [
+            (
+                "GET /api/v1/models",
+                "",
+                r#"{"models":[{"key":"installed/key","type":"llm","loaded_instances":[]}]}"#,
+            ),
+            (
+                "POST /api/v1/models/load",
+                r#"{"model":"installed/key"}"#,
+                r#"{"status":"loaded","instance_id":"local-2"}"#,
+            ),
+            (
+                "GET /api/v1/models",
+                "",
+                r#"{"models":[{"key":"installed/key","type":"llm","loaded_instances":[{"id":"local-2"}]}]}"#,
+            ),
+            (
+                "POST /api/v1/models/unload",
+                r#"{"instance_id":"local-2"}"#,
+                r#"{"instance_id":"local-2"}"#,
+            ),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), format!("{expected} HTTP/1.1"));
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut bytes = vec![0; body.len()];
+            socket.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(bytes, body.as_bytes());
+            socket
+                .get_mut()
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    for load in [true, false] {
+        runtime
+            .set_lm_studio_loaded(&endpoint, &model, load, &RunCancel::new())
+            .await
+            .unwrap();
+    }
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
 async fn default_factory_has_zero_client_construction() {
     let factory = ProviderHttpFactory::new();
     assert!(!factory.is_client_constructed());

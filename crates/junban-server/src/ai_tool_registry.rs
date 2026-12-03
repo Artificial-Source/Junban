@@ -1561,23 +1561,106 @@ pub(crate) fn parse_tag_ids(raw: &[String]) -> Result<Vec<TagId>, ToolValidation
 /// Deterministic line/bullet extraction used by `extract_tasks_from_text`.
 #[must_use]
 pub fn extract_task_titles_from_text(text: &str) -> Vec<String> {
-    let mut titles = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    extraction_lines(text)
+        .map(|(_, title)| title.to_owned())
+        .take(MAX_BULK_IDS)
+        .collect()
+}
+
+fn extraction_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines().filter_map(|line| {
+        let line = line.trim();
+        let title = strip_list_prefix(line).trim();
+        (!title.is_empty() && title.chars().count() <= MAX_TASK_TITLE_CHARS)
+            .then_some((line, title))
+    })
+}
+
+/// Notes may contain prose as well as actions; unlike a supplied title list,
+/// don't propose every sentence as a task.
+pub(crate) fn extract_note_tasks(text: &str) -> impl Iterator<Item = (&str, Option<u8>)> {
+    extraction_lines(text).filter_map(|(line, title)| {
+        let (title, marked) = match title.split_once([':', ' ']) {
+            Some((prefix, rest))
+                if ["todo", "action", "ai", "task"]
+                    .iter()
+                    .any(|p| prefix.eq_ignore_ascii_case(p)) =>
+            {
+                (rest.trim_start_matches([':', ' ']), true)
+            }
+            _ => (title, title != line),
+        };
+        let lower = title.to_ascii_lowercase();
+        let verb = lower.split_whitespace().next().unwrap_or("");
+        let action = matches!(
+            verb,
+            "review"
+                | "send"
+                | "update"
+                | "create"
+                | "schedule"
+                | "prepare"
+                | "follow"
+                | "follow-up"
+                | "followup"
+                | "contact"
+                | "call"
+                | "email"
+                | "write"
+                | "fix"
+                | "implement"
+                | "deploy"
+                | "check"
+                | "set"
+                | "set-up"
+                | "setup"
+                | "complete"
+                | "finalize"
+                | "submit"
+                | "organize"
+                | "plan"
+                | "discuss"
+                | "investigate"
+                | "research"
+                | "design"
+                | "test"
+                | "build"
+                | "draft"
+                | "arrange"
+                | "confirm"
+                | "approve"
+                | "cancel"
+                | "assign"
+                | "notify"
+                | "share"
+                | "clean"
+                | "move"
+                | "order"
+                | "book"
+                | "coordinate"
+        );
+        if (!marked && !action) || title.chars().count() < 5 || title.ends_with('?') {
+            return None;
         }
-        let without_bullet = strip_list_prefix(trimmed);
-        let title = without_bullet.trim();
-        if title.is_empty() || title.chars().count() > MAX_TASK_TITLE_CHARS {
-            continue;
-        }
-        if titles.len() >= MAX_BULK_IDS {
-            break;
-        }
-        titles.push(title.to_owned());
-    }
-    titles
+        let words = || lower.split(|c: char| !c.is_alphanumeric());
+        let priority =
+            if words().any(|w| matches!(w, "urgent" | "asap" | "critical" | "immediately")) {
+                Some(1)
+            } else if words().any(|w| matches!(w, "important" | "soon"))
+                || lower.contains("high priority")
+                || lower.contains("high-priority")
+            {
+                Some(2)
+            } else if words().any(|w| matches!(w, "whenever" | "someday" | "eventually"))
+                || lower.contains("low priority")
+                || lower.contains("low-priority")
+            {
+                Some(4)
+            } else {
+                None
+            };
+        Some((title, priority))
+    })
 }
 
 fn strip_list_prefix(line: &str) -> &str {

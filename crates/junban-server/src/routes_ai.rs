@@ -642,6 +642,45 @@ pub struct CancelAiRunResponse {
     pub status: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtractPreviewRequest {
+    pub text: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ExtractedTaskPreview {
+    pub title: String,
+    pub priority: Option<u8>,
+}
+
+#[utoipa::path(post, path = "/api/v1/tasks/extract-preview", operation_id = "preview_extracted_tasks",
+    request_body = ExtractPreviewRequest, responses((status = 200, body = Vec<ExtractedTaskPreview>),
+        (status = 413, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
+pub async fn preview_extracted_tasks(
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<ExtractPreviewRequest>, JsonRejection>,
+) -> Result<Json<Vec<ExtractedTaskPreview>>, ApiError> {
+    let body = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
+    let tasks: Vec<_> = crate::ai_tool_registry::extract_note_tasks(&body.text)
+        .take(junban_domain::MAX_BULK_IDS + 1)
+        .map(|(title, priority)| ExtractedTaskPreview {
+            title: title.to_owned(),
+            priority,
+        })
+        .collect();
+    if tasks.len() > junban_domain::MAX_BULK_IDS {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_many_actions",
+            "Paste a smaller group of action items",
+            false,
+            &request_id,
+        ));
+    }
+    Ok(Json(tasks))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/ai/providers",

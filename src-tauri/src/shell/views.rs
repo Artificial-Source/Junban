@@ -334,17 +334,21 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
                 .set_property("height-request", CAPTURE_HEIGHT);
         })?;
     } else {
-        window.with_webview(|platform| {
-            use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-            if let Some(s) = platform.inner().settings() {
-                // The task list doesn't need a dedicated set of GPU compositing surfaces.
-                s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-                s.set_enable_media_stream(true);
-            }
-        })?;
+        window.with_webview(|platform| configure_workspace_view(&platform.inner()))?;
     }
     show(&window)
 }
+
+#[cfg(target_os = "linux")]
+fn configure_workspace_view(view: &webkit2gtk::WebView) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+    if let Some(settings) = view.settings() {
+        // The task list doesn't need a dedicated set of GPU compositing surfaces.
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        settings.set_enable_media_stream(true);
+    }
+}
+
 pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
     let text = serde_json::to_string(error).expect("error string");
     let script = format!(
@@ -435,6 +439,25 @@ fn launch_url(url: &Url) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn workspace_uses_low_memory_compositing_and_keeps_voice() {
+        use webkit2gtk::{
+            HardwareAccelerationPolicy, SettingsExt, WebContext, WebView, WebViewExt,
+        };
+
+        gtk::init().expect("use xvfb-run for native Linux tests");
+        let view = WebView::with_context(&WebContext::new_ephemeral());
+        configure_workspace_view(&view);
+        let settings = view.settings().expect("settings of the live WebKit view");
+        assert_eq!(
+            settings.hardware_acceleration_policy(),
+            HardwareAccelerationPolicy::Never
+        );
+        assert!(settings.enables_media_stream());
+    }
+
     #[test]
     fn native_authority_is_document_and_window_specific() {
         let origin = "http://127.0.0.1:4219";

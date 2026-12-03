@@ -2,7 +2,7 @@ name: Desktop packages
 on:
   pull_request:
   push:
-    branches: [desktop-packages]
+    branches: [ci-winarm-probe]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,10 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bundle: deb }
-          - { os: macos-15-intel, target: x86_64-apple-darwin, bundle: dmg }
-          - { os: macos-15, target: aarch64-apple-darwin, bundle: dmg }
-          - { os: windows-2025, target: x86_64-pc-windows-msvc, bundle: nsis }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, bundle: nsis }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

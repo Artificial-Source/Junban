@@ -34,3 +34,10 @@ class SeatTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'will not wake'):
                 seat.powered_monitor(0)
             ctl.assert_called_once_with('-j', 'monitors')
+
+    def test_locked_compositor_refuses_powered_measurement_and_window_capture(self):
+        replies = {'monitors': '[{"id":0,"dpmsStatus":true}]', 'locked': '{"locked":true}'}
+        with patch.object(seat, 'compositor', side_effect=lambda _, key: replies[key]):
+            for action in (lambda: seat.powered_monitor(0), lambda: seat.own_windows(101)):
+                with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, 'locked'):
+                    action()

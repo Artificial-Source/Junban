@@ -31,12 +31,8 @@ def main(binary, package, dest):
         not os.environ.get("JUNBAN_QA_COMPOSITOR_RUNTIME") or os.environ.get("DISPLAY")
     ):
         raise RuntimeError("Expected isolated native Wayland session")
-    if wayland and not any(
-        m["dpmsStatus"] for m in json.loads(seat.compositor("-j", "monitors"))
-    ):
-        raise RuntimeError(
-            "Physical displays are off; refusing to wake the owner's seat"
-        )
+    if wayland:
+        seat.powered_monitor()
     if not wayland and os.environ.get("XDG_CURRENT_DESKTOP") != "OPENBOX":
         raise RuntimeError("Expected private Xvfb/Openbox session")
     dest = dest / ("hyprland" if wayland else "x11")

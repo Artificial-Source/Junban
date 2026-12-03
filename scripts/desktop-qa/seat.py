@@ -12,6 +12,12 @@ def compositor(*args):
     return subprocess.check_output(['hyprctl', *args], env=env, text=True, timeout=4).strip()
 
 
+def require_unlocked():
+    # logind's LockedHint can be false while Hyprland still owns a session lock.
+    if json.loads(compositor('-j', 'locked')).get('locked') is not False:
+        raise RuntimeError('pending owner session: compositor is locked or its lock state is unknown')
+
+
 def powered_monitor(monitor_id=None):
     monitors = json.loads(compositor('-j', 'monitors'))
     configured = os.environ.get('JUNBAN_QA_MONITOR')
@@ -19,11 +25,13 @@ def powered_monitor(monitor_id=None):
         monitor_id = int(configured)
     for m in monitors:
         if (m['id'] == monitor_id if monitor_id is not None else m.get('focused')) and m.get('dpmsStatus') is True:
+            require_unlocked()
             return m
     raise RuntimeError('pending owner session: measurement output is off or unavailable; will not wake it')
 
 
 def own_windows(pid):
+    require_unlocked()
     # Discard unrelated clients immediately; never emit their attributes.
     return [w for w in json.loads(compositor('-j', 'clients')) if w['pid'] == pid and w['mapped'] and not w['hidden']]
 

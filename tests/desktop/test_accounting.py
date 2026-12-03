@@ -25,4 +25,6 @@ class AccountingTest(unittest.TestCase):
             accounting.summarize(samples[:4])
         summary = accounting.summarize(samples)
         self.assertEqual(summary['settled_bytes'], {'min': 100000000, 'median': 152000000, 'max': 300000000})
-        self.assertFalse(summary['at_or_below_target'])
+        self.assertTrue(summary['at_or_below_target'])
+        samples[0]['settled']['bytes'] = samples[1]['settled']['bytes'] = 250_000_001
+        self.assertFalse(accounting.summarize(samples)['at_or_below_target'])

@@ -1134,8 +1134,8 @@ export function TaskDetailPanel({
                         setEditingDescription(true);
                       }
                     }}
-                    role="button"
-                    tabIndex={0}
+                    role={draft.description ? "group" : "button"}
+                    tabIndex={draft.description ? undefined : 0}
                     aria-label="Description"
                     className="prose-sm min-h-[88px] cursor-text rounded-xl border border-transparent px-0 py-2 text-sm text-on-surface"
                   >
@@ -1155,7 +1155,7 @@ export function TaskDetailPanel({
                   <button
                     type="button"
                     onClick={() => setEditingDescription(true)}
-                    className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface group-hover/desc:opacity-100"
+                    className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface focus-visible:opacity-100 group-hover/desc:opacity-100"
                     title="Edit description"
                     aria-label="Edit description"
                   >

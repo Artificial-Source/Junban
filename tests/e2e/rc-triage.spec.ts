@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type {
   AppSettingsResponse,
   MutationResponse,
+  ReminderListResponse,
   TaskDto,
   TaskListResponse,
 } from "../../src/ui/api/types";
@@ -153,15 +154,17 @@ test("Undo on Task duplicated removes the copy and its reminder together", async
   const copyId = await copy.getAttribute("data-task-id");
   expect((await owner<TaskDto>(`tasks/${copyId}`)).tag_ids).toEqual([tag]);
   await expect
-    .poll(async () => (await owner<TaskDto>(`tasks/${copyId}`)).remind_at)
-    .toBe(remind_at);
+    .poll(() => owner<ReminderListResponse>(`tasks/${copyId}/reminders`))
+    .toMatchObject({ reminders: [{ task_id: copyId, remind_at, state: "pending" }] });
   await page
     .getByText("Task duplicated", { exact: true })
     .locator("..")
     .getByRole("button", { name: "Undo" })
     .click();
   await expect(copy).toHaveCount(0);
-  expect((await owner<TaskDto>(`tasks/${id}`)).remind_at).toBe(remind_at);
+  expect(await owner<ReminderListResponse>(`tasks/${id}/reminders`)).toMatchObject({
+    reminders: [{ task_id: id, remind_at, state: "pending" }],
+  });
 });
 
 test("duplicating February preserves the monthly anchor and empty planning fields", async ({

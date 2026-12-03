@@ -283,7 +283,12 @@ function BoardCard({
   return (
     <article
       draggable
-      onDragStart={() => onDragStart(task.id)}
+      onDragStart={(event) => {
+        // WebKit ends a drag with an empty data store before it reaches the column.
+        event.dataTransfer.setData("text/junban-task-id", task.id);
+        event.dataTransfer.effectAllowed = "move";
+        onDragStart(task.id);
+      }}
       aria-busy={pending || undefined}
       className={`group relative rounded-md border border-border bg-surface p-3 shadow-sm transition-all duration-150 ${priorityBorder} ${
         isSelected ? "ring-1 ring-accent-action bg-accent-action/5" : "hover:shadow-md"

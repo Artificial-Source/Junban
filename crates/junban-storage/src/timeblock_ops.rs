@@ -200,6 +200,12 @@ pub(crate) fn create_time_block(
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::CreateTimeBlock { draft: &draft })?;
     mutate(c, op, request, now, move |tx, revision| {
+        if draft
+            .expected_schedule_revision
+            .is_some_and(|expected| expected != revision - 1)
+        {
+            return Err(RepositoryError::Conflict);
+        }
         ensure_civil_range(&draft.range)?;
         validate_block_refs(tx, draft.task_id, draft.slot_id)?;
         let block = TimeBlock::from_draft(block_id, draft, now, revision);

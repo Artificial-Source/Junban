@@ -1537,6 +1537,14 @@ pub struct TimeBlockDto {
     pub start: String,
     pub end: String,
     pub time_zone: String,
+    /// Resolved occurrence bounds for countdowns. Civil fields remain editable
+    /// when a historical zone is unavailable or the DST-adjusted range collapses.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<Timestamp>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub locked: bool,
@@ -1562,6 +1570,17 @@ impl From<TimeBlock> for TimeBlockDto {
     fn from(block: TimeBlock) -> Self {
         let id = block.id.to_string();
         let occurrence_key = format!("{id}:{}", block.range.date);
+        let instants = block.range.time_zone.resolve().ok().and_then(|zone| {
+            let resolve = |time| {
+                zone.to_zoned_datetime(block.range.date.to_datetime(time))
+                    .ok()
+                    .map(|zoned| zoned.timestamp())
+            };
+            let start = resolve(block.range.start)?;
+            let end = resolve(block.range.end)?;
+            (start < end).then_some((start, end))
+        });
+        let (start_at, end_at) = instants.unzip();
         Self {
             id,
             occurrence_key,
@@ -1570,6 +1589,8 @@ impl From<TimeBlock> for TimeBlockDto {
             start: block.range.start.to_string(),
             end: block.range.end.to_string(),
             time_zone: block.range.time_zone.to_string(),
+            start_at,
+            end_at,
             color: block.color.map(|color| color.to_string()),
             locked: block.locked,
             task_id: block.task_id.map(|id| id.to_string()),
@@ -1688,6 +1709,8 @@ pub struct CreateTimeBlockRequest {
     pub slot_id: Option<String>,
     #[serde(default)]
     pub recurrence_rule: Option<String>,
+    /// Reject creation if the schedule changed since the reviewed preview.
+    pub expected_schedule_revision: Option<u64>,
 }
 
 impl CreateTimeBlockRequest {
@@ -1707,6 +1730,7 @@ impl CreateTimeBlockRequest {
             task_id: map_opt(self.task_id, |s| TaskId::parse(&s), request_id)?,
             slot_id: map_opt(self.slot_id, |s| TimeSlotId::parse(&s), request_id)?,
             recurrence_rule: map_opt(self.recurrence_rule, RecurrenceRule::new, request_id)?,
+            expected_schedule_revision: self.expected_schedule_revision,
         })
     }
 }

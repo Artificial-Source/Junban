@@ -5566,6 +5566,43 @@ async fn timeblock_crud_event_receipt_and_exact_retry() {
         .await
         .unwrap();
     assert!(page.blocks.is_empty());
+
+    let mut reviewed = block_draft("Reviewed focus", "2026-03-08");
+    reviewed.expected_schedule_revision = Some(page.revision);
+    let reviewed_op = operation();
+    let created = repo
+        .create_time_block(
+            reviewed_op,
+            junban_domain::TimeBlockId::new(),
+            reviewed.clone(),
+            now(),
+        )
+        .await
+        .unwrap();
+    let stale = repo
+        .create_time_block(
+            operation(),
+            junban_domain::TimeBlockId::new(),
+            reviewed.clone(),
+            now(),
+        )
+        .await;
+    assert!(matches!(stale, Err(RepositoryError::Conflict)));
+    let replay = repo
+        .create_time_block(
+            reviewed_op,
+            junban_domain::TimeBlockId::new(),
+            reviewed,
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, created);
+    assert!(!replay.newly_committed);
+    assert_eq!(
+        repo.get_sync_state().await.unwrap().revision,
+        page.revision + 1
+    );
 }
 
 #[tokio::test]

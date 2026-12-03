@@ -76,6 +76,9 @@ pub struct TimeBlockDraft {
     pub slot_id: Option<TimeSlotId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence_rule: Option<RecurrenceRule>,
+    /// The reviewed schedule snapshot, checked inside the create transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_schedule_revision: Option<u64>,
 }
 
 impl TimeBlockDraft {
@@ -88,6 +91,7 @@ impl TimeBlockDraft {
             task_id: None,
             slot_id: None,
             recurrence_rule: None,
+            expected_schedule_revision: None,
         }
     }
 }

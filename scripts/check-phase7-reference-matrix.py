@@ -278,6 +278,13 @@ def descendants(root_pid: int, table: dict[int, ProcessRow]) -> dict[int, str]:
         changed = False
         for pid, row in table.items():
             if pid not in selected and (row.parent == root_pid or row.parent in selected):
+                # Windows retains the numeric parent PID after that process exits.
+                # A child older than the current occupant cannot belong to its tree.
+                parent = table.get(row.parent)
+                if (parent is not None and parent.created_utc_ticks is not None
+                        and row.created_utc_ticks is not None
+                        and row.created_utc_ticks < parent.created_utc_ticks):
+                    continue
                 selected[pid] = row.name
                 changed = True
     return selected
@@ -642,9 +649,13 @@ def self_check() -> None:
     fake = {
         1: ProcessRow(0, "junban-server.exe", 20),
         2: ProcessRow(1, "junban-plugin-host.exe", 30),
-        3: ProcessRow(2, r"C:\private\node.exe", 10),
+        3: ProcessRow(2, r"C:\private\node.exe", 30),
         4: ProcessRow(2, "conhost.exe", 31),
         5: ProcessRow(0, "unrelated.exe", 5),
+        6: ProcessRow(1, "old-session.exe", 10),
+        7: ProcessRow(6, "old-session-child.exe", 40),
+        8: ProcessRow(2, "older-than-current-host.exe", 25),
+        9: ProcessRow(1, "unknown-start.exe"),
     }
     server = ProductServer(Path("junban-server.exe"), Path("junban-plugin-host.exe"), ROOT, ROOT)
     server.process = Mock(pid=1)
@@ -656,8 +667,8 @@ def self_check() -> None:
         else:
             raise AssertionError("unexpected descendants passed exact composition")
         sample.assert_called_once()
-    assert [row["pid"] for row in diagnostic] == [1, 2, 3, 4]
-    assert diagnostic[2] == {"pid": 3, "ppid": 2, "image": "node.exe", "created_utc_ticks": 10}
+    assert [row["pid"] for row in diagnostic] == [1, 2, 3, 4, 9]
+    assert diagnostic[2] == {"pid": 3, "ppid": 2, "image": "node.exe", "created_utc_ticks": 30}
     assert diagnostic[3]["image"] == "conhost.exe"
     print("Phase 7 reference matrix self-check passed")
 

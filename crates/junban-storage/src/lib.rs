@@ -4207,8 +4207,8 @@ fn run_worker(
                     [],
                     |row| {
                         Ok(junban_app::SupportCounts {
-                            tasks: row.get(0)?,
-                            plugins: row.get(1)?,
+                            tasks: row.get::<_, i64>(0)?.cast_unsigned(),
+                            plugins: row.get::<_, i64>(1)?.cast_unsigned(),
                         })
                     },
                 );

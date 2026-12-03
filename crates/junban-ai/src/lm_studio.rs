@@ -1,5 +1,7 @@
 //! Explicit native LM Studio operations. Never start a server or download a model.
 
+use std::time::Duration;
+
 use reqwest::RequestBuilder;
 use serde::Deserialize;
 use serde_json::json;
@@ -108,8 +110,11 @@ impl ProviderRuntime {
             }
         };
         // Exactly one effectful request, even if LM Studio accepts it and then disconnects.
-        let reply: serde_json::Value =
-            native_json(client.post(format!("{url}/{path}")).json(&body), run).await?;
+        let mut request = client.post(format!("{url}/{path}")).json(&body);
+        if load {
+            request = request.timeout(Duration::from_secs(120));
+        }
+        let reply: serde_json::Value = native_json(request, run).await?;
         let id = reply["instance_id"].as_str().filter(|id| !id.is_empty());
         if id.is_none()
             || (load && reply["status"] != "loaded")

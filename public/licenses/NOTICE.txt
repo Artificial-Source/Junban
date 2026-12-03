@@ -86,13 +86,15 @@ pins their upstream revisions, terms, sizes and digests and verifies downloads.
 It records Piper model MIT/LJ Speech source data public domain, Kokoro Apache-2.0,
 and Whisper MIT. This says nothing about other available voices' model cards.
 
-Separate plugin distribution
-----------------------------
-The signed import-typescript 0.1.0 reference guest is distributed separately
-from the renderer in the reference plugin registry. Its bytes contain a Mozilla
-js/src/vm/JSContext.cpp path and StarlingMonkey markers. Its ComponentizeJS
-0.22.0 recipe pins StarlingMonkey, which selects a particular SpiderMonkey
-build/tag. JSContext.cpp is MPL-2.0; StarlingMonkey's own license is in
+Plugin guest in the bundled registry
+------------------------------------
+The signed import-typescript 0.1.0 guest is not a renderer voice asset. Its
+registry package is also embedded verbatim for offline use in the server,
+CLI, MCP and desktop executables, not in the sibling plugin-host executable.
+The guest contains a Mozilla js/src/vm/JSContext.cpp path and StarlingMonkey
+markers. Its ComponentizeJS 0.22.0 recipe pins StarlingMonkey, which selects
+a particular SpiderMonkey build/tag. JSContext.cpp is MPL-2.0; StarlingMonkey's
+own license is in
 StarlingMonkey.txt. See MPL-2.0.txt and the pinned Firefox source in sources.json,
 including toolkit/content/license.html for file-specific terms. There is no
 Piper/eSpeak dependency identified in this guest. The developer tool's npm

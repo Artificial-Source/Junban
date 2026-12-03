@@ -1,0 +1,280 @@
+source_at_543b02a9ee	primary_authority	claim_or_example	fenced_lines
+README.md:1-4	docs/user-guide.md	First-day scope	-
+README.md:5-6	tests/e2e/product-visual.spec.ts	Dated Today screenshot; opt-in CAPTURE_PRODUCT_VISUAL=1, not a golden	-
+README.md:7-24	docs/setup.md	Source checkout, build, browser and restart; clone revision caveat	13-19
+README.md:25-26	goals/rust-rewrite/evidence/phase-8-desktop.md	Published source and desktop receipt	-
+README.md:27-30	tests/e2e/product-capture.spec.ts	Capture, due date and undo	-
+README.md:31-32	tests/e2e/product-backup.spec.ts	Create and check a backup	-
+README.md:33-36	crates/junban-mcp/src/resources.rs	Scoped today read	-
+README.md:37-40	docs/plugin-authoring-for-ai.md	Author prompt and host placement	-
+README.md:41-49	docs/security.md	Workspace, provider and extension boundaries	-
+README.md:50-53	goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json	Historical cgroup result, not a current measurement	-
+README.md:54-57	goals/rust-rewrite/evidence/audit-closeout.md	Bundled assets and distribution hold	-
+README.md:58-58	CONTRIBUTING.md	Start contributing	-
+AGENTS.md:1-26	goals/rust-rewrite/execplan.md	Phase, constraints and validation mandate	-
+AGENTS.md:27-32	PLANS.md	Plan and review	-
+AGENTS.md:33-43	Cargo.toml	Workspace structure	-
+AGENTS.md:44-46	goals/rust-rewrite/execplan.md	Validation posture	-
+CLAUDE.md:1-8	goals/rust-rewrite/execplan.md	Product direction	-
+CLAUDE.md:9-14	goals/rust-rewrite/evidence/baseline-memory.md	Legacy/feasibility comparison	-
+CLAUDE.md:15-37	AGENTS.md	Product constraints and contributor method	-
+CONTRIBUTING.md:1-11	goals/rust-rewrite/execplan.md	Phase and scope	-
+CONTRIBUTING.md:12-15	.github/workflows/ci.yml	Compiler, package manager, build requirements	-
+CONTRIBUTING.md:16-17	.github/workflows/desktop.yml	Native SDKs	-
+CONTRIBUTING.md:18-21	docs/setup.md	Run an isolated owner	-
+CONTRIBUTING.md:22-22	scripts/check-docs.mjs	Docs edit check	-
+CONTRIBUTING.md:23-23	src/ui/components/TaskInput.test.tsx	Capture test	-
+CONTRIBUTING.md:24-25	scripts/contract.mjs	Focused Rust and intentional contract regeneration	-
+CONTRIBUTING.md:26-27	.github/workflows/ci.yml	PR checks and headless exclusion	-
+CONTRIBUTING.md:28-29	playwright.config.ts	Playwright project; optional signed author directory	-
+CONTRIBUTING.md:30-31	.github/workflows/desktop.yml	Native recipe and output path	-
+CONTRIBUTING.md:32-38	PLANS.md	PR evidence	-
+CONTRIBUTING.md:39-41	SECURITY.md	Private reporting	-
+docs/README.md:1-8	docs/setup.md	Starting path	-
+docs/README.md:9-16	docs/user-guide.md	Operator navigation (exact destinations in the links)	-
+docs/README.md:17-20	CONTRIBUTING.md	Contributor navigation	-
+docs/README.md:21-22	goals/rust-rewrite/evidence/wave-4-product.md	Product receipts	-
+docs/README.md:23-23	SECURITY.md	Private reporting	-
+docs/accessibility.md:1-11	docs/accessibility.md	Normative expectations; not a new accessibility certification	-
+docs/accessibility.md:12-13	src/ui/app/shellIsolation.ts	Dialog isolation	-
+docs/accessibility.md:14-15	tests/e2e/axe.spec.ts	Accessible names and landmark validation	-
+docs/accessibility.md:16-17	tests/e2e/workspace-quality.spec.ts	List keyboard interaction	-
+docs/accessibility.md:18-18	src/ui/app/shortcutGate.ts	Input composition and global shortcuts	-
+docs/accessibility.md:19-21	tests/e2e/product-shell.spec.ts	Mobile shell and status	-
+docs/accessibility.md:22-24	playwright.config.ts	Accessibility projects	-
+docs/accessibility.md:25-29	PLANS.md	Review ownership	-
+docs/ai-and-voice.md:1-17	src/ui/views/settings/ai/AiTab.tsx	Features and opt-in defaults	-
+docs/ai-and-voice.md:18-55	crates/junban-ai/src/registry.rs	Provider configuration and capabilities	-
+docs/ai-and-voice.md:56-65	crates/junban-storage/src/ai_secrets.rs	Credentials outside SQLite	-
+docs/ai-and-voice.md:66-80	crates/junban-server/src/ai_chat.rs	Streaming chat and tool requests	-
+docs/ai-and-voice.md:81-99	crates/junban-server/src/ai_approval_dispatch.rs	Tool approval	-
+docs/ai-and-voice.md:100-105	crates/junban-server/src/ai_tool_registry.rs	Scheduling tools	-
+docs/ai-and-voice.md:106-111	crates/junban-server/src/routes_ai_turns.rs	Terminal runs and cancellation	-
+docs/ai-and-voice.md:112-131	src/ui/views/settings/voice/VoiceTab.tsx	Modes, providers, microphone	-
+docs/ai-and-voice.md:132-152	src/ui/voice/local/manifest.ts	Pinned local speech packages	-
+docs/ai-and-voice.md:153-160	src/ui/voice/vad-session.ts	Microphone/VAD lifecycle	-
+docs/ai-and-voice.md:161-175	scripts/check-runtime-boundary.mjs	Runtime topology diagram (browser/server/worker); not a memory measurement	163-170
+docs/ai-and-voice.md:176-181	src/ui/views/settings/ai/useAiConfigController.ts	Save/configuration remedies	-
+docs/ai-and-voice.md:182-182	crates/junban-ai/src/url_policy.rs	Custom provider URL	-
+docs/ai-and-voice.md:183-183	crates/junban-server/src/ai_approval_dispatch.rs	No mutation before approval	-
+docs/ai-and-voice.md:184-184	crates/junban-server/src/routes_ai_turns.rs	Wait for terminal cancellation	-
+docs/ai-and-voice.md:185-185	crates/junban-server/src/speech_runtime.rs	Speech configuration/capacity	-
+docs/ai-and-voice.md:186-186	src/ui/views/settings/voice/MicrophoneSelector.tsx	Microphone access	-
+docs/ai-and-voice.md:187-187	src/ui/voice/local/verified-model-cache.ts	Remove and re-verify local package	-
+docs/ai-and-voice.md:188-188	src/ui/voice/voice-runtime.ts	Local TTS playback	-
+docs/ai-and-voice.md:189-189	crates/junban-storage/src/backup_ops.rs	Restored backup excludes credentials	-
+docs/ai-and-voice.md:190-191	scripts/check-local-voice-assets.mjs	Browser-only local models and support files	-
+docs/ai-and-voice.md:192-204	docs/security.md	Egress and disclosure boundaries	-
+docs/architecture.md:1-10	goals/rust-rewrite/execplan.md	Design intent	-
+docs/architecture.md:11-21	Cargo.toml	Repository layout diagram and crate membership	13-20
+docs/architecture.md:22-23	src/ui/api/client.ts	Renderer HTTP client	-
+docs/architecture.md:24-27	Cargo.toml	Crate dependency graph	-
+docs/architecture.md:28-28	crates/junban-domain/Cargo.toml	Crate boundary: junban-domain	-
+docs/architecture.md:29-29	crates/junban-storage/Cargo.toml	Crate boundary: junban-storage	-
+docs/architecture.md:30-30	crates/junban-app/Cargo.toml	Crate boundary: junban-app	-
+docs/architecture.md:31-31	crates/junban-server/Cargo.toml	Crate boundary: junban-server	-
+docs/architecture.md:32-32	crates/junban-cli/Cargo.toml	Crate boundary: junban-cli	-
+docs/architecture.md:33-33	crates/junban-mcp/Cargo.toml	Crate boundary: junban-mcp	-
+docs/architecture.md:34-34	crates/junban-ai/Cargo.toml	Crate boundary: junban-ai	-
+docs/architecture.md:35-35	crates/junban-plugin-sdk/Cargo.toml	Crate boundary: junban-plugin-sdk	-
+docs/architecture.md:36-36	crates/junban-plugin-host/Cargo.toml	Crate boundary: junban-plugin-host	-
+docs/architecture.md:37-38	src-tauri/Cargo.toml	Crate boundary: junban-desktop	-
+docs/architecture.md:39-44	Cargo.toml	Crate layering	-
+docs/architecture.md:45-45	crates/junban-storage/src/ai_secrets.rs	Private credential storage	-
+docs/architecture.md:46-47	src/ui/voice/local/manifest.ts	Local model boundary	-
+docs/architecture.md:48-51	crates/junban-storage/src/lib.rs	Single profile owner	-
+docs/architecture.md:52-53	crates/junban-server/src/hosted_owner.rs	Hosted ownership and shutdown	-
+docs/architecture.md:54-55	crates/junban-server/src/http_listener.rs	Listener policy	-
+docs/architecture.md:56-57	src-tauri/src/shell.rs	Desktop startup	-
+docs/architecture.md:58-59	crates/junban-server/src/authz.rs	Principals	-
+docs/architecture.md:60-63	crates/junban-storage/src/lib.rs	Worker, publication and profile state	-
+docs/architecture.md:64-67	scripts/contract.mjs	OpenAPI and TS generation	-
+docs/architecture.md:68-69	crates/junban-server/src/sse.rs	Event replay	-
+docs/architecture.md:70-71	crates/junban-server/src/reminder_wake.rs	Reminder wake coordinator	-
+docs/architecture.md:72-77	crates/junban-server/src/ai_response_actions.rs	Durable response actions	-
+docs/architecture.md:78-79	crates/junban-server/src/ai_approval_dispatch.rs	AI approval	-
+docs/architecture.md:80-86	scripts/check-release-graph.mjs	Production/QA graph	-
+docs/architecture.md:87-90	crates/junban-plugin-sdk/src/authority.rs	Portable plugin authority	-
+docs/architecture.md:91-92	crates/junban-server/src/plugin_host_process.rs	Parent/child ownership	-
+docs/architecture.md:93-94	crates/junban-plugin-host/Cargo.toml	Wasmtime dependency	-
+docs/architecture.md:95-96	crates/junban-server/src/routes_plugins.rs	Operator plugin routes	-
+docs/architecture.md:97-100	.github/workflows/ci.yml	Dependency policy gates	-
+docs/backup-restore.md:1-6	src/ui/views/settings/data/BackupSection.tsx	Create/download and validate	-
+docs/backup-restore.md:7-7	crates/junban-storage/src/backup_ops.rs	Backup contents and exclusions	-
+docs/backup-restore.md:8-15	tests/e2e/product-backup.spec.ts	Check without replacement; confirm restore	-
+docs/backup-restore.md:16-17	crates/junban-server/src/maintenance.rs	Restart required	-
+docs/backup-restore.md:18-26	tests/e2e/product-backup.spec.ts	Restore in disposable workspace and inspect sentinel	21-23
+docs/backup-restore.md:27-28	crates/junban-server/src/routes/recovery.rs	Recovery-only route	-
+docs/backup-restore.md:29-29	crates/junban-storage/src/transfer_ops.rs	Partial transfer instead of restore	-
+docs/cli.md:1-4	crates/junban-cli/Cargo.toml	Build and locate CLI	-
+docs/cli.md:5-20	crates/junban-cli/src/commands/task.rs	Add, search, complete, undo with exact IDs	9-15
+docs/cli.md:21-36	crates/junban-cli/src/discovery.rs	Profile targeting, busy owner, loopback verification	-
+docs/cli.md:37-55	crates/junban-cli/src/catalog/mod.rs	Offline catalog, wrapper schemas and compact JSON example	39-46; 50-52
+docs/cli.md:56-57	crates/junban-cli/src/executor.rs	Artifact destination and overwrite	-
+docs/cli.md:58-59	crates/junban-domain/src/text_import.rs	Markdown v2/CRLF	-
+docs/cli.md:60-96	crates/junban-cli/src/main.rs	Ergonomic subcommands and flags	85-93
+docs/cli.md:97-106	crates/junban-cli/src/commands/data.rs	Preview and apply by fingerprint	101-105
+docs/cli.md:107-120	crates/junban-cli/src/main.rs	JSON output, arguments and exit codes	-
+docs/cli.md:121-128	crates/junban-domain/src/values.rs	IDs, civil dates and instants	-
+docs/cli.md:129-142	crates/junban-cli/src/catalog/wrappers.rs	Destructive confirmations	-
+docs/cli.md:143-151	crates/junban-cli/src/auth.rs	Scoped files, issuing and revocation	147-150
+docs/cli.md:152-162	crates/junban-cli/src/commands/server.rs	Rotation and restart	-
+docs/cli.md:163-164	crates/junban-cli/src/commands/data.rs	Confirmed restore	-
+docs/cli.md:165-168	crates/junban-cli/src/session.rs	Troubleshooting connection/session selection	-
+docs/cli.md:169-169	crates/junban-cli/src/error.rs	Profile busy	-
+docs/cli.md:170-170	crates/junban-cli/src/discovery.rs	Cleartext off loopback	-
+docs/cli.md:171-171	crates/junban-cli/src/session.rs	Explicit credential file required	-
+docs/cli.md:172-172	crates/junban-cli/src/commands/mod.rs	Missing confirmation	-
+docs/cli.md:173-173	crates/junban-cli/src/executor.rs	Existing output, overwrite	-
+docs/cli.md:174-178	crates/junban-cli/tests/cli_wave2.rs	Redirect, rotation and ambiguous restore receipts	-
+docs/engineering-practices.md:1-8	https://google.github.io/eng-practices/review/reviewer/standard.html	Review standard	-
+docs/engineering-practices.md:9-10	https://google.github.io/eng-practices/review/reviewer/looking-for.html	Review criteria	-
+docs/engineering-practices.md:11-15	https://google.github.io/eng-practices/review/developer/small-cls.html	Change size	-
+docs/engineering-practices.md:16-27	AGENTS.md	Local engineering policy	-
+docs/engineering-practices.md:28-34	goals/rust-rewrite/execplan.md	Phase acceptance	-
+docs/engineering-practices.md:35-40	scripts/check-runtime-boundary.mjs	No Node runtime	-
+docs/engineering-practices.md:41-44	PLANS.md	Review selection	-
+docs/engineering-practices.md:45-56	Cargo.toml	Rust workspace constraints	-
+docs/engineering-practices.md:57-62	docs/engineering-practices.md	Ownership-based split policy	-
+docs/engineering-practices.md:63-68	.github/workflows/ci.yml	Clippy, fmt and lint policy	-
+docs/engineering-practices.md:69-72	docs/engineering-practices.md	Async review policy	-
+docs/engineering-practices.md:73-75	CONTRIBUTING.md	Focused contributor loop	-
+docs/mcp.md:1-7	crates/junban-mcp/Cargo.toml	Build and locate stdio runtime	-
+docs/mcp.md:8-15	crates/junban-cli/src/auth.rs	Create private scoped credential	10-12
+docs/mcp.md:16-17	crates/junban-mcp/src/main.rs	Local command versus HTTP	-
+docs/mcp.md:18-37	https://modelcontextprotocol.io/docs/develop/connect-local-servers	Claude Desktop configuration JSON	22-36
+docs/mcp.md:38-49	https://developers.openai.com/codex/mcp/	Codex TOML and /mcp	42-46
+docs/mcp.md:50-53	crates/junban-mcp/src/resources.rs	Read today	-
+docs/mcp.md:54-60	crates/junban-cli/src/auth.rs	List and revoke	56-59
+docs/mcp.md:61-66	crates/junban-cli/src/session.rs	Operator discovery vs explicit scoped server	-
+docs/mcp.md:67-84	crates/junban-mcp/src/server.rs	Live authority and scope errors	-
+docs/mcp.md:85-106	crates/junban-mcp/src/resources.rs	Resource URI and template catalogue	-
+docs/mcp.md:107-116	crates/junban-mcp/src/prompts.rs	Bounded prompt calls	-
+docs/mcp.md:117-122	crates/junban-mcp/src/tools.rs	Capability filtering and size bounds	-
+docs/mcp.md:123-131	crates/junban-cli/src/catalog/mod.rs	Exact-ID tool examples and schemas	-
+docs/mcp.md:132-135	crates/junban-mcp/src/tools.rs	Export destination and progress	-
+docs/mcp.md:136-142	crates/junban-mcp/src/server.rs	EOF, cancellation and stdio	-
+docs/mcp.md:143-148	.agents/skills/junban/SKILL.md	Agent surface policy	-
+docs/performance.md:1-4	goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md	Warm and peak ceilings	-
+docs/performance.md:5-17	goals/rust-rewrite/evidence/baseline-memory.md	Historical comparator	-
+docs/performance.md:18-27	scripts/bench-hosted-server.py	Hosted phase1 harness, prerequisites and flags	-
+docs/performance.md:28-34	package.json	Build production assets	30-33
+docs/performance.md:35-72	scripts/bench-hosted-server.py	Full five-sample and quick protocols	37-42; 46-48; 66-69
+docs/performance.md:73-119	scripts/bench-hosted-server.py	Scale mode, fresh seed, latency, budget and self-check	81-85; 89-96; 100-102
+docs/performance.md:120-121	goals/rust-rewrite/evidence/phase-2-scale-bench.json	Historical scale result	-
+docs/performance.md:122-135	scripts/bench-hosted-server.py	Quick scale and self-check	124-127; 131-134
+docs/performance.md:136-168	scripts/bench-hosted-server.py	Temporal mode and sample protocol	142-152; 162-165
+docs/performance.md:169-170	goals/rust-rewrite/evidence/phase-3-temporal-bench.json	Historical temporal result	-
+docs/performance.md:171-209	scripts/bench-hosted-server.py	Phase 4 transfer suite and optional quick smoke	177-187; 205-208
+docs/performance.md:210-215	scripts/check-phase5-conformance.py	Cross-surface fixture comparison	-
+docs/performance.md:216-253	scripts/check-phase5-automation-budget.py	Phase 5 automation and non-authoritative quick	226-231; 239-243; 249-252
+docs/performance.md:254-265	scripts/check-phase5-conformance.py	Historical schema-v6 conformance	258-262
+docs/performance.md:266-282	scripts/check-phase6-disabled-matched-release.py	Matched release vs historical parent; separate source checkouts	272-277
+docs/performance.md:283-299	scripts/check-phase6-enabled-benchmark.py	Enabled local fixture and prerequisites	287-296
+docs/performance.md:300-316	scripts/check-phase7-sdk-matched-release.py	SDK matched-release collector	306-313
+docs/performance.md:317-320	scripts/calibrate-phase7-slice2e-cgroup.py	Linux-only active calibration	-
+docs/performance.md:321-329	https://github.com/Artificial-Source/Junban/actions/runs/31629776892	Historical calibration receipt	-
+docs/performance.md:330-345	scripts/check-phase7-wave5-performance.py	Wave 5 integrated closure and preliminary smoke	334-342
+docs/performance.md:346-355	https://github.com/Artificial-Source/Junban/actions/runs/31770557554	Historical accepted campaign	-
+docs/performance.md:356-361	goals/rust-rewrite/evidence/phase-8-desktop.md	Physical desktop PSS protocol (not hosted cgroup)	-
+docs/performance.md:362-403	scripts/measure-product-costs.mjs	Matched product instrument; --smoke is not evidence	377-379
+docs/performance.md:404-413	scripts/bench-hosted-server.py	Separate historical checkout per hosted measurement	409-412
+docs/performance.md:414-436	goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json	Projected public fields, not raw host or keys	417-428
+docs/performance.md:437-458	goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md	Optimized cgroup protocol and phase expectations	-
+docs/plugin-authoring-for-ai.md:1-32	crates/junban-plugin-sdk/wit/plugin.wit	Author prompt and supported public capabilities	-
+docs/plugin-authoring-for-ai.md:33-43	rust-toolchain.toml	Supported host and workspace compiler	-
+docs/plugin-authoring-for-ai.md:44-56	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	Unsigned versus signed handoff; build artifact CLI	47-55
+docs/plugin-authoring-for-ai.md:57-60	crates/junban-server/src/plugin_host_process.rs	Matching optimized binary placement	-
+docs/plugin-authoring-for-ai.md:61-77	plugins/templates/rust/Cargo.toml	Copy, audit and build a locked standalone Rust guest	63-76
+docs/plugin-authoring-for-ai.md:78-81	plugins/templates/rust/src/lib.rs	Guest and pending-title example	-
+docs/plugin-authoring-for-ai.md:82-102	plugins/templates/typescript/package.json	Copy and build TS; generated types and component inspection	84-95
+docs/plugin-authoring-for-ai.md:103-105	crates/junban-plugin-sdk/src/source_manifest.rs	Changing identities and manifest	-
+docs/plugin-authoring-for-ai.md:106-110	crates/junban-plugin-sdk/wit/plugin.wit	Canonical guest ABI	-
+docs/plugin-authoring-for-ai.md:111-135	crates/junban-plugin-sdk/src/authority.rs	Map declared WIT imports to allowed capabilities	-
+docs/plugin-authoring-for-ai.md:136-160	crates/junban-plugin-sdk/src/artifact.rs	Pack, derive public key, verify and delete temporary seed	140-157
+docs/plugin-authoring-for-ai.md:161-224	plugins/templates/smoke.py	Isolated package smoke, render/act/disable/uninstall	167-193; 197-221
+docs/plugin-authoring-for-ai.md:225-248	crates/junban-server/src/routes_plugins.rs	Manual operator: inspect, signer, policy, install, grant, enable, remove	-
+docs/plugin-authoring-for-ai.md:249-253	crates/junban-plugin-sdk/src/artifact.rs	Custody	-
+docs/plugin-authoring-for-ai.md:254-255	crates/junban-plugin-sdk/src/component.rs	Imported signatures and forbidden imports	-
+docs/plugin-authoring-for-ai.md:256-256	plugins/templates/typescript/package.json	JCO bindings and type checks	-
+docs/plugin-authoring-for-ai.md:257-257	crates/junban-server/src/routes_plugins.rs	403 operator scope, 409 confirmation	-
+docs/plugin-authoring-for-ai.md:258-258	crates/junban-server/src/plugin_runtime.rs	Grant or contribution fence conflicts	-
+docs/plugin-authoring-for-ai.md:259-259	crates/junban-plugin-sdk/src/source_manifest.rs	Inspection or signing validation	-
+docs/plugin-authoring-for-ai.md:260-260	crates/junban-server/src/plugin_host_process.rs	Matching adjacent plugin host	-
+docs/plugin-authoring-for-ai.md:261-262	plugins/templates/smoke.py	Check terminal command outcome	-
+docs/plugin-authoring-for-ai.md:263-270	crates/junban-plugin-sdk/src/package.rs	Evidence for unsigned vs signed delivery	-
+docs/plugins.md:1-11	tests/e2e/workspace-quality.spec.ts	Browse and use offline Pomodoro	-
+docs/plugins.md:12-27	scripts/check-phase7-plugin-artifacts.py	Three signed packages; offline identity and include table	22-24
+docs/plugins.md:28-39	crates/junban-server/src/routes_plugins.rs	Review/inspect/install with six confirmations	-
+docs/plugins.md:40-43	crates/junban-plugin-sdk/src/registry.rs	Bundled provenance	-
+docs/plugins.md:44-47	crates/junban-server/src/plugin_runtime.rs	Restricted Mode and enable	-
+docs/plugins.md:48-57	crates/junban-plugin-sdk/src/graph.rs	Dependency activation	-
+docs/plugins.md:58-63	crates/junban-server/src/plugin_runtime.rs	Disable/retry/uninstall	-
+docs/plugins.md:64-71	crates/junban-storage/src/backup_ops.rs	Restore excludes packages and credentials	-
+docs/plugins.md:72-77	crates/junban-server/src/routes_plugins.rs	Operator HTTP boundary	-
+docs/plugins.md:78-83	crates/junban-plugin-sdk/wit/plugin.wit	Plugin world	-
+docs/plugins.md:84-103	scripts/check-phase7-reference-matrix.py	Exact Rust builds and host-specific equality	88-98
+docs/plugins.md:104-118	plugins/reference/import-typescript/build.mjs	TS needs separate npm/Node; fresh structure vs retained bytes	108-113
+docs/plugins.md:119-149	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	Artifact subcommands, public verification, include check	123-126; 130-148
+docs/plugins.md:150-159	crates/junban-plugin-sdk/src/artifact.rs	Signing and custody restrictions	-
+docs/plugins.md:160-160	goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md	Separate registry ceremony	-
+docs/security.md:1-12	AGENTS.md	Standing product constraints	-
+docs/security.md:13-19	crates/junban-server/src/http_listener.rs	Hosted listener limits, Host and origin boundary	-
+docs/security.md:20-21	crates/junban-server/src/credentials.rs	Secrets, rotation and principals	-
+docs/security.md:22-23	crates/junban-server/src/authz.rs	Authenticated principal scopes	-
+docs/security.md:24-24	crates/junban-server/src/sse.rs	Stream revalidation	-
+docs/security.md:25-27	crates/junban-server/src/routes.rs	HTTP surface and bounded bodies	-
+docs/security.md:28-29	crates/junban-server/src/http_listener.rs	Header deadlines and admitted sockets	-
+docs/security.md:30-30	crates/junban-storage/src/lib.rs	Single bounded writer and workspace revision	-
+docs/security.md:31-32	crates/junban-server/src/maintenance.rs	Transfer admission and restart	-
+docs/security.md:33-34	src/ui/api/client.ts	URL fragment versus public static shell	-
+docs/security.md:35-36	crates/junban-server/src/routes/recovery.rs	Recovery while owner protects DB	-
+docs/security.md:37-38	src/ui/views/settings/HostedTab.tsx	Custom versus immutable hosts	-
+docs/security.md:39-42	src-tauri/src/shell.rs	Desktop bearer and hosted access	-
+docs/security.md:43-44	src-tauri/src/shell/views.rs	Owned native webview and microphone	-
+docs/security.md:45-50	crates/junban-storage/src/private_windows.rs	Private Windows directories, files and replacement	-
+docs/security.md:51-52	crates/junban-server/src/hosted_owner.rs	Runtime discovery metadata	-
+docs/security.md:53-54	crates/junban-storage/src/private_windows.rs	Windows platform policy and ABI	-
+docs/security.md:55-55	crates/junban-storage/src/ai_secrets.rs	Provider secrets excluded from backups	-
+docs/security.md:56-58	crates/junban-server/src/ai_response_actions.rs	Response preflight and durable action replay	-
+docs/security.md:59-59	crates/junban-server/src/ai_approval_dispatch.rs	Tool approval	-
+docs/security.md:60-60	crates/junban-ai/src/url_policy.rs	Provider origins	-
+docs/security.md:61-61	src/ui/voice/local/verify-fetch.ts	Verified browser model downloads	-
+docs/security.md:62-62	crates/junban-server/src/diagnostics.rs	Redaction	-
+docs/security.md:63-66	crates/junban-server/src/credentials.rs	Scoped automation secrets	-
+docs/security.md:67-70	crates/junban-server/src/plugin_host_process.rs	Adjacent child activation, boundaries and shutdown	-
+docs/security.md:71-74	crates/junban-plugin-host/src/lib.rs	Runtime store and imports	-
+docs/security.md:75-76	crates/junban-server/src/plugin_callbacks.rs	Host authority	-
+docs/security.md:77-78	crates/junban-storage/src/backup_ops.rs	Restore revokes active runtime and excludes packages	-
+docs/security.md:79-80	crates/junban-plugin-sdk/src/artifact.rs	Private signer restrictions	-
+docs/security.md:81-84	plugins/reference/import-typescript/package-lock.json	Current toolchain lock, distinct from historical lock	-
+docs/security.md:85-86	plugins/reference/import-typescript/component-provenance.json	Immutable prior signed component receipt	-
+docs/security.md:87-93	.github/workflows/ci.yml	Pinned tools and mandatory checks	-
+docs/security.md:94-96	SECURITY.md	Private reporting	-
+docs/setup.md:1-6	.github/workflows/desktop.yml	Five platform architectures and unsigned packages	-
+docs/setup.md:7-8	scripts/desktop-package/provenance.py	OS digest commands and independent hash comparison	-
+docs/setup.md:9-14	scripts/desktop-package/install.py	Native package install destinations	-
+docs/setup.md:15-16	goals/rust-rewrite/evidence/phase-8-desktop.md	Signing/notarization limitations	-
+docs/setup.md:17-18	tests/e2e/product-capture.spec.ts	First task	-
+docs/setup.md:19-20	src-tauri/src/shell/tray.rs	Tray and quit; unsafe placement uses reinstall	-
+docs/setup.md:21-27	install.sh	Linux source artifacts and systemd installation	-
+docs/setup.md:28-39	scripts/linux-install/junban-web	Launcher start, status, alternate port, stop and persistence	28-34
+docs/setup.md:40-43	uninstall.sh	Removal and upgrade without data loss	-
+docs/setup.md:44-54	crates/junban-server/src/main.rs	Build and start hosted server; Windows suffix	48-53
+docs/setup.md:55-60	src/ui/components/ConnectionScreen.tsx	Fragment credential and first connection	-
+docs/setup.md:61-62	crates/junban-server/src/hosted_owner.rs	Profile location and hosted lifetime	-
+docs/setup.md:63-66	https://tailscale.com/docs/reference/tailscale-cli/serve	Existing Serve route and private HTTPS access; never Funnel	-
+docs/setup.md:67-67	src/ui/views/settings/HostedTab.tsx	Desktop host allowlist	-
+docs/setup.md:68-74	crates/junban-server/src/main.rs	Explicit hosted --host	71-73
+docs/setup.md:75-80	https://tailscale.com/docs/reference/tailscale-cli/serve	Start/disable matching Serve exposure	-
+docs/setup.md:81-90	crates/junban-storage/src/lib.rs	OS data locations and owner isolation	-
+docs/setup.md:91-92	docs/backup-restore.md	Preserve data and stop before upgrade	-
+docs/setup.md:93-93	crates/junban-storage/src/migration.rs	Pre-migration copies versus complete backups; relation repair	-
+docs/user-guide.md:1-4	tests/e2e/product-capture.spec.ts	Provisional task metadata and literal undo	-
+docs/user-guide.md:5-6	tests/e2e/rc-presets.spec.ts	Workspace presets	-
+docs/user-guide.md:7-8	src/ui/views/Board.tsx	Task organization and board movement	-
+docs/user-guide.md:9-10	src/ui/views/Today.tsx	Due/overdue and route choice	-
+docs/user-guide.md:11-12	src/ui/views/Timeblocking.tsx	Auto-schedule	-
+docs/user-guide.md:13-14	tests/e2e/product-planning.spec.ts	Task Jar and planning	-
+docs/user-guide.md:15-16	crates/junban-storage/src/undo_ops.rs	Undo a completion	-
+docs/user-guide.md:17-17	docs/backup-restore.md	Save and rehearse a backup	-

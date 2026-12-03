@@ -1,0 +1,4 @@
+platform	fresh_bytes	fresh_sha256	retained_bytes	imports	exports	wasi	comparison
+Linux x64	14975475	2a5d5b92172f9cd02ddb971fadcf67ac3ded4930bc439c6dd9935b1aad8904d8	14975434	junban:plugin/types@0.1.0	junban:plugin/guest@0.1.0	disabled-all	structural-not-byte
+macOS arm64	14987891	e6fe1c29f8beb51c20758d6a25f28bded1dab61981bb13d2a304c268c8281044	14975434	junban:plugin/types@0.1.0	junban:plugin/guest@0.1.0	disabled-all	structural-not-byte
+Windows x64	15002124	29a0d322fe142f93c637577e34870a9ba2b0dac9e4bdc382a46c5e29efe0d412	14975434	junban:plugin/types@0.1.0	junban:plugin/guest@0.1.0	disabled-all	structural-not-byte

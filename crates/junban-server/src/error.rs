@@ -85,6 +85,13 @@ impl ApiError {
                 false,
                 request_id,
             ),
+            AppError::UnsupportedPluginImport(import) => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_plugin_import",
+                import.to_string(),
+                false,
+                request_id,
+            ),
             AppError::ImportFingerprintMismatch => Self::new(
                 StatusCode::CONFLICT,
                 "conflict",

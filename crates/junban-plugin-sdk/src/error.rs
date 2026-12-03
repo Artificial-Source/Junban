@@ -1,7 +1,61 @@
 use thiserror::Error;
+use wasmparser::names::{ComponentName, ComponentNameKind, KebabStr};
 
-/// Stable, bounded package-inspection failures. The variants deliberately do not
-/// retain untrusted package, component, signature, key, or parser text.
+/// Safe to show to the operator: retain only bounded WIT identifiers, never
+/// parser diagnostics, signatures or arbitrary strings from the component.
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
+#[error("{0}")]
+pub struct HostImportError(String);
+
+impl HostImportError {
+    const NAME_BYTES_MAX: usize = 128;
+
+    pub(crate) fn missing_interface(name: &str) -> Self {
+        // ComponentName validates the WIT path but defers the version check.
+        let named = name.len() <= Self::NAME_BYTES_MAX
+            && (KebabStr::new(name).is_some()
+                || (name
+                    .split_once('@')
+                    .is_none_or(|(_, v)| semver::Version::parse(v).is_ok())
+                    && ComponentName::new(name, 0)
+                        .is_ok_and(|n| matches!(n.kind(), ComponentNameKind::Interface(_)))));
+        if named {
+            Self(format!(
+                "This plugin needs `{name}`, which this version of Junban does not provide."
+            ))
+        } else {
+            Self(
+                "This plugin needs a host interface that this version of Junban does not provide."
+                    .into(),
+            )
+        }
+    }
+
+    pub(crate) fn missing_member(interface: &'static str, name: &str) -> Self {
+        if name.len() <= Self::NAME_BYTES_MAX
+            && ComponentName::new(name, 0)
+                .is_ok_and(|n| matches!(n.kind(), ComponentNameKind::Plain(_)))
+        {
+            Self(format!(
+                "This plugin needs `{interface}` (`{name}`), which this version of Junban does not provide."
+            ))
+        } else {
+            Self(format!(
+                "This plugin needs a member of `{interface}` that this version of Junban does not provide."
+            ))
+        }
+    }
+
+    pub(crate) fn incompatible(
+        interface: &'static str,
+        member: &'static str,
+        reason: &'static str,
+    ) -> Self {
+        Self(format!("component import `{interface}/{member}`: {reason}"))
+    }
+}
+
+/// Stable, bounded package-inspection failures.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum SdkError {
     #[error("{format} envelope is truncated")]
@@ -40,12 +94,8 @@ pub enum SdkError {
     ComponentEncoding,
     #[error("component authority is invalid: {field}")]
     ComponentAuthority { field: &'static str },
-    #[error("component import `{interface}/{member}`: {reason}")]
-    ComponentImportAbi {
-        interface: &'static str,
-        member: &'static str,
-        reason: &'static str,
-    },
+    #[error(transparent)]
+    HostImport(#[from] HostImportError),
     #[error("protocol frame is invalid: {field}")]
     Protocol { field: &'static str },
 }

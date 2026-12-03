@@ -30,10 +30,10 @@ struct Args {
     /// Private profile directory (defaults to the same path as junban-server).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
-    /// Explicit server base URL. Requires a credential file; never uses the operator token.
+    /// Connect to this URL using the bearer in the supplied credential file. Use HTTPS off loopback.
     #[arg(long, global = true)]
     server: Option<String>,
-    /// Private credential file for explicit --server targets (or JUNBAN_CREDENTIAL_FILE).
+    /// Bearer file for --server (or JUNBAN_CREDENTIAL_FILE). Give assistants a scoped file, never the profile's access-token.
     #[arg(long, global = true)]
     credential_file: Option<PathBuf>,
     #[command(subcommand)]
@@ -44,7 +44,7 @@ struct Args {
 enum Command {
     /// Show owner connectivity status.
     Status,
-    /// List the shared automation catalog.
+    /// Browse the offline tool catalog; listing tools does not check a connection or permissions.
     Tools {
         #[command(subcommand)]
         action: ToolsCommand,
@@ -123,7 +123,7 @@ enum ToolCommand {
 
 #[derive(Debug, Subcommand)]
 enum TaskCommand {
-    /// List tasks. Today includes overdue tasks; use the list_tasks tool for one exact due date.
+    /// List tasks. Today includes overdue tasks. Use the list_tasks tool for an exact due date or cursor.
     List {
         #[arg(long)]
         view: Option<String>,
@@ -142,6 +142,7 @@ enum TaskCommand {
     Get {
         id: String,
     },
+    /// Add a task with a literal title. Use --due-date YYYY-MM-DD to schedule it.
     Add {
         title: String,
         #[arg(long)]
@@ -192,6 +193,7 @@ enum TaskCommand {
         #[arg(long)]
         confirm: Option<String>,
     },
+    /// Undo a supported change using its receipt's operation ID, not the task ID.
     Undo {
         operation_id: String,
     },
@@ -368,6 +370,10 @@ enum DataCommand {
 
 #[derive(Debug, Subcommand)]
 enum AuthCommand {
+    /// Issue a scoped credential. Choose a new file in a private folder outside the checkout.
+    #[command(
+        after_help = "Read-only example (use your server's profile):\n  junban --data-dir ./data auth create --name assistant --scope read --write-token /absolute/private/assistant.token"
+    )]
     Create {
         #[arg(long = "name")]
         name: String,

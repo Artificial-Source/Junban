@@ -2,7 +2,13 @@
 
 This report distinguishes renderer tests, installed native interaction and operating-system observations. An emulated IPC response, an HTTP write, or a signed updater payload does not prove a native interaction, OS login, or publisher signature respectively. No release is authorized by this report.
 
-## Delivery checks, 2026-12-02
+## Delivery checks, 2026-12-02–03
+
+**Exact-head verification:** use the [PR #36 receipt](https://github.com/Artificial-Source/Junban/pull/36#issuecomment-7370979597) for the branch SHA, tested merge, 13 CI checks, five native package jobs and their raw signed-update reports. A pass requires `updater.json` to say `passed` on **each** target, not just an installer upload or a green workflow. The historical runs below explain the fixes; they are not a substitute for those receipts.
+
+The [Windows ARM64 package job on `ab834d1`](https://github.com/Artificial-Source/Junban/actions/runs/47045805415/job/144045332509) passed. Its [unmodified `updater.json`](desktop/windows-arm64-ab834d1-updater.json) records the rejected signature, cancellation without downloading the installer, and a real upgrade from 0.1.90 to 0.1.91. Only after physical consent requested the payload did the fixture start an Explorer shell on the private desktop. NSIS opened the successor itself. PID 1808 visibly reopened the original task and obtained the installed plugin's `25:00` contribution. Signed B SHA-256: `b04105678c750f0401b4c077c4978f782179f7e45e71fcb08843bd4c91954d48`.
+
+The [Intel Mac on that same head](https://github.com/Artificial-Source/Junban/actions/runs/47045805415/job/144045332536) passed production DMG installation and smoke. GitHub cancelled the job at its 90-minute ceiling during the separate signed updater builds; there was no passed Intel updater report on that run. The Intel cell now has 150 minutes, with identical build, consent, successor and data checks. The other cells keep their 90-minute limit.
 
 On [`dd68303`](https://github.com/Artificial-Source/Junban/actions/runs/46420686185), Linux x64, macOS Intel/ARM64 and Windows x64 passed the installed-package and signed-update workflows. Windows ARM64 passed real default-profile startup, the installed sibling handshake, weak placement and restoration. Signed A requested the feed and displayed the offer and notes; the [ARM64 job](https://github.com/Artificial-Source/Junban/actions/runs/46420686185/job/141855069660) refused to send consent input to a different foreground HWND. Neither a signed B installation nor a visible successor was observed there. These are separate from OS login, real microphone consent and physical-display checks.
 
@@ -17,6 +23,10 @@ The [corrective Linux job](https://github.com/Artificial-Source/Junban/actions/r
 The tuned candidate `4e28b56e` passed [all 13 CI jobs](https://github.com/Artificial-Source/Junban/actions/runs/47031575260), including the release browser scenarios, all three exact-reference jobs and Rust supply-chain checks. The preceding candidate's macOS exact-reference job had failed before running its assertions because the npm registry connection timed out; that check passed on the tuned candidate without changing its inputs or lowering its assertions.
 
 On the hosted Windows ARM64 image, a dedicated input desktop let the [real signed-update trial](https://github.com/Artificial-Source/Junban/actions/runs/47025988307/job/143978907948) click the intended Junban window. Signature rejection and cancellation each preserved both binaries and the task. Valid consent fetched the payload and the old process exited successfully; no successor appeared. A [matched installer diagnostic](https://github.com/Artificial-Source/Junban/actions/runs/47035371974) identified two distinct runner conditions: `WWAHost.exe` held the foreground on the default desktop, and the elevated NSIS `RunAsUser` action on a secondary desktop without an Explorer shell returned 1 without creating its child. The identical action on the default desktop returned 0 and created the child. A window, metadata fetch, installer handoff or old-process exit is not a signed-upgrade pass.
+
+Adding an Explorer shell to the private input desktop restored the [NSIS helper's real child launch](https://github.com/Artificial-Source/Junban/actions/runs/47036149145), but starting it **before consent** did not pass the [installed ARM64 trial on `acf12da`](https://github.com/Artificial-Source/Junban/actions/runs/47036732292/job/144014847484). The accessible Install update control belonged to HWND `918286`; the physical point hit `3014784`. The driver sent no click. That window's owner was not established by the log. The raw `updater.json` said `failed`, with only the pre-update plugin handshake recorded. All [13 ordinary CI jobs](https://github.com/Artificial-Source/Junban/actions/runs/47036732286) passed on that PR head; they do not prove the ARM64 update.
+
+The [Windows exact-reference job on `ab834d1`](https://github.com/Artificial-Source/Junban/actions/runs/47045805538/job/144045154860) recorded zero plugin hosts, as expected, but counted OS session processes as Junban children. The captured Windows creation times show `winlogon.exe` and `csrss.exe` existed **before** the server that reused their recorded parent PID. The matrix now excludes a parent link only if both timestamps are known and the child predates that parent. Equal or unknown times do not omit a candidate; an unexpected real child still fails the check. The focused self-check passed, and replaying that exact snapshot excluded the unrelated process trees without an image-name exemption.
 
 ### Private GPU comparison (not physical-seat proof)
 
@@ -37,7 +47,23 @@ With the physical compositor locked, a private GPU-backed compositor ran the mat
 
 The supported per-view Never setting saved **127.46 MB** against the matched default. The lowest combination saved a further 5.63 MB, not enough to justify global compositing changes or a Wry fork. Cache tuning alone had little effect. The owner’s approximately 250 MB target applies to a settled, correctly rendered main window, not a blank surface, a private benchmark alone or a tray-only owner.
 
-The [full policy measurements](desktop/linux-webkit-gpu-arms.json) and [lowest-combination window captures](desktop/linux-webkit-gpu-combination/frames.json) use the private compositor. The first ordinary build that changed the setting during live navigation [mapped a blank frame](desktop/linux-webkit-late-setting.json), and its [hosted Linux smoke](https://github.com/Artificial-Source/Junban/actions/runs/47031575321/job/143998634427) could not see workspace controls. That build is rejected. Applying the setting before the main window navigates to its original loopback URI kept both seeded rows visible in five alternating ordinary-package launches. The paired default measured **367.53 MB** (366.58–369.05) and the corrected candidate **239.97 MB** (239.77–240.49), with Quick Capture unopened. Full interaction qualification remains separate from these launch measurements.
+The [full policy measurements](desktop/linux-webkit-gpu-arms.json) and [lowest-combination window captures](desktop/linux-webkit-gpu-combination/frames.json) use the private compositor. The first ordinary build that changed the setting during live navigation [mapped a blank frame](desktop/linux-webkit-late-setting.json), and its [hosted Linux smoke](https://github.com/Artificial-Source/Junban/actions/runs/47031575321/job/143998634427) could not see workspace controls. That build is rejected.
+
+**Ordinary installed releases, not instrumented builds.** On the same private GNOME/NVIDIA compositor, five alternating launch pairs loaded the same two seeded tasks in a 1200×800 workspace with fresh WebKit state. The measurement sums the owner and WebKit processes after ten seconds; Quick Capture stayed unopened. Both task names were independently read from the pixels of all ten window captures. The [raw A/B](desktop/linux-webkit-gpu-shipped.json) identifies the debs, executables, per-process PSS, timing and window hashes. Representative frames: [default](desktop/linux-webkit-gpu-release-frames/1-default.png) and [corrected](desktop/linux-webkit-gpu-release-frames/1-shipped.png).
+
+| Ordinary package / display                  | Median tree PSS |     Range, MB | Compared with ≈250 MB target |
+| ------------------------------------------- | --------------: | ------------: | ---------------------------- |
+| Stock, private GPU compositor               |       367.53 MB | 366.58–369.05 | 117.53 MB over               |
+| Main-view Never before navigation, same GPU |       239.97 MB | 239.77–240.49 | 10.03 MB under, 5/5 launches |
+| Corrected build, physical Hyprland          |    Not measured |             — | Pending owner session        |
+
+The corrected package used **127.56 MB less** at the median. Most of the difference was in the WebKit content process (245.05 → 120.77 MB); the network process stayed near 20 MB. The change is limited to the Linux main view, before its first workspace navigation. It does not change Quick Capture, the loopback origin, the IPC allowlist or WebKit permissions.
+
+**500-task walkthrough.** The [private GPU gallery](desktop/linux-webkit-gpu-windows/frames.json) shows the first and 500th rows, Appearance open and dismissed, and Quick Capture with its close control. On a separate private X11 display the same installed release loaded all four additional pages; 20 wheel inputs moved the first row 1,720 pixels. The [input record and window images](desktop/linux-webkit-x11-actions/frames.json) distinguish the task-detail ellipsis (opens the full-page editor) from the Board Move menu. The [scroll replay](desktop/linux-webkit-x11-actions/500-scroll.webp) shows the movement; input spacing is **not** frame pacing.
+
+**Board moves.** In the [installed `c063650` deb](desktop/linux-webkit-x11-actions/c063650-article/frames.json) (`e3a4812d4b2922a3a50eba9578ea5617955079c5d2955012de85d94ceb8a688e`), dragging a card from its padding into another column moved it on screen and persisted the exact destination section ID. Moving another card with the keyboard Move menu produced the same result. A matched private WebKitGTK control delivered `dragstart` and `dragend` with an empty payload, but `dragover` and `drop` only with the typed task payload. Disabling the [shell file-drop handler alone](desktop/linux-webkit-x11-actions/b18fcf0-article/frames.json) had not fixed the Linux card drag.
+
+Two limits remain: dragging specifically from the [nested Move-button grip](desktop/linux-webkit-x11-actions/c063650-grip/frames.json) did **not** move the card; its own handler bypasses the card payload. That shared renderer defect is assigned to RC task triage. Separately, the private X11 wrapper reported `EPERM` during teardown **after** the successful card and keyboard receipts; those interaction results stand, but the overall invocation did not exit cleanly.
 
 ## Installed Linux acceptance
 
@@ -85,7 +111,7 @@ A blank Python/GTK WebKit reference on this software display measured 335.59 MB 
 
 The [installed `a5d63521` deb](desktop/linux-a5d63521-seeded-wayland.json) reached both CLI-seeded tasks without sending any keyboard input to the physical seat. On Hyprland 0.57.2, Ubuntu 26.04.1, WebKitGTK 2.52.6 and an NVIDIA RTX 3070 (595.99.02), five independent launches at 1200×800 logical pixels on the same 1920×1080, scale-1 output gave **442.78 MB median tree PSS** (437.16–448.69 MB), 2.78 s median to first observed seeded row. Both the owner and WebProcess held NVIDIA device and DRM render-node FDs. This is the real display/GPU path; it does not count GPU VRAM. Without the fixed monitor, tiling and fractional scale changed the workload: the initial five-launch median was 479.89 MB. Do not combine the two.
 
-**Gate: pending owner session.** A mapped client, NVIDIA FDs and exported task rows establish a native Wayland workload, not that a physical monitor is presenting fresh frames. The early harness did not record output power. Later **all three outputs reported DPMS off**; the campaign was stopped without waking, unlocking or changing them. No product memory policy was kept. The harness now refuses launches on an off output and checks the displayed workspace, power and geometry again at settlement.
+**Physical gate: pending owner session.** A mapped client, NVIDIA FDs and exported task rows establish a native Wayland workload, not that a physical monitor is presenting fresh frames. The early harness did not record output power. Later **all three outputs reported DPMS off**; the campaign was stopped without waking, unlocking or changing them. No production policy was selected from these early physical measurements. The harness now refuses launches on an off output and checks the displayed workspace, power and geometry again at settlement.
 
 | Installed `a5d63521`, same seed and settle    | Before: default | Diagnostic: compositing disabled | Accepted production after           |
 | --------------------------------------------- | --------------: | -------------------------------: | ----------------------------------- |
@@ -142,18 +168,12 @@ After the owner reviewed the X11 images, renderer `2351c995` removed the duplica
 
 **Physical Hyprland screenshots: pending owner session.** The first attempt found all three outputs powered off; the window-only export timed out. On 2026-12-02 Hyprland itself reported `{"locked":true}` despite logind's negative lock hint. No screen was unlocked or captured. The private GPU compositor and existing X11 images are not substitutes for the requested Hyprland captures.
 
-On an **already unlocked** physical Hyprland session, use an empty workspace on the intended monitor. From the checkout, pass the installed binary and its matching release deb as absolute paths (`BINARY`, `DEB`), and set `JUNBAN_QA_MONITOR` to that monitor's ID:
+On the measurement host, run this command from an **already unlocked** owner session. It checks Hyprland's lock state, isolates empty workspaces before waking the displays, installs the retained matching release deb into a private prefix, takes the physical RAM samples and captures only Junban windows. It turns the outputs off afterwards. A locked seat is a stop condition, not a reason to wake or unlock it.
 
 ```bash
-export BINARY DEB JUNBAN_QA_MONITOR
-/home/xn3/.cache/junban-overnight/bin/junban-heavy bash -euc '
-  hyprctl -j locked | jq -e ".locked == false" >/dev/null
-  trap "hyprctl dispatch dpms off >/dev/null" EXIT
-  hyprctl dispatch dpms on >/dev/null
-  bash scripts/desktop-qa/seat-session.sh /usr/bin/python3 -B \
-    src-tauri/tests/window-controls.py "$BINARY" "$DEB" \
-    goals/rust-rewrite/evidence/desktop/window-controls
-'
+r="$HOME/.cache/junban-overnight"
+TMPDIR="$r/PhysicalRam/tmp" JUNBAN_HEAVY_MEM=8G \
+  "$r/bin/junban-heavy" /usr/bin/python3 "$r/PhysicalRam/owner-confirm.py"
 ```
 
 The driver selects only the dedicated Junban PID and titled Wayland surface; it never captures an entire monitor. `hyprland/` is the intended output directory, **not a link to completed images**.
@@ -186,8 +206,8 @@ The [Linux x64 rerun at `11173f8d`](https://github.com/Artificial-Source/Junban/
 
 At `93482299` (tested merge `5f3b2c8`), [Windows x64](https://github.com/Artificial-Source/Junban/actions/runs/46361682401/job/141658030660) passed the weak-placement and signed-upgrade gates. After the visible warning, the fixture restored the original NTFS object and verified its identity, digest and complete ACL. The existing plugin worked again without new grants or re-enabling; the valid signed NSIS update opened a visible successor (PID 7100). [Linux x64](https://github.com/Artificial-Source/Junban/actions/runs/46361682401/job/141658030880) again passed its installed signed upgrade and both recovery retries; [macOS ARM64](https://github.com/Artificial-Source/Junban/actions/runs/46361682401/job/141658030932) also passed.
 
-### Windows ARM64: owner decision pending, not a waiver
+### Historical Windows ARM64 trial before the hosted input fixture
 
-On PR head `ef46d80a`, the [Windows ARM64 job](https://github.com/Artificial-Source/Junban/actions/runs/46408727973/job/141813940815) installed the real NSIS package and passed production smoke. The signed-A workspace displayed the update offer and notes. Before sending any mouse input for **Install update**, the harness found that the foreground window (`66052`) was not the intended Junban window (`721156`); it refused the click. The archived evidence does not identify the process owning the other window. A console appeared during an earlier smoke process snapshot, but that does not identify the later foreground window. This is neither a missing desktop nor proof of an updater defect. Windows ARM64 consent, installation of signed B, and visible relaunch with retained data remain **unverified**. A genuine interactive ARM64 witness or an explicit owner disposition is required; this job is red.
+On PR head `ef46d80a`, the [Windows ARM64 job](https://github.com/Artificial-Source/Junban/actions/runs/46408727973/job/141813940815) installed the real NSIS package and passed production smoke. Signed A displayed the offer and notes. Before sending mouse input for Install update, the harness found that the foreground window (`66052`) was not the intended Junban window (`721156`); it refused the click. The archived evidence did not identify the other window's owner. That job did not establish consent or installation of signed B; the later `ab834d1` report above did.
 
 On that same head [Windows x64](https://github.com/Artificial-Source/Junban/actions/runs/46408727973/job/141813941154), [Linux x64](https://github.com/Artificial-Source/Junban/actions/runs/46408727973/job/141813941339) and [macOS ARM64](https://github.com/Artificial-Source/Junban/actions/runs/46408727973/job/141813941425) passed. These results do not substitute for ARM64 Windows. The [Windows plugin-reference gate](https://github.com/Artificial-Source/Junban/actions/runs/46408728030/job/141813728448) also failed its Pomodoro process-composition assertion, independently of the desktop package test.

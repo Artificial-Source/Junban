@@ -13,7 +13,8 @@ jobs:
   package:
     name: ${{ matrix.target }} (${{ matrix.bundle }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # A cold Intel Mac can spend 75 minutes on the production DMG before building signed A and B.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:

@@ -15,7 +15,7 @@ git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.gi
 cd Junban
 pnpm install --frozen-lockfile
 pnpm build
-cargo run --locked -p junban-server -- --data-dir ./data --web-dir ./dist
+cargo run --locked --bin junban-server -- --data-dir ./data --web-dir ./dist
 ```
 
 The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access.

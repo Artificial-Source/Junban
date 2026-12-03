@@ -106,7 +106,7 @@ Build the frontend first, then start the Rust server:
 
 ```bash
 pnpm build
-cargo run --locked -p junban-server -- \
+cargo run --locked --bin junban-server -- \
   --data-dir ./data \
   --web-dir ./dist
 ```
@@ -140,7 +140,7 @@ junban auth revoke <credential-id> --confirm revoke
 
 `junban-mcp` is a persistent stdio server that exposes tools, resources, and prompts over the same session and automation catalog. Stdout is MCP frames only.
 
-Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
+Run `cargo run --locked --bin junban-server -- --help` for the complete configuration reference.
 
 ### Make and check a backup
 

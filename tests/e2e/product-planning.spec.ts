@@ -49,10 +49,12 @@ test("Escape discards an unsaved description before a later due-date save", asyn
   await openDetails.click();
   await panel.locator("#task-due-date").fill("2027-02-01");
   await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect.poll(() => owner<TaskDto>(`/tasks/${task.id}`)).toMatchObject({
-    due_date: "2027-02-01",
-    description: "Keep this description",
-  });
+  await expect
+    .poll(() => owner<TaskDto>(`/tasks/${task.id}`))
+    .toMatchObject({
+      due_date: "2027-02-01",
+      description: "Keep this description",
+    });
 });
 
 test("the short-month successor keeps its anchor through edit, completion and Undo", async ({

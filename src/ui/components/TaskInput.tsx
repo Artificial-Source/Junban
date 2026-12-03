@@ -66,8 +66,13 @@ export function TaskInput({
   } = useWorkspace();
   const { prepareCapture } = useTaskMutations();
   const slot = draftKey ?? projectDefault?.id ?? origin?.name ?? "inline";
-  const [draft, setDraft, clearDraft] = useFormDraft(`capture:${slot}`, emptyCapture);
-  const { value, operationId: unconfirmed, prepared, adding, error } = draft;
+  const [draft, setDraft] = useFormDraft(
+    `capture:${slot}`,
+    emptyCapture,
+    (d) => d.adding || !!d.prepared,
+  );
+  const { value, operationId, prepared, adding, error } = draft;
+  const unconfirmed = prepared ? operationId : null;
   const [composing, setComposing] = useState(false);
   const setError = (message: string | null) => setDraft((d) => ({ ...d, error: message }));
   const inputRef = useRef<HTMLInputElement>(null);
@@ -122,17 +127,33 @@ export function TaskInput({
       if (prepared && !submitting.current) void save(prepared);
     },
     () => {
-      prepared?.forget();
-      setDraft((d) => ({ ...emptyCapture, value: d.value, checkFirst: true }));
+      if (unconfirmed) expire(unconfirmed);
     },
   );
+
+  function expire(id: string) {
+    setDraft((d) =>
+      d.operationId === id && !d.checkFirst
+        ? { ...emptyCapture, operationId: id, value: d.value, checkFirst: true }
+        : d,
+    );
+  }
+
+  function saved() {
+    invalidate();
+    if (showGettingStarted) dismissGettingStarted();
+    if (inputRef.current && active) {
+      if (onAdded) onAdded();
+      else inputRef.current.focus();
+    }
+  }
 
   function update(text: string) {
     if (textRef.current === text) return;
     version.current++;
     invalidate();
     textRef.current = text;
-    setDraft((d) => ({ ...d, value: text, error: null, checkFirst: false }));
+    setDraft(text ? { ...emptyCapture, value: text } : emptyCapture);
   }
 
   function fillExample(text: string) {
@@ -143,26 +164,30 @@ export function TaskInput({
 
   async function save(change: PreparedCapture) {
     submitting.current = true;
-    setDraft((d) => ({ ...d, prepared: change, adding: true, error: null, checkFirst: false }));
+    setDraft((d) => ({
+      ...d,
+      operationId: d.prepared === change ? d.operationId : null,
+      prepared: change,
+      adding: true,
+      error: null,
+      checkFirst: false,
+    }));
     onBusyChange?.(true);
     try {
       const result = await change.save();
       if (result.status === "unconfirmed") {
-        setDraft((d) => ({ ...d, operationId: result.operationId, adding: false }));
+        setDraft((d) =>
+          d.prepared === change ? { ...d, operationId: result.operationId, adding: false } : d,
+        );
       } else if (result.status === "rejected") {
-        setDraft((d) => ({
-          ...emptyCapture,
-          value: d.value,
-          error: formatMutationError(result.error),
-        }));
+        setDraft((d) =>
+          d.prepared === change
+            ? { ...emptyCapture, value: d.value, error: formatMutationError(result.error) }
+            : d,
+        );
       } else {
-        clearDraft();
-        invalidate();
-        if (showGettingStarted) dismissGettingStarted();
-        if (inputRef.current && active) {
-          if (onAdded) onAdded();
-          else inputRef.current.focus();
-        }
+        // A streamed confirmation may have already settled this draft.
+        setDraft((d) => (d.prepared === change ? emptyCapture : d));
       }
     } finally {
       submitting.current = false;
@@ -191,7 +216,12 @@ export function TaskInput({
       if (!change) {
         // The draft may have remained open past midnight without a list refresh.
         const result = todayDefault ? await read(text, true) : (current ?? (await read(text)));
-        if (requestedVersion !== version.current || isComposing.current || !inputRef.current)
+        if (
+          !result ||
+          requestedVersion !== version.current ||
+          isComposing.current ||
+          !inputRef.current
+        )
           return;
         if ("error" in result) {
           setError(result.error);
@@ -226,6 +256,19 @@ export function TaskInput({
           },
           origin,
           asOf,
+          {
+            onDispatch: (id) => setDraft((d) => (d.adding ? { ...d, operationId: id } : d)),
+            onTaskSaved: (id) => {
+              let matched = false;
+              setDraft((d) => {
+                if (d.operationId !== id) return d;
+                matched = true;
+                return emptyCapture;
+              });
+              if (matched && requestedVersion === version.current) saved();
+            },
+            onExpired: expire,
+          },
         );
       }
       await save(change);

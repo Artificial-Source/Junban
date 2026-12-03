@@ -9,7 +9,7 @@ type Request = {
   input: string;
   listDate: string | null | undefined;
   controller: AbortController;
-  result: Promise<QuickEntryPreviewResult>;
+  result: Promise<QuickEntryPreviewResult | null>;
 };
 
 function parseMessage(error: unknown) {
@@ -47,7 +47,7 @@ export function useQuickEntryPreview(input: string, paused: boolean, listDate?: 
 
   const read = useCallback(
     (text: string, fresh = false) => {
-      if (active.current?.input === text && active.current.listDate === listDate)
+      if (!fresh && active.current?.input === text && active.current.listDate === listDate)
         return active.current.result;
       const cached = settled.current;
       if (!fresh && cached?.input === text && cached.listDate === listDate && "parsed" in cached)
@@ -61,15 +61,20 @@ export function useQuickEntryPreview(input: string, paused: boolean, listDate?: 
         (parsed) => ({ input: text, listDate, parsed }),
         (error) => ({ input: text, listDate, error: parseMessage(error) }),
       );
-      const request = { input: text, listDate, controller, result };
+      const request: Request = {
+        input: text,
+        listDate,
+        controller,
+        result: result.then((next) => {
+          if (active.current !== request) return null;
+          active.current = null;
+          settled.current = next;
+          setVisible(next);
+          return next;
+        }),
+      };
       active.current = request;
-      void result.then((next) => {
-        if (active.current !== request) return;
-        active.current = null;
-        settled.current = next;
-        setVisible(next);
-      });
-      return result;
+      return request.result;
     },
     [invalidate, listDate],
   );

@@ -71,7 +71,7 @@ beforeEach(() => {
   input = container.querySelector("input")!;
   parse.mockReset();
   save.mockReset().mockResolvedValue({ status: "confirmed" });
-  prepare.mockReset().mockReturnValue({ save, forget: vi.fn() });
+  prepare.mockReset().mockReturnValue({ save });
   taskQuery.loading = false;
   taskQuery.error = null;
 });

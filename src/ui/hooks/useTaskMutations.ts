@@ -55,7 +55,12 @@ export type CaptureResult =
 
 export type PreparedCapture = {
   save: () => Promise<CaptureResult>;
-  forget: () => void;
+};
+
+type CaptureCallbacks = {
+  onDispatch: (operationId: string) => void;
+  onTaskSaved: (operationId: string) => void;
+  onExpired: (operationId: string) => void;
 };
 
 function captureConfirmation(
@@ -144,6 +149,7 @@ export function useTaskMutations() {
       defaults: Partial<CreateTaskRequest>,
       origin: AppRoute | null,
       asOfDate: string | null,
+      callbacks?: CaptureCallbacks,
     ): PreparedCapture => {
       const scope = getMutationScope();
       const projects = catalog?.projects ?? [];
@@ -183,13 +189,14 @@ export function useTaskMutations() {
               ? await retryMutation(pendingOperationId)
               : await submitMutation(
                   async (operationId, epoch) => {
+                    callbacks?.onDispatch(operationId);
                     const receipt = await createTagApi(tagBody, operationId, epoch);
                     if (!tagFromReceipt(receipt)?.id) {
                       throw new NetworkError("The tag receipt could not be verified.");
                     }
                     return receipt;
                   },
-                  { scope, replay: true },
+                  { scope, replay: true, onExpired: callbacks?.onExpired },
                 );
             const tag = tagFromReceipt(confirm(outcome));
             if (!tag) throw new Error("Couldn’t confirm the new tag.");
@@ -224,6 +231,7 @@ export function useTaskMutations() {
               ? await retryMutation(pendingOperationId)
               : await submitMutation(
                   async (operationId, epoch) => {
+                    callbacks?.onDispatch(operationId);
                     const receipt = await createTaskApi(frozen, operationId, epoch);
                     if (!taskFromCommittedEvent(receipt.event)?.id) {
                       throw new NetworkError("The task receipt could not be verified.");
@@ -233,6 +241,11 @@ export function useTaskMutations() {
                   {
                     scope: scope ?? undefined,
                     replay: true,
+                    onExpired: callbacks?.onExpired,
+                    onConfirmed: ({ event }) => {
+                      callbacks?.onTaskSaved(event.operation_id);
+                      forgetMutation(event.operation_id);
+                    },
                     undoLabel: "Add task",
                     successToast: (receipt) => {
                       const task = taskFromCommittedEvent(receipt.event);
@@ -249,9 +262,6 @@ export function useTaskMutations() {
               ? { status: "unconfirmed", operationId: pendingOperationId }
               : { status: "rejected", error };
           }
-        },
-        forget() {
-          if (pendingOperationId) forgetMutation(pendingOperationId);
         },
       };
     },

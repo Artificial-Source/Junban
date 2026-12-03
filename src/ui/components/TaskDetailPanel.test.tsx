@@ -333,6 +333,21 @@ describe("buildTaskPatch", () => {
 });
 
 describe("TaskDetailPanel", () => {
+  it("keeps an unsaved title after visiting many other tasks and reverting their edits", () => {
+    const open = (id: string) =>
+      render(<TaskDetailPanel key={id} page task={makeTask({ id })} onClose={() => {}} />);
+    const title = () => container.querySelector<HTMLInputElement>('[aria-label="Task title"]')!;
+    open("first");
+    act(() => setInputValue(title(), "Keep this title"));
+    for (let n = 0; n < 36; n++) {
+      open(`other-${n}`);
+      act(() => setInputValue(title(), "Temporary title"));
+      act(() => setInputValue(title(), "Sample task"));
+    }
+    open("first");
+    expect(title().value).toBe("Keep this title");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
   it("keeps an uncertain edit when checking the list, then offers a fresh save if retry expires", async () => {
     const task = makeTask();
     const panel = () => createElement(Host, { task });

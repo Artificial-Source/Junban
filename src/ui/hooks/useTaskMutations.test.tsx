@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NetworkError } from "../api/client";
 import type { CatalogResponse, MutationResponse, QuickEntryDto, TagDto } from "../api/client";
 import { useTaskMutations } from "./useTaskMutations";
+import { useMutations } from "./useMutations";
+import { TaskInput } from "../components/TaskInput";
+import { FormDraftProvider } from "../context/FormDrafts";
 
 const runMutation = vi.fn();
 const submitMutation = vi.fn();
@@ -20,6 +23,7 @@ const uncompleteTaskApi = vi.fn();
 const showToast = vi.fn();
 
 let catalogState: CatalogResponse | null = null;
+let live: ReturnType<typeof useMutations> | null = null;
 
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
@@ -31,6 +35,13 @@ vi.mock("../context/WorkspaceContext", () => ({
     catalog: catalogState,
     refreshCatalog: () => refreshCatalog(),
     showToast: (...args: unknown[]) => showToast(...args),
+    ...(live && {
+      submitMutation: live.run,
+      retryMutation: live.retry,
+      forgetMutation: live.forget,
+      getMutationScope: live.getScope,
+      mutationOperations: live.operations,
+    }),
   }),
 }));
 
@@ -38,6 +49,7 @@ vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
     ...actual,
+    parseQuickEntry: async () => quickEntry(),
     createTask: (...args: unknown[]) => createTaskApi(...args),
     createTag: (...args: unknown[]) => createTagApi(...args),
     getCatalog: (...args: unknown[]) => getCatalog(...args),
@@ -138,6 +150,7 @@ describe("useTaskMutations", () => {
   let api: ReturnType<typeof useTaskMutations>;
 
   beforeEach(() => {
+    live = null;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -202,6 +215,61 @@ describe("useTaskMutations", () => {
     });
     container.remove();
   });
+
+  it.each([true, false])(
+    "does not offer to add a confirmed task again after leaving Inbox beyond the retry window (replay available: %s)",
+    async (streamOpened) => {
+      vi.useFakeTimers();
+      try {
+        function InboxRoute({ open }: { open: boolean }) {
+          live = useMutations(() => ({
+            credential: 1,
+            epoch: "epoch-1",
+            accepting: true,
+            streamOpened,
+          }));
+          return (
+            <FormDraftProvider>
+              {open && <TaskInput origin={{ name: "inbox" }} />}
+            </FormDraftProvider>
+          );
+        }
+        createTaskApi.mockRejectedValueOnce(new NetworkError("Lost reply"));
+        act(() => root.render(<InboxRoute open />));
+        const field = () => container.querySelector("input")!;
+        const submit = () =>
+          container
+            .querySelector("form")!
+            .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            field(),
+            "Buy milk",
+          );
+          field().dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          submit();
+        });
+        expect(field().readOnly).toBe(streamOpened);
+        expect(field().value).toBe("Buy milk");
+        await act(async () => vi.advanceTimersByTimeAsync(4 * 60_000));
+        const id = createTaskApi.mock.calls[0]![1];
+        act(() => root.render(<InboxRoute open={false} />));
+        act(() => live!.acceptCommit({ ...taskMutation().event, operation_id: id }, "epoch-1"));
+        await act(async () => vi.advanceTimersByTimeAsync(60_000 + 1));
+        act(() => root.render(<InboxRoute open />));
+        expect(field().value).toBe("");
+        expect(container.textContent).not.toContain("Check your list");
+        await act(async () => {
+          submit();
+        });
+        expect(createTaskApi).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("reports source-only recurrence reversal without claiming an exact undo", async () => {
     runMutation.mockImplementation(async (execute: (opId: string) => Promise<MutationResponse>) =>

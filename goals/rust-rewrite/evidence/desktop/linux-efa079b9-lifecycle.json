@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "mode": "lifecycle",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "failed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      4.39306640625,
+      3.49072265625,
+      3.33056640625
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu"
+  },
+  "artifact": {
+    "deb_sha256": "cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577",
+    "binary_sha256": "52b47e0ef41561d0dfe423d284eeffe04236ac67f0d851f565147c24324802fe",
+    "binary": "/home/xn3/.cache/junban-p8-measure-efa079b9-2/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "efa079b948f6962e76c1ef1593da73ff82360e76"
+  },
+  "observations": {
+    "main": {
+      "classification": "real",
+      "pid": 122595,
+      "verified": "keyboard task create + read committed row via AT-SPI",
+      "screenshot": {
+        "file": "linux-efa079b9-lifecycle-windows/main.png",
+        "sha256": "80c07c2bce528c8436d331a9ef719a231e1d1b9b1c4906db4009b44b94bb5e44"
+      }
+    },
+    "close_restore": {
+      "classification": "real",
+      "tray_client": "stand-in",
+      "labels": [
+        "Show Junban",
+        "Hide Junban",
+        "Quick Capture",
+        "separator",
+        "Quit Junban"
+      ],
+      "listener_remained_open": true,
+      "same_pid": 122595
+    },
+    "theme_screens": {
+      "classification": "real",
+      "screenshots": {
+        "Light_hosted": {
+          "file": "linux-efa079b9-lifecycle-windows/hosted-light.png",
+          "sha256": "b934578bdad7c37f4ef161882c860a1b18286ad66dfafa8af3eab8562e9bb8b8"
+        },
+        "Light_main": {
+          "file": "linux-efa079b9-lifecycle-windows/main-light.png",
+          "sha256": "ebc836f518c9bb0c6651c67ed396f698e7e7c5c5cd3959109e961b3b8ab5b5ae"
+        },
+        "Light_capture": {
+          "file": "linux-efa079b9-lifecycle-windows/capture-light.png",
+          "sha256": "983500637a729ffdee625dd8e0c84b0f8f3e851e275ea443f192059682b6a736",
+          "geometry": "WINDOW=6292538\nX=380\nY=430\nWIDTH=680\nHEIGHT=200\nSCREEN=0"
+        },
+        "Dark_hosted": {
+          "file": "linux-efa079b9-lifecycle-windows/hosted-dark.png",
+          "sha256": "58419df4852d371ce201e0edf453d209f64c32e74fae85dd64634b082d5a676c"
+        },
+        "Dark_main": {
+          "file": "linux-efa079b9-lifecycle-windows/main-dark.png",
+          "sha256": "e5f88d9a2b6ac3752609401a2f2e85dd66ef7969473f8de1ba1a0351c3e2545a"
+        },
+        "Dark_capture": {
+          "file": "linux-efa079b9-lifecycle-windows/capture-dark.png",
+          "sha256": "07cd14a94a10ee2a8d56a33d1264401a7bb8854c6133e5f3db1b08b4d4a8d80a",
+          "geometry": "WINDOW=6292538\nX=0\nY=800\nWIDTH=680\nHEIGHT=200\nSCREEN=0"
+        }
+      },
+      "limitation": "observed synthetic screens, not approval of parity"
+    },
+    "quit": {
+      "classification": "real",
+      "pid": 122595,
+      "no_surviving_product_tree": true,
+      "metadata_removed": true,
+      "listener_closed": true
+    }
+  },
+  "unwitnessed": {
+    "gnome_banner_lifetime": "No unlocked GNOME Shell in this Xvfb session; daemon submission is not a witnessed banner.",
+    "wayland": "X11 input and --quick-capture do not prove native Wayland shortcut unavailability.",
+    "mic_consent": "No interactive device/OS consent flow in this private Xvfb session.",
+    "login": "Not an actual OS login.",
+    "visual_reference": "Screenshots are installed current synthetic UI; capture is not a signed-off comparison.",
+    "accessibility": "AT-SPI names and real keyboard input are not a complete accessibility audit."
+  },
+  "failures": {
+    "no_replace_export": "TimeoutError: no-replace exported JSON",
+    "os_registration": "TimeoutError: accessible visible control: ('Launch at login', 'switch')",
+    "visible_backup_restore": "TimeoutError: completed native backup"
+  },
+  "error": "RuntimeError: installed lifecycle failures: no_replace_export, os_registration, visible_backup_restore"
+}

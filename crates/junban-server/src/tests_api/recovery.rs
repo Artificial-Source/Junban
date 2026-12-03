@@ -318,6 +318,14 @@ async fn restore_drains_streams_and_requests_then_stops_owned_coordinator() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(
+        !*context
+            .state
+            .maintenance()
+            .restart_required_signal()
+            .borrow(),
+        "quiescence is not terminal"
+    );
     context.wait_until_forwarders(0).await;
     assert!(
         !restore.is_finished(),
@@ -352,6 +360,7 @@ async fn restore_forwarder_timeout_is_fail_closed_without_cutover() {
         .await;
     let backup = response_bytes(backup_response).await;
     context.state.active_forwarders.store(1, Ordering::SeqCst);
+    let terminal = context.state.maintenance().restart_required_signal();
 
     let response = context
         .request(
@@ -367,6 +376,7 @@ async fn restore_forwarder_timeout_is_fail_closed_without_cutover() {
         "maintenance_forwarder_timeout"
     );
     assert!(context.state.maintenance().restart_required());
+    assert!(terminal.has_changed().unwrap() && *terminal.borrow());
     let after = context.state.service.get_sync_state().await.unwrap();
     assert_eq!(after, before, "timed-out drain must not apply restore");
     context.state.active_forwarders.store(0, Ordering::SeqCst);
@@ -928,6 +938,50 @@ async fn recovery_router_is_lock_retaining_minimal_authenticated_and_restart_onl
 }
 
 #[tokio::test]
+async fn failed_recovery_cutover_notifies_restart_but_rejected_backup_does_not() {
+    let donor = TestContext::new();
+    let backup = donor._owner.repository().create_backup().await.unwrap();
+    let bytes = fs::read(backup.path()).unwrap();
+    let profile = donor.directory.join("damaged");
+    fs::create_dir_all(profile.join("backups")).unwrap();
+    fs::write(profile.join("junban.sqlite3"), b"damaged database").unwrap();
+    // Validation can succeed but cutover cannot create its rollback directory.
+    fs::write(profile.join("backups/pre-recovery"), b"not a directory").unwrap();
+    let state = RecoveryState::new(
+        RecoveryOwner::open(&profile).unwrap(),
+        TOKEN.to_owned(),
+        [HOST.to_owned()],
+    )
+    .unwrap();
+    let terminal = state.maintenance().restart_required_signal();
+    let app = recovery_router(state.clone(), donor.directory.join("web"));
+    let upload = |bytes| {
+        authenticated(Method::POST, "/api/v1/backup/restore")
+            .body(Body::from(bytes))
+            .unwrap()
+    };
+    let rejected = app
+        .clone()
+        .oneshot(upload(b"invalid".to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!terminal.has_changed().unwrap());
+    let failed = app.oneshot(upload(bytes)).await.unwrap();
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(failed).await["error"]["code"],
+        "restore_outcome_unknown"
+    );
+    assert!(state.maintenance().restart_required());
+    assert!(terminal.has_changed().unwrap() && *terminal.borrow());
+    assert_eq!(
+        fs::read(profile.join("junban.sqlite3")).unwrap(),
+        b"damaged database"
+    );
+}
+
+#[tokio::test]
 async fn cancelled_recovery_response_before_cutover_preserves_single_winner() {
     assert_cancelled_recovery_preserves_single_winner(RecoveryRestoreStage::BeforeCutover).await;
 }
@@ -1107,14 +1161,14 @@ async fn restore_waits_for_owned_reconfigure_commit_then_permanently_drains() {
         },
         "voice": default_voice_config()
     });
-    context.state.ai_reconfigure_test_gate.arm();
+    context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let config_request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     let config = tokio::spawn(async move { app.oneshot(config_request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
 
     let app = context.app.clone();
     let restore = tokio::spawn(async move {
@@ -1138,7 +1192,7 @@ async fn restore_waits_for_owned_reconfigure_commit_then_permanently_drains() {
     assert!(!config.is_finished());
     assert!(!context.state.ai_runtime().is_accepting());
 
-    context.state.ai_reconfigure_test_gate.release();
+    context.state.test_hooks.ai_reconfigure.release();
     assert_eq!(config.await.unwrap().status(), StatusCode::OK);
     assert_eq!(restore.await.unwrap().status(), StatusCode::OK);
     assert!(!context.state.ai_runtime().is_accepting());

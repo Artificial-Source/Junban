@@ -1,6 +1,6 @@
 /**
  * Features — first-party visibility, notification/sound prefs, and nudge rules.
- * Does not expose unsupported AI/voice/plugin/desktop keys.
+ * Native notification delivery shares the persisted channel preference.
  */
 import type {
   FeatureSettingsDto,
@@ -10,6 +10,7 @@ import type {
   PlanningSettingsDto,
   ReminderChannelDto,
 } from "../../api/client";
+import { isDesktop } from "../../desktop/bridge";
 import { previewSound, type SoundEvent } from "../../lib/sounds";
 import {
   SettingRow,
@@ -254,6 +255,19 @@ export function FeaturesTab() {
             />
           </SettingRow>
         ))}
+        {isDesktop() && (
+          <SettingRow
+            label="Desktop notifications"
+            description="Deliver reminders while Junban is in the tray. Check your system notification settings for permission."
+          >
+            <SettingsToggle
+              label="Desktop notifications"
+              enabled={notifications.channels.includes("native")}
+              disabled={busy}
+              onToggle={() => toggleChannel("native")}
+            />
+          </SettingRow>
+        )}
       </SettingsSection>
 
       <SettingsSection title="Feature visibility">

@@ -1,0 +1,27 @@
+{
+  "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc",
+  "artifact_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+  "worktree": "/home/xn3/Projects/Personal/ASF/junban-p8/measure",
+  "environment": {
+    "H": "/home/xn3/.cache/junban-overnight/bin/junban-heavy",
+    "JUNBAN_HEAVY_MEM": "8G",
+    "SHA": "a5d63521e1cd1752685b580f7e91a67004c76bbc",
+    "DEB": "/home/xn3/.cache/junban-overnight/desktop-artifacts/a5d63521e1cd1752685b580f7e91a67004c76bbc/Junban_0.1.0_amd64.deb",
+    "ROOT": "/home/xn3/.cache/junban-p8-measure-a5d63521",
+    "BIN": "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+    "OUT": "goals/rust-rewrite/evidence/desktop/linux-a5d63521",
+    "X11_tools": "p=/home/xn3/.cache/junban-overnight/desktop-measure/tools; export PATH=\"$p/usr/bin:/home/xn3/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin\" LD_LIBRARY_PATH=\"$p/usr/lib/x86_64-linux-gnu\" XDG_CONFIG_DIRS=\"$p/etc/xdg:/etc/xdg\" XDG_DATA_DIRS=\"$p/usr/share:/usr/local/share:/usr/share\""
+  },
+  "guarded_steps": [
+    "bash scripts/desktop-qa/install-prefix.sh \"$DEB\" \"$ROOT\"",
+    "bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py measure --binary \"$BIN\" --artifact \"$DEB\" --revision \"$SHA\" --output \"$OUT-measure.json\"",
+    "bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py lifecycle --binary \"$BIN\" --artifact \"$DEB\" --revision \"$SHA\" --output \"$OUT-lifecycle.json\"",
+    "chmod o+w \"$ROOT/usr/bin/junban-plugin-host\"; bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py weak-placement --binary \"$BIN\" --artifact \"$DEB\" --revision \"$SHA\" --output \"$OUT-weak-placement.json\"; chmod o-w \"$ROOT/usr/bin/junban-plugin-host\"",
+    "bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py wayland --binary \"$BIN\" --artifact \"$DEB\" --revision \"$SHA\" --output \"$OUT-wayland.json\"",
+    "bash scripts/desktop-qa/seat-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py measure --binary \"$BIN\" --artifact \"$DEB\" --revision \"$SHA\" --output \"$OUT-seat-measure.json\"",
+    "bash scripts/desktop-qa/compare-x11.sh \"$BIN\" \"$DEB\" \"$SHA\" \"$OUT\""
+  ],
+  "execution": "All installed launches, including the blank references and aborted calibration attempts, ran under H and the shared lock. Check each report's verdict; execution does not imply a pass. No developer tools, inspector, product injection, or production signing were used.",
+  "diagnostic_interpretation": "Same-deb Xvfb single-launch totals: default 457505792 bytes vs compositing-off 319436800 bytes; WebKitWebProcess 283867136 vs 145822720. In that process generic anonymous PSS fell by 94203904 bytes and named graphics surfaces by 18468864. Blank Python/GTK WebKit (not Junban) 335593472 vs 230551552 bytes; settings readback acceleration=always vs never, both web-browser cache. No feature-parity or native GPU benefit inferred. No production setting changed.",
+  "scope_limit": "Real physical Wayland initially mapped the app, but WebKit did not expose Atspi.EditableText; no PSS gate result from that attempt. A window-targeted native-key harness change was not exercised before the orchestration build hold. Do not use the Xvfb median to close the physical gate."
+}

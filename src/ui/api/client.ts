@@ -1,7 +1,8 @@
 /**
- * Browser-only Phase 2 API facade over checked generated.ts types.
+ * Renderer API facade over checked generated.ts types.
  * Components never know transport details; this is the only fetch boundary.
  */
+import { isDesktop } from "../desktop/bridge";
 
 import { isCommittedEvent, isKnownEventType, isResyncRequired } from "./events";
 import type {
@@ -110,6 +111,14 @@ export {
 const TOKEN_STORAGE_KEY = "junban-access-token";
 const TOKEN_INVALIDATED = "junban:token-invalidated";
 let tokenGeneration = 0;
+let desktopToken: string | null = null;
+
+/** Set the native launch bearer for this document only. */
+export function setDesktopToken(token: string): void {
+  if (!isDesktop() || !token) throw new Error("Could not connect to the Junban desktop session.");
+  desktopToken = token;
+  tokenGeneration += 1;
+}
 const MAX_TASK_PAGE_LIMIT = 100;
 const DEFAULT_SSE_BACKOFF_MS = 1000;
 const MAX_SSE_BACKOFF_MS = 30_000;
@@ -160,8 +169,9 @@ export class NetworkError extends Error {
   }
 }
 
-/** Read the bearer token from sessionStorage. Returns null if absent. */
+/** Read the active bearer from memory on desktop or sessionStorage in a browser. */
 export function getStoredToken(): string | null {
+  if (isDesktop()) return desktopToken;
   try {
     return sessionStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
@@ -171,13 +181,15 @@ export function getStoredToken(): string | null {
 
 /** Save the bearer token to sessionStorage. */
 export function storeToken(token: string): void {
+  if (isDesktop()) return;
   sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
   tokenGeneration += 1;
 }
 
 /** Remove the bearer token from sessionStorage. */
 export function clearStoredToken(): void {
-  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  if (isDesktop()) desktopToken = null;
+  else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
   tokenGeneration += 1;
 }
 
@@ -212,6 +224,7 @@ function decodeFragmentToken(fragment: string): string | null {
  * Tokens are never written to localStorage or logs.
  */
 export function bootstrapFragmentToken(): boolean {
+  if (isDesktop()) return false;
   const fragment = window.location.hash.startsWith("#")
     ? window.location.hash.slice(1)
     : window.location.hash;
@@ -293,7 +306,12 @@ async function rawFetch<T = Response>(
   const generation = tokenGeneration;
 
   try {
-    const response = await fetch(input, { ...init, signal, credentials: "same-origin" });
+    const response = await fetch(input, {
+      ...init,
+      signal,
+      credentials: "same-origin",
+      ...(isDesktop() ? { redirect: "error" } : {}),
+    });
     if (consume && signal?.aborted) throw signal.reason;
     if (!signal?.aborted && response.status === 401 && generation === tokenGeneration) {
       const token = getStoredToken();
@@ -1332,8 +1350,8 @@ export async function createBackup(): Promise<DownloadArtifact> {
 
 /** Restore a complete backup artifact. Server responds with restart_required. */
 export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
-  return withNetworkRetry(async () => {
-    return rawFetch(
+  const upload = () =>
+    rawFetch(
       "/api/v1/backup/restore",
       {
         method: "POST",
@@ -1346,7 +1364,8 @@ export async function restoreBackup(body: Blob): Promise<RestoreResponse> {
       { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
       parseResponse<RestoreResponse>,
     );
-  });
+  // The desktop reconciles an unconfirmed cutover through health, not a second upload.
+  return isDesktop() ? upload() : withNetworkRetry(upload);
 }
 
 /** Effective Host allowlist (CLI + persisted). */

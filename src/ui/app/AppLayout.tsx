@@ -70,9 +70,13 @@ import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "
 import { shouldEnableAppShortcuts } from "./shortcutGate";
 import { isVisualFixture } from "../lib/visualFixture";
 import { shouldApplyStartupDefaultView, startScreenFromDefaultView } from "../lib/startupView";
+import { desktop, isDesktop } from "../desktop/bridge";
+import { DesktopPluginWarning } from "../desktop/DesktopStatus";
+import { DesktopRestart } from "../desktop/DesktopRestart";
 import { shouldPlaySoundEvent, soundEventForTaskEvent } from "../lib/soundPolicy";
 import { playSound } from "../lib/sounds";
 import { aiChatFocusedTaskUrl } from "../ai/focused-task";
+import { appHref, appPathname } from "../lib/routeLocation";
 
 const MOBILE_DRAWER_ID = "junban-mobile-nav-drawer";
 
@@ -82,6 +86,7 @@ const AIChatRoute = lazy(() =>
 );
 
 export function AppLayout() {
+  const native = isDesktop();
   // Route-backed overlays replace the pathname and query. Pin explicit fixture
   // identity for this app mount so a visual scene cannot start background work
   // after opening Settings.
@@ -124,6 +129,7 @@ export function AppLayout() {
     retrySync,
     registerTaskEventHandler,
     settings,
+    restartRequired,
   } = useWorkspace();
   const {
     contributions: pluginContributions,
@@ -153,7 +159,7 @@ export function AppLayout() {
     if (!settings) return;
     if (
       !shouldApplyStartupDefaultView({
-        pathname: window.location.pathname,
+        pathname: appPathname(),
         alreadyApplied: startupAppliedRef.current,
         visualFixture: anyVisualFixture,
       })
@@ -231,19 +237,38 @@ export function AppLayout() {
   });
 
   useReminderDelivery({
-    enabled: !anyVisualFixture && hasStoredToken() && !catalogLoading && !!settings,
+    enabled:
+      !anyVisualFixture &&
+      !restartRequired &&
+      hasStoredToken() &&
+      !catalogLoading &&
+      !!settings &&
+      (!native || !!notificationChannels?.some((channel) => channel !== "native")),
+    foregroundOnly: native,
     onInApp: (reminder) => {
       showToast("info", reminder.title, {
         inverted: true,
         durationMs: 8000,
-        href: `/tasks/${reminder.taskId}`,
+        href: appHref(`/tasks/${reminder.taskId}`),
         hrefLabel: "Open",
       });
     },
-    playSound: () => playSound("reminder", volumePercent),
+    playSound: (signal) => playSound("reminder", volumePercent, signal),
     soundEnabled: reminderSoundEnabled,
     allowedChannels: notificationChannels,
   });
+
+  useEffect(() => {
+    if (
+      native &&
+      catalog &&
+      !catalogLoading &&
+      settings &&
+      performance.getEntriesByName("junban:authenticated-workspace").length === 0
+    ) {
+      performance.mark("junban:authenticated-workspace");
+    }
+  }, [native, catalog, catalogLoading, settings]);
 
   // Task event sounds use the same committed-event fan-out as detail refresh.
   // Visual fixtures never emit audio.
@@ -308,11 +333,14 @@ export function AppLayout() {
 
   // Focus main content on view change and clear multi-select.
   useEffect(() => {
-    mainRef.current?.focus({ preventScroll: true });
+    // Leave startup keyboard focus in document order, ahead of desktop window controls.
+    if (!native || document.activeElement !== document.body) {
+      mainRef.current?.focus({ preventScroll: true });
+    }
     multiSelect.clear();
     // multiSelect.clear is stable; depend on route only so selection clears once per navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route]);
+  }, [route, native]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
@@ -331,7 +359,7 @@ export function AppLayout() {
     (taskId: string) => {
       setSelectedTaskId(null);
       handleNavigate("ai-chat");
-      window.history.replaceState(null, "", aiChatFocusedTaskUrl(taskId));
+      window.history.replaceState(null, "", appHref(aiChatFocusedTaskUrl(taskId)));
     },
     [handleNavigate],
   );
@@ -595,6 +623,22 @@ export function AppLayout() {
       callback: () => setQuickAddOpen(true),
       hotkey: formatShortcutBinding(shortcut("quick-add", "cmd+a")),
     },
+    ...(native
+      ? [
+          {
+            id: "quick-capture",
+            name: "Open Quick Capture",
+            callback: () => {
+              void desktop.openCapture().catch((error: unknown) => {
+                showToast(
+                  "error",
+                  error instanceof Error ? error.message : "Could not open Quick Capture.",
+                );
+              });
+            },
+          },
+        ]
+      : []),
     {
       id: "search",
       name: "Search Tasks",
@@ -719,19 +763,29 @@ export function AppLayout() {
       ? (catalog?.projects.find((p) => p.id === route.projectId) ?? null)
       : null;
 
+  if (native && restartRequired) return <DesktopRestart />;
+
   return (
     <div
       ref={rootRef}
-      className={`flex h-screen flex-col bg-surface text-on-surface pb-[--height-bottom-nav] md:pb-0 ${
-        phase2VisualFixture ? "" : "md:h-[calc(100vh-25px)]"
+      className={`flex flex-col bg-surface pb-[--height-bottom-nav] text-on-surface md:pb-0 ${
+        native
+          ? "relative h-full"
+          : phase2VisualFixture
+            ? "h-screen"
+            : "h-screen md:h-[calc(100vh-25px)]"
       }`}
     >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent-action focus:text-on-accent-action focus:rounded-lg focus:text-sm"
-      >
-        Skip to main content
-      </a>
+      {!native && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent-action focus:text-on-accent-action focus:rounded-lg focus:text-sm"
+        >
+          Skip to main content
+        </a>
+      )}
+
+      <DesktopPluginWarning workspace />
 
       {/* SSE error banner */}
       {sseError && (

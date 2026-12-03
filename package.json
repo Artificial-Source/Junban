@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "desktop": "tauri",
     "build": "tsc -b && vite build",
     "build:qa": "tsc -b && vite build --mode qa",
     "preview": "vite preview",
@@ -66,6 +67,7 @@
     "@huggingface/transformers": "4.3.2",
     "@mintplex-labs/piper-tts-web": "1.0.5",
     "@ricky0123/vad-web": "0.0.31",
+    "@tauri-apps/api": "2.13.0",
     "kokoro-js": "1.2.1",
     "lucide-react": "1.79.0",
     "react": "^19.3.1",
@@ -76,6 +78,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
+    "@tauri-apps/cli": "2.12.6",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.7",
     "@types/react": "^19.3.1",

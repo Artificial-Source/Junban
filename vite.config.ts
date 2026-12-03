@@ -103,7 +103,16 @@ export default defineConfig(({ mode }) => {
     build: {
       ...sharedViteConfig.build,
       outDir: path.join(projectRoot, qa ? "target/qa-web" : "dist"),
-      ...(qa ? { emptyOutDir: true } : {}),
+      ...(qa
+        ? { emptyOutDir: true }
+        : {
+            rolldownOptions: {
+              input: {
+                main: path.join(projectRoot, "index.html"),
+                capture: path.join(projectRoot, "capture.html"),
+              },
+            },
+          }),
     },
   };
 });

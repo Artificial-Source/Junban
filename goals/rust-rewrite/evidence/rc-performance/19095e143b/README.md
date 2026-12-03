@@ -6,23 +6,23 @@
 
 ## Hosted and seeded workloads
 
-| Protocol | Profiles | Maximum warm / peak (MiB) | Verdict |
-| --- | ---: | ---: | --- |
-| [Phase 1](phase1.json) | 5 × 100 tasks | 9.8906 / 9.9492 | Pass |
-| [Phase 1, independent repeat](phase1-repeat.json) | 5 × 100 tasks | 10.3516 / 10.3516 | Pass |
-| [Scale](scale.json) | 3 × 10,000 tasks | 17.9180 / 17.9180 | Pass |
-| [Temporal](temporal.json) | 5 × 10,000 tasks | 19.1523 / 22.2773 | Pass |
-| [Data](phase4.json) | 3 × 10,000 tasks | 8.5391 post-restore / 27.1992 sample peak | Pass |
+| Protocol                                          |         Profiles |                 Maximum warm / peak (MiB) | Verdict |
+| ------------------------------------------------- | ---------------: | ----------------------------------------: | ------- |
+| [Phase 1](phase1.json)                            |    5 × 100 tasks |                           9.8906 / 9.9492 | Pass    |
+| [Phase 1, independent repeat](phase1-repeat.json) |    5 × 100 tasks |                         10.3516 / 10.3516 | Pass    |
+| [Scale](scale.json)                               | 3 × 10,000 tasks |                         17.9180 / 17.9180 | Pass    |
+| [Temporal](temporal.json)                         | 5 × 10,000 tasks |                         19.1523 / 22.2773 | Pass    |
+| [Data](phase4.json)                               | 3 × 10,000 tasks | 8.5391 post-restore / 27.1992 sample peak | Pass    |
 
 Every measured server snapshot contained one Rust server and no Node marker. All ten Phase 1 profiles met both absolute 24/32 MiB limits and cleaned up. Their warm medians were 9.6641 and 9.5234 MiB: a difference of 0.1407 MiB, within max(1 MiB, 15% of the first median) = 1.4496 MiB. The first median decreased by 0.1992 MiB versus the [preceding product measurement](../../product-measurements/hosted-candidate.json) at `2097f0fa`; the increase threshold max(2 MiB, 20% of its 9.8633 MiB median) was not reached.
 
 The raw reports give every operation's p50/p95. For scale, the slowest pooled p95 in each gated class was 4.048 ms (Today view; limit 75), 4.612 ms (due-range filter; 100), 4.143 ms (uncomplete; 75) and 8.556 ms (25-task bulk; 150). Temporal calendar, timeblocking, Stats, Nudges, single recurrence, both bulk directions and reminder lease/claim met their p95 gates. The 500-affected bulk reversal took 150.241/151.795 ms p50/p95 (limit 1,000). All three data profiles validated the export, backup framing, restart-required response, restored task count and cleanup.
 
-| Data operation | p50 / p95 (ms) | Median throughput (MiB/s) | Max operation-attributable peak (MiB) |
-| --- | ---: | ---: | ---: |
-| Export | 465.80 / 466.14 | 2.01 | 11.1094 |
-| Complete backup | 761.31 / 770.69 | 9.25 | 25.7773 |
-| Restore | 1,210.89 / 1,443.78 | 5.82 | 27.1719 |
+| Data operation  |      p50 / p95 (ms) | Median throughput (MiB/s) | Max operation-attributable peak (MiB) |
+| --------------- | ------------------: | ------------------------: | ------------------------------------: |
+| Export          |     465.80 / 466.14 |                      2.01 |                               11.1094 |
+| Complete backup |     761.31 / 770.69 |                      9.25 |                               25.7773 |
+| Restore         | 1,210.89 / 1,443.78 |                      5.82 |                               27.1719 |
 
 Data latency and throughput are measurements, not independent pass gates. The larger absolute unit peak is included in the 27.1992 MiB sample maximum above.
 
@@ -30,12 +30,12 @@ Data latency and throughput are measurements, not independent pass gates. The la
 
 The [unwaived automation run](automation.json) exited 1. No `--quick`, `--skip-memory`, or explained-delta option was used.
 
-| Operation | Samples | p50 / p95 (ms) | p95 limit (ms) |
-| --- | ---: | ---: | ---: |
-| Active-owner CLI list | 20 | 51.50 / 52.73 | 150 |
-| No-owner CLI list | 10 | 96.49 / 100.04 | 350 |
-| Attached MCP create | 150 | 0.666 / 3.366 | 100 |
-| Attached MCP get | 150 | 0.252 / 0.336 | 75 |
+| Operation             | Samples | p50 / p95 (ms) | p95 limit (ms) |
+| --------------------- | ------: | -------------: | -------------: |
+| Active-owner CLI list |      20 |  51.50 / 52.73 |            150 |
+| No-owner CLI list     |      10 | 96.49 / 100.04 |            350 |
+| Attached MCP create   |     150 |  0.666 / 3.366 |            100 |
+| Attached MCP get      |     150 |  0.252 / 0.336 |             75 |
 
 Attached MCP maximum settled/peak was 22.8438/23.5586 MiB. In contrast, each fresh MCP hosting the owner **in its own process** settled above 24 MiB: **26.7383, 27.1445, 26.8203 MiB**. These were single-process snapshots with a reachable runtime, no Node, and a 638,976-byte SQLite/SHM/WAL footprint in each. The largest actual local-owner peak was **27.5547 MiB**, below 32; the frozen report uses a combined warm-and-peak predicate for both budget rows. This localizes the absolute breach to the local-owner workload, not to a proven allocation or leak.
 

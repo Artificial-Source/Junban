@@ -1,0 +1,9 @@
+{
+  "source": "19095e143b78c5c89053cf3e447154288e13fd23",
+  "original_fixture_source": "19095e143b78c5c89053cf3e447154288e13fd23",
+  "raw_failed_log_sha256": "7bb3e13e0185995b6545230860ce51885f28e291c85bdfb65ff4825ac9f23d61",
+  "observed": "apply_import: expected conflict, received validation_error",
+  "stage": "first modified Markdown import, before destination mutation assertions",
+  "corrected_fixture_source": "3d8d9bf2604e0e10dbb4416758bb1fc71dbb4f62",
+  "product_inputs_changed": false
+}

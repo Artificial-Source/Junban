@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
-          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -ladvapi32 -o $launcher
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
       - name: Reject prohibited package fixtures

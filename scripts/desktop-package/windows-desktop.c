@@ -1,7 +1,6 @@
 // Run the signed-update trial on a visible desktop of its own, not behind
 // first-login and other unrelated windows on the hosted ARM64 runner.
 #include <windows.h>
-#include <winsafer.h>
 #include <stdio.h>
 #include <wchar.h>
 
@@ -17,18 +16,6 @@ static BOOL input_is(const wchar_t *name) {
     BOOL matches = named(active, name);
     if (active) CloseDesktop(active);
     return matches;
-}
-
-// NSIS restarts a normal user's app directly. An elevated installer instead
-// needs Explorer to find the desktop user's token; this desktop has no shell.
-static HANDLE normal_user(void) {
-    SAFER_LEVEL_HANDLE level;
-    HANDLE token = NULL;
-    if (!SaferCreateLevel(SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN, &level, NULL))
-        return NULL;
-    BOOL created = SaferComputeTokenFromLevel(level, NULL, &token, 0, NULL);
-    SaferCloseLevel(level);
-    return created ? token : NULL;
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int show) {
@@ -60,9 +47,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int s
         start.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
         start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
         start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-        HANDLE user = normal_user();
-        if (input_is(name) && user && CreateProcessAsUserW(user, NULL, command, NULL, NULL, TRUE,
-                                                          CREATE_NO_WINDOW, NULL, NULL, &start, &child)) {
+        if (input_is(name) && CreateProcessW(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW,
+                                             NULL, NULL, &start, &child)) {
             CloseHandle(child.hThread);
             if (WaitForSingleObject(child.hProcess, INFINITE) != WAIT_OBJECT_0 ||
                 !GetExitCodeProcess(child.hProcess, &status)) status = 1;
@@ -70,7 +56,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int s
         } else {
             fprintf(stderr, "Could not start the trial on its input desktop (error %lu).\n", GetLastError());
         }
-        if (user) CloseHandle(user);
         // Never change a desktop the OS has since locked or somebody else selected.
         if (!input_is(name) || !SwitchDesktop(original) || !input_is(L"Default")) {
             fprintf(stderr, "Could not safely restore the original input desktop.\n");

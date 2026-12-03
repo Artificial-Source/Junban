@@ -229,9 +229,6 @@ def installed_stage(name, owner, ui, feed, result):
                     DOWNLOAD_FAILURE, "Downloading", "Check for updates",
                 ) if ui.query(pid, text, prefix=True)
             ]
-        elif platform.system() == "Windows":
-            from windows_handoff import observe
-            diagnostic["windows_handoff"] = observe(owner, result)
         raise
 
 

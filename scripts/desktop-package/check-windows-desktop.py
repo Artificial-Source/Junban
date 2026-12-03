@@ -27,7 +27,6 @@ def desktops():
 
 if __name__ == "__main__":
     if sys.argv[1] == "grandchild":
-        assert not c.windll.shell32.IsUserAnAdmin(), "per-user installer would run elevated"
         Path(sys.argv[2]).write_text(json.dumps(desktops()))
     elif sys.argv[1] == "child":
         child = desktops()

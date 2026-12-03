@@ -24,6 +24,8 @@ import {
   minutesToCivilTime,
   offsetMinutesFromPointer,
   pixelsPerHourForMode,
+  MIN_BLOCK_DURATION_MINUTES,
+  snapToGrid,
   type TimeblockingMode,
 } from "./timeblockingRange";
 
@@ -51,6 +53,7 @@ interface TimelineGridProps {
   onSelect: (occurrenceKey: string | null) => void;
   onOpenBlockEditor: (occurrenceKey: string) => void;
   onOpenSlotEditor: (occurrenceKey: string) => void;
+  onPaste?: (date: string, start: string) => void;
   onCreateBlock: (date: string, start: string, end: string, taskId?: string | null) => void;
   onMoveBlock: (ownerId: string, date: string, start: string, end: string) => void;
   onResizeBlock: (ownerId: string, date: string, start: string, end: string) => void;
@@ -112,6 +115,7 @@ export function TimelineGrid({
   onSelect,
   onOpenBlockEditor,
   onOpenSlotEditor,
+  onPaste,
   onCreateBlock,
   onMoveBlock,
   onResizeBlock,
@@ -159,6 +163,22 @@ export function TimelineGrid({
   }, [dates, today, workStart, workEnd, pxPerHour]);
 
   useEffect(() => () => disposeDragRef.current?.(), []);
+
+  function creationRange(origin: number, current: number) {
+    if (current === origin) {
+      return clampCivilRange(origin, origin + defaultDuration, workStart, workEnd, {
+        minDuration: defaultDuration,
+        gridInterval: 1,
+      });
+    }
+    return clampCivilRange(
+      Math.min(origin, current),
+      Math.max(origin, current),
+      workStart,
+      workEnd,
+      { gridInterval },
+    );
+  }
 
   function beginDrag(event: ReactPointerEvent, initial: DragState) {
     if (mutationPending || disposeDragRef.current || !event.isPrimary || event.button !== 0) {
@@ -217,13 +237,15 @@ export function TimelineGrid({
         return;
       }
 
-      const { start, end } = clampCivilRange(
-        current.originStart + (current.edge === "start" ? deltaMinutes : 0),
-        current.originEnd + (current.edge === "end" ? deltaMinutes : 0),
-        workStart,
-        workEnd,
-        { gridInterval },
-      );
+      const movingStart = current.edge === "start";
+      const origin = movingStart ? current.originStart : current.originEnd;
+      const snapped = workStart + snapToGrid(origin - workStart + deltaMinutes, gridInterval);
+      const start = movingStart
+        ? Math.max(workStart, Math.min(snapped, current.originEnd - MIN_BLOCK_DURATION_MINUTES))
+        : current.originStart;
+      const end = movingStart
+        ? current.originEnd
+        : Math.min(workEnd, Math.max(current.originStart + MIN_BLOCK_DURATION_MINUTES, snapped));
       if (start !== current.currentStart || end !== current.currentEnd) {
         preview({ ...current, currentStart: start, currentEnd: end });
       }
@@ -235,10 +257,7 @@ export function TimelineGrid({
       if (!element.isConnected) return;
 
       if (current.type === "create") {
-        const lo = Math.min(current.originMinutes, current.currentMinutes);
-        const hi = Math.max(current.originMinutes, current.currentMinutes);
-        const end = hi === lo ? lo + defaultDuration : hi;
-        const clamped = clampCivilRange(lo, end, workStart, workEnd, { gridInterval });
+        const clamped = creationRange(current.originMinutes, current.currentMinutes);
         onCreateBlock(
           current.date,
           minutesToCivilTime(clamped.start),
@@ -346,50 +365,61 @@ export function TimelineGrid({
     }
     return null;
   };
+  const creating =
+    drag?.type === "create" ? creationRange(drag.originMinutes, drag.currentMinutes) : null;
 
   return (
     <div
-      className="relative top-px mr-6 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&_[data-resize-edge]]:[touch-action:pan-x_pinch-zoom]"
+      className="relative top-px mr-6 min-h-0 min-w-0 flex-1 overflow-auto [&_[data-resize-edge]]:[touch-action:pan-x_pinch-zoom]"
       data-testid="timeblocking-timeline"
       data-mode={mode}
     >
-      {mode === "week" && (
-        <div className="flex shrink-0 overflow-x-auto border-b border-border bg-surface">
-          <div className="w-10 shrink-0 sm:w-14" />
-          {dates.map((date) => {
-            const local = parseCivilDateSafeLocal(date);
-            const isToday = date === today;
-            const weekend = local ? local.getDay() === 0 || local.getDay() === 6 : false;
-            const label = local
-              ? `${local.toLocaleDateString("en-US", { weekday: "short" })} ${local.getDate()}`
-              : date;
-            return (
-              <div
-                key={date}
-                data-testid={`column-header-${date}`}
-                className={`min-w-[80px] flex-1 border-l border-border px-1 py-2 text-center text-xs font-medium sm:min-w-[120px] sm:text-sm ${
-                  isToday
-                    ? "bg-accent-action/10 text-accent-foreground"
-                    : weekend
-                      ? "text-on-surface-muted opacity-60"
-                      : "text-on-surface"
-                }`}
-              >
-                {label}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       <div
-        className={`min-h-0 flex-1 ${mode === "week" ? "overflow-auto" : "overflow-y-auto overflow-x-hidden"}`}
+        className={
+          mode === "week"
+            ? "min-w-[var(--mobile-width)] sm:min-w-[var(--desktop-width)]"
+            : undefined
+        }
+        style={
+          {
+            "--mobile-width": `${dates.length * 80 + 40}px`,
+            "--desktop-width": `${dates.length * 120 + 56}px`,
+          } as React.CSSProperties
+        }
       >
+        {mode === "week" && (
+          <div className="sticky top-0 z-30 flex border-b border-border bg-surface">
+            <div className="w-10 shrink-0 sm:w-14" />
+            {dates.map((date) => {
+              const local = parseCivilDateSafeLocal(date);
+              const isToday = date === today;
+              const weekend = local ? local.getDay() === 0 || local.getDay() === 6 : false;
+              const label = local
+                ? `${local.toLocaleDateString("en-US", { weekday: "short" })} ${local.getDate()}`
+                : date;
+              return (
+                <div
+                  key={date}
+                  data-testid={`column-header-${date}`}
+                  className={`min-w-[80px] flex-1 border-l border-border px-1 py-2 text-center text-xs font-medium sm:min-w-[120px] sm:text-sm ${
+                    isToday
+                      ? "bg-accent-action/10 text-accent-foreground"
+                      : weekend
+                        ? "text-on-surface-muted opacity-60"
+                        : "text-on-surface"
+                  }`}
+                >
+                  {label}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         <div
           className="relative flex"
           style={{
             height: totalHeight,
-            minWidth: mode === "week" ? `${dates.length * 80 + 40}px` : undefined,
           }}
         >
           <div
@@ -417,6 +447,19 @@ export function TimelineGrid({
                 data-testid={`timeline-column-${date}`}
                 className="relative min-w-[80px] flex-1 border-l border-border sm:min-w-[120px]"
                 style={{ height: totalHeight }}
+                onContextMenu={(event) => {
+                  if (!onPaste || (event.target as HTMLElement).closest("[data-occurrence-key]"))
+                    return;
+                  event.preventDefault();
+                  const minutes = offsetMinutesFromPointer(
+                    event.clientY,
+                    event.currentTarget.getBoundingClientRect().top,
+                    workStart,
+                    pxPerHour,
+                    gridInterval,
+                  );
+                  onPaste(date, minutesToCivilTime(Math.min(minutes, workEnd - 1)));
+                }}
                 onPointerDown={(event) => {
                   if ((event.target as HTMLElement).closest("[data-occurrence-key]")) return;
                   const rect = event.currentTarget.getBoundingClientRect();
@@ -460,8 +503,8 @@ export function TimelineGrid({
                     workStart,
                     workEnd,
                     {
-                      gridInterval,
-                      minDuration: Math.min(duration, DEFAULT_BLOCK_DURATION_MINUTES),
+                      gridInterval: 1,
+                      minDuration: duration,
                     },
                   );
                   onCreateBlock(
@@ -481,7 +524,9 @@ export function TimelineGrid({
                       <div
                         key={minutes}
                         className={`border-b ${isHour ? "border-border" : "border-border/30"}`}
-                        style={{ height: (gridInterval / 60) * pxPerHour }}
+                        style={{
+                          height: (Math.min(gridInterval, workEnd - minutes) / 60) * pxPerHour,
+                        }}
                       />
                     );
                   },
@@ -576,22 +621,12 @@ export function TimelineGrid({
                   );
                 })}
 
-                {drag?.type === "create" && drag.date === date && (
+                {creating && drag?.date === date && (
                   <div
                     className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border border-dashed border-accent-action bg-accent-action/15"
                     style={{
-                      top:
-                        ((Math.min(drag.originMinutes, drag.currentMinutes) - workStart) / 60) *
-                        pxPerHour,
-                      height: Math.max(
-                        (Math.max(
-                          Math.abs(drag.currentMinutes - drag.originMinutes),
-                          defaultDuration,
-                        ) /
-                          60) *
-                          pxPerHour,
-                        16,
-                      ),
+                      top: ((creating.start - workStart) / 60) * pxPerHour,
+                      height: Math.max(((creating.end - creating.start) / 60) * pxPerHour, 16),
                     }}
                     data-testid="create-preview"
                   />

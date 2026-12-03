@@ -68,6 +68,12 @@ export function TimeBlockCard({
         backgroundColor: `color-mix(in srgb, ${color} 15%, var(--color-surface))`,
         borderColor: `color-mix(in srgb, ${color} 30%, var(--color-border))`,
       }}
+      onFocus={() => onSelect(block.occurrence_key)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.currentTarget.focus();
+        onSelect(block.occurrence_key);
+      }}
       onClick={(event) => {
         event.stopPropagation();
         onSelect(block.occurrence_key);

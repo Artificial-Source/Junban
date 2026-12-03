@@ -179,7 +179,7 @@ describe("settings parity integrations", () => {
   let container: HTMLDivElement;
   let root: Root;
   const renderForm = (children: React.ReactNode) =>
-    root.render(createElement(FormDraftProvider, { children }));
+    root.render(<FormDraftProvider>{children}</FormDraftProvider>);
 
   beforeEach(() => {
     settingsSnapshot = baseSettings();

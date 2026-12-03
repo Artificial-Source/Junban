@@ -76,7 +76,7 @@ let root: Root;
 
 function render(ui: ReactElement) {
   act(() => {
-    root.render(createElement(FormDraftProvider, { children: ui }));
+    root.render(<FormDraftProvider>{ui}</FormDraftProvider>);
   });
 }
 

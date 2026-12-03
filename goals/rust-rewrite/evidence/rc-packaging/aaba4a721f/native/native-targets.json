@@ -1,0 +1,201 @@
+{
+  "checked_source": "aaba4a721f2429fc21a2635af606c7be25768962",
+  "run": "https://github.com/Artificial-Source/Junban/actions/runs/47104408401",
+  "targets": [
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "runner": {
+        "os": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+        "architecture": "x86_64",
+        "image": "ubuntu24",
+        "version": "20261129.29.1"
+      },
+      "workflow": {
+        "attempt": "1",
+        "job": "package",
+        "path": ".github/workflows/desktop.yml",
+        "repository": "Artificial-Source/Junban",
+        "runId": "47104408401",
+        "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+      },
+      "package": "Junban_0.1.0_amd64.deb",
+      "package_sha256": "da75dc6bfc86138c5aac09d1f68371abc104711dee66c1aebacdfa17227b4c0a",
+      "installed_binaries_sha256": {
+        "junban-desktop": "9e4a2b336736fee0fc4604456e8ed5562787c90edb423c348e6b4d9d1237a2e5",
+        "junban-plugin-host": "b4e1f7317ebee490a662bd637842414dbfab347f6f8a07f432930dc8f31b7351"
+      },
+      "asset_count": 75,
+      "spdx_sha256": "031138cb235955bb908c652f7ae82188da82821a4067891d03558f9160721f93",
+      "unsigned_statement_sha256": "fffe0a251677595f6b82b4073890307e4eb9fa4e75a1437477d29462fe7ee6e6",
+      "source_tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb",
+      "archive": "desktop-evidence-x86_64-unknown-linux-gnu-aaba4a721f2429fc21a2635af606c7be25768962-1",
+      "a_installer_sha256": "8509f720f3d10469fdd0fbfc258a0b6e18003bccfb84cdd90467238941b6766e",
+      "b_installer_sha256": "218f424585c087a8fc66490ffe3089e7e0bb39b4f793a12ee00d3275356b8023",
+      "signed_ci_payload_sha256": "218f424585c087a8fc66490ffe3089e7e0bb39b4f793a12ee00d3275356b8023",
+      "refusal_and_cancel_preserved_task_and_binaries": true,
+      "visible_upgraded_pid": 24613,
+      "task_preserved": true,
+      "plugin_metric": "25:00",
+      "weak_placement_denied": true,
+      "repaired_plugin_metric": "25:00",
+      "native_warning": "real",
+      "orphaned_sibling_gone": true
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "runner": {
+        "os": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
+        "architecture": "x86_64",
+        "image": "macos15",
+        "version": "20260824.0482.1"
+      },
+      "workflow": {
+        "attempt": "1",
+        "job": "package",
+        "path": ".github/workflows/desktop.yml",
+        "repository": "Artificial-Source/Junban",
+        "runId": "47104408401",
+        "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+      },
+      "package": "Junban_0.1.0_x64.dmg",
+      "package_sha256": "dc8c0c9daa555476b24c73c1d3de69714f049f88873e20da5d2cda9b63fb8e72",
+      "installed_binaries_sha256": {
+        "junban-desktop": "f3e9dd6c2409f4fe796ddb561db226c237772cd069e0d3ee258321963b4dfc16",
+        "junban-plugin-host": "4282c9f1696314a5b06849a99c7dbda006d7877c8083c816ec027401c42f8a20"
+      },
+      "asset_count": 75,
+      "spdx_sha256": "e9b0009e7e98956feae052defc4049b0ecba6170b641842cb3f6d859d33fb02f",
+      "unsigned_statement_sha256": "b09322235d395899789644e838f24e2ae8f1167a413858572b0e5a1606da549e",
+      "source_tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb",
+      "archive": "desktop-evidence-x86_64-apple-darwin-aaba4a721f2429fc21a2635af606c7be25768962-1",
+      "a_installer_sha256": "68ad8efefc91e175c79faee6a698814ba1b05fa2d239208706242d8066693712",
+      "b_installer_sha256": "73c2560f99cbc5817b53720059bfc5e02c446c35950ae335e9eec438d68ee797",
+      "signed_ci_payload_sha256": "adc3ed7592d1ae8f8f98aba419eec5569c4186b07824bbbcafa9fd55a29d62e5",
+      "refusal_and_cancel_preserved_task_and_binaries": true,
+      "visible_upgraded_pid": 51898,
+      "task_preserved": true,
+      "plugin_metric": "25:00",
+      "weak_placement_denied": true,
+      "repaired_plugin_metric": "25:00",
+      "native_warning": "real",
+      "orphaned_sibling_gone": true
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "runner": {
+        "os": "macOS-15.8.2-arm64-arm-64bit-Mach-O",
+        "architecture": "arm64",
+        "image": "macos15",
+        "version": "20261123.0558.1"
+      },
+      "workflow": {
+        "attempt": "1",
+        "job": "package",
+        "path": ".github/workflows/desktop.yml",
+        "repository": "Artificial-Source/Junban",
+        "runId": "47104408401",
+        "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+      },
+      "package": "Junban_0.1.0_aarch64.dmg",
+      "package_sha256": "b431b837b0c5958ab7e3f008d33eaf32d7f16a1fdbde5ae0891b797e5c2d7062",
+      "installed_binaries_sha256": {
+        "junban-desktop": "967906748753ef91c839057ac9a3f3178c5d9d29a82438830750d8c4388bef33",
+        "junban-plugin-host": "7c4e7e4ac7c27b8fa9c03529f320a5c6ff8c8a7b4e6ec9ed2d46fb6545d6ea9b"
+      },
+      "asset_count": 75,
+      "spdx_sha256": "82cb2e7406ebbbde1b54a22a109c79412c51ab89d7823d3e13fb521c65676786",
+      "unsigned_statement_sha256": "a7bcd0cf28baf65881f6c82e49ee74a4c9e46075f7cb415becefea1b3aaceff0",
+      "source_tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb",
+      "archive": "desktop-evidence-aarch64-apple-darwin-aaba4a721f2429fc21a2635af606c7be25768962-1",
+      "a_installer_sha256": "1fb5277a20f4245f5bda33eefe8981849ecb444ea3e974fa7b6aabd40cb38a0e",
+      "b_installer_sha256": "4f27e71e36bbab8560acef2ee4ba22ce170994d3e1424dfdaf7dc2756089bcf5",
+      "signed_ci_payload_sha256": "d66bcdc748d73460b9d19f12986fa6a2bbf5eae915a1f631750d53603028d077",
+      "refusal_and_cancel_preserved_task_and_binaries": true,
+      "visible_upgraded_pid": 66810,
+      "task_preserved": true,
+      "plugin_metric": "25:00",
+      "weak_placement_denied": true,
+      "repaired_plugin_metric": "25:00",
+      "native_warning": "real",
+      "orphaned_sibling_gone": true
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "runner": {
+        "os": "Windows-2025Server-10.0.26100-SP0",
+        "architecture": "AMD64",
+        "image": "win25-vs2026",
+        "version": "20261129.326.1"
+      },
+      "workflow": {
+        "attempt": "1",
+        "job": "package",
+        "path": ".github/workflows/desktop.yml",
+        "repository": "Artificial-Source/Junban",
+        "runId": "47104408401",
+        "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+      },
+      "package": "Junban_0.1.0_x64-setup.exe",
+      "package_sha256": "e0b09393c1682827d2845b684f4cb8da299dffadf61afe64b12d4219d496aeff",
+      "installed_binaries_sha256": {
+        "junban-desktop.exe": "a6a8d7c070e4416be0eaab3f2ec0870a87b31853dd6f9a487f36e155a9b01099",
+        "junban-plugin-host.exe": "50120bf14b30148086101c21fa35dd0d2cd6188019b42684a31c360a0595eea8"
+      },
+      "asset_count": 75,
+      "spdx_sha256": "8c0fd04bc4afead5622bb15e10daddf82521cd59cd2b555eb288c1043f2195b6",
+      "unsigned_statement_sha256": "96c2f03f79f1e68924006ac178992580599b26701a6d17f9efbdc906d83d1168",
+      "source_tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb",
+      "archive": "desktop-evidence-x86_64-pc-windows-msvc-aaba4a721f2429fc21a2635af606c7be25768962-1",
+      "a_installer_sha256": "5aa37df302229631255b05a108d9d679dbc2feb09eca7dd5c934c00acc7a915a",
+      "b_installer_sha256": "0a0bf07c281adaef68fc0138e720550e699d5164e4c9e7fbba55b132fe20ffed",
+      "signed_ci_payload_sha256": "0a0bf07c281adaef68fc0138e720550e699d5164e4c9e7fbba55b132fe20ffed",
+      "refusal_and_cancel_preserved_task_and_binaries": true,
+      "visible_upgraded_pid": 1208,
+      "task_preserved": true,
+      "plugin_metric": "25:00",
+      "weak_placement_denied": true,
+      "repaired_plugin_metric": "25:00",
+      "native_warning": "real",
+      "orphaned_sibling_gone": true
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "runner": {
+        "os": "Windows-11-10.0.26200-SP0",
+        "architecture": "ARM64",
+        "image": "win11-vs2026-arm64",
+        "version": "20261123.225.2"
+      },
+      "workflow": {
+        "attempt": "1",
+        "job": "package",
+        "path": ".github/workflows/desktop.yml",
+        "repository": "Artificial-Source/Junban",
+        "runId": "47104408401",
+        "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+      },
+      "package": "Junban_0.1.0_arm64-setup.exe",
+      "package_sha256": "27f151d43caf419028800bf6817de778680911788e3816a427bcff396777491d",
+      "installed_binaries_sha256": {
+        "junban-desktop.exe": "55c4dd04eb0975a06f77973264fc223dc97ca299d22ebc469167c8d29008c674",
+        "junban-plugin-host.exe": "78bd6331aa1dc8a6c06f4b7b495d1e919bc0eef76f4af78d4e1329acf4954a84"
+      },
+      "asset_count": 75,
+      "spdx_sha256": "250c5cff7df4f088b2fb0aa2658dabf825d5a45231983549ed2d5e6c4fbf93d9",
+      "unsigned_statement_sha256": "7c2acfbd9359457196a25ab6a17c492a5a08fa579308603dfcd37026fa81fbd3",
+      "source_tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb",
+      "archive": "desktop-evidence-aarch64-pc-windows-msvc-aaba4a721f2429fc21a2635af606c7be25768962-1",
+      "a_installer_sha256": "e67433191595f0307bf687bdc26b3ff860a5121f271b6a6acbb120c0a096ffca",
+      "b_installer_sha256": "03b104c648b3ecd004da5ccc00fc3ca85592235ba1678afe32bcb2becd95f6ff",
+      "signed_ci_payload_sha256": "03b104c648b3ecd004da5ccc00fc3ca85592235ba1678afe32bcb2becd95f6ff",
+      "refusal_and_cancel_preserved_task_and_binaries": true,
+      "visible_upgraded_pid": 7948,
+      "task_preserved": true,
+      "plugin_metric": "25:00",
+      "weak_placement_denied": true,
+      "repaired_plugin_metric": "25:00",
+      "native_warning": "real",
+      "orphaned_sibling_gone": true
+    }
+  ]
+}

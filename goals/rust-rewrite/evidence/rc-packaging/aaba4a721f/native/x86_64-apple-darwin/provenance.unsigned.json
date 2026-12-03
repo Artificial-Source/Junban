@@ -1,0 +1,133 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "assetsSha256": {
+      ".vite/manifest.json": "ccc22bd5b660bcb3ecaf1a21e1d0af769d87aa68c67efb94a3ffe5d4d4dcf09f",
+      "assets/AIChatRoute-D1NRpiq-.js": "0f409946eb744de1fa9b7805fa14e7eaafddaef363ad1f93357d839acb5d782a",
+      "assets/AiTab-BJI5MLtH.js": "781e3136d6afb1a058ba5d9287b7f1d302f17317fa98b8b840e7968d9fe911c8",
+      "assets/MarkdownPreview-wE4LQcHQ.js": "c359d8ab34c63cb623d7f7708c57b6e21810ca2090ae7a1e2edf0a7307dfece5",
+      "assets/PluginBrowser-DfuKeZX7.js": "fac62e726fc4433a97566ae69cc9b81d882fea3928f9236a8f45cc084633967a",
+      "assets/PluginsTab-DaTaZ9Hk.js": "db05e91f3894b5d28653123073a667f39686fcd59943a76c0a77fd5dd1d30dcd",
+      "assets/TaskContextMenu-Sl3V7o2p.js": "9fda44b9e4c58ad81cd313feeb53b7dc3abe127db0a63f6d8e98a86c422f364b",
+      "assets/VoiceTab-D3-thAh8.js": "98a0b9eaaae3182a5788177fff6a33f806c37dc2f3ed65e81d2fbc724e886511",
+      "assets/__vite-browser-external-wwA6K3d-.js": "1c287e9896ae1bde3a3fa17f0d2ff9efebf81b702c3ccaa6568b8168896a112e",
+      "assets/capture-BYAmBtmX.js": "6642f911837b9dd3f5bcf2ec8b2d2f63896009b7e8ae86eb9fc30e4725a0c7f6",
+      "assets/configure-transformers-CEjU-Z5l.js": "062d6aba5634a7e3da51ed293f7824e331220ef50c0353f118c32d7c62936648",
+      "assets/core-CwBWH9_g.js": "747d7aa5e025963e2a521eb55b61b9c50bcda50475e4f9cc12cc251a9b0c9f64",
+      "assets/dist-CIBWLyqC.js": "0eec17c15d701d3a2ff3774690eae2742126efafa7a08f8e172df465965d7a11",
+      "assets/download-BNTT-FCt.js": "c05fa83097d9084f013fb87eb3434d599e2511489e624fe2180d3658280e449b",
+      "assets/event-BPUXyo88.js": "ea52063b7dbb5f2dafaa717d6286475f537e2aa896a52cfe307627070e8eff43",
+      "assets/kokoro-B-PNQoaf.js": "9defa20c8c2cf2d1fa178128626495a1bb5f325ee1a3401ab2a6001b0a8d4934",
+      "assets/kokoro-b8stq_qQ.js": "7cd4c40fcb7caa42e4cb939579cf15b400e6083e8a2e7418854c6ab6dabdefdb",
+      "assets/kokoro.worker-DRje1oc2.js": "ff8af52ce8664ade2b4551541f4e9fd3fd4ce4811faf5bdc944601dd61ecfd0b",
+      "assets/lib-CvVUEAe7.js": "50ed45f0bef505131471c363196b5bd22cbfa9ba57355985e157e499401425c4",
+      "assets/load-kokoro-DHAY3MB8.js": "b9d0a5c744e0a07c7138a78ad4fde317cc717b7e7ec03cdb368279ecdbf2966d",
+      "assets/load-kokoro-cYnwNlCq.js": "b1e58019dd3214fcd85d509045f9de027c7e60e8cd6ad90ce1fc215f746b32de",
+      "assets/load-piper-C7qjYtSJ.js": "f8f0458cbd86650560555aee26b4e05e22db06f5fa21144a318ae1fe9c8f682d",
+      "assets/load-piper-CJu0_FfM.js": "1ebfa1b3801b484131c3b2dfd3170507bc5f6dcfed5890c6b5a79285f020b411",
+      "assets/load-vad-Q038CvFV.js": "7f70271122b27e68b55931ede5272f3ed173b101bb386ebac8a283e907ddcb57",
+      "assets/load-whisper-BTdPdsTr.js": "409e9231dfc023c6a95acc7b9ea6f58b573c13b6f57592162468a0fcde0ddf80",
+      "assets/load-whisper-CqnTfNxj.js": "5b44cddbf516714606913e50fd5aa8f979dc125a24e4bc1577c4a3b1ce2e28f6",
+      "assets/loader-circle-BRNfDuOj.js": "29a839103804bb206a724744754ece447ec6096b7ca2290f5e2cf75afbfc9700",
+      "assets/local-adapters-D7Utzg1_.js": "8d0a785dad49945bc8e1bb776c0c203c8f1a8de818bca7442e8815581fb744c1",
+      "assets/local-pS1Gd0dP.js": "b8f7b569f80a748750d10bfd3a5c55e4ebfaffbd1e2eaa890d7f9bb098d36f7e",
+      "assets/main-BRKn-hDg.js": "86ca40f10956f7a7be05419a7ad06f81376dd364bf94bd4b62942961a1ea2688",
+      "assets/manifest--hslZIxP.js": "95f97a7fc2521bffd3b3364c03cc8b1724888cef323a2227412eb457390335f6",
+      "assets/microphone-BG6LxAp-.js": "29e4d7f7bd4ce42feeafbdbb530ece81f6ef2905d9ee6b7542e5a2ccb9ecb0a1",
+      "assets/ort-wasm-simd-threaded-4byDm7i3.wasm": "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3",
+      "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs": "c57ca56328877353a575e51bbca6f18450027d6c9bf2307a2cb2c41363b4de9f",
+      "assets/ort-wasm-simd-threaded-Cb7Av1V2.js": "ee8717876d9ed0140002b770e1b30e1c9ae8fcffbc1dc9a804ef42b12bf87eac",
+      "assets/ort-wasm-simd-threaded-CvumRTxy.js": "83d1d4241fff72b659463a9b5df2f784889476e0a55b6b4d0bd37d65ae6a5186",
+      "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+      "assets/ort-wasm-simd-threaded-DnY7SSyJ.js": "643d6e159f14eeae9b43b812da5be1a8499b3e153758132719d72af5a546f597",
+      "assets/ort-wasm-simd-threaded-HPx9Fdz-.js": "85b6f40290ec1ac0d0bfcd536de82c67911f2c4a3b95dcd6518af4052065fc47",
+      "assets/ort-wasm-simd-threaded-qh98TCA_.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+      "assets/ort.wasm.bundle.min-BP9ctMzq.js": "3e41c2a5fc2107ec2971ad3edbd5ebebc6392ce0455f7a756e4c488c06ff1402",
+      "assets/ort.wasm.bundle.min-BksmZ1-t.js": "964f345604fd94c262cde348cb770f7c93d8ef229790fc36b653003bbc453ec4",
+      "assets/piper-o91UDS6e-B38A6Qtd.js": "1ae1bd24b91b24589da13c24dce7d7429e1db2409694410d7b69cb6fa33cafce",
+      "assets/piper-o91UDS6e-J5iYteIH.js": "ff7264fae6bf7713a2c66b89f978704c583b627469cba9d0307bddb6087c38ed",
+      "assets/piper-tts-web-BuScIQd8.js": "049814767510f8ff8429676d80738416b733ffc83086fcf5baf39a89c3e2f00d",
+      "assets/piper-tts-web-v_nXYUsY.js": "d90717826256c4be8e25497f78a7513ca04de97713253b3d83bbc7fbd4e64d43",
+      "assets/piper.worker-CElM_A7A.js": "deae167860afbfad0dad0193be37cf9c86730e41360aeaae2e493974fc479c3f",
+      "assets/piper_phonemize-BLiv7uAp.js": "b44e75aa32734e4afd61fe3184c5ffe437fb25a76054ce01b65f4a29af2b3abb",
+      "assets/piper_phonemize-CobbV0n5.data": "29f1025eb23a5b5c192cd14a6efbce4509402ff265405072ee6f7d1a09b78f8c",
+      "assets/piper_phonemize-DXOsfxfN.js": "76d98267bad067010925d6bb38c07c62b25a8975b8af93c884de8060b38d5ca9",
+      "assets/piper_phonemize-DqQsg3fG.wasm": "b777cd107a91d2bcc6a1ea46f2c26a662a7407394fe84589198aeaa83dd7a9d6",
+      "assets/protocol-CUPqTxHG.js": "d8ae34eb6df20d92e030bcb7624363e57019ba1ded23e6af82ae632b176c5bb4",
+      "assets/rolldown-runtime-COiEfhsA.js": "174e7e98105b02138bee9b4c62dfc8a01980db395f9e6c916db999c091115562",
+      "assets/rolldown-runtime-C_GRQDe_.js": "d2ff715c7c662e0fb332dfa64b35d83dbd449b28227a784ba9446151cd0b3a8d",
+      "assets/same-origin-assets-Bbv-jVgO.js": "3771a0859e525bb05f0feb6e4ad47c2a95684ffe093e2b5a8f7059076fcfb21e",
+      "assets/silero_vad_v5-DTO5FgpV.js": "f67bcc20df0ab4e56f98a97b96c60cccc008ae8221315c89b1133f089eefb035",
+      "assets/silero_vad_v5-Dt9-bTDn.onnx": "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f",
+      "assets/src-B4qCK334.js": "8985af8090d5b4db68ec4b10166e8cadc80fb4c737413ee51a3132f219767a06",
+      "assets/src-Dg7bMy4o.css": "78e45e05ee5446e5b41aec80e3c9d7af5018d0e21b7bc06ac96627df76325651",
+      "assets/transformers.web-B2eQ_X8O.js": "f032ad14c2a41e639da38230b82d8bb99ae1948539f0755fc4690a1862c216db",
+      "assets/transformers.web-CRVo2NTj.js": "e62f6aa98c96426f1df333f240b5ea33be833b01a9f1549f8419f8d8a90ba641",
+      "assets/transformers.web-CqJE59x5.js": "83a6251234dcf541e83f923c8657a6295851f641077b38936ba0eb485034e180",
+      "assets/transport-DVtKVEvs.js": "f92851250335cbe842306f9c6b362f0f7b8e8eddfaeac13767e4c6a43f04e29e",
+      "assets/useAiConfigController-GLe1sPKC.js": "35907a29ed2053893434e713c4777fd9c64b154b92fb25f61de856bd0465abff",
+      "assets/vad-loader-BIiKDejb.js": "898ac610a6efc96b805be57bb7993e04ebf0564a45926bb0309ccf6caf94672a",
+      "assets/vad.worklet.bundle.min-Dwb7F8gx.js": "b99e852e6afd95600e17da4719083513c1c015646383469c9e97bf1c667dc90f",
+      "assets/voices_static-D_OtJDHM--6wK0HO3.js": "563047abfe8d0f4eba573f4673e560db4497a4a2f2045e61c99fed070fd5f7f3",
+      "assets/voices_static-D_OtJDHM-B3vNA43t.js": "09a6a797700bd711c8c9859bf601fe0bd1006990f225951bfd04ac58868b98d3",
+      "assets/whisper.worker-DOeGeCPD.js": "e683b80fa0d89a4c325ea8610a3a4bafff608b337558da191f2e4fc0d40b0424",
+      "capture.html": "0e32e8049c35f822ce947a1d9f1200e34e73592f72b955aa9fafef208358f0a9",
+      "images/apple-touch-icon.png": "b9ab64a135ebce99c5d81d634db225545a1d3618aac764166c8d9b0e2bde0a5f",
+      "images/favicon-16x16.png": "b3f36646d9b7177053b492b5bd8c6944551d6219806ec89eb92815b1a1d9380d",
+      "images/favicon-32x32.png": "bdc728f66e8cbb711cde3227ef48977a4305d3f5537e31010ab3d3fd8d32cb3d",
+      "images/logo.svg": "7664e5d28ba27fb1141e6af5f9cf2b0eda945693e9055820f6aea0f0a01a91db",
+      "index.html": "f0156c74e3df63dea6c8d3040f0a86d13a9ad408a201213df42466d4b91e30d3"
+    },
+    "binariesSha256": {
+      "junban-desktop": "f3e9dd6c2409f4fe796ddb561db226c237772cd069e0d3ee258321963b4dfc16",
+      "junban-plugin-host": "4282c9f1696314a5b06849a99c7dbda006d7877c8083c816ec027401c42f8a20"
+    },
+    "format": "dmg",
+    "materials": {
+      ".github/workflows/desktop.yml": "e32c601a10e68e90a2ca9a6a49e212bfa7eeacefef8f4be612ad6472584151ea",
+      "Cargo.lock": "3ac2250d3fe22af644d1d3e5c940693940a7049dc28c4116571985bb8d9c4a7a",
+      "package.json": "db4e9333b5a388ef4301d5c0631b78425d77e021fb5bcea142eb4cdb595790a3",
+      "pnpm-lock.yaml": "8b259a00dac757df2c0cf684a586a0fdfddda87522c9e118a09dc40fd9344eb3",
+      "pnpm-workspace.yaml": "47996da141992ff942b4e6fc23d20d6f78634d78ce7d9115df78cd701a989d8f",
+      "rust-toolchain.toml": "2005a6440b4cf56de43085410f26315d73dece6d34a6d32920669f65f33062c4"
+    },
+    "sbom": {
+      "name": "sbom.spdx.json",
+      "sha256": "e9b0009e7e98956feae052defc4049b0ecba6170b641842cb3f6d859d33fb02f"
+    },
+    "signingStatus": "UNSIGNED",
+    "source": {
+      "commit": "aaba4a721f2429fc21a2635af606c7be25768962",
+      "tree": "032deadfac9d19cae0a8c21e5e73f9d3ee5008bb"
+    },
+    "target": "x86_64-apple-darwin",
+    "toolchain": {
+      "cargo": "1.100.0",
+      "llvm": "23.1.5",
+      "node": "v26.13.1",
+      "pnpm": "12.23.0",
+      "rustHost": "x86_64-apple-darwin",
+      "rustc": "1.100.0",
+      "rustcCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "tauriCli": "2.12.6",
+      "vite": "8.3.8"
+    },
+    "workflow": {
+      "attempt": "1",
+      "job": "package",
+      "path": ".github/workflows/desktop.yml",
+      "repository": "Artificial-Source/Junban",
+      "runId": "47104408401",
+      "workflowCommit": "c36fbc8f3294af5d0749807e956cf25a46fdae9c"
+    }
+  },
+  "predicateType": "https://github.com/Artificial-Source/Junban/desktop-package-provenance/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "dc8c0c9daa555476b24c73c1d3de69714f049f88873e20da5d2cda9b63fb8e72"
+      },
+      "name": "Junban_0.1.0_x64.dmg"
+    }
+  ]
+}

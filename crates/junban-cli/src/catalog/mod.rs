@@ -11,12 +11,12 @@ pub mod wrappers;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
+use std::sync::{Arc, LazyLock};
 
 use junban_server::{AutomationScope, RouteAccess, classified_routes};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::error::CliError;
 
@@ -197,7 +197,7 @@ pub struct SafetyAnnotations {
 }
 
 /// How the HTTP adapter interprets success bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum ResponseMode {
     /// Decode JSON (or empty object for 204).
     Json,
@@ -217,7 +217,7 @@ pub enum BodyMode {
 }
 
 /// Tool-specific input wrapper kinds layered on OpenAPI inputs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum WrapperKind {
     /// Requires `output_path` (export/backup downloads).
     DownloadPath,
@@ -255,7 +255,7 @@ pub struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
-    pub output_schema: Value,
+    pub output_schema: Arc<Map<String, Value>>,
     pub access: ToolAccess,
     pub kind: ToolKind,
     pub timeout_class: TimeoutClass,
@@ -342,6 +342,9 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
         route_access.insert((route.method, route.path), route.access);
     }
 
+    // Many mutations have the same OpenAPI response. Expand it once per wire
+    // shape; wrapper-specific results (notably token rotation) must stay distinct.
+    let mut output_schemas = HashMap::new();
     for (operation_id, operation) in &openapi_ops {
         let access = route_access
             .get(&(operation.method.as_str(), operation.path.as_str()))
@@ -370,8 +373,28 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
             ));
         }
 
-        let output_schema =
-            openapi::build_output_schema(&doc, operation, meta.response_mode, meta.wrapper)?;
+        let output_key = (
+            operation.success_schema.as_ref(),
+            meta.response_mode,
+            meta.wrapper,
+        );
+        let output_schema = match output_schemas.entry(output_key) {
+            Entry::Occupied(entry) => Arc::clone(entry.get()),
+            Entry::Vacant(entry) => {
+                let Value::Object(schema) = openapi::build_output_schema(
+                    &doc,
+                    operation,
+                    meta.response_mode,
+                    meta.wrapper,
+                )?
+                else {
+                    return Err(format!(
+                        "tool output schema for '{operation_id}' must be an object"
+                    ));
+                };
+                Arc::clone(entry.insert(Arc::new(schema)))
+            }
+        };
 
         if !seen_names.insert(operation_id.clone()) {
             return Err(format!("duplicate catalog tool name '{operation_id}'"));

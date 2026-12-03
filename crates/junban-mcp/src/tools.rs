@@ -109,7 +109,7 @@ pub fn to_mcp_tool(tool: &ToolDefinition) -> Result<Tool, String> {
         .ok_or_else(|| format!("tool '{}' missing from static MCP tool cache", tool.name))
 }
 
-/// Build one MCP tool body, deep-cloning schemas into Arc-backed maps once.
+/// Keep the catalog's shared response schema; only the input has an MCP-specific projection.
 fn build_mcp_tool(tool: &'static ToolDefinition) -> Result<Tool, String> {
     let mut input = schema_object(&tool.input_schema)
         .ok_or_else(|| format!("tool '{}' input schema is not an object", tool.name))?;
@@ -124,11 +124,9 @@ fn build_mcp_tool(tool: &'static ToolDefinition) -> Result<Tool, String> {
             "description": "A single filename in the host-selected export directory. No directories or links; overwrite is opt-in."
         });
     }
-    let output = schema_object(&tool.output_schema)
-        .ok_or_else(|| format!("tool '{}' output schema is not an object", tool.name))?;
     Ok(
         Tool::new(tool.name.as_str(), tool.description.as_str(), input)
-            .with_raw_output_schema(output)
+            .with_raw_output_schema(Arc::clone(&tool.output_schema))
             .with_annotations(ToolAnnotations::from_raw(
                 None,
                 Some(tool.safety.read_only),
@@ -331,10 +329,7 @@ mod tests {
             mcp.input_schema.as_ref(),
             tool.input_schema.as_object().unwrap()
         );
-        assert_eq!(
-            mcp.output_schema.as_ref().unwrap().as_ref(),
-            tool.output_schema.as_object().unwrap()
-        );
+        assert_eq!(mcp.output_schema.as_ref().unwrap(), &tool.output_schema);
         let annotations = mcp.annotations.as_ref().unwrap();
         assert_eq!(annotations.read_only_hint, Some(false));
         assert_eq!(annotations.destructive_hint, Some(false));
@@ -396,6 +391,22 @@ mod tests {
             listed_create.output_schema.as_ref().unwrap(),
             again_create.output_schema.as_ref().unwrap()
         ));
+    }
+
+    #[test]
+    fn listed_mutations_share_their_common_response_schema() {
+        let tools = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        let schema = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap()
+                .output_schema
+                .as_ref()
+                .unwrap()
+        };
+        // Both operations return MutationResponse, irrespective of their distinct inputs.
+        assert!(Arc::ptr_eq(schema("create_task"), schema("patch_tag")));
     }
 
     #[test]
@@ -476,8 +487,8 @@ mod tests {
                 );
             }
             assert_eq!(
-                cached.tool.output_schema.as_ref().unwrap().as_ref(),
-                definition.output_schema.as_object().unwrap()
+                cached.tool.output_schema.as_ref().unwrap(),
+                &definition.output_schema
             );
         }
     }

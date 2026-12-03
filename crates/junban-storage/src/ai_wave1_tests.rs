@@ -176,6 +176,7 @@ fn fresh_migrate_reaches_v6_with_disabled_ai_defaults() {
         )
         .unwrap();
     assert_eq!(invalidation_foreign_keys, 0);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -381,6 +382,8 @@ fn terminal_approval_binding_lookup_uses_approval_id_index() {
             .any(|step| { step.contains("SCAN ai_run_state") && !step.contains("INDEX") }),
         "terminal approval binding lookup must not table-scan ai_run_state; plan={joined}"
     );
+    drop(statement);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -451,6 +454,7 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
     .unwrap_err();
     assert!(matches!(err, junban_app::RepositoryError::Validation(_)));
 
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -514,6 +518,7 @@ fn session_delete_cascades_messages_approvals_and_updates_quota() {
         )
         .unwrap();
     assert_eq!(sessions, 0);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -694,6 +699,7 @@ fn proposal_atomically_binds_the_exact_running_generation() {
     assert_eq!(run.turn_id, turn_id);
     assert_eq!(run.generation, 7);
     assert_ne!(pending_quota(&connection), (0, 0));
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -726,6 +732,7 @@ fn approval_rejects_expired_approve_without_changing_state_or_quota() {
     );
     assert_eq!(revision(&connection), before_revision);
     assert_eq!(pending_quota(&connection), before_quota);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -805,6 +812,7 @@ fn rejection_and_expiration_atomically_leave_crash_valid_run_pairs() {
     assert!(approved_expired_run.approval_id.is_none());
     assert_eq!(pending_quota(&connection), (0, 0));
 
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -869,6 +877,7 @@ fn direct_awaiting_cancel_or_fail_expires_bound_authority_atomically() {
         }
     }
 
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -912,6 +921,7 @@ fn approval_consumption_is_one_time_and_keeps_quota_exact() {
     ));
     assert_eq!(revision(&connection), before_revision);
     assert_eq!(pending_quota(&connection), (0, 0));
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1001,6 +1011,7 @@ fn approval_consumption_atomically_dispatches_bound_run() {
         retained,
         "dispatch recovery receipt was cleaned before replay"
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1075,6 +1086,7 @@ fn approval_consumption_failure_leaves_approval_and_run_unchanged() {
     );
     assert_eq!(revision(&connection), approved_revision);
     assert_eq!(pending_quota(&connection), (0, 0));
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1575,6 +1587,7 @@ fn finish_ai_response_quota_failure_rolls_back_before_empty_failed_fallback() {
         .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
         .unwrap();
     assert_eq!(events_after, events_before + 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1758,6 +1771,7 @@ fn terminal_approval_cannot_reopen_and_invalid_dispatch_id_is_rejected() {
     );
     assert_eq!(revision(&connection), approved_revision);
     assert_eq!(pending_quota(&connection), (0, 0));
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1810,6 +1824,7 @@ fn run_state_rejects_stale_generation_and_terminal_reopening() {
     assert_eq!(durable.generation, 2);
     assert_eq!(durable.state, AiRunPhase::Completed);
     assert_eq!(revision(&connection), terminal_revision);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1936,6 +1951,7 @@ fn newer_generation_expires_bound_authority_and_rejects_dispatch_supersession() 
     );
     assert_eq!(revision(&connection), before_dispatch_replacement);
 
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -1982,6 +1998,7 @@ fn run_identity_cannot_move_across_session_or_turn() {
     assert_eq!(durable.session_id, first_session);
     assert_eq!(durable.turn_id, turn_id);
     assert_eq!(revision(&connection), before);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2064,6 +2081,7 @@ fn proposal_cas_failure_rolls_back_approval_quota_and_mutation_material() {
             .unwrap(),
         before_receipts
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2152,6 +2170,7 @@ fn message_id_cannot_move_between_sessions() {
             .unwrap()
             .is_empty()
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2217,6 +2236,7 @@ fn secret_binding_retry_replays_before_random_publication() {
         file_before
     );
     assert_eq!(AiSecretStore::load(&profile).unwrap().len_for_test(), 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2271,6 +2291,7 @@ fn secret_binding_mismatched_retry_fails_before_file_publication() {
         file_before
     );
     assert_eq!(AiSecretStore::load(&profile).unwrap().len_for_test(), 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2388,6 +2409,7 @@ fn secret_binding_is_receipt_first_and_reconciles_orphans() {
             .credential_id
     );
     fs::remove_dir(&path).unwrap();
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2511,7 +2533,6 @@ async fn complete_backup_excludes_secrets_and_restore_clears_bindings() {
 
     // Post-cutover startup reconciliation removes now-unreferenced secrets.
     let owner = ProfileOwner::open(&profile).unwrap();
-    let _repo = owner.repository();
     assert!(
         AiSecretStore::load(&profile)
             .unwrap()
@@ -2702,6 +2723,7 @@ fn cancel_ai_response_is_atomic_replayable_and_wins_before_dispatch() {
         ),
         Err(RepositoryError::Conflict)
     ));
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -2959,6 +2981,7 @@ fn dispatching_finish_requires_exact_consumed_operation_and_replays() {
             .state,
         AiRunPhase::Failed
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -3098,6 +3121,7 @@ async fn normal_open_atomically_terminalizes_streaming_placeholders_and_fails_cl
         ai_ops::get_ai_run_state(&connection, run_id).unwrap().state,
         AiRunPhase::Dispatching
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -3376,6 +3400,7 @@ fn dispatch_recovery_accepts_500_and_rejects_501st_consume_atomically() {
             .len(),
         junban_domain::AI_DISPATCHING_APPROVAL_RECOVERY_MAX as usize
     );
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 

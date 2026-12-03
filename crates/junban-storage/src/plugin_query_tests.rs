@@ -49,10 +49,11 @@ impl Drop for TempDir {
 }
 
 struct Fixture {
-    directory: TempDir,
     database_path: std::path::PathBuf,
     connection: Connection,
     keys: PluginQueryKeyring,
+    // Fields drop in declaration order: close SQLite before removing its directory.
+    directory: TempDir,
 }
 
 impl Fixture {
@@ -69,10 +70,10 @@ impl Fixture {
         let mut keys = PluginQueryKeyring::default();
         keys.refresh(directory.path(), NOW).unwrap();
         Self {
-            directory,
             database_path,
             connection,
             keys,
+            directory,
         }
     }
 

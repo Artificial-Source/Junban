@@ -1003,7 +1003,8 @@ mod tests {
             .unwrap();
         assert_eq!(bad_cancelled, 0);
         assert_eq!(bad_completed, 0);
-        let _ = fs::remove_dir_all(&profile);
+        drop(connection);
+        fs::remove_dir_all(&profile).unwrap();
     }
 
     #[test]

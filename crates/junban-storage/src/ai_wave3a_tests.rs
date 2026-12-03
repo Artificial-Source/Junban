@@ -149,6 +149,7 @@ async fn service_ai_session_publishes_once_and_receipt_replay_does_not() {
         .query_row("SELECT COUNT(*) FROM ai_sessions", [], |row| row.get(0))
         .unwrap();
     assert_eq!(session_count, 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -230,6 +231,7 @@ async fn create_ai_session_exact_retry_survives_reopen_and_rejects_mismatched_ti
         .query_row("SELECT id FROM ai_sessions", [], |row| row.get(0))
         .unwrap();
     assert_eq!(stored_id, original_id);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -310,6 +312,7 @@ async fn create_ai_memory_exact_retry_survives_reopen_and_rejects_mismatched_con
         .query_row("SELECT id FROM ai_memories", [], |row| row.get(0))
         .unwrap();
     assert_eq!(stored_id, original_id);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -706,6 +709,7 @@ async fn finish_ai_response_is_one_atomic_replayable_service_mutation() {
         )
         .unwrap();
     assert_eq!(terminal_receipts, 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -921,6 +925,7 @@ async fn approval_propose_consume_and_run_state_use_wave1_atomics_through_servic
         .query_row("SELECT COUNT(*) FROM operation_undo", [], |row| row.get(0))
         .unwrap();
     assert_eq!(undo_count, 0);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 

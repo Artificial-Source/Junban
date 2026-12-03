@@ -161,6 +161,7 @@ export function AppLayout() {
     retrySync,
     registerTaskEventHandler,
     settings,
+    settingsError,
     saveSettings,
     restartRequired,
     restartReason,
@@ -379,16 +380,25 @@ export function AppLayout() {
     };
   }, [blockingLayerOpen]);
 
-  // Focus main content on view change and clear multi-select.
+  const focusState = useRef({ route, startup: true });
+  const startupSettingsSettled = Boolean(settings || settingsError);
+  const clearSelection = multiSelect.clear;
   useEffect(() => {
-    // Leave startup keyboard focus in document order, ahead of desktop window controls.
-    if (!native || document.activeElement !== document.body) {
-      mainRef.current?.focus({ preventScroll: true });
+    const state = focusState.current;
+    const untouched = document.activeElement === document.body;
+    if (state.route !== route) {
+      focusState.current = { route, startup: false };
+      clearSelection();
+      if (native && untouched) return;
+    } else {
+      // Initial web focus should not announce a ready workspace before shortcut preferences settle.
+      if (!state.startup || !startupSettingsSettled) return;
+      state.startup = false;
+      // Don't steal early input or skip the desktop window controls.
+      if (native || !untouched) return;
     }
-    multiSelect.clear();
-    // multiSelect.clear is stable; depend on route only so selection clears once per navigation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, native]);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [route, native, startupSettingsSettled, clearSelection]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {

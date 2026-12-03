@@ -20,7 +20,7 @@ cargo run --locked --bin junban-server -- --data-dir ./data --web-dir ./dist
 
 The server listens on `127.0.0.1:4219`. Open `data/access-token` privately. In your own browser's address bar, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This is an operator credential: don't send it to an assistant, paste it into chat, or include it in a screenshot. Stop Junban with **Ctrl-C**; rerun the last command from the same folder to reopen your tasks. See [setup](docs/setup.md) for remote access.
 
-These instructions build from source. This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
+These instructions were [tested from source](https://github.com/Artificial-Source/Junban/tree/69750fc001f1522bc54221d072addbff1b22d9e0). This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
 
 ### Try one task and one backup
 

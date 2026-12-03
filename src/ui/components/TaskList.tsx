@@ -84,7 +84,7 @@ function siblingIds(tasks: TaskDto[], id: string): string[] {
 
 interface TaskListProps {
   tasks: TaskDto[];
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

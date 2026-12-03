@@ -97,6 +97,8 @@ interface TaskDetailPanelProps {
   onClose: () => void;
   /** Optional — full-page route can omit navigation chrome. */
   onOpenFullPage?: (taskId: string) => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   /** Captured before the async detail load isolates the application shell. */
   returnFocusTo?: HTMLElement | null;
   returnFocusFallback?: HTMLElement | null;
@@ -215,6 +217,8 @@ export function TaskDetailPanel({
   authorityEpoch = 0,
   onClose,
   onOpenFullPage,
+  onPrevious,
+  onNext,
   returnFocusTo,
   returnFocusFallback,
   page = false,
@@ -234,6 +238,8 @@ export function TaskDetailPanel({
   } = useWorkspace();
   const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
   const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
+  const workflow = settings?.workflow;
+  const discussionId = workflow?.comments_enabled ? task.id : null;
   const {
     deleteTask,
     completeTask,
@@ -245,9 +251,9 @@ export function TaskDetailPanel({
     addRelation,
     removeRelation,
   } = useTaskMutations();
-  const { comments, loading: commentsLoading, reload: reloadComments } = useComments(task.id);
+  const { comments, loading: commentsLoading, reload: reloadComments } = useComments(discussionId);
   const { blocks, blockedBy, reload: reloadRelations } = useRelations(task.id);
-  const { activity, reload: reloadActivity } = useTaskActivity(task.id);
+  const { activity, reload: reloadActivity } = useTaskActivity(discussionId);
 
   const reloadCommentsAndActivity = useCallback(() => {
     void reloadComments();
@@ -281,6 +287,7 @@ export function TaskDetailPanel({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
   const [newComment, setNewComment] = useState("");
+  const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
   const [parent, setParent] = useState<TaskDto | null>(null);
   const [subtasks, setSubtasks] = useState<TaskDto[]>([]);
   const [parentSearch, setParentSearch] = useState("");
@@ -894,6 +901,18 @@ export function TaskDetailPanel({
   const isCompleted = committed.status === "completed";
   const isCancelled = committed.status === "cancelled";
   const draftDirty = buildTaskPatch(committed, draft) !== null;
+  const navBlocked = Boolean(
+    draftDirty ||
+    pending ||
+    savingReminder ||
+    unconfirmedEdit ||
+    unconfirmedReminder ||
+    reminderInput !== committedReminder ||
+    conflicts.length ||
+    newComment.trim() ||
+    Object.keys(commentEdits).length ||
+    subtaskTitle.trim(),
+  );
 
   const project = catalog?.projects.find((p) => p.id === committed.project_id) ?? null;
   const section = catalog?.sections.find((s) => s.id === committed.section_id) ?? null;
@@ -983,19 +1002,21 @@ export function TaskDetailPanel({
               )}
               <button
                 type="button"
-                disabled
+                disabled={!onPrevious || navBlocked}
+                onClick={onPrevious}
                 aria-label="Previous task"
-                title="Previous task navigation is unavailable"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted"
+                title={navBlocked ? "Finish editing before switching tasks" : "Previous task"}
+                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted enabled:hover:bg-surface-tertiary disabled:opacity-50"
               >
                 <ChevronUp size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                disabled
+                disabled={!onNext || navBlocked}
+                onClick={onNext}
                 aria-label="Next task"
-                title="Next task navigation is unavailable"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted"
+                title={navBlocked ? "Finish editing before switching tasks" : "Next task"}
+                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted enabled:hover:bg-surface-tertiary disabled:opacity-50"
               >
                 <ChevronDown size={16} aria-hidden="true" />
               </button>
@@ -1553,105 +1574,119 @@ export function TaskDetailPanel({
               )}
 
               {/* Comments & Activity */}
-              <div className="border-t border-border pt-4">
-                <div
-                  className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
-                  role="tablist"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("comments")}
-                    aria-selected={activeTab === "comments"}
-                    role="tab"
-                    className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                      activeTab === "comments"
-                        ? "border-b-2 border-accent-action text-on-surface"
-                        : "text-on-surface-muted hover:text-on-surface"
-                    }`}
+              {workflow?.comments_enabled && (
+                <div className="border-t border-border pt-4">
+                  <div
+                    className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
+                    role="tablist"
                   >
-                    <MessageSquare size={14} aria-hidden="true" />
-                    Comments
-                    {comments.length > 0 && (
-                      <span className="ml-0.5 text-xs text-on-surface-muted">
-                        ({comments.length})
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("activity");
-                      void reloadActivity();
-                    }}
-                    aria-selected={activeTab === "activity"}
-                    role="tab"
-                    className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                      activeTab === "activity"
-                        ? "border-b-2 border-accent-action text-on-surface"
-                        : "text-on-surface-muted hover:text-on-surface"
-                    }`}
-                  >
-                    <History size={14} aria-hidden="true" />
-                    Activity
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("comments")}
+                      aria-selected={activeTab === "comments"}
+                      role="tab"
+                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
+                        activeTab === "comments"
+                          ? "border-b-2 border-accent-action text-on-surface"
+                          : "text-on-surface-muted hover:text-on-surface"
+                      }`}
+                    >
+                      <MessageSquare size={14} aria-hidden="true" />
+                      Comments
+                      {comments.length > 0 && (
+                        <span className="ml-0.5 text-xs text-on-surface-muted">
+                          ({comments.length})
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("activity");
+                        void reloadActivity();
+                      }}
+                      aria-selected={activeTab === "activity"}
+                      role="tab"
+                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
+                        activeTab === "activity"
+                          ? "border-b-2 border-accent-action text-on-surface"
+                          : "text-on-surface-muted hover:text-on-surface"
+                      }`}
+                    >
+                      <History size={14} aria-hidden="true" />
+                      Activity
+                    </button>
+                  </div>
 
-                {activeTab === "comments" ? (
-                  <div>
-                    {commentsLoading === "loading" ? (
-                      <p className="text-sm text-on-surface-muted" role="status">
-                        Loading comments…
-                      </p>
-                    ) : comments.length === 0 ? (
-                      <p className="text-sm text-on-surface-muted">No comments yet.</p>
-                    ) : (
-                      <div className="mb-3 space-y-2">
-                        {comments.map((comment) => (
-                          <CommentRow
-                            key={comment.id}
-                            comment={comment}
-                            onReload={reloadCommentsAndActivity}
-                          />
-                        ))}
+                  {activeTab === "comments" ? (
+                    <div>
+                      {commentsLoading === "loading" ? (
+                        <p className="text-sm text-on-surface-muted" role="status">
+                          Loading comments…
+                        </p>
+                      ) : comments.length === 0 ? (
+                        <p className="text-sm text-on-surface-muted">No comments yet.</p>
+                      ) : (
+                        <div className="mb-3 space-y-2">
+                          {comments.map((comment) => (
+                            <CommentRow
+                              key={comment.id}
+                              comment={comment}
+                              edit={commentEdits[comment.id]}
+                              setEdit={(value) =>
+                                setCommentEdits((current) => {
+                                  const next = { ...current };
+                                  if (value === undefined) delete next[comment.id];
+                                  else next[comment.id] = value;
+                                  return next;
+                                })
+                              }
+                              onReload={reloadCommentsAndActivity}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newComment}
+                          onChange={(e) => setNewComment(e.target.value)}
+                          placeholder="Add a comment…"
+                          disabled={pending}
+                          className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void handleAddComment();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleAddComment()}
+                          disabled={pending || !newComment.trim()}
+                          aria-label="Add comment"
+                          className="rounded-md bg-accent-action px-3 py-2 text-sm text-on-accent-action disabled:opacity-50"
+                        >
+                          <Plus size={16} />
+                        </button>
                       </div>
-                    )}
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newComment}
-                        onChange={(e) => setNewComment(e.target.value)}
-                        placeholder="Add a comment…"
-                        disabled={pending}
-                        className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleAddComment();
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleAddComment()}
-                        disabled={pending || !newComment.trim()}
-                        aria-label="Add comment"
-                        className="rounded-md bg-accent-action px-3 py-2 text-sm text-on-accent-action disabled:opacity-50"
-                      >
-                        <Plus size={16} />
-                      </button>
                     </div>
-                  </div>
-                ) : (
-                  <div>
-                    {activity.length === 0 ? (
-                      <p className="text-sm text-on-surface-muted">No activity yet.</p>
-                    ) : (
-                      <div className="space-y-1">
-                        {activity.map((entry) => (
-                          <ActivityRow key={`${entry.revision}-${entry.sequence}`} entry={entry} />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div>
+                      {activity.length === 0 ? (
+                        <p className="text-sm text-on-surface-muted">No activity yet.</p>
+                      ) : (
+                        <div className="space-y-1">
+                          {activity.map((entry) => (
+                            <ActivityRow
+                              key={`${entry.revision}-${entry.sequence}`}
+                              entry={entry}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {conflicts.length > 0 && (
                 <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
@@ -1766,44 +1801,46 @@ export function TaskDetailPanel({
                       )}
                     </div>
 
-                    <div className="relative">
-                      <label
-                        htmlFor="task-deadline"
-                        className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
-                      >
-                        <AlertTriangle size={12} aria-hidden="true" /> Deadline
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          id="task-deadline"
-                          type="datetime-local"
-                          value={localDateTimeInputFromInstant(draft.deadline)}
-                          onChange={(e) => updateDeadline(e.target.value)}
-                          disabled={pending}
-                          aria-label="Deadline"
-                          className={
-                            draft.deadline
-                              ? "w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
-                              : "absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                          }
-                        />
-                        {draft.deadline && (
-                          <button
-                            type="button"
-                            onClick={() => updateDeadline("")}
+                    {workflow?.deadlines_enabled && (
+                      <div className="relative">
+                        <label
+                          htmlFor="task-deadline"
+                          className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
+                        >
+                          <AlertTriangle size={12} aria-hidden="true" /> Deadline
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="task-deadline"
+                            type="datetime-local"
+                            value={localDateTimeInputFromInstant(draft.deadline)}
+                            onChange={(e) => updateDeadline(e.target.value)}
                             disabled={pending}
-                            aria-label="Clear deadline"
-                            className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
-                            title="Clear deadline"
-                          >
-                            <X size={12} />
-                          </button>
+                            aria-label="Deadline"
+                            className={
+                              draft.deadline
+                                ? "w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                                : "absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                            }
+                          />
+                          {draft.deadline && (
+                            <button
+                              type="button"
+                              onClick={() => updateDeadline("")}
+                              disabled={pending}
+                              aria-label="Clear deadline"
+                              className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                              title="Clear deadline"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </div>
+                        {!draft.deadline && (
+                          <p className="px-2 text-sm text-on-surface-muted">No deadline</p>
                         )}
                       </div>
-                      {!draft.deadline && (
-                        <p className="px-2 text-sm text-on-surface-muted">No deadline</p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -2215,54 +2252,56 @@ export function TaskDetailPanel({
                 </div>
 
                 {/* Estimated time */}
-                <div className="order-5 min-h-32 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
-                  <div className="space-y-4">
-                    <div>
-                      <label
-                        htmlFor="task-estimated-minutes"
-                        className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
-                      >
-                        <Clock size={12} aria-hidden="true" /> Estimated time
-                      </label>
-                      <input
-                        id="task-estimated-minutes"
-                        type="number"
-                        min={1}
-                        value={draft.estimated_minutes}
-                        onChange={(e) => updateDraft("estimated_minutes", e.target.value)}
-                        disabled={pending}
-                        aria-label="Estimated minutes"
-                        placeholder="Minutes"
-                        className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] focus:outline-none focus:ring-1 focus:ring-focus [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      />
-                      {estimatedLabel && (
-                        <span className="mt-1 block text-xs text-on-surface-muted">
-                          {estimatedLabel}
-                        </span>
-                      )}
-                    </div>
-                    {isCompleted && (
+                {workflow?.duration_enabled && (
+                  <div className="order-5 min-h-32 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
+                    <div className="space-y-4">
                       <div>
                         <label
-                          htmlFor="task-actual-minutes"
+                          htmlFor="task-estimated-minutes"
                           className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
                         >
-                          <Clock size={12} aria-hidden="true" /> Actual time (minutes)
+                          <Clock size={12} aria-hidden="true" /> Estimated time
                         </label>
                         <input
-                          id="task-actual-minutes"
+                          id="task-estimated-minutes"
                           type="number"
-                          min={0}
-                          value={draft.actual_minutes}
-                          onChange={(e) => updateDraft("actual_minutes", e.target.value)}
+                          min={1}
+                          value={draft.estimated_minutes}
+                          onChange={(e) => updateDraft("estimated_minutes", e.target.value)}
                           disabled={pending}
-                          aria-label="Actual minutes"
-                          className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          aria-label="Estimated minutes"
+                          placeholder="Minutes"
+                          className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] focus:outline-none focus:ring-1 focus:ring-focus [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                         />
+                        {estimatedLabel && (
+                          <span className="mt-1 block text-xs text-on-surface-muted">
+                            {estimatedLabel}
+                          </span>
+                        )}
                       </div>
-                    )}
+                      {isCompleted && (
+                        <div>
+                          <label
+                            htmlFor="task-actual-minutes"
+                            className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
+                          >
+                            <Clock size={12} aria-hidden="true" /> Actual time (minutes)
+                          </label>
+                          <input
+                            id="task-actual-minutes"
+                            type="number"
+                            min={0}
+                            value={draft.actual_minutes}
+                            onChange={(e) => updateDraft("actual_minutes", e.target.value)}
+                            disabled={pending}
+                            aria-label="Actual minutes"
+                            className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Delete */}
                 <div className="order-6 rounded-2xl border border-error/20 bg-error/5 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
@@ -2333,17 +2372,24 @@ function TagSelector({
   );
 }
 
-function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [content, setContent] = useState(comment.content);
-
+function CommentRow({
+  comment,
+  onReload,
+  edit,
+  setEdit,
+}: {
+  comment: CommentDto;
+  onReload: () => void;
+  edit: string | undefined;
+  setEdit: (value?: string) => void;
+}) {
   return (
     <div className="rounded-md border border-border/50 p-2">
-      {editing ? (
+      {edit !== undefined ? (
         <div>
           <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
+            value={edit}
+            onChange={(e) => setEdit(e.target.value)}
             rows={3}
             className="w-full rounded border border-border px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-focus"
           />
@@ -2351,12 +2397,8 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             <button
               type="button"
               onClick={async () => {
-                await patchCommentApi(
-                  comment.id,
-                  { content: content.trim() },
-                  generateOperationId(),
-                );
-                setEditing(false);
+                await patchCommentApi(comment.id, { content: edit.trim() }, generateOperationId());
+                setEdit();
                 void onReload();
               }}
               className="rounded bg-accent-action px-2 py-0.5 text-xs text-on-accent-action"
@@ -2365,10 +2407,7 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             </button>
             <button
               type="button"
-              onClick={() => {
-                setContent(comment.content);
-                setEditing(false);
-              }}
+              onClick={() => setEdit()}
               className="rounded border border-border px-2 py-0.5 text-xs text-on-surface-secondary"
             >
               Cancel
@@ -2382,7 +2421,7 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             <span>{new Date(comment.created_at).toLocaleString()}</span>
             <button
               type="button"
-              onClick={() => setEditing(true)}
+              onClick={() => setEdit(comment.content)}
               className="text-on-surface-muted hover:text-on-surface"
             >
               Edit

@@ -6,10 +6,12 @@ import { useState } from "react";
 import { Calendar, Pencil, GripVertical } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
+import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 
 interface TaskItemProps {
   task: TaskDto;
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelect: (id: string) => void;
   isSelected: boolean;
   isMultiSelected?: boolean;
@@ -56,6 +58,7 @@ export function TaskItem({
   onDragStart,
 }: TaskItemProps) {
   const [pending, setPending] = useState(false);
+  const menuProps = useTaskMenu();
   const dueDay = task.due_date ? calendarDayKey(task.due_date) : null;
   const isOverdue = dueDay !== null && task.status === "pending" && dueDay < today;
   const isCompleted = task.status === "completed";
@@ -80,6 +83,7 @@ export function TaskItem({
   return (
     <div
       data-density-row
+      {...menuProps(task)}
       className={`density-row group relative flex items-center gap-2 px-3 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
         isSelected
           ? "bg-accent-action/5 ring-1 ring-accent-action/50"
@@ -132,7 +136,11 @@ export function TaskItem({
             e.stopPropagation();
             if (pending) return;
             setPending(true);
-            void onToggle(task.id)
+            const origin = !isCompleted ? completionOrigin(e.currentTarget) : null;
+            void onToggle(task.id, task.status)
+              .then((confirmed) => {
+                if (confirmed) playCompletionBurst(origin);
+              })
               .catch(() => false)
               .finally(() => setPending(false));
           }}
@@ -169,7 +177,12 @@ export function TaskItem({
         type="button"
         data-task-focus-control
         data-task-id={task.id}
-        onClick={() => onSelect(task.id)}
+        aria-keyshortcuts="Shift+F10"
+        onClick={(event) => {
+          if (onMultiSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+          event.currentTarget.focus({ preventScroll: true });
+          onSelect(task.id);
+        }}
         onKeyDown={(e) => {
           if (!onMultiSelect) return;
           // Space / Ctrl+Space toggle; Shift+Space ranges. Enter still opens details.
@@ -263,6 +276,7 @@ export function TaskItem({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            e.currentTarget.focus({ preventScroll: true });
             onSelect(task.id);
           }}
           aria-label={`Edit task: ${task.title}`}

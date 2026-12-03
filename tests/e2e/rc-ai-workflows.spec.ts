@@ -43,7 +43,9 @@ test("offline extraction cancels without writes and creates only the reviewed ta
     expect(await tasks()).toEqual([]);
     await review();
     await dialog.getByRole("checkbox", { name: "Select Call the designer" }).uncheck();
-    await dialog.getByLabel("Project", { exact: true }).selectOption({ label: "Exhibition" });
+    await dialog
+      .getByRole("combobox", { name: "Project", exact: true })
+      .selectOption({ label: "Exhibition" });
     await dialog.getByLabel("Title", { exact: true }).first().fill("Send final invitation");
     await dialog.getByLabel("Due date").first().fill("2027-06-10");
     await dialog.getByLabel("Description").first().fill("Reviewed invitation list");

@@ -125,9 +125,9 @@
       "sourceStatus": "Model file matched by hash to tagged upstream weights, not a claim to have the training corpus or a retraining recipe. VAD build copies model files and compiles TS/worklet; Junban selects only v5."
     },
     {
-      "name": "Historical import-typescript@0.1.0 reference guest (separate distribution)",
+      "name": "Historical import-typescript@0.1.0 reference guest (bundled registry)",
       "license": "StarlingMonkey Apache-2.0 WITH LLVM-exception; Mozilla JSContext.cpp MPL-2.0",
-      "object": "plugins/reference/import-typescript/artifacts/import-typescript.wasm SHA-256 9cc84add66d2f6371af013724bee0bbc93ef0c2958b37bc81471b8835ac3f132; identical bytes in plugins/registry/sha256/69daf8a5346a7d9e213f8d4e49aaa11f12014ebfa1252082750e1597d1805085.jbp. Not a dist voice asset.",
+      "object": "plugins/reference/import-typescript/artifacts/import-typescript.wasm SHA-256 9cc84add66d2f6371af013724bee0bbc93ef0c2958b37bc81471b8835ac3f132; identical bytes in plugins/registry/sha256/69daf8a5346a7d9e213f8d4e49aaa11f12014ebfa1252082750e1597d1805085.jbp. This signed archive is embedded in server, CLI, MCP and desktop executables; not a dist voice asset or part of the sibling plugin host.",
       "componentize": "https://github.com/bytecodealliance/ComponentizeJS/tree/4b8d6eb465b5cded6b97c67aaf6fdaa8b62001e2",
       "starling": "https://github.com/bytecodealliance/StarlingMonkey/blob/9dda8ba7fcda2e17c6795d402f0478cf4c1f7f37/cmake/spidermonkey.cmake",
       "mozilla": "https://github.com/bytecodealliance/firefox/tree/9dab3d6f643e926a340c391ea30968e940390dec",

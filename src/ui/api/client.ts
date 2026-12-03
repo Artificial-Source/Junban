@@ -545,7 +545,21 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   );
 }
 
-async function sendMutation<T>(
+/** Both HTTP replies and prepared writes must prove which change committed. */
+export function verifyMutationReceipt(body: unknown, operationId: string): MutationResponse {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("event" in body) ||
+    !isCommittedEvent(body.event) ||
+    body.event.operation_id !== operationId
+  ) {
+    throw new NetworkError("The server did not confirm this save.", false);
+  }
+  return body as MutationResponse;
+}
+
+async function sendMutation(
   path: string,
   options: {
     method: "POST" | "PUT" | "PATCH" | "DELETE";
@@ -554,7 +568,7 @@ async function sendMutation<T>(
     json?: boolean;
     expectedEventEpoch?: string;
   },
-): Promise<T> {
+): Promise<MutationResponse> {
   const headers =
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
@@ -570,7 +584,7 @@ async function sendMutation<T>(
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     },
     undefined,
-    parseResponse<T>,
+    async (response) => verifyMutationReceipt(await parseResponse(response), options.operationId),
   );
 }
 
@@ -891,8 +905,14 @@ export async function deleteTemplate(
 export async function applyTemplate(
   body: ApplyTemplateRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/templates/apply", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/templates/apply", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function createSavedFilter(
@@ -1355,11 +1375,13 @@ export async function previewImport(body: ImportPreviewRequest): Promise<Transfe
 export async function applyImport(
   body: ImportApplyRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation("/api/v1/imports/apply", {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
@@ -1424,7 +1446,7 @@ export async function putHosts(body: HostListRequest): Promise<HostListResponse>
 
 /** Rotate the access token. The new token is shown once. */
 export async function rotateToken(operationId: string): Promise<TokenRotationResponse> {
-  return sendMutation("/api/v1/auth/rotate", {
+  return authenticatedJson("/api/v1/auth/rotate", {
     method: "POST",
     operationId,
   });
@@ -1518,6 +1540,8 @@ export function subscribeToEvents(
   options?: {
     resyncOnStart?: boolean;
     onConnected?: () => void;
+    onEpoch?: (epoch: string) => void;
+    onCommit?: (event: CommittedEventDto, epoch: string) => void;
     onCheckpoint?: (epoch: string, revision: number) => void;
   },
 ): () => void {
@@ -1544,6 +1568,8 @@ export function subscribeToEvents(
       return null;
     }
     if (signal.aborted) return null;
+    // Fence obsolete forms before awaiting any list or settings refresh.
+    options?.onEpoch?.(sync.event_epoch);
     if (reason) await resync(all, reason);
     if (signal.aborted) return null;
     const revision = reason ? sync.revision : initialSince;
@@ -1557,6 +1583,7 @@ export function subscribeToEvents(
         checkpoint ??= await sample(options?.resyncOnStart ? "stream_restarted" : undefined);
         if (!checkpoint || signal.aborted) return;
         const { epoch, revision } = checkpoint;
+        const credential = getCredentialGeneration();
         const query = new URLSearchParams({ event_epoch: epoch, since: String(revision) });
         const response = await rawFetch(
           `/api/v1/events?${query}`,
@@ -1613,6 +1640,7 @@ export function subscribeToEvents(
             } else {
               // Leave the checkpoint untouched and reopen for retained-log catch-up.
               if (data.revision !== applied + 1) throw new Error("Noncontiguous event stream");
+              if (credential === getCredentialGeneration()) options?.onCommit?.(data, epoch);
               if (isKnownEventType(data.event_type)) {
                 await onEvent({ id: String(data.revision), event: frame.event, data });
               } else {

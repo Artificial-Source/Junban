@@ -46,6 +46,9 @@ import { useSseSubscription } from "../hooks/useSseSubscription";
 import { RefreshCoalescer } from "../hooks/liveQuery";
 import { setConfirmedDateTimePreferences } from "../lib/dateTimePreferences";
 import { applyAppearance } from "../themes/manager";
+import { FormDraftProvider } from "./FormDrafts";
+
+export { useFormDraft } from "./FormDrafts";
 
 // Session undo/redo stacks: 50 entries max (per context map rule).
 // Server undo-of-undo is redo. Order history by owner revision, not reply arrival.
@@ -75,6 +78,8 @@ type MutationOptions = {
   undoLabel?: string;
   replay?: boolean;
   scope?: MutationScope;
+  onConfirmed?: (receipt: MutationResponse) => void;
+  onExpired?: (operationId: string) => void;
   onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
 };
 
@@ -95,7 +100,7 @@ export interface WorkspaceContextValue {
   showGettingStarted: boolean;
   dismissGettingStarted: () => void;
 
-  // Only unsettled operations are retained. Rejections belong to the submitting control.
+  // A late stream confirmation remains available for a returning form within its retry window.
   mutationOperations: Readonly<Record<string, MutationOperation>>;
   getMutationScope: () => MutationScope | null;
   retryMutation: (operationId: string) => Promise<MutationOutcome>;
@@ -127,7 +132,8 @@ export interface WorkspaceContextValue {
    * realtime terminal errors and disconnect the subscription until reload.
    * The server is fail-closed; retry banners would contradict DataTab status.
    */
-  enterRestartRequired: () => void;
+  enterRestartRequired: (reason: string, restored?: boolean) => void;
+  restartReason: string | null;
   restartRequired: boolean;
 
   // Task event fan-out registration
@@ -155,6 +161,8 @@ export interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+const RESTORED_NOTICE = "Your data was restored; unsaved changes were cleared.";
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const {
     catalog,
@@ -177,23 +185,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
+  const [draftGeneration, setDraftGeneration] = useState(0);
+  const currentGeneration = useRef(0);
+  const resetDrafts = useCallback(() => {
+    setDraftGeneration(++currentGeneration.current);
+  }, []);
 
   const [liveUpdates, setLiveUpdates] = useState<LiveUpdatesState>("connected");
   const reconnecting = useRef(false);
   const [syncAttempt, setSyncAttempt] = useState(0);
   const streamEpoch = useRef<string | null>(null);
+  const streamOpened = useRef(false);
   const settingsEpoch = useRef(0);
   const settingsRefresh = useRef(new RefreshCoalescer());
   // Ref is the race-safe gate: terminal SSE callbacks can fire before React re-renders.
   const restartRequiredRef = useRef(false);
-  const [restartRequired, setRestartRequired] = useState(false);
+  const [restartReason, setRestartReason] = useState<string | null>(null);
+  const restartRequired = restartReason !== null;
   const getMutationAuthority = useCallback(
     () => ({
-      accepting: hasStoredToken() && !restartRequiredRef.current,
+      accepting:
+        draftGeneration === currentGeneration.current &&
+        hasStoredToken() &&
+        !restartRequiredRef.current,
       credential: getCredentialGeneration(),
       epoch: streamEpoch.current,
+      streamOpened: streamOpened.current,
     }),
-    [],
+    [draftGeneration],
   );
   const {
     operations: mutationOperations,
@@ -201,6 +220,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     retry: retryRaw,
     forget: forgetMutation,
     invalidateReplay,
+    acceptCommit,
     getScope: getMutationScope,
   } = useMutations(getMutationAuthority);
   const [revision, setRevision] = useState(0);
@@ -216,6 +236,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   redoStackRef.current = redoStack;
   const historyInFlight = useRef(new Set<string>());
   const unknownHistory = useRef(new Set<string>());
+  const latestEdit = useRef(0);
+  const invalidateRedo = useCallback((revision: number) => {
+    latestEdit.current = Math.max(latestEdit.current, revision);
+    setRedoStack((prev) =>
+      prev.some((entry) => entry.revision < revision)
+        ? prev.filter((entry) => entry.revision >= revision)
+        : prev,
+    );
+  }, []);
 
   // Task event handler registry — views register/unregister as they mount.
   const taskEventHandlersRef = useRef(new Set<TaskEventHandler>());
@@ -308,22 +337,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const onConnected = useCallback(() => {
+    streamOpened.current = true;
     reconnecting.current = false;
     if (!restartRequiredRef.current) setLiveUpdates("connected");
   }, []);
 
-  const onCheckpoint = useCallback(
-    (epoch: string, nextRevision: number) => {
+  const observeEpoch = useCallback(
+    (epoch: string) => {
+      if (restartRequiredRef.current) return;
       if (streamEpoch.current && streamEpoch.current !== epoch) {
+        streamOpened.current = false;
+        latestEdit.current = 0;
         invalidateReplay();
         unknownHistory.current.clear();
         setUndoStack([]);
         setRedoStack([]);
+        resetDrafts();
+        showToast("info", RESTORED_NOTICE);
       }
       streamEpoch.current = epoch;
+    },
+    [invalidateReplay, resetDrafts, showToast],
+  );
+
+  const onCheckpoint = useCallback(
+    (epoch: string, nextRevision: number) => {
+      observeEpoch(epoch);
       setRevision(nextRevision);
     },
-    [invalidateReplay],
+    [observeEpoch],
   );
 
   const retrySync = useCallback(() => {
@@ -338,13 +380,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!restartRequiredRef.current && hasStoredToken()) setLiveUpdates("paused");
   }, []);
 
-  const enterRestartRequired = useCallback(() => {
-    // Fence in-flight receipts before the render/stream teardown.
-    restartRequiredRef.current = true;
-    invalidateReplay();
-    setRestartRequired(true);
-    setLiveUpdates("connected");
-  }, [invalidateReplay]);
+  const enterRestartRequired = useCallback(
+    (reason: string, restored = false) => {
+      if (restartRequiredRef.current) return;
+      restartRequiredRef.current = true;
+      setUndoStack([]);
+      setRedoStack([]);
+      invalidateReplay();
+      resetDrafts();
+      setRestartReason(restored ? `${reason} ${RESTORED_NOTICE}` : reason);
+      setLiveUpdates("connected");
+    },
+    [invalidateReplay, resetDrafts],
+  );
 
   // SSE is enabled once we have a token; disabled after restore restart-required cutover.
   const sseEnabled = hasStoredToken() && !restartRequired;
@@ -352,6 +400,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useSseSubscription(
     {
       onTaskEvent,
+      onCommit: acceptCommit,
+      onEpoch: observeEpoch,
       onCatalogEvent: applyCatalogEventFn,
       onSettingsEvent,
       onTaskResync,
@@ -398,6 +448,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const saveSettings = useCallback(
     async (patch: PatchSettingsRequest): Promise<MutationResponse> => {
       const outcome = await runRaw((operationId) => patchSettings(patch, operationId), {
+        onConfirmed: ({ event }, fromStream) => {
+          invalidateRedo(event.revision);
+          if (!fromStream) applyOwnCommittedEvent(event);
+        },
         onOutcomeUnknown: () => {
           resyncAfterOutcomeUnknown();
           void refreshSettings();
@@ -405,12 +459,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       });
       if (outcome.status === "rejected") throw outcome.error;
       if (outcome.status === "outcome-unknown") throw new NetworkError(UNCONFIRMED_SAVE, false);
-      applyOwnCommittedEvent(outcome.receipt.event);
       // Appearance is applied from confirmed settings, never from the user's draft.
       await refreshSettings();
       return outcome.receipt;
     },
-    [applyOwnCommittedEvent, refreshSettings, resyncAfterOutcomeUnknown, runRaw],
+    [applyOwnCommittedEvent, invalidateRedo, refreshSettings, resyncAfterOutcomeUnknown, runRaw],
   );
 
   const submitMutation = useCallback(
@@ -418,13 +471,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       runRaw(execute, {
         replay: options?.replay,
         scope: options?.scope,
+        onExpired: options?.onExpired,
         onOutcomeUnknown: (operationId) => {
           resyncAfterOutcomeUnknown();
           void options?.onOutcomeUnknown?.(operationId);
         },
-        onConfirmed: (receipt) => {
+        onConfirmed: (receipt, fromStream) => {
           const { event } = receipt;
-          setRedoStack((prev) => prev.filter((entry) => entry.revision >= event.revision));
+          invalidateRedo(event.revision);
           const label = options?.undoLabel;
           if (label) {
             setUndoStack((prev) =>
@@ -450,12 +504,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               undoOperationId: label ? event.operation_id : undefined,
             });
           }
-          applyOwnCommittedEvent(event);
+          if (!fromStream) applyOwnCommittedEvent(event);
+          options?.onConfirmed?.(receipt);
         },
       }),
     [
       applyOwnCommittedEvent,
       dismissGettingStarted,
+      invalidateRedo,
       pristineWorkspace,
       resyncAfterOutcomeUnknown,
       runRaw,
@@ -510,22 +566,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           {
             scope: getMutationScope() ?? undefined,
             onOutcomeUnknown: resyncAfterOutcomeUnknown,
+            onConfirmed: ({ event }, fromStream) => {
+              unknownHistory.current.delete(sourceId);
+              const from = undoing ? setUndoStack : setRedoStack;
+              const to = undoing ? setRedoStack : setUndoStack;
+              from((prev) => prev.filter((item) => item.operationId !== sourceId));
+              if (!undoing || event.revision > latestEdit.current) {
+                to((prev) =>
+                  addHistory(prev, {
+                    operationId: event.operation_id,
+                    revision: event.revision,
+                    label,
+                  }),
+                );
+              }
+              showToast("info", `${undoing ? "Undone" : "Redone"}: ${label}`);
+              if (!fromStream) applyOwnCommittedEvent(event);
+            },
           },
         );
       } finally {
         historyInFlight.current.delete(sourceId);
       }
-      if (outcome.status === "confirmed") {
-        const { event } = outcome.receipt;
-        const from = undoing ? setUndoStack : setRedoStack;
-        const to = undoing ? setRedoStack : setUndoStack;
-        from((prev) => prev.filter((item) => item.operationId !== sourceId));
-        to((prev) =>
-          addHistory(prev, { operationId: event.operation_id, revision: event.revision, label }),
-        );
-        showToast("info", `${undoing ? "Undone" : "Redone"}: ${label}`);
-        applyOwnCommittedEvent(event);
-      } else if (getMutationAuthority().accepting) {
+      if (outcome.status !== "confirmed" && getMutationAuthority().accepting) {
         if (outcome.status === "outcome-unknown") {
           for (const id of unknownHistory.current) {
             if (
@@ -587,6 +650,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       retrySync,
       enterRestartRequired,
       restartRequired,
+      restartReason,
       registerTaskEventHandler,
       registerTaskResyncHandler,
       refreshTaskViews: onTaskResync,
@@ -622,6 +686,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       retrySync,
       enterRestartRequired,
       restartRequired,
+      restartReason,
       registerTaskEventHandler,
       registerTaskResyncHandler,
       onTaskResync,
@@ -636,7 +701,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+  return (
+    <WorkspaceContext.Provider value={value}>
+      <FormDraftProvider key={draftGeneration}>{children}</FormDraftProvider>
+    </WorkspaceContext.Provider>
+  );
 }
 
 export function useWorkspace(): WorkspaceContextValue {

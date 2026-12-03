@@ -18,4 +18,6 @@ Junban keeps your tasks on the computer running Junban. You don't need an accoun
 
 [Getting started](../CONTRIBUTING.md) · [Architecture](architecture.md) · [Engineering practices](engineering-practices.md) · [Accessibility](accessibility.md) · [Performance](performance.md) · [Security](security.md) · [Implementation plan and evidence](../goals/rust-rewrite/execplan.md)
 
+[Wave 4 checks and measurements](../goals/rust-rewrite/evidence/wave-4-product.md) cover capture, recovery, plugin author trials and scoped automation.
+
 [Report a security concern privately](../SECURITY.md).

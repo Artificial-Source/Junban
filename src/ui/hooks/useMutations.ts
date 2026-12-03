@@ -1,13 +1,15 @@
 /** Tab-local receipt tracking. Only explicitly prepared, fenced writes can be replayed. */
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { MutationResponse } from "../api/client";
-import { ApiError, NetworkError, generateOperationId, isCommittedEvent } from "../api/client";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CommittedEventDto, MutationResponse } from "../api/client";
+import { ApiError, NetworkError, generateOperationId, verifyMutationReceipt } from "../api/client";
 
 export const UNCONFIRMED_SAVE =
   "Couldn’t confirm the save. It may have gone through. Check the list before trying again.";
 
 // Keep only a short, conservative portion of the owner's 30-day receipt window.
 const RETAIN_MS = 5 * 60_000;
+const MAX_TRACKED_SAVES = 32;
+class SaveLimitError extends Error {}
 
 export type MutationScope = string;
 export type MutationOutcome =
@@ -15,27 +17,44 @@ export type MutationOutcome =
   | { status: "outcome-unknown"; operationId: string }
   | { status: "rejected"; operationId: string; error: unknown };
 
-export type MutationOperation = {
-  status: "pending" | "outcome-unknown";
-  canRetry: boolean;
-};
+export type MutationOperation =
+  | { status: "pending" | "outcome-unknown"; canRetry: boolean }
+  | { status: "confirmed"; canRetry: false; receipt: MutationResponse };
+
+/** A missing retry is not proof of failure. Let the form unlock without discarding its text. */
+export function useSaveRecovery(
+  operation: MutationOperation | undefined,
+  waiting: boolean,
+  onConfirmed: (receipt: MutationResponse) => void,
+  onUnavailable: () => void,
+) {
+  useEffect(() => {
+    if (!waiting || operation?.status === "pending") return;
+    if (operation?.status === "confirmed") onConfirmed(operation.receipt);
+    else if (!operation?.canRetry) onUnavailable();
+  }, [operation, waiting, onConfirmed, onUnavailable]);
+}
 
 export type ExecuteMutation = (
   operationId: string,
   expectedEventEpoch?: string,
 ) => Promise<MutationResponse>;
 
-type Authority = { credential: number; epoch: string | null; accepting: boolean };
-type Replay = {
-  authority: Authority;
-  execute: ExecuteMutation;
-  onConfirmed?: (receipt: MutationResponse) => void;
+type Authority = {
+  credential: number;
+  epoch: string | null;
+  streamOpened: boolean;
+  accepting: boolean;
 };
 type Tracked = {
-  status: MutationOperation["status"];
+  operation: MutationOperation;
+  authority: Authority;
   started: number;
   wallStart: number;
-  replay?: Replay;
+  replay?: ExecuteMutation;
+  onConfirmed?: (receipt: MutationResponse, fromStream: boolean) => void;
+  onExpired?: (operationId: string) => void;
+  receive?: (receipt: MutationResponse | null) => void;
   expiry?: ReturnType<typeof setTimeout>;
 };
 
@@ -43,7 +62,8 @@ type Options = {
   /** Caller owns the immutable body, target IDs, and action for this invocation. */
   replay?: boolean;
   scope?: MutationScope;
-  onConfirmed?: (receipt: MutationResponse) => void;
+  onConfirmed?: Tracked["onConfirmed"];
+  onExpired?: Tracked["onExpired"];
   onOutcomeUnknown?: (operationId: string) => void;
 };
 
@@ -56,6 +76,7 @@ export function isOutcomeUnknown(error: unknown): boolean {
 }
 
 export function formatMutationError(error: unknown): string {
+  if (error instanceof SaveLimitError) return error.message;
   if (error instanceof ApiError) {
     if (error.status === 401) return "This link no longer works. Ask for a new connection link.";
     if (error.status === 403) return "This connection link doesn’t allow that change.";
@@ -70,8 +91,8 @@ export function formatMutationError(error: unknown): string {
   return "Not saved. Check the change and try again.";
 }
 
-function scopeOf({ accepting, credential, epoch }: Authority): MutationScope | null {
-  return accepting && epoch ? `${credential}:${epoch}` : null;
+function scopeOf({ accepting, credential, epoch, streamOpened }: Authority): MutationScope | null {
+  return accepting && streamOpened && epoch ? `${credential}:${epoch}` : null;
 }
 
 function timeRemaining(entry: Tracked): number {
@@ -89,29 +110,30 @@ export function useMutations(getAuthority: () => Authority) {
   const publish = useCallback(() => {
     if (!mounted.current) return;
     setOperations(
-      Object.fromEntries(
-        Array.from(entries.current, ([id, entry]) => [
-          id,
-          { status: entry.status, canRetry: entry.status === "outcome-unknown" && !!entry.replay },
-        ]),
-      ),
+      Object.fromEntries(Array.from(entries.current, ([id, entry]) => [id, entry.operation])),
     );
   }, []);
 
   const forget = useCallback(
-    (operationId: string) => {
+    (operationId: string, expired = false) => {
       const entry = entries.current.get(operationId);
-      if (!entry || entry.status === "pending") return;
+      if (!entry || entry.operation.status === "pending") return;
       clearTimeout(entry.expiry);
       entries.current.delete(operationId);
       publish();
+      if (expired) entry.onExpired?.(operationId);
     },
     [publish],
   );
 
   const invalidateReplay = useCallback(() => {
-    for (const entry of entries.current.values()) entry.replay = undefined;
-    if (entries.current.size) publish();
+    if (!entries.current.size) return;
+    for (const entry of entries.current.values()) {
+      clearTimeout(entry.expiry);
+      entry.receive?.(null);
+    }
+    entries.current.clear();
+    publish();
   }, [publish]);
 
   useLayoutEffect(() => {
@@ -119,7 +141,10 @@ export function useMutations(getAuthority: () => Authority) {
     const active = entries.current;
     return () => {
       mounted.current = false;
-      for (const entry of active.values()) clearTimeout(entry.expiry);
+      for (const entry of active.values()) {
+        clearTimeout(entry.expiry);
+        entry.receive?.(null);
+      }
       active.clear();
     };
   }, []);
@@ -128,7 +153,7 @@ export function useMutations(getAuthority: () => Authority) {
     async (
       operationId: string,
       entry: Tracked,
-      authority: Authority,
+      epoch: string | undefined,
       execute: ExecuteMutation,
       options: Options,
       retry = false,
@@ -140,22 +165,32 @@ export function useMutations(getAuthority: () => Authority) {
           mounted.current &&
           entries.current.get(operationId) === entry &&
           current.accepting &&
-          current.credential === authority.credential &&
-          (!authority.epoch || current.epoch === authority.epoch)
+          current.credential === entry.authority.credential &&
+          (!entry.authority.epoch || current.epoch === entry.authority.epoch)
         );
       };
-      entry.status = "pending";
+      entry.operation = { status: "pending", canRetry: false };
       publish();
 
       let receipt: MutationResponse;
+      let streamed: MutationResponse | null = null;
       try {
-        receipt = await execute(
-          operationId,
-          options.replay || options.scope ? (authority.epoch ?? undefined) : undefined,
-        );
-        if (!isCommittedEvent(receipt?.event) || receipt.event.operation_id !== operationId) {
-          throw new NetworkError(UNCONFIRMED_SAVE, false);
-        }
+        const signal = new Promise<MutationResponse | null>((resolve) => {
+          entry.receive = (streamReceipt) => {
+            streamed = streamReceipt;
+            // Prepared forms only need the event; other writes may return extra fields.
+            if (!streamReceipt || options.replay || retry) resolve(streamReceipt);
+          };
+        });
+        const response = execute(operationId, epoch)
+          .then((body) => verifyMutationReceipt(body, operationId))
+          .catch((error: unknown) => {
+            if (streamed) return streamed;
+            throw error;
+          });
+        const result = await Promise.race([signal, response]);
+        if (!result) return unknown; // The workspace was replaced.
+        receipt = result;
       } catch (error) {
         const lostAuthority =
           error instanceof ApiError &&
@@ -176,14 +211,23 @@ export function useMutations(getAuthority: () => Authority) {
           return { status: "rejected", operationId, error };
         }
         if (entries.current.get(operationId) === entry) {
-          entry.status = "outcome-unknown";
+          entry.operation = { status: "outcome-unknown", canRetry: !!entry.replay };
           const remaining = timeRemaining(entry);
-          if (remaining > 0) entry.expiry = setTimeout(() => forget(operationId), remaining);
-          else entries.current.delete(operationId);
-          publish();
+          if (remaining > 0) {
+            entry.expiry = setTimeout(() => forget(operationId, true), remaining);
+            if (!entry.replay) {
+              entry.onExpired?.(operationId);
+              entry.onExpired = undefined;
+            }
+            publish();
+          } else {
+            forget(operationId, true);
+          }
         }
         if (sameOwner) options.onOutcomeUnknown?.(operationId);
         return unknown;
+      } finally {
+        entry.receive = undefined;
       }
 
       const sameOwner = stillCurrent();
@@ -192,7 +236,7 @@ export function useMutations(getAuthority: () => Authority) {
         publish();
       }
       if (!sameOwner) return unknown;
-      options.onConfirmed?.(receipt);
+      entry.onConfirmed?.(receipt, streamed !== null);
       return { status: "confirmed", operationId, receipt };
     },
     [forget, getAuthority, publish],
@@ -203,7 +247,11 @@ export function useMutations(getAuthority: () => Authority) {
       const operationId = generateOperationId();
       const authority = getAuthority();
       const scope = scopeOf(authority);
-      if (!authority.accepting || (options.scope !== undefined && options.scope !== scope)) {
+      if (
+        !mounted.current ||
+        !authority.accepting ||
+        (options.scope !== undefined && options.scope !== scope)
+      ) {
         return Promise.resolve({
           status: "rejected",
           operationId,
@@ -215,17 +263,33 @@ export function useMutations(getAuthority: () => Authority) {
           }),
         });
       }
+      // Backpressure before sending, never evict a form that already has a retry key.
+      if (options.replay && entries.current.size >= MAX_TRACKED_SAVES) {
+        return Promise.resolve({
+          status: "rejected",
+          operationId,
+          error: new SaveLimitError(
+            "Junban is keeping too many recent saves. Check your list and try again in a few minutes.",
+          ),
+        });
+      }
       const entry: Tracked = {
-        status: "pending",
+        operation: { status: "pending", canRetry: false },
+        authority,
         started: performance.now(),
         wallStart: Date.now(),
-        replay:
-          options.replay && scope
-            ? { authority, execute, onConfirmed: options.onConfirmed }
-            : undefined,
+        replay: options.replay && scope ? execute : undefined,
+        onConfirmed: options.onConfirmed,
+        onExpired: options.onExpired,
       };
       entries.current.set(operationId, entry);
-      return dispatch(operationId, entry, authority, execute, options);
+      return dispatch(
+        operationId,
+        entry,
+        options.replay || options.scope ? (authority.epoch ?? undefined) : undefined,
+        execute,
+        options,
+      );
     },
     [dispatch, getAuthority],
   );
@@ -237,29 +301,55 @@ export function useMutations(getAuthority: () => Authority) {
     ): Promise<MutationOutcome> => {
       const unknown: MutationOutcome = { status: "outcome-unknown", operationId };
       const entry = entries.current.get(operationId);
-      const replay = entry?.replay;
-      if (!entry || entry.status !== "outcome-unknown" || !replay) return unknown;
-      if (!timeRemaining(entry) || scopeOf(replay.authority) !== scopeOf(getAuthority())) {
-        forget(operationId);
+      if (!entry) return unknown;
+      if (!timeRemaining(entry) || scopeOf(entry.authority) !== scopeOf(getAuthority())) {
+        forget(operationId, true);
         return unknown;
       }
+      if (entry.operation.status === "confirmed") {
+        return { status: "confirmed", operationId, receipt: entry.operation.receipt };
+      }
+      if (entry.operation.status !== "outcome-unknown" || !entry.replay) return unknown;
       clearTimeout(entry.expiry);
       return dispatch(
         operationId,
         entry,
-        replay.authority,
-        replay.execute,
-        {
-          replay: true,
-          onConfirmed: replay.onConfirmed,
-          onOutcomeUnknown,
-        },
+        entry.authority.epoch ?? undefined,
+        entry.replay,
+        { onOutcomeUnknown },
         true,
       );
     },
     [dispatch, forget, getAuthority],
   );
 
+  const acceptCommit = useCallback(
+    (event: CommittedEventDto, epoch: string) => {
+      const entry = entries.current.get(event.operation_id);
+      if (!entry || entry.operation.status === "confirmed") return;
+      const current = getAuthority();
+      if (
+        !current.accepting ||
+        current.epoch !== epoch ||
+        current.credential !== entry.authority.credential ||
+        (entry.authority.epoch !== null && entry.authority.epoch !== epoch)
+      )
+        return;
+      const receipt = { event };
+      if (entry.receive) {
+        entry.receive(receipt);
+      } else if (entry.operation.status === "outcome-unknown") {
+        entry.operation = { status: "confirmed", canRetry: false, receipt };
+        entry.authority = current;
+        entry.replay = undefined;
+        publish();
+        entry.onConfirmed?.(receipt, true);
+        entry.onConfirmed = undefined;
+      }
+    },
+    [getAuthority, publish],
+  );
+
   const getScope = useCallback(() => scopeOf(getAuthority()), [getAuthority]);
-  return { operations, run, retry, forget, invalidateReplay, getScope };
+  return { operations, run, retry, forget, invalidateReplay, acceptCommit, getScope };
 }

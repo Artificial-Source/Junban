@@ -100,6 +100,12 @@ fn discovery_examples_use_canonical_fields_for_common_task_requests() {
     assert_eq!(create.input_schema["examples"][0]["due_date"], "2030-01-14");
     let bulk = catalog.get("bulk_tasks").unwrap();
     assert!(bulk.description.contains("500 unique"));
+    for name in ["complete_task", "delete_task", "bulk_tasks"] {
+        assert!(
+            catalog.get(name).unwrap().description.contains("subtasks"),
+            "{name} must disclose that its effects can extend beyond the supplied IDs"
+        );
+    }
     assert_eq!(
         bulk.input_schema["examples"][0]["action"],
         json!({"type": "schedule", "schedule": {"due_date": "2030-01-16"}})

@@ -131,7 +131,7 @@ test("visual phase-4: templates-desktop-light", async ({ page }) => {
 
 test("visual phase-4: data-desktop-light", async ({ page }) => {
   await openSettings(page, "data", "light", DESKTOP);
-  await expect(page).toHaveScreenshot("data-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "data-desktop-light.png"], SCREENSHOT_OPTS);
 });
 
 test("visual phase-4: hosted-desktop-dark", async ({ page }) => {
@@ -146,7 +146,7 @@ test("visual phase-4: diagnostics-desktop-light", async ({ page }) => {
 
 test("visual phase-4: data-mobile-light", async ({ page }) => {
   await openSettings(page, "data", "light", MOBILE);
-  await expect(page).toHaveScreenshot("data-mobile-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "data-mobile-light.png"], SCREENSHOT_OPTS);
 });
 
 test("visual phase-4: appearance-mobile-dark", async ({ page }) => {

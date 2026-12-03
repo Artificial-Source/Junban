@@ -25,7 +25,7 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/junban-plugin-host"],
-    "resources": { "../dist/": "dist/" },
+    "resources": { "../dist/": "dist/", "MPL-SOURCES.txt": "MPL-SOURCES.txt" },
     "macOS": { "entitlements": "Entitlements.plist" },
     "windows": { "nsis": { "installMode": "currentUser" } }
   }

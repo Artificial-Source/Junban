@@ -1,9 +1,11 @@
 import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type MutationResponse, type TaskDto } from "../api/client";
+import { ApiError, NetworkError, type MutationResponse, type TaskDto } from "../api/client";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { buildTaskPatch, draftFromTask, localDateTimeInputFromInstant } from "./taskDraft";
+import { FormDraftProvider } from "../context/FormDrafts";
+import type { MutationOperation } from "../hooks/useMutations";
 
 // React 19 act() requires this flag outside @testing-library.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +50,7 @@ const rescheduleReminder = vi.fn();
 const dismissReminder = vi.fn();
 const listTaskReminders = vi.fn();
 let mutationAttempt: number;
+let operations: Record<string, MutationOperation>;
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
@@ -74,12 +77,15 @@ vi.mock("../context/WorkspaceContext", () => ({
       revision: 1,
     },
     getMutationScope: () => "same-workspace",
-    mutationOperations: {},
+    mutationOperations: operations,
+    forgetMutation: vi.fn(),
+    refreshTaskViews: vi.fn().mockResolvedValue(undefined),
     submitMutation: async (mutate: (op: string, epoch: string) => Promise<MutationResponse>) => {
       const operationId = ++mutationAttempt === 1 ? "op-test" : "op-retry";
       try {
         return { status: "confirmed", operationId, receipt: await mutate(operationId, "epoch-1") };
       } catch (error) {
+        if (error instanceof NetworkError) return { status: "outcome-unknown", operationId };
         return { status: "rejected", operationId, error };
       }
     },
@@ -175,7 +181,7 @@ let root: Root;
 
 function render(ui: ReactElement) {
   act(() => {
-    root.render(ui);
+    root.render(<FormDraftProvider>{ui}</FormDraftProvider>);
   });
 }
 
@@ -214,6 +220,7 @@ beforeEach(() => {
   mockBlocks = [];
   mockBlockedBy = [];
   mutationAttempt = 0;
+  operations = {};
   patchTask.mockReset().mockResolvedValue(mutationOk());
   deleteTask.mockReset().mockResolvedValue(mutationOk());
   completeTask.mockReset();
@@ -326,6 +333,67 @@ describe("buildTaskPatch", () => {
 });
 
 describe("TaskDetailPanel", () => {
+  it("keeps an unsaved title after visiting many other tasks and reverting their edits", () => {
+    const open = (id: string) =>
+      render(<TaskDetailPanel key={id} page task={makeTask({ id })} onClose={() => {}} />);
+    const title = () => container.querySelector<HTMLInputElement>('[aria-label="Task title"]')!;
+    open("first");
+    act(() => setInputValue(title(), "Keep this title"));
+    for (let n = 0; n < 36; n++) {
+      open(`other-${n}`);
+      act(() => setInputValue(title(), "Temporary title"));
+      act(() => setInputValue(title(), "Sample task"));
+    }
+    open("first");
+    expect(title().value).toBe("Keep this title");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+  it("keeps an uncertain edit when checking the list, then offers a fresh save if retry expires", async () => {
+    const task = makeTask();
+    const panel = () => createElement(Host, { task });
+    operations = { "op-test": { status: "outcome-unknown", canRetry: true } };
+    patchTask.mockRejectedValueOnce(new NetworkError("Lost reply"));
+    render(panel());
+    const title = () =>
+      container.querySelector<HTMLInputElement>('input[aria-label="Task title"]')!;
+    act(() => setInputValue(title(), "Keep this change"));
+    await act(async () => button("Save changes").click());
+    await act(async () => button("Check the list").click());
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    render(createElement("div"));
+    render(panel());
+    expect(title().value).toBe("Keep this change");
+    expect(button("Retry same change").disabled).toBe(false);
+    operations = {};
+    render(panel());
+    expect(container.textContent).toContain("Check your list before saving again");
+    expect(title().value).toBe("Keep this change");
+    await act(async () => button("Save changes").click());
+    expect(patchTask.mock.calls.map((call) => call[2])).toEqual(["op-test", "op-retry"]);
+  });
+
+  it("opens the same task as a full page without losing its unsaved description", async () => {
+    const task = makeTask();
+    function View() {
+      const [page, setPage] = useState(false);
+      return createElement(TaskDetailPanel, {
+        key: page ? "page" : "dialog",
+        task,
+        page,
+        onClose: () => {},
+        onOpenFullPage: () => setPage(true),
+      });
+    }
+    render(createElement(View));
+    act(() => container.querySelector<HTMLElement>('[aria-label="Description"]')!.click());
+    act(() => setInputValue(container.querySelector("textarea")!, "Order the paper before Friday"));
+    act(() => container.querySelector<HTMLButtonElement>('[title="Open as full page"]')!.click());
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    act(() => container.querySelector<HTMLElement>('[aria-label="Description"]')!.click());
+    expect(container.querySelector("textarea")!.value).toBe("Order the paper before Friday");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
   it("keeps unsaved draft and comment text when an unrelated committed snapshot arrives (P2-FE-001)", async () => {
     const initial = makeTask({ title: "Sample task", revision: 1 });
     function DetailHost() {
@@ -648,9 +716,7 @@ describe("TaskDetailPanel", () => {
   });
 
   it("exposes recurrence controls with canonical labels", async () => {
-    await act(async () => {
-      root.render(createElement(Host, { task: makeTask({ recurrence_rule: "weekly" }) }));
-    });
+    render(createElement(Host, { task: makeTask({ recurrence_rule: "weekly" }) }));
     await act(async () => {
       await Promise.resolve();
     });

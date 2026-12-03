@@ -13,7 +13,8 @@ jobs:
   package:
     name: ${{ matrix.target }} (${{ matrix.bundle }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # A cold Intel Mac can spend 75 minutes on the production DMG before building signed A and B.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,6 +48,14 @@ jobs:
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
       - run: pnpm install --frozen-lockfile
+      - name: Check isolation and recovery of the Windows ARM64 input desktop
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
       - name: Reject prohibited package fixtures
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
@@ -58,6 +67,8 @@ jobs:
         run: |
           cargo clippy --locked --release -p junban-desktop --all-targets --all-features -- -D warnings
           xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features \
+            shell::views::tests::workspace_uses_low_memory_compositing_and_keeps_voice -- --ignored --exact
           JUNBAN_TEST_CLIPBOARD=isolated xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop \
             delayed_cross_process_paste_after_copy_returns -- --ignored
       - name: Test native singleton, login and file permissions
@@ -136,6 +147,8 @@ jobs:
             export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
             export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
             prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
+          elif [ "$DESKTOP_TARGET" = aarch64-pc-windows-msvc ]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
           fi
           "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
             --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \

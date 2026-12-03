@@ -1,5 +1,60 @@
 # Product visual observations
 
+## Reviewed product snapshots
+
+The thirteen affected historical scenes passed on desktop `729cffe0c1c8685cf2cb8bf97a3522cc20c8c010`.
+We rendered the same scenes on product `9bd37c97e4eae92624556ead349010d2833d78e3` before
+selecting versioned expectations. Both used Playwright 1.65.1, pinned Linux Chromium 159.0.8154.6
+and Noto Sans (`fonts-noto-core` 20201225-2build1). No historical authority PNG, mask or tolerance
+was changed. The `wave-4/` subdirectories under the three historical snapshot directories select
+these thirteen expectations only.
+
+- **Today desktop and phone, Upcoming, Nord board:** the labelled composer and Add task button
+  move existing rows or lanes down. Phone Add moves into navigation; there is no second floating Add.
+- **Navigation drawer, Quick Add template:** the drawer groups secondary views; the template popup
+  remains open with the changed composer.
+- **Dark task detail:** the underlying planner moves. The visible editor interior (x=510–943,
+  y=97–827) is unchanged from the matched desktop render, including Markdown description padding.
+- **Phone Calendar Month:** taller period controls precede the same grid, with the changed phone
+  navigation below.
+- **Desktop and phone Data:** backup and separate file check precede import/export; the layout no
+  longer matches the old Export-first screen.
+- **Desktop Inbox and Project List:** the same composer moves the visible task list down. The
+  final change from `2097f0fa` removed only the main landmark focus outline; this pushed the
+  combined difference above the old threshold. Their content interiors matched the prior product
+  render pixel for pixel.
+- **Desktop Stats:** compared with `2097f0fa`, only the main outline and the three sidebar review
+  entries changed. The chart, figures and overdue nudge did not change. Matched desktop-base and
+  prior-product captures independently passed all three Inbox, Project List and Stats controls.
+
+The [product scenes](visual-scenes.md) passed all 17 capture journeys, including both distinct Week
+themes, readable forced-color disclosure and focus, a toast above all five mobile navigation
+targets, and an uncertain write with its original draft. The [18 fixed snapshots](../../../../tests/e2e/product-visual.spec.ts-snapshots/)
+exclude the dated [production Today photograph](../../../../docs/images/today.png). The separate
+[signed starter photograph](extensions-starter-panel.png) shows the real sidebar contribution
+after explicit operator review and enable. It includes the normal transient nudge and is not a
+pixel expectation.
+
+The final capture used QA manifest `a0f2bd3cac0512e0ec0f35eca189c7e7c646c37e9d40c49d5870b61603b459cc`
+and production manifest `a77733ef6e3fbe85848861ac4e30061b5b22d333f16af0120bbfe8195d283653`.
+The optimized server SHA-256 was `18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8`.
+The [SHA-256 manifest](visual-sha256.txt) covers all 31 pixel expectations and both photographs;
+run `sha256sum -c goals/rust-rewrite/evidence/product-measurements/visual-sha256.txt` from the root.
+The review-icon and focus retake changed ten product snapshots: the author guide, both backup
+scenes, inline correction and recurrence/snooze changed in the sidebar; paused live updates
+changed there and at the main outline; both phone Weeks, the nudge and the board changed at
+the outline. Of the ten previous historical replacements, only the Nord board, both Today
+views and Upcoming changed, all at the outline. No other product image was refreshed except
+the production README photograph, taken with More views collapsed. A separate production
+keyboard check verified arrival and skip-link focus on the undecorated main landmark and a
+visible focus indicator on the next interactive control.
+All 35 Phase 2–4 checks ran before promotion: 31 passed; phone Today, desktop Inbox, desktop
+Project List and Stats exceeded the old limits. After the image review the focused comparator
+run passed all 26 applicable journeys, including those four and the unchanged Phase 6 mobile
+AI and Phase 7 desktop/mobile Extensions anchors. Its only skip was the dated README photograph,
+already captured from production.
+Earlier observations below describe previous candidates, not additional authorities.
+
 ## Build and authority
 
 These observations are from optimized `junban-server` and the QA entry built from composed source

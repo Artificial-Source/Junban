@@ -211,6 +211,13 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let origin = &session.origin;
     let url = Url::parse(&format!("{origin}{path}")).expect("loopback address");
+    #[cfg(target_os = "linux")]
+    let (url, workspace_url) = if label == "main" {
+        // Changing compositing during the first navigation can leave WebKit with a blank view.
+        (Url::parse("about:blank").expect("static URL"), Some(url))
+    } else {
+        (url, None)
+    };
     let port = session.owner.address.port();
     let app_nav = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
@@ -259,6 +266,8 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             .replace("__PROOF__", &serde_json::to_string(&session.proof).unwrap());
         builder = builder
             .title("Junban")
+            // Workspace drags belong to HTML; Junban imports files through a picker.
+            .disable_drag_drop_handler()
             .inner_size(1200., 800.)
             .min_inner_size(800., 600.)
             .initialization_script(js)
@@ -324,7 +333,14 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    if label == "capture" {
+    if let Some(url) = workspace_url {
+        window.with_webview(move |platform| {
+            use webkit2gtk::WebViewExt;
+            let view = platform.inner();
+            configure_workspace_view(&view);
+            view.load_uri(url.as_str());
+        })?;
+    } else {
         window.with_webview(|platform| {
             use webkit2gtk::glib::prelude::ObjectExt;
             // A nonresizable GtkWindow substitutes its natural 200px height
@@ -333,16 +349,20 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
                 .inner()
                 .set_property("height-request", CAPTURE_HEIGHT);
         })?;
-    } else {
-        window.with_webview(|platform| {
-            use webkit2gtk::{SettingsExt, WebViewExt};
-            if let Some(s) = platform.inner().settings() {
-                s.set_enable_media_stream(true);
-            }
-        })?;
     }
     show(&window)
 }
+
+#[cfg(target_os = "linux")]
+fn configure_workspace_view(view: &webkit2gtk::WebView) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+    if let Some(settings) = view.settings() {
+        // The task list doesn't need a dedicated set of GPU compositing surfaces.
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        settings.set_enable_media_stream(true);
+    }
+}
+
 pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
     let text = serde_json::to_string(error).expect("error string");
     let script = format!(
@@ -433,6 +453,26 @@ fn launch_url(url: &Url) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated WebKit display; run by the desktop package workflow"]
+    fn workspace_uses_low_memory_compositing_and_keeps_voice() {
+        use webkit2gtk::{
+            HardwareAccelerationPolicy, SettingsExt, WebContext, WebView, WebViewExt,
+        };
+
+        gtk::init().expect("use xvfb-run for native Linux tests");
+        let view = WebView::with_context(&WebContext::new_ephemeral());
+        configure_workspace_view(&view);
+        let settings = view.settings().expect("settings of the live WebKit view");
+        assert_eq!(
+            settings.hardware_acceleration_policy(),
+            HardwareAccelerationPolicy::Never
+        );
+        assert!(settings.enables_media_stream());
+    }
+
     #[test]
     fn native_authority_is_document_and_window_specific() {
         let origin = "http://127.0.0.1:4219";

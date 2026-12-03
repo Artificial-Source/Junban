@@ -4,6 +4,83 @@
 
 The work started from desktop source `4d89294` and imported the author kit at `305a300`. The [context map](wave-4-context-map.md) records the seven file leases, platform boundaries and test ownership. The owner approved visible product changes and their matching visual baselines in the 2026-11-25 overnight product directive (lines 17–22), recorded in the [ExecPlan](../execplan.md). That approval is not a waiver of comparison: existing historical captures are evidence, not output directories for a new application build. Native title-bar controls, main-document focus and native release gates belong to the desktop work.
 
+## Integration with the desktop Board fix
+
+The [tested merge](https://github.com/Artificial-Source/Junban/commit/3346a656d13cc0f8a5e2fd011f5e2994f01a724a) combines the reviewed product with desktop `d57404d`. The main window leaves task drags to the Board, which supplies a typed drag payload. In an isolated Cargo target, the release desktop check (all targets/features), WebKit compositing and voice policy test, and native window authority test passed. The renderer typecheck, ten updater/feed/guarded-input tests and the Windows process ancestry self-check also passed.
+
+Three Board component tests and five Chromium journeys passed on rebuilt assets: keyboard moves, mobile editing and moving, direct links and history, the narrow empty lane, and the Nord project board. The two visual comparisons used their existing images. The merged production manifest was `6880875b40f767b66228799d11d35cb12dc81e942b48a1ed91561979f73f7ffa`. This is not a new performance sample or README capture: the hosted manifest below remains pinned to `69750fc`, and the [matched costs](product-measurements/summary.md) retain their measured revisions.
+
+[Stacked PR #37](https://github.com/Artificial-Source/Junban/pull/37) publishes this merge on `phase-8-desktop`. Its [checks](https://github.com/Artificial-Source/Junban/pull/37/checks) report the ordinary CI and five native package jobs at the PR head; the [desktop qualification receipt](https://github.com/Artificial-Source/Junban/pull/36#issuecomment-7370979597) applies to the base, not this product head. No physical-session exception or release is implied.
+
+On the public GitHub README at 390 × 844, the 1,440-pixel-wide Today photo loaded at 324 × 202.5 CSS pixels inside the page. The heading, introduction and “Try it locally” link were visible without horizontal scrolling.
+
+## December verification
+
+**Published source and build checks.** The [reviewed product tree](https://github.com/Artificial-Source/Junban/tree/fc0f31ae290fc66e8713a85ae8c6ad0f410e2734) contains the final renderer, the matching images and the unchanged guide commit. On Linux the serial non-desktop Rust workspace reported 1,480 passes, zero failures and five ignored tests. Formatting, generated transport, all-targets/all-features strict Clippy, dependency policy, frozen pnpm installation, JS dependency audit and optimized builds passed. `cargo audit` passed with four unmaintained-crate notices (chrono, zbus_names, zvariant and zvariant_derive), not four vulnerabilities. All five optimized artifact fingerprints matched the independent trials. The authoritative 17-revision corpus matched over HTTP, local CLI, remote CLI and MCP: `69fdf8514f82a6822deba066b891373794234a47ada294a7877807c2abeee282`.
+
+The [validated hosted checkout](https://github.com/Artificial-Source/Junban/tree/69750fc001f1522bc54221d072addbff1b22d9e0) corrected the server launch command and two test fixtures without changing the renderer or Rust binaries. `pnpm check` passed all 767 tests in 140 files, the optimized build, generated contracts, release graph, docs, runtime boundaries and signed legacy references. The documented source launch served the real `dist` on loopback, authenticated using a private profile and reopened that profile after Ctrl-C. The production manifest matched the reviewed photograph (`a77733ef6e3fbe85848861ac4e30061b5b22d333f16af0120bbfe8195d283653`).
+
+The 231-case Chromium inventory was exercised in parts: 40 visual-product and Phase 2/3 comparisons passed on the final QA assets; 187 functional, accessibility, network, voice and Phase 4/6/7 cases passed in the repaired run. Three cases require disposable signed author fixtures; all three passed in their separate four-case New York run on the final production assets. The remaining case is the date-sensitive README photograph, verified by the separate production capture rather than a fixed-date comparison. The authoritative four-surface corpus passed a second time after the documented launch and browser checks.
+
+**Matched Linux tools.** The diagnostic-enabled server, CLI, MCP and plugin host were built together with `cargo build --locked --release`, default features and no linker overrides; the signing tool was built separately with `junban-plugin-sdk/artifact-cli`. The production Rust sources, lockfile and OpenAPI document match [the author-guide revision](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72), including the desktop dependency corrections from `729cffe`. The CLI and MCP share one catalog: both disclose that deleting a parent deletes its subtasks, and that completion can cascade or create the next occurrence. The catalog regression passed.
+
+| Executable               | SHA-256                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| `junban-server`          | `18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8` |
+| `junban`                 | `07b4ba71f3c26b4b3aadefd992ce800d7bc9da0bcacdc94b83fcb5375c18e26f` |
+| `junban-mcp`             | `69ab1da06ab3bddf9cd00d1a6945cddf13b79de046934fecda7dfa7fb09f2565` |
+| `junban-plugin-host`     | `b9789e275717f75f3494426e3e37f05de452f75c959bbbf8bddaacfdc76d2c19` |
+| `junban-plugin-artifact` | `f5769c85d0af9e5dee21c117d9e6cf0a8fdf47a77778f0aeb824f27246b3f248` |
+
+**Daily history is tested separately from an author’s weekly total.** The [signed guest fixture](../../../crates/junban-plugin-host/tests/completions/run.sh) passed on the diagnostic-enabled source. It builds a release Wasm guest, signs it in a disposable profile and runs it through the test-profile server and adjacent debug host. Four tasks were completed before install, immediately before and at two local midnights across the spring-forward weekend in New York. The guest panel matched `2026-03-06..2026-03-11: 4 [0, 1, 2, 1, 0]`. That checks zero buckets and day assignment, not just the sum.
+
+**Author-tool audit.** A fresh Terra medium author built a TypeScript weekly-count panel in 8m37s, including its shared build-slot wait, but correctly reported a high-severity transitive `tar` finding rather than claiming a clean audit. The starter now pins Weval’s archive dependency to 8.0.3. From a new standalone copy, `npm ci`, `npm audit` (zero findings), `npm run build` and `npm run inspect` all passed with Node 24.13.1 and npm 11.18.0. The unmodified starter’s component SHA-256 was `657459fcc61d5f1a73acc0e8d953f8b97429805a93877295ffc2adb33bd30cc9`. No historical reference package was regenerated. The guide now distinguishes building an unsigned guest from claiming a working installation, and lists the additional type-only `completion-types` import observed in both author implementations.
+
+**Independent authoring.** The two counted trials received only the guide, locked starters and public contracts and the request “Make me a plugin that shows how many tasks I completed this week.” The TypeScript author used `openai-codex/gpt-6.1-terra:medium`; the Rust author used `openai-codex/gpt-6.2-sol:high` with no session, context files, rules, skills or extensions. An earlier Rust pilot opened the general Junban skill and is **not** counted as guide-only. The strict Rust author took approximately 14m20s wall time, including the shared build wait; two tests and the standalone audit passed. Neither author installed the plugin or touched an operator’s profile.
+
+The verifier inspected the unchanged components and manifests, generated separate disposable keys, signed and verified both packages, then removed the private keys. Both guests export only `junban:plugin/guest@0.1.0` and request only `tasks:read` and `ui:panel`. Their only callable Junban import is `host-completions`; Rust uses the five allowed WASI imports, TypeScript none. These hashes identify the components and packages, not the trustworthiness of the authors:
+
+| Guest      | Wasm SHA-256                                                       | Signed package SHA-256                                             |
+| ---------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Rust       | `dea531948a4bc24d9bb5984f13fa6300217fd9b9c1a764230e2d2a14eb1ef842` | `3b346486f04a8194c9366a1ce3b0904b7bbc671ca2ccb4b6eeb57a5d13d02e07` |
+| TypeScript | `30c9c143cfae6ff857d23124644068c8fc444001b6a0b30b0b997062feb0ecd5` | `2397ea310ec631e4cb033ee5cc0eeca0a5dfbb4780f236d4bdc4d4305620a575` |
+
+The final signing tool verified each package against its author's unchanged manifest and component. With the matching release server and sidecar, all **four plugin Chromium journeys passed** on production manifest `b8210c1144820e155434772e849ae4201f59eb85b5c2fe4610b6705103023148`. The guide was keyboard-reachable on a narrow screen; inspection and grant checks refused mismatched, stale and untrusted requests before enable. Each author’s panel displayed exactly **9** for the owner’s New York week: a completion at Monday midnight counted, one a second earlier did not, even after a later edit. Both panels disappeared after disable without reloading, and the contributions API returned no panel. Rust took 1.1 seconds and TypeScript 10.6 seconds for their respective journeys, not just for guest startup.
+
+The preceding desktop version (`729cffe`) refused the new Rust guest at inspection with HTTP 409 `conflict`, “operation conflicts with current state”; an independent installed-list read was empty. It does not identify the missing interface, and its `0.1.0` version number alone is not an interface-compatibility guarantee. The guide distinguishes this from a signer or grant refusal.
+
+On this branch, inspection instead distinguishes an unsupported interface from a grant or signature failure. In `inspect_reports_missing_host_interface_without_installing`, a signed guest requesting `junban:plugin/host-notes@0.1.0` returned HTTP 422 `unsupported_plugin_import`: “This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide.” An independent installed-list read returned 200 with no plugins. The signed inspection regression and three SDK tests passed; the SDK checks cover rejected profiles, nominal types and naming the canonical member rather than echoing untrusted type text.
+
+**Draft recovery.** An unmatched reply is not a failed save. Core regressions checked that a confirmed operation removes its own draft even if its form has gone away, that replacing the profile invalidates earlier callbacks, and that a late Undo cannot revive stale Redo. The workspace mutation, convergence, restart and API-client suites passed 23, 4, 2 and 53 tests respectively. The Data screen passed 21 component tests, including remote restore, import expiry and confirmation; files larger than 8 MiB are refused before reading. The central browser suite separately exercises a restore observed in a second tab.
+
+The final capture regressions passed 28 detail, eight inline capture and eight mutation tests, plus the application TypeScript check. A live confirmation received after leaving Inbox removed the pending draft even after its receipt expired; reverting 36 other task edits did not evict a genuine draft. Closing detail explicitly discards an unconfirmed edit unless a save is uncertain.
+
+Four recovery journeys passed on the same production build: Escape discarded an abandoned description before a later due-date save; checking a mobile backup preserved live tasks; replaying an import after reopening Data added no duplicate; and a two-profile restore cancelled without uploading before a separate, confirmed replacement cleared the observing tab’s stale import preview.
+
+**Publication review.** The targeted review verified all 30 original product image digests and that the ten versioned historical replacements preserved the old references. The guide link points to the immutable [guide commit](https://github.com/Artificial-Source/Junban/blob/1e83ff334adc02dafb7336cf9def2faafa89ae72/docs/plugin-authoring-for-ai.md); its exact Git object is retained in the stacked history. The signed import diagnostic identifies a valid WIT name of at most 128 bytes and otherwise gives a generic error. The review also confirmed two visible issues in the first README image: the workspace-wide focus ring and misaligned review actions. The correction changes only landmark decoration and sidebar icon alignment, preserving route and keyboard focus behavior.
+
+On the corrected production build, Chromium kept the skip-link and route-change focus on the main landmark without a visible border and still showed a focus indicator on controls reached by keyboard. The [versioned visual record](product-measurements/visual-observations.md) separates the updated product expectations from the preserved historical images.
+
+### Matched hosted measurements
+
+On 2026-12-03 UTC, the Intel Core i9-10850K host (20 logical CPUs, Linux 7.0.0-44) ran the [desktop-base](product-measurements/hosted-base.json) and [product](product-measurements/hosted-candidate.json) builds through the frozen 100-task workload five times each. Median warm cgroup memory moved from 9.8281 to 9.8633 MiB; maximum warm from 10.5078 to 10.4219 MiB; maximum peak from 10.5078 to 10.4961 MiB. All ten runs used one server process and cleaned up. Neither build approached the 24 MiB maximum warm or 32 MiB peak budgets. No browser or native webview is included.
+
+The [three paired Chromium/MCP samples](product-measurements/paired.json) show a cost the server memory figures do not: both the connection screen and Today gained 46,234 bytes of median transfer (910,242 and 926,171 bytes respectively). Opening Quick Add made no further transfer. The task-row subtrees stayed at 700/1,400 DOM nodes for 100/200 rows; the whole document gained 53 nodes in both cases. MCP `tools/list` increased from 573,795 to 579,314 bytes for the same 75 scoped tools. These are transfer and DOM costs, not resident server memory. [Full comparison](product-measurements/summary.md).
+
+### Five requests using only MCP
+
+The official Python SDK 2.3.0 and Inspector 2.13.0 were also tested independently against the same catalog. The modern (`2026-07-28`) and legacy (`2025-11-25`) clients agreed on discovery and schema. The CLI inventory was 26 read, 49 write, two data and ten operator tools; each MCP credential saw only its permitted subset, without operator tools. The documented CLI discovery, planning, transfer, backup and restore examples passed on disposable profiles.
+
+On December 3 (UTC), five fresh GPT agents each received one natural-language request, the relay protocol and one scoped endpoint. They had no repository, CLI, direct HTTP, skill or task-specific tool hints. All five returned answers; all 36 tool calls matched their endpoint traces in order and arguments, without errors. An independent read-only principal then checked each disposable profile:
+
+- **Exact day** (4 requests, no writes): returned only “Review Q4 notes” and “Order printer paper”, excluding overdue tasks. No task changed.
+- **Reschedule overdue** (7 requests, 1 write): moved only the two overdue pending tasks to December 4. Six other rows, including overdue completed and cancelled tasks, were unchanged.
+- **Recurrence** (4 requests, 1 write): created one “Water office plants” task starting Monday, December 7, with `every 2 weeks`. The similarly named lobby task was unchanged.
+- **Project and tag** (14 requests, 4 writes): created Finance and tax, filed the exact receipt task, and preserved its existing work tag, due date and status. The similarly named 2024 task was unchanged.
+- **First reminder** (7 requests, 1 write): the Northwind invoice went from zero reminders to one pending at `2026-12-04T10:00:00Z`, without moving its December 8 due date. The Contoso invoice was unchanged.
+
+The official Python SDK 2.3.0 negotiated MCP `2026-07-28` with the optimized stdio server. The verifier checked server, CLI and MCP hashes against the table above before and after the trial. A provisional launch with shared stdin was discarded; none of its requests or results count here.
+
 ## User-facing contracts
 
 - **Capture and confirmation:** preview offsets address the exact untrimmed input in UTF-16; plain parser callers receive neither offsets nor a sampled date unless requested. The preview's relative dates and `as_of_date` use the same owner clock sample. A confirmed mutation, not a network write or a list refresh, authorizes Undo. A UI-controlled replay sends its original body, operation ID and event epoch; admission checks the epoch inside the owner's restore barrier. A changed profile must not consume the old idempotency key or create the task there. Notifications can link to the canonical destination; native and hosted paths differ, the destination does not.
@@ -31,7 +108,7 @@ The source is each retained task’s effective completion instant, not the lates
 
 Earlier screen or storage regressions are not counted as new product features; upstream evidence remains authoritative for them. No new account, sync service, always-on assistant, profile telemetry or permission channel was added.
 
-## Composed repository gate
+## Earlier composed repository checks
 
 On `6b9775ab9b` with Tauri JS API 2.13.0, `pnpm check` passed: formatting, lint (with warnings), type checking, **741 tests in 140 files**, the production build, release graph, checked OpenAPI/TypeScript contracts, documentation links, runtime and local voice boundaries, historical AI/plugin visual manifests, and strict signed reference checks. The production manifest SHA-256 was `1097f0adc0012164caea5b975e1256ab7e5b0a4a270560b07901a1914086b354`. The visual manifest checks verify the reference files; they do not replace a rendered pixel comparison.
 
@@ -39,7 +116,7 @@ The headless workspace passed strict all-targets/all-features Clippy, formatting
 
 The release functional, accessibility, voice and deferred-network projects ran 144 browser journeys on the matched builds. Initially 138 passed. Five tests used superseded Settings or ritual locators; a sixth still expected implicit retries on lost desktop-capture writes. After updating the assertions, all six passed in a focused rerun (`ecb7f34d7c`). Desktop capture now explicitly checks no second write before an operator retry, identical retry keys and bytes, and one durable tag/task, while preserving theme, focus and draft. No production desktop code was changed.
 
-## Focused verification before the release run
+## Earlier focused checks
 
 - The integration checkout passed 50 shared client tests and 15 plugin/AI transport tests. Both app and tooling TypeScript checks passed at `bea4481`; documentation link and runtime-boundary checks passed separately.
 - A disposable profile served by the optimized `junban-server` (SHA-256 `910bc1b92fc66ce5824279da089c4ea8f2c941ce2eb93f45b5c3a058bfd0d893`) passed HTTP checks for exact UTF-16 offsets, unchanged plain parser output, rejection of a stale epoch without consuming the key, exact receipt replay, monthly preview preserving sync state, a redacted invalid-date error and the specific stale-fingerprint remedy.

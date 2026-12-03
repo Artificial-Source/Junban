@@ -252,6 +252,11 @@ test("seeded production Today shows the tasks for a real project day", async ({ 
     }
     await expect(page.getByText("Nothing scheduled for today", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Start with one task", { exact: true })).toHaveCount(0);
+    const more = page.getByRole("button", { name: "More views", exact: true });
+    if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await main(page).getByRole("heading", { name: "Today", exact: true }).hover();
+    await expect(page.locator("main:focus-visible")).toHaveCount(0);
     await capture(page, info, "today-desktop-light-readme");
   } finally {
     await production.cleanup();

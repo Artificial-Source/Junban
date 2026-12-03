@@ -5,6 +5,7 @@
  * quick add, project modals, and Phase 3 planning/focus/reminder surfaces.
  */
 import { lazy, Suspense, useEffect, useRef, useState, useCallback } from "react";
+import { CalendarCheck, Moon, Sun } from "lucide-react";
 import type { NavigateTarget } from "../hooks/useRouting";
 import { parseRoute, useRouting } from "../hooks/useRouting";
 import { AIChatRouteFallback } from "../ai/AIChatRouteFallback";
@@ -131,6 +132,7 @@ export function AppLayout() {
     registerTaskEventHandler,
     settings,
     restartRequired,
+    restartReason,
   } = useWorkspace();
   const {
     contributions: pluginContributions,
@@ -634,6 +636,7 @@ export function AppLayout() {
           {
             id: "plan-my-day",
             label: "Plan My Day",
+            icon: Sun,
             onClick: () => {
               setDrawerOpen(false);
               setPlanMyDayOpen(true);
@@ -642,6 +645,7 @@ export function AppLayout() {
           {
             id: "end-of-day",
             label: "End of Day",
+            icon: Moon,
             onClick: () => {
               setDrawerOpen(false);
               setEndOfDayOpen(true);
@@ -654,6 +658,7 @@ export function AppLayout() {
           {
             id: "weekly-review",
             label: "Weekly Review",
+            icon: CalendarCheck,
             onClick: () => {
               setDrawerOpen(false);
               setWeeklyReviewOpen(true);
@@ -798,7 +803,7 @@ export function AppLayout() {
       ? (catalog?.projects.find((p) => p.id === route.projectId) ?? null)
       : null;
 
-  if (native && restartRequired) return <DesktopRestart />;
+  if (native && restartReason !== null) return <DesktopRestart reason={restartReason} />;
 
   return (
     <div
@@ -863,7 +868,7 @@ export function AppLayout() {
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset"
+          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none"
         >
           <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col">
             <ErrorBoundary

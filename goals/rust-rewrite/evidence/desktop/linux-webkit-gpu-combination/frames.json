@@ -1,0 +1,42 @@
+{
+  "arm": "off+viewer+pressure",
+  "artifact_sha256": "e51924cc4577bd133193c6350d4a8b0e96b9b91cc415b0bf091d87629ada0378",
+  "method": "Shell.Screenshot.screenshot_window on private Mutter monitor. Verified focused Junban title and PID executable before capture, and same focus after capture.",
+  "shots": {
+    "rows-first": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "85acf0d8ad5d6eb2a36845a7787ebb069eb51fe0967acc25b2ccf9fc091e70b2"
+    },
+    "rows-last": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "4234e84a6bdd81d8120376fc8d16fc1763a8035d3166b3578213b701e91d5f92"
+    },
+    "appearance-dialog": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "f150db7bae71304ba209375db1a3406eebedbc02ccad14a2bfe06a4a09bca97c"
+    },
+    "dialog-dismissed": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "c70b0e075a1a5061c125cf3ec5f9205cc18ae869980714a597bb233f7c5de59f"
+    },
+    "quick-capture": {
+      "pixels": [
+        680,
+        140
+      ],
+      "sha256": "b987b3bdfacfd71961aad23b25ddcc9d5398691b23e770c8b7fa494b554c99fc"
+    }
+  }
+}

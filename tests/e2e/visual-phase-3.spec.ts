@@ -630,7 +630,10 @@ test("visual phase-3: calendar-month-mobile-light", async ({ page }) => {
   ).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("calendar-month-mobile-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "calendar-month-mobile-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 4: Matrix — desktop Nord ──────────────────────────────────────────
@@ -745,7 +748,10 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
     timeout: 10_000,
   });
   await settle(page);
-  await expect(page).toHaveScreenshot("stats-smart-nudge-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "stats-smart-nudge-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 11: Timeblocking Day with slots — desktop light ───────────────────

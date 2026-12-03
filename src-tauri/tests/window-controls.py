@@ -31,12 +31,8 @@ def main(binary, package, dest):
         not os.environ.get("JUNBAN_QA_COMPOSITOR_RUNTIME") or os.environ.get("DISPLAY")
     ):
         raise RuntimeError("Expected isolated native Wayland session")
-    if wayland and not any(
-        m["dpmsStatus"] for m in json.loads(seat.compositor("-j", "monitors"))
-    ):
-        raise RuntimeError(
-            "Physical displays are off; refusing to wake the owner's seat"
-        )
+    if wayland:
+        seat.powered_monitor()
     if not wayland and os.environ.get("XDG_CURRENT_DESKTOP") != "OPENBOX":
         raise RuntimeError("Expected private Xvfb/Openbox session")
     dest = dest / ("hyprland" if wayland else "x11")
@@ -196,18 +192,27 @@ def main(binary, package, dest):
                 + "\n"
             )
             print(out, flush=True)
+            return out
+
+    def brightness(image):
+        return float(
+            command("magick", str(image), "-colorspace", "Gray", "-format", "%[fx:mean]", "info:")
+        )
 
     try:
         observe("Close window", "button")
         theme("Light")
-        screenshot("light", theme="Light", maximized=False)
+        light = screenshot("light", theme="Light", maximized=False)
         activate("Maximize window")
         observe("Restore window", "button")
         screenshot("light-maximized", theme="Light", maximized=True)
         activate("Restore window")
         observe("Maximize window", "button")
         theme("Dark")
-        screenshot("dark", theme="Dark")
+        dark = screenshot("dark", theme="Dark")
+        # Accessibility state alone would miss a frozen or blank WebKit frame.
+        if brightness(light) - brightness(dark) < 0.25:
+            raise RuntimeError("The installed window did not repaint from light to dark")
         activate("Maximize window")
         observe("Restore window", "button")
         screenshot("maximized", theme="Dark", maximized=True)

@@ -3,6 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskInput } from "./TaskInput";
 import { Inbox } from "../views/Inbox";
+import { QuickAddModal } from "./QuickAddModal";
+import { FormDraftProvider } from "../context/FormDrafts";
+import type { MutationOperation } from "../hooks/useMutations";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -10,6 +13,7 @@ const parse = vi.fn();
 const prepare = vi.fn();
 const save = vi.fn();
 const refreshTaskViews = vi.fn().mockResolvedValue(undefined);
+let operations: Record<string, MutationOperation>;
 const taskQuery = {
   tasks: [],
   loading: false,
@@ -32,7 +36,7 @@ vi.mock("../hooks/useTaskMutations", () => ({
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
     catalog: { projects: [], tags: [] },
-    mutationOperations: { "create-1": { status: "outcome-unknown", canRetry: true } },
+    mutationOperations: operations,
     showGettingStarted: false,
     refreshTaskViews,
   }),
@@ -41,6 +45,10 @@ vi.mock("../context/WorkspaceContext", () => ({
 let container: HTMLDivElement;
 let root: Root;
 let input: HTMLInputElement;
+
+function render(children: React.ReactNode) {
+  root.render(<FormDraftProvider>{children}</FormDraftProvider>);
+}
 
 function edit(text: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
@@ -58,11 +66,12 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  act(() => root.render(createElement(TaskInput)));
+  operations = { "create-1": { status: "outcome-unknown", canRetry: true } };
+  act(() => render(createElement(TaskInput)));
   input = container.querySelector("input")!;
   parse.mockReset();
   save.mockReset().mockResolvedValue({ status: "confirmed" });
-  prepare.mockReset().mockReturnValue({ save, forget: vi.fn() });
+  prepare.mockReset().mockReturnValue({ save });
   taskQuery.loading = false;
   taskQuery.error = null;
 });
@@ -101,9 +110,9 @@ it("shows pending metadata before submitting and restores all duplicate source w
   expect(save).not.toHaveBeenCalled();
 });
 
-it("submits a plain Today title on the first Enter and uses the confirmed date", async () => {
+it("adds an undated task to the owner's new day while Today still shows yesterday", async () => {
   act(() =>
-    root.render(
+    render(
       createElement(TaskInput, {
         origin: { name: "today" },
         todayDefault: true,
@@ -111,12 +120,64 @@ it("submits a plain Today title on the first Enter and uses the confirmed date",
       }),
     ),
   );
-  parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
+  parse.mockResolvedValue({
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    tokens: [],
+    as_of_date: "2026-11-26",
+  });
   act(() => edit("Read"));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(container.textContent).toContain(`Due ${new Date(2026, 10, 26).toLocaleDateString()}`);
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-25" });
+  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-26" });
+  expect(prepare.mock.calls[0]?.[3]).toBe("2026-11-26");
   expect(save).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("");
+});
+
+it("refreshes the unchanged Today preview when the owner's day changes in either direction", async () => {
+  const showToday = (ownerDate: string) =>
+    act(() => render(<TaskInput todayDefault ownerDate={ownerDate} />));
+  let day = "2026-11-25";
+  parse.mockImplementation(async () => ({
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    tokens: [],
+    as_of_date: day,
+  }));
+  showToday(day);
+  act(() => edit("Read"));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  let release!: () => void;
+  parse.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({
+            title: "Read",
+            someday: false,
+            tag_names: [],
+            tokens: [],
+            as_of_date: "2026-11-25",
+          });
+      }),
+  );
+  act(submit);
+  for (const tomorrowOrYesterday of ["2026-11-26", "2026-11-24"]) {
+    day = tomorrowOrYesterday;
+    showToday(day);
+    await act(async () => release());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(container.textContent).toContain(
+      `Due ${new Date(`${day}T12:00:00`).toLocaleDateString()}`,
+    );
+  }
+  await act(async () => submit());
+  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: day });
 });
 
 it("does not parse or submit during text composition", async () => {
@@ -190,9 +251,33 @@ it("keeps an unconfirmed draft locked and replays without parsing or preparing a
   expect(input.value).toBe("");
 });
 
+it("reopens Quick Add with an editable draft after its retry expires; Enter starts a new save", async () => {
+  const onClose = vi.fn();
+  const show = (open: boolean) =>
+    act(() => render(createElement(QuickAddModal, { open, onClose })));
+  show(true);
+  input = container.querySelector("input")!;
+  parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });
+  save.mockResolvedValueOnce({ status: "unconfirmed", operationId: "create-1" });
+  act(() => edit("Read"));
+  await act(async () => submit());
+  expect(input.readOnly).toBe(true);
+  show(false);
+  operations = {};
+  show(true);
+  expect(input.readOnly).toBe(false);
+  expect(input.value).toBe("Read");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Check your list before adding again",
+  );
+  await act(async () => submit());
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(input.value).toBe("");
+});
+
 it("keeps the same focused Inbox draft and retry across a failed task-list refresh", async () => {
   const props = { selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn() };
-  const renderInbox = () => act(() => root.render(createElement(Inbox, props)));
+  const renderInbox = () => act(() => render(createElement(Inbox, props)));
   renderInbox();
   input = container.querySelector("input")!;
   parse.mockResolvedValue({ title: "Read", someday: false, tag_names: [], tokens: [] });

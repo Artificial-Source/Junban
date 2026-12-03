@@ -16,7 +16,7 @@ use wit_parser::{
 
 use crate::{
     authority::{IMPORT_AUTHORITIES, import_authority},
-    error::{Result, SdkError},
+    error::{HostImportError, Result, SdkError},
     manifest::{Capability, Permission, RuntimeManifest, RuntimeProfile},
     package::COMPONENT_BYTES_MAX,
     permission::permission_set_hash,
@@ -508,9 +508,7 @@ fn check_outer_externs(payload: &Payload<'_>) -> Result<()> {
                 }
                 let name = import.name.name;
                 if import_authority(name).is_none() && !RUST_WASI_BASELINE.contains(&name) {
-                    return Err(SdkError::ComponentAuthority {
-                        field: "unknown import",
-                    });
+                    return Err(HostImportError::missing_interface(name).into());
                 }
             }
         }
@@ -547,9 +545,8 @@ fn validate_imports(
             wasi.push(import.as_str());
             continue;
         }
-        let authority = import_authority(import).ok_or(SdkError::ComponentAuthority {
-            field: "unknown import",
-        })?;
+        let authority =
+            import_authority(import).ok_or_else(|| HostImportError::missing_interface(import))?;
         if authority
             .capability
             .is_some_and(|capability| !capabilities.contains(&capability))
@@ -622,27 +619,19 @@ fn validate_junban_import(
     let actual = &resolve.interfaces[actual];
     let expected = &contract.resolve.interfaces[expected];
     let package = &contract.resolve.packages[contract.package].name;
-    // Report only names from our embedded contract, never guest-controlled text.
+    // For mismatches, name only the canonical contract, not guest signatures.
     let interface = expected.name.as_deref().unwrap_or("Junban");
-    let invalid = |member, reason| SdkError::ComponentImportAbi {
-        interface,
-        member,
-        reason,
-    };
-    if actual.functions.len() > expected.functions.len()
-        || actual.types.len() > expected.types.len()
-    {
-        return Err(invalid("members", "unexpected interface members"));
-    }
+    let invalid = |member, reason| HostImportError::incompatible(interface, member, reason).into();
     // Optimizers can remove unused methods and their type exports. Binding to
     // the interface name does not permit extra members or structural lookalikes.
     for (name, function) in &actual.functions {
-        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
-        fingerprint.text(name)?;
+        // Look up the member before traversing its guest-provided signature.
         let (member, canonical) = expected
             .functions
             .get_key_value(name)
-            .ok_or_else(|| invalid("function", "unknown function"))?;
+            .ok_or_else(|| HostImportError::missing_member(interface, name))?;
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
         fingerprint
             .function(resolve, function)
             .map_err(|error| match error {
@@ -660,12 +649,12 @@ fn validate_junban_import(
         }
     }
     for (name, id) in &actual.types {
-        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
-        fingerprint.text(name)?;
         let (member, &canonical) = expected
             .types
             .get_key_value(name)
-            .ok_or_else(|| invalid("type", "unknown type"))?;
+            .ok_or_else(|| HostImportError::missing_member(interface, name))?;
+        let mut fingerprint = AbiFingerprint::new(budget, Some(package));
+        fingerprint.text(name)?;
         fingerprint
             .ty(resolve, Type::Id(*id), 0)
             .map_err(|error| match error {
@@ -1154,7 +1143,7 @@ mod tests {
             } else {
                 assert!(matches!(
                     inspected,
-                    Err(SdkError::ComponentImportAbi { interface: "host-storage", .. })
+                    Err(SdkError::HostImport(_))
                 ));
             }
         }

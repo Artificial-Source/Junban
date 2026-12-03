@@ -185,6 +185,8 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
     with tempfile.TemporaryDirectory(prefix="junban-package-") as scratch:
         with expanded(artifact, kind, Path(scratch)) as (source, scan):
             main, host, dist = bundle_layout(source, kind)
+            notice = tauri_dir / "MPL-SOURCES.txt"
+            ensure_bytes(notice, dist.parent / notice.name)
             fresh = asset_manifest(fresh_dist or ROOT / "dist")
             if asset_manifest(dist) != fresh:
                 raise ScanError("packaged web assets do not match the fresh production dist")
@@ -208,6 +210,7 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
                 installed_main = destination / main.relative_to(relative_to)
                 installed_host = destination / host.relative_to(relative_to)
                 installed_dist = destination / dist.relative_to(relative_to)
+                ensure_bytes(notice, installed_dist.parent / notice.name)
                 if kind == "deb":
                     files = [p for p in source.rglob("*") if p.is_file()
                              and "DEBIAN" not in p.relative_to(source).parts]

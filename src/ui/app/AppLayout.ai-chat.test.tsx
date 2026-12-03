@@ -2,12 +2,21 @@
  * Wave 4a: thin AppLayout ownership of the lazy /ai-chat route seam.
  * @vitest-environment jsdom
  */
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommittedEventDto } from "../api/client";
+import { FormDraftProvider } from "../context/FormDrafts";
 import { playSound } from "../lib/sounds";
 import { AppLayout } from "./AppLayout";
+
+function workspaceLayout() {
+  return (
+    <FormDraftProvider>
+      <AppLayout />
+    </FormDraftProvider>
+  );
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -176,7 +185,7 @@ describe("AppLayout", () => {
     await import("../ai/AIChatRoute");
 
     await act(async () => {
-      root.render(createElement(AppLayout));
+      root.render(workspaceLayout());
     });
 
     await waitForText(container, "Configure an AI provider in Settings to start chatting.");
@@ -198,7 +207,7 @@ describe("AppLayout", () => {
     workspaceMock.settings.notifications.sound_enabled = true;
     vi.mocked(playSound).mockClear();
     try {
-      await act(async () => root.render(createElement(AppLayout)));
+      await act(async () => root.render(workspaceLayout()));
       for (const handle of taskEventHandlers) handle(event, true);
       expect(playSound).not.toHaveBeenCalled();
       for (const handle of taskEventHandlers) handle(event);

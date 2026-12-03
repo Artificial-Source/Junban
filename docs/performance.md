@@ -351,16 +351,19 @@ Machine-readable authorities are [`phase-7-default-benchmark.json`](../goals/rus
 
 ## Desktop main-window memory
 
-The Linux desktop target is **about 250 MB or less** of summed proportional set size (PSS) with the authenticated main workspace visible and settled. This is a target, not an observed result or a Rust-only process limit. The separate hosted-server ceiling remains 24 MiB warm cgroup memory and 32 MiB peak.
+The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed proportional set size (PSS) with the authenticated main workspace visible and settled. It covers the whole Junban tree, not just the Rust process. A [blank GTK/WebKit window on the reference machine](../goals/rust-rewrite/evidence/phase-8-desktop.md#physical-seat-memory-authenticated-main-capture-unopened) measured 224–335 MB depending on compositing. The independent five-sample hosted-server ceiling remains 24 MiB warm cgroup memory and 32 MiB peak.
 
 Measure five independent launches of the same installed, optimized Linux package with a fixed dataset, viewport, scale, compositor, WebKitGTK version and cache policy. Keep the driver and build jobs out of the measurement. Record monotonic time from process spawn to first authenticated render with initial data; validate that checkpoint with a working input. Record PSS there and after a deterministic task add/read and settle interval. For each checkpoint retain `/proc/<pid>/smaps_rollup` PSS and process identity for the desktop owner and all attributable WebKit content, network and GPU helpers, including reparented ones. Convert the reported KiB to bytes before summing. Record sample bytes, median and range; do not substitute summed RSS, tray-only memory, or a browser-free run. Capture stays unopened for both checkpoints.
 
 ## Matched product surface measurements
 
+The [measured base/product comparison](../goals/rust-rewrite/evidence/product-measurements/summary.md)
+includes the transfer, DOM, discovery and hosted cgroup deltas and links to their raw samples.
+
 Compare the accepted desktop base with the clean composed product revision. Check out both exact
 revisions and use the repository's pinned Node, pnpm, and Rust toolchains. Build each checkout
 independently with `pnpm install --frozen-lockfile`, `pnpm build`, and
-`cargo build --locked --release -p junban-server -p junban-mcp`. Run `pnpm check:release-graph` on
+`cargo build --locked --release -p junban-server -p junban-mcp -p junban-cli -p junban-plugin-host`. Run `pnpm check:release-graph` on
 both release trees. Never substitute `build:qa` for a production measurement.
 
 On Linux, run the paired collector from a checkout containing it, with Playwright Chromium
@@ -424,8 +427,8 @@ Keep the five-sample warm median, maximum warm/current and maximum peak for each
 pass/fail verdict. Exclude credentials, request bodies and local profile paths from published
 evidence. Apply the frozen regression rule to median growth; the 24/32 MiB ceilings remain absolute.
 Do not compare this cgroup figure to MCP PID RSS, browser RSS, or Linux desktop whole-tree PSS.
-On the shared build host, run builds, the paired collector and each hosted benchmark separately
-through the machine-wide `junban-heavy` wrapper.
+Run builds and measurements one at a time on an otherwise idle host; concurrent builds or
+benchmark runs would make the memory and timing samples incomparable.
 
 ## Measurement rules
 

@@ -2100,7 +2100,12 @@ where
         if staged.is_empty() || staged.len() > junban_plugin_sdk::PACKAGE_BYTES_MAX as u64 {
             return Err(AppError::OperationTooLarge);
         }
-        crate::PluginPackageAdmission::inspect(staged).map_err(|_| AppError::Conflict)
+        crate::PluginPackageAdmission::inspect(staged).map_err(|error| match error {
+            junban_plugin_sdk::SdkError::HostImport(import) => {
+                AppError::UnsupportedPluginImport(import)
+            }
+            _ => AppError::Conflict,
+        })
     }
 
     /// Publish a private staged package while the caller retains the global

@@ -1,0 +1,37 @@
+{
+  "package_sha256": "140e226129dd7ee90642eb8c409e327910950d5323bed8b0d2dbe06db80791d9",
+  "method": "Private Xvfb/Openbox. Native XTest drag (press, 32 pointer motions, release). Owned focused XID only; persisted get_task.section_id must equal the destination ID.",
+  "source": [
+    317,
+    264
+  ],
+  "target": [
+    776,
+    261
+  ],
+  "persisted": false,
+  "visible_in_destination": false,
+  "shots": {
+    "board-before-drop": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "3d06a7f64dab811461ea7e354910397710afa24c847aee12cb4921101f483bf9"
+    },
+    "board-move-menu": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "5027ac673d6dc592c3b9fe2e334838f5719f097f88061ec016def70b5d3b6d87"
+    },
+    "board-after-drop": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "4561c22d0efffa5cad80248c982dcece8581ddacc0c604b2c9660e3123546492"
+    }
+  }
+}

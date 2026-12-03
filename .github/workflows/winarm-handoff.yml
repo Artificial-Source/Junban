@@ -1,0 +1,69 @@
+name: Windows ARM64 NSIS handoff diagnostic
+on:
+  push:
+    branches: [ci-winarm-probe]
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $source = "$pwd/scripts/desktop-package/windows-desktop.c"
+          Set-Location $env:RUNNER_TEMP
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows $source -luser32 -o launcher.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-WebRequest https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip -OutFile nsis.zip
+          Invoke-WebRequest https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll -OutFile nsis_tauri_utils.dll
+          if ((Get-FileHash nsis.zip).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8' -or (Get-FileHash nsis_tauri_utils.dll).Hash -ne '5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709') { throw 'fixture tool hash differs' }
+          Expand-Archive nsis.zip -DestinationPath tools
+          @'
+          Unicode true
+          !addplugindir /x86-unicode "."
+          RequestExecutionLevel user
+          SilentInstall silent
+          OutFile fixture.exe
+          Section
+            nsis_tauri_utils::RunAsUser "$SYSDIR\cmd.exe" '/D /C "$EXEDIR\witness.cmd"'
+            Pop $0
+            SetErrorLevel $0
+          SectionEnd
+          '@ | Set-Content -Encoding ascii fixture.nsi
+          '@echo started>"%~dp0witness.ok"' | Set-Content -Encoding ascii witness.cmd
+          & .\tools\nsis-3.13\Bin\makensis.exe /V2 fixture.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @'
+          import ctypes as c, pathlib, subprocess, sys, time
+          u, k, a = c.windll.user32, c.windll.kernel32, c.windll.advapi32
+          token, linked = c.c_void_p(), c.c_void_p()
+          assert a.OpenProcessToken(c.c_void_p(-1), 8, c.byref(token))
+          value, size = c.c_uint32(), c.c_uint32()
+          def elevation(t):
+              assert a.GetTokenInformation(t, 20, c.byref(value), 4, c.byref(size))
+              return value.value
+          elevated = elevation(token)
+          has_link = a.GetTokenInformation(token, 19, c.byref(linked), c.sizeof(linked), c.byref(size))
+          peer = elevation(linked) if has_link else None
+          hwnd = u.GetForegroundWindow(); cls = c.create_unicode_buffer(256); pid = c.c_uint32()
+          u.GetClassNameW(hwnd, cls, 256); u.GetWindowThreadProcessId(hwnd, c.byref(pid))
+          k.OpenProcess.restype = c.c_void_p; process = k.OpenProcess(0x1000, False, pid)
+          path = c.create_unicode_buffer(1024); length = c.c_uint32(1024)
+          k.QueryFullProcessImageNameW(c.c_void_p(process), 0, path, c.byref(length))
+          print(f'{sys.argv[1]}: elevated={elevated} linked_elevated={peer} shell_hwnd={u.GetShellWindow()} foreground={hwnd} class={cls.value} exe={pathlib.Path(path.value).name}', flush=True)
+          witness = pathlib.Path('witness.ok'); witness.unlink(missing_ok=True)
+          result = subprocess.run([str(pathlib.Path('fixture.exe').resolve())], timeout=15)
+          for _ in range(20):
+              if witness.exists(): break
+              time.sleep(.1)
+          print(f'{sys.argv[1]}: NSIS RunAsUser rc={result.returncode} witnessed={witness.exists()}', flush=True)
+          '@ | Set-Content -Encoding utf8 probe.py
+          $python = python3 -c 'import sys; print(sys.executable)'
+          & $python -B probe.py default
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\launcher.exe $python -B probe.py isolated | Out-Host
+          exit $LASTEXITCODE

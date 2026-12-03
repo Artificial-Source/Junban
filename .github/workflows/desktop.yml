@@ -2,7 +2,7 @@ name: Desktop packages
 on:
   pull_request:
   push:
-    branches: [ci-winarm-probe]
+    branches: [desktop-packages]
   workflow_dispatch:
 permissions:
   contents: read

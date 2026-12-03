@@ -192,18 +192,27 @@ def main(binary, package, dest):
                 + "\n"
             )
             print(out, flush=True)
+            return out
+
+    def brightness(image):
+        return float(
+            command("magick", str(image), "-colorspace", "Gray", "-format", "%[fx:mean]", "info:")
+        )
 
     try:
         observe("Close window", "button")
         theme("Light")
-        screenshot("light", theme="Light", maximized=False)
+        light = screenshot("light", theme="Light", maximized=False)
         activate("Maximize window")
         observe("Restore window", "button")
         screenshot("light-maximized", theme="Light", maximized=True)
         activate("Restore window")
         observe("Maximize window", "button")
         theme("Dark")
-        screenshot("dark", theme="Dark")
+        dark = screenshot("dark", theme="Dark")
+        # Accessibility state alone would miss a frozen or blank WebKit frame.
+        if brightness(light) - brightness(dark) < 0.25:
+            raise RuntimeError("The installed window did not repaint from light to dark")
         activate("Maximize window")
         observe("Restore window", "button")
         screenshot("maximized", theme="Dark", maximized=True)

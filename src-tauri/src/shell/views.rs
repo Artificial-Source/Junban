@@ -335,8 +335,10 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
         })?;
     } else {
         window.with_webview(|platform| {
-            use webkit2gtk::{SettingsExt, WebViewExt};
+            use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
             if let Some(s) = platform.inner().settings() {
+                // The task list doesn't need a dedicated set of GPU compositing surfaces.
+                s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
                 s.set_enable_media_stream(true);
             }
         })?;

@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ApiError, parseQuickEntry } from "../api/client";
 import type { QuickEntryDto } from "../api/types";
 
-export type QuickEntryPreviewResult =
-  { input: string; parsed: QuickEntryDto } | { input: string; error: string };
+type Preview = { input: string; parsed: QuickEntryDto } | { input: string; error: string };
+export type QuickEntryPreviewResult = Preview & { listDate: string | null | undefined };
 
 type Request = {
   input: string;
+  listDate: string | null | undefined;
   controller: AbortController;
   result: Promise<QuickEntryPreviewResult>;
 };
@@ -33,7 +34,7 @@ function parseMessage(error: unknown) {
   return "Couldn’t check the task. Try again.";
 }
 
-export function useQuickEntryPreview(input: string, paused: boolean) {
+export function useQuickEntryPreview(input: string, paused: boolean, listDate?: string | null) {
   const active = useRef<Request | null>(null);
   const settled = useRef<QuickEntryPreviewResult | null>(null);
   const [visible, setVisible] = useState<QuickEntryPreviewResult | null>(null);
@@ -45,20 +46,22 @@ export function useQuickEntryPreview(input: string, paused: boolean) {
   }, []);
 
   const read = useCallback(
-    (text: string) => {
-      if (active.current?.input === text) return active.current.result;
+    (text: string, fresh = false) => {
+      if (active.current?.input === text && active.current.listDate === listDate)
+        return active.current.result;
       const cached = settled.current;
-      if (cached?.input === text && "parsed" in cached) return Promise.resolve(cached);
+      if (!fresh && cached?.input === text && cached.listDate === listDate && "parsed" in cached)
+        return Promise.resolve(cached);
       invalidate();
       const controller = new AbortController();
       const result = parseQuickEntry({ input: text, include_tokens: true }, controller.signal).then<
         QuickEntryPreviewResult,
         QuickEntryPreviewResult
       >(
-        (parsed) => ({ input: text, parsed }),
-        (error) => ({ input: text, error: parseMessage(error) }),
+        (parsed) => ({ input: text, listDate, parsed }),
+        (error) => ({ input: text, listDate, error: parseMessage(error) }),
       );
-      const request = { input: text, controller, result };
+      const request = { input: text, listDate, controller, result };
       active.current = request;
       void result.then((next) => {
         if (active.current !== request) return;
@@ -68,7 +71,7 @@ export function useQuickEntryPreview(input: string, paused: boolean) {
       });
       return result;
     },
-    [invalidate],
+    [invalidate, listDate],
   );
 
   useEffect(() => {
@@ -80,5 +83,19 @@ export function useQuickEntryPreview(input: string, paused: boolean) {
   }, [input, paused, read]);
   useEffect(() => invalidate, [invalidate]);
 
-  return { visible, read, invalidate };
+  const resume = useEffectEvent(() => {
+    if (!paused && input.trim() && !document.hidden) void read(input, true);
+  });
+  const tracksDay = listDate !== undefined;
+  useEffect(() => {
+    if (!tracksDay) return;
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [tracksDay]);
+
+  return { visible: visible?.listDate === listDate ? visible : null, read, invalidate };
 }

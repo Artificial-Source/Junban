@@ -1,0 +1,13 @@
+path	line	name	required	default	visibility	category
+crates/junban-ai/src/transport.rs	416	ScrubSecretOpt	1	0	private	production
+crates/junban-app/src/plugin.rs	1358	ApplicationMutationUnitOfWork	14	0	pub	production
+crates/junban-app/src/plugin.rs	1757	PluginRepository	0	41	pub	production
+crates/junban-app/src/plugin_query.rs	163	PluginQueryRepository	1	3	pub	production
+crates/junban-app/src/ports.rs	48	Repository	118	2	pub	production
+crates/junban-app/src/service.rs	53	EventSink	1	0	pub	production
+crates/junban-server/src/native_reminders.rs	35	NativeReminderPresenter	1	0	pub	production
+crates/junban-server/src/plugin_callbacks.rs	118	PluginCallbackPort	8	0	pub	production
+crates/junban-server/src/plugin_callbacks.rs	242	PluginCallbackHttp	1	0	pub	production
+crates/junban-server/src/plugin_callbacks.rs	2297	OptionalChange	1	0	private	production
+crates/junban-server/src/plugin_runtime.rs	308	RuntimeServicePort	17	0	private	production
+crates/junban-server/src/plugin_runtime/resync.rs	32	PluginResyncPort	3	0	pub	production

@@ -4,6 +4,16 @@
 
 The work started from desktop source `4d89294` and imported the author kit at `305a300`. The [context map](wave-4-context-map.md) records the seven file leases, platform boundaries and test ownership. The owner approved visible product changes and their matching visual baselines in the 2026-11-25 overnight product directive (lines 17–22), recorded in the [ExecPlan](../execplan.md). That approval is not a waiver of comparison: existing historical captures are evidence, not output directories for a new application build. Native title-bar controls, main-document focus and native release gates belong to the desktop work.
 
+## Integration with the desktop Board fix
+
+The [tested merge](https://github.com/Artificial-Source/Junban/commit/3346a656d13cc0f8a5e2fd011f5e2994f01a724a) combines the reviewed product with desktop `d57404d`. The main window leaves task drags to the Board, which supplies a typed drag payload. In an isolated Cargo target, the release desktop check (all targets/features), WebKit compositing and voice policy test, and native window authority test passed. The renderer typecheck, ten updater/feed/guarded-input tests and the Windows process ancestry self-check also passed.
+
+Three Board component tests and five Chromium journeys passed on rebuilt assets: keyboard moves, mobile editing and moving, direct links and history, the narrow empty lane, and the Nord project board. The two visual comparisons used their existing images. The merged production manifest was `6880875b40f767b66228799d11d35cb12dc81e942b48a1ed91561979f73f7ffa`. This is not a new performance sample or README capture: the hosted manifest below remains pinned to `69750fc`, and the [matched costs](product-measurements/summary.md) retain their measured revisions.
+
+[Stacked PR #37](https://github.com/Artificial-Source/Junban/pull/37) publishes this merge on `phase-8-desktop`. Its [checks](https://github.com/Artificial-Source/Junban/pull/37/checks) report the ordinary CI and five native package jobs at the PR head; the [desktop qualification receipt](https://github.com/Artificial-Source/Junban/pull/36#issuecomment-7370979597) applies to the base, not this product head. No physical-session exception or release is implied.
+
+On the public GitHub README at 390 × 844, the 1,440-pixel-wide Today photo loaded at 324 × 202.5 CSS pixels inside the page. The heading, introduction and “Try it locally” link were visible without horizontal scrolling.
+
 ## December verification
 
 **Published source and build checks.** The [reviewed product tree](https://github.com/Artificial-Source/Junban/tree/fc0f31ae290fc66e8713a85ae8c6ad0f410e2734) contains the final renderer, the matching images and the unchanged guide commit. On Linux the serial non-desktop Rust workspace reported 1,480 passes, zero failures and five ignored tests. Formatting, generated transport, all-targets/all-features strict Clippy, dependency policy, frozen pnpm installation, JS dependency audit and optimized builds passed. `cargo audit` passed with four unmaintained-crate notices (chrono, zbus_names, zvariant and zvariant_derive), not four vulnerabilities. All five optimized artifact fingerprints matched the independent trials. The authoritative 17-revision corpus matched over HTTP, local CLI, remote CLI and MCP: `69fdf8514f82a6822deba066b891373794234a47ada294a7877807c2abeee282`.

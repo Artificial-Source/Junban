@@ -37,6 +37,8 @@ pub enum AppError {
     NotFound,
     #[error("operation conflicts with current state")]
     Conflict,
+    #[error(transparent)]
+    UnsupportedPluginImport(junban_plugin_sdk::HostImportError),
     #[error("the import content no longer matches its preview")]
     ImportFingerprintMismatch,
     #[error("operation ID was already used for a different request")]

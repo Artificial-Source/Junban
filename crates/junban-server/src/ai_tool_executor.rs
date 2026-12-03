@@ -2772,6 +2772,7 @@ fn app_error_code(error: &AppError) -> &'static str {
     match error {
         AppError::NotFound => "not_found",
         AppError::Conflict | AppError::ImportFingerprintMismatch => "conflict",
+        AppError::UnsupportedPluginImport(_) => "unsupported_plugin_import",
         AppError::IdempotencyMismatch => "idempotency_mismatch",
         AppError::OperationTooLarge | AppError::ResultLimitExceeded => "limit_exceeded",
         AppError::Validation(_) => "validation",
@@ -2842,6 +2843,9 @@ fn map_app_error(tool: &str, error: AppError) -> ToolResultEnvelope {
         }
         AppError::Conflict | AppError::ImportFingerprintMismatch => {
             ToolResultEnvelope::error(tool, "conflict", "operation conflicts with current state")
+        }
+        AppError::UnsupportedPluginImport(import) => {
+            ToolResultEnvelope::error(tool, "unsupported_plugin_import", &import.to_string())
         }
         AppError::IdempotencyMismatch => ToolResultEnvelope::error(
             tool,

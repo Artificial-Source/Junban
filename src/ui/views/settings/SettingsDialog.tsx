@@ -320,7 +320,7 @@ export function SettingsDialog({
     <div
       ref={backdropRef}
       data-testid="settings-backdrop"
-      className={`fixed inset-0 z-50 flex bg-black/50 ${
+      className={`settings-backdrop fixed inset-0 z-50 flex bg-black/50 ${
         isMobile ? "items-stretch justify-stretch" : "items-center justify-center"
       }`}
       onClick={handleBackdropClick}

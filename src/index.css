@@ -76,6 +76,26 @@
   }
 }
 
+/* A short, full-screen Settings dialog and its notifications share the available height. */
+@media (max-height: 30rem) {
+  [data-settings-with-toasts] {
+    --settings-notification-height: min(40dvh, 6rem);
+  }
+  [data-settings-with-toasts] .settings-backdrop {
+    padding-bottom: var(--settings-notification-height);
+    background-color: var(--color-surface);
+  }
+  [data-settings-with-toasts] .settings-backdrop > [role="dialog"] {
+    height: 100%;
+  }
+  [data-settings-with-toasts] .toast-stack {
+    bottom: var(--junban-safe-area-bottom);
+    max-height: calc(var(--settings-notification-height) - var(--junban-safe-area-bottom));
+    overflow-y: auto;
+    padding-bottom: 0.5rem;
+  }
+}
+
 /* Unlayered so these system roles override the unlayered built-in theme files. */
 @media (forced-colors: active) {
   :root,

@@ -96,7 +96,7 @@ export function ToastContainer({ toasts, onDismiss, onUndo, onFollowHref }: Toas
     );
   }
   return (
-    <div className="pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+.5rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16">
+    <div className="toast-stack pointer-events-none fixed bottom-[calc(var(--height-bottom-nav)+var(--junban-safe-area-bottom)+.5rem)] left-1/2 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 md:bottom-16">
       <div
         className="flex w-full flex-col items-center gap-2"
         aria-live="polite"

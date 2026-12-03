@@ -626,6 +626,16 @@ function PluginDetail({
     !installed.desiredEnabled &&
     !arePermissionsFullyGranted(installed.requestedPermissions, installed.grantedPermissions),
   );
+  const actionPending = installing || mutating;
+  const installedActionLabel = mutating
+    ? plugin.enabled
+      ? "Disabling..."
+      : "Enabling..."
+    : needsPermissionReview
+      ? "Review permissions"
+      : plugin.enabled
+        ? "Disable"
+        : "Enable";
 
   return (
     <div data-testid="plugin-detail" className="flex flex-col">
@@ -680,47 +690,32 @@ function PluginDetail({
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2">
-          {plugin.installed ? (
-            <button
-              type="button"
-              disabled={mutating}
-              onClick={onInstalledToggle}
-              className={`flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm transition-colors disabled:opacity-50 ${
-                plugin.enabled
-                  ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
-                  : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
-              }`}
-            >
-              {mutating
-                ? plugin.enabled
-                  ? "Disabling..."
-                  : "Enabling..."
-                : needsPermissionReview
-                  ? "Review permissions"
-                  : plugin.enabled
-                    ? "Disable"
-                    : "Enable"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={installing || !plugin.packageSha256}
-              onClick={onInstall}
-              className="flex items-center gap-1.5 rounded-md bg-accent-action px-4 py-1.5 text-sm text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:opacity-50"
-            >
-              {installing ? (
-                <>
-                  <Loader2 size={14} className="animate-spin" />
-                  Installing...
-                </>
-              ) : (
-                <>
-                  <Download size={14} />
-                  Install
-                </>
-              )}
-            </button>
-          )}
+          {/* Keep the action in the tab order while the server confirms its next state. */}
+          <button
+            type="button"
+            disabled={!plugin.installed && !plugin.packageSha256}
+            aria-disabled={actionPending || undefined}
+            onClick={actionPending ? undefined : plugin.installed ? onInstalledToggle : onInstall}
+            className={`flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm transition-colors disabled:opacity-50 aria-disabled:opacity-50 ${
+              plugin.enabled
+                ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
+                : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
+            }`}
+          >
+            {plugin.installed ? (
+              installedActionLabel
+            ) : installing ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Installing...
+              </>
+            ) : (
+              <>
+                <Download size={14} />
+                Install
+              </>
+            )}
+          </button>
         </div>
 
         <section>

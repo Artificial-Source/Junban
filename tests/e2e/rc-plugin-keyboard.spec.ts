@@ -59,3 +59,32 @@ test("mobile plugin detail keeps keyboard focus on its own controls", async ({ p
     await server.cleanup();
   }
 });
+
+test("desktop install keeps keyboard focus through permission review", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.emulateMedia({ colorScheme: "light" });
+  const server = await startServer({ seed: false });
+  try {
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/plugins"));
+    await tabTo(page, page.getByRole("button", { name: "Browse Community Plugins" }));
+    await page.keyboard.press("Enter");
+    const browser = page.getByRole("dialog", { name: "Community Plugins", exact: true });
+    await tabTo(page, browser.getByRole("button", { name: /^Pomodoro Timer/ }));
+    await page.keyboard.press("Enter");
+    await tabTo(page, browser.getByRole("button", { name: "Install", exact: true }));
+    await page.keyboard.press("Enter");
+
+    const review = browser.getByRole("button", { name: "Review permissions" });
+    await expect(review).toBeEnabled();
+    await expect(review).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(browser.getByRole("button", { name: "Close community plugins" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(review).toBeFocused();
+    await page.keyboard.press("Enter");
+    const permissions = page.getByRole("dialog", { name: "Plugin Permissions" });
+    await expect(permissions.getByRole("button", { name: "Cancel" })).toBeFocused();
+  } finally {
+    await server.cleanup();
+  }
+});

@@ -9,6 +9,18 @@ test.afterAll(async () => {
   await server?.cleanup();
 });
 
+test("copies the support report when the startup catalog fails", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.baseUrl });
+  await page.route(`${server.baseUrl}/api/v1/catalog`, (route) => route.abort());
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/diagnostics"));
+
+  await page.getByRole("button", { name: "Copy report", exact: true }).click({ timeout: 5000 });
+  await expect(page.getByText("Support report copied.", { exact: true })).toBeVisible();
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("Junban support report");
+  expect(report).toMatch(/Tasks: 5\nInstalled plugins: \d+/);
+});
+
 test("copies a private support report manually and clears retained errors across reloads", async ({
   page,
 }) => {

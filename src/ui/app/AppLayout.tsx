@@ -120,21 +120,16 @@ export function AppLayout() {
   const workspace = useWorkspace();
   const [opened, setOpened] = useState(false);
   if (!opened) {
-    const { catalog, catalogError, refreshCatalog, settings, settingsError, refreshSettings } =
-      workspace;
-    if (!catalog || !settings) {
-      const error = catalogError ?? settingsError;
+    const { catalog, catalogError, settings, settingsError, refreshSettings } = workspace;
+    if (!settings || (!catalog && !catalogError)) {
       return (
         <main className="space-y-3 p-6 text-sm text-on-surface">
-          <p role={error ? "alert" : "status"}>{error ?? "Loading workspace…"}</p>
-          {error && (
+          <p role={settingsError ? "alert" : "status"}>{settingsError ?? "Loading workspace…"}</p>
+          {settingsError && (
             <button
               type="button"
               className="rounded-lg border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-focus"
-              onClick={() => {
-                if (catalogError) refreshCatalog();
-                if (settingsError) void refreshSettings();
-              }}
+              onClick={() => void refreshSettings()}
             >
               Retry
             </button>
@@ -183,6 +178,8 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const {
     catalog,
     catalogLoading,
+    catalogError,
+    refreshCatalog,
     toasts,
     showToast,
     dismissToast,
@@ -982,6 +979,18 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
       <DesktopPluginWarning workspace />
 
       {!restartRequired && <LiveUpdatesBanner state={liveUpdates} onReconnect={retrySync} />}
+      {!catalog && catalogError && (
+        <div role="alert" className="border-b border-error/30 bg-error/10 px-4 py-2 text-sm">
+          Could not load the workspace catalog. {catalogError}{" "}
+          <button
+            type="button"
+            className="rounded underline focus-visible:outline-2 focus-visible:outline-focus"
+            onClick={refreshCatalog}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Desktop sidebar */}
@@ -1150,7 +1159,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
                     onToggleTask={handleToggleTask}
                   />
                 )}
-                {route.name === "project" && !currentProject && !catalogLoading && (
+                {route.name === "project" && catalog && !currentProject && !catalogLoading && (
                   <div className="py-12 text-center">
                     <p className="text-sm text-on-surface-muted">Project not found.</p>
                   </div>

@@ -52,10 +52,10 @@ fn month(word: &str) -> Option<i8> {
 
 const MAX_UNIT_WORDS: usize = 3;
 
-fn clock(words: &[&str]) -> Result<Option<Time>, ValidationError> {
-    let words = match words {
-        [at, rest @ ..] if at.eq_ignore_ascii_case("at") => rest,
-        other => other,
+fn clock(words: &[&str], explicit: bool) -> Result<Option<Time>, ValidationError> {
+    let (words, explicit) = match words {
+        [at, rest @ ..] if at.eq_ignore_ascii_case("at") => (rest, true),
+        other => (other, explicit),
     };
     let (raw, separate) = match words {
         [word] => (*word, None),
@@ -83,6 +83,14 @@ fn clock(words: &[&str]) -> Result<Option<Time>, ValidationError> {
     {
         return Ok(None);
     }
+    // Without a time cue, an invalid clock can be a score or elapsed time in the title.
+    let invalid = || {
+        if explicit || marker.is_some() {
+            Err(invalid_time())
+        } else {
+            Ok(None)
+        }
+    };
     let (hours, minutes) = number.split_once(':').unwrap_or((number, "00"));
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     if !(1..=2).contains(&hours.len())
@@ -91,7 +99,7 @@ fn clock(words: &[&str]) -> Result<Option<Time>, ValidationError> {
         || !digits(minutes)
         || (suffix.is_some() && separate.is_some())
     {
-        return Err(invalid_time());
+        return invalid();
     }
     let mut hour: i8 = hours.parse().map_err(|_| invalid_time())?;
     if let Some(marker) = marker {
@@ -105,9 +113,10 @@ fn clock(words: &[&str]) -> Result<Option<Time>, ValidationError> {
                 0
             };
     }
-    let local = Time::new(hour, minutes.parse().map_err(|_| invalid_time())?, 0, 0)
-        .map_err(|_| invalid_time())?;
-    Ok(Some(local))
+    match Time::new(hour, minutes.parse().map_err(|_| invalid_time())?, 0, 0) {
+        Ok(time) => Ok(Some(time)),
+        Err(_) => invalid(),
+    }
 }
 
 fn relative_clock(
@@ -139,12 +148,17 @@ fn relative_clock(
     Ok(When::Both(local))
 }
 
+enum DateCue {
+    Due { connector: bool },
+    Deadline,
+}
+
 /// Match an entire unit, never a prefix: an invalid date in the prose before
 /// a real suffix isn't a reason to reject the task.
 fn unit(
     words: &[&str],
     reference: QuickEntryReference<'_>,
-    explicit: bool,
+    cue: DateCue,
 ) -> Result<Option<When>, ValidationError> {
     let Some(raw) = words.first() else {
         return Ok(None);
@@ -153,7 +167,7 @@ fn unit(
     let next = words.get(1).map_or("", |s| trim_temporal_punctuation(s));
     let third = words.get(2).map_or("", |s| trim_temporal_punctuation(s));
     let today = reference.today;
-    if let Some(time) = clock(words)? {
+    if let Some(time) = clock(words, matches!(cue, DateCue::Deadline))? {
         return Ok(Some(When::Clock(time)));
     }
     let n = words.len();
@@ -221,7 +235,7 @@ fn unit(
         today.checked_add(delta).map_err(|_| invalid_date())?
     } else if let Some(month) = month(first)
         && (n == 2 || (n == 3 && third.len() == 4 && third.bytes().all(|b| b.is_ascii_digit())))
-        && !next.is_empty()
+        && (1..=2).contains(&next.len())
         && next.bytes().all(|b| b.is_ascii_digit())
     {
         let day = next.parse::<i8>().map_err(|_| invalid_date())?;
@@ -235,7 +249,10 @@ fn unit(
         && let Some((weekday, abbreviated)) = parse_weekday(first)
     {
         // A capitalized short name without a date cue can be a noun ("Buy Sun").
-        if abbreviated && !explicit && first.as_bytes()[0].is_ascii_uppercase() {
+        if abbreviated
+            && matches!(cue, DateCue::Due { connector: false })
+            && first.as_bytes()[0].is_ascii_uppercase()
+        {
             return Ok(None);
         }
         next_weekday_on_or_after(today, weekday)?
@@ -257,6 +274,31 @@ fn longest_prefix<T>(
     Ok(None)
 }
 
+/// A recurrence qualifier can follow a schedule, but not unrelated title words.
+pub(super) fn only_schedule_words(mut words: &[&str], reference: QuickEntryReference<'_>) -> bool {
+    while let [first, rest @ ..] = words {
+        if trim_temporal_punctuation(first).eq_ignore_ascii_case("someday") {
+            words = rest;
+            continue;
+        }
+        let connector = is(first, &["by", "on", "before"]);
+        let phrase = if connector { rest } else { words };
+        // Only classify the intervening words here. A malformed date in unrelated
+        // title prose must not reject the entry just because a qualifier follows.
+        let count = (1..=phrase.len().min(MAX_UNIT_WORDS)).rev().find(|&len| {
+            !matches!(
+                unit(&phrase[..len], reference, DateCue::Due { connector }),
+                Ok(None)
+            )
+        });
+        let Some(count) = count else {
+            return false;
+        };
+        words = &phrase[count..];
+    }
+    true
+}
+
 pub(super) fn deadline(
     words: &[&str],
     reference: QuickEntryReference<'_>,
@@ -266,8 +308,9 @@ pub(super) fn deadline(
             .first()
             .is_some_and(|s| is(s, &["by", "on", "before"])),
     );
-    let Some((when, len)) =
-        longest_prefix(&words[connector..], |words| unit(words, reference, true))?
+    let Some((when, len)) = longest_prefix(&words[connector..], |words| {
+        unit(words, reference, DateCue::Deadline)
+    })?
     else {
         return Ok(None);
     };
@@ -275,7 +318,7 @@ pub(super) fn deadline(
     Ok(Some(match when {
         When::Both(local) => (local, len),
         When::Clock(clock) => (reference.today.to_datetime(clock), len),
-        When::Day(day) => match longest_prefix(&words[len..], clock)? {
+        When::Day(day) => match longest_prefix(&words[len..], |p| clock(p, true))? {
             Some((time, n)) => (day.to_datetime(time), len + n),
             None if words.get(len).is_some_and(|w| w.eq_ignore_ascii_case("at")) => {
                 return Err(invalid_time());
@@ -329,7 +372,7 @@ where
             for i in start..=last {
                 let connector = is(words[i], &["by", "on", "before"]);
                 let phrase = &words[i + usize::from(connector)..];
-                if let Some(when) = unit(phrase, reference, connector)? {
+                if let Some(when) = unit(phrase, reference, DateCue::Due { connector })? {
                     // Validate before removing a connector: 'every two weeks on Friday' must not become a one-off.
                     if connector {
                         validate_temporal_phrase(&parts[..indices[i + 1]])?;

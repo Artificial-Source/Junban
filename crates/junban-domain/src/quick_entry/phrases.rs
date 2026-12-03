@@ -2,7 +2,7 @@ use std::str::SplitWhitespace;
 
 use super::{
     EstimatedMinutes, QuickEntryReference, RecurrenceRule, TokenEffect, ValidationError, calendar,
-    trim_temporal_punctuation,
+    is_interval_unit, trim_temporal_punctuation,
 };
 
 /// Metadata that can appear before, inside, or after the task title.
@@ -64,8 +64,11 @@ pub(super) fn explicit<'a>(
             let Some(unit) = following.next() else {
                 return Ok(None);
             };
-            let rule =
-                RecurrenceRule::new(format!("every {next} {}", trim_temporal_punctuation(unit)))?;
+            let noun = trim_temporal_punctuation(unit);
+            if !is_interval_unit(noun) {
+                return Ok(None);
+            }
+            let rule = RecurrenceRule::new(format!("every {next} {noun}"))?;
             (rule, unit)
         } else {
             return Ok(None);
@@ -78,16 +81,6 @@ pub(super) fn explicit<'a>(
     } else {
         return Ok(None);
     };
-    if following.clone().next().is_some_and(|next| {
-        ["on", "except", "until"]
-            .iter()
-            .any(|s| next.eq_ignore_ascii_case(s))
-    }) {
-        return Err(ValidationError::Invalid {
-            field: "recurrence_rule",
-            reason: "qualified recurrence rules are not supported",
-        });
-    }
     *rest = following;
     Ok(Some((TokenEffect::Recurrence(rule), last)))
 }

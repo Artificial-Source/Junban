@@ -137,6 +137,49 @@ it("adds an undated task to the owner's new day while Today still shows yesterda
   expect(input.value).toBe("");
 });
 
+it("refreshes the unchanged Today preview when the owner's day changes in either direction", async () => {
+  const showToday = (ownerDate: string) =>
+    act(() => render(<TaskInput todayDefault ownerDate={ownerDate} />));
+  let day = "2026-11-25";
+  parse.mockImplementation(async () => ({
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    tokens: [],
+    as_of_date: day,
+  }));
+  showToday(day);
+  act(() => edit("Read"));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  let release!: () => void;
+  parse.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({
+            title: "Read",
+            someday: false,
+            tag_names: [],
+            tokens: [],
+            as_of_date: "2026-11-25",
+          });
+      }),
+  );
+  act(submit);
+  for (const tomorrowOrYesterday of ["2026-11-26", "2026-11-24"]) {
+    day = tomorrowOrYesterday;
+    showToday(day);
+    await act(async () => release());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(container.textContent).toContain(
+      `Due ${new Date(`${day}T12:00:00`).toLocaleDateString()}`,
+    );
+  }
+  await act(async () => submit());
+  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: day });
+});
+
 it("does not parse or submit during text composition", async () => {
   parse.mockResolvedValue({ title: "買い物", someday: false, tag_names: [], tokens: [] });
   act(() => {

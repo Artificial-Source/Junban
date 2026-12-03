@@ -79,9 +79,11 @@ export function TaskInput({
   const isComposing = useRef(false);
   const submitting = useRef(false);
   const id = useId();
+  const previewDay = todayDefault ? ownerDate : undefined;
   const { visible, read, invalidate } = useQuickEntryPreview(
     value,
     composing || !active || adding || !!unconfirmed,
+    previewDay,
   );
   const preview = visible && "parsed" in visible ? visible : null;
   const current = preview?.input === value && !!value.trim() && !composing ? preview : null;
@@ -110,7 +112,7 @@ export function TaskInput({
       version.current++;
       invalidate();
     },
-    [active, slot, invalidate],
+    [active, slot, previewDay, invalidate],
   );
   useSaveRecovery(
     unconfirmed ? mutationOperations[unconfirmed] : undefined,
@@ -187,7 +189,8 @@ export function TaskInput({
     try {
       let change = prepared;
       if (!change) {
-        const result = current ?? (await read(text));
+        // The draft may have remained open past midnight without a list refresh.
+        const result = todayDefault ? await read(text, true) : (current ?? (await read(text)));
         if (requestedVersion !== version.current || isComposing.current || !inputRef.current)
           return;
         if ("error" in result) {
@@ -198,7 +201,10 @@ export function TaskInput({
         const parsed = result.parsed;
         const asOf = parsed.as_of_date ?? ownerDate;
         const effectiveDue = todayDefault ? asOf : null;
-        if (!current && parsed.tokens?.length) {
+        if (
+          parsed.tokens?.length &&
+          (!current || parsed.as_of_date !== current.parsed.as_of_date)
+        ) {
           // The first gesture may fetch a preview, but must not save unreviewed metadata.
           return;
         }

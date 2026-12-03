@@ -1,0 +1,438 @@
+Hosted commands; bash on all three OS families (Git Bash on Windows).
+Matrix substitutions are shown as written. job-results.tsv identifies the
+platform, immutable run and timing for each instantiation. No trial workflow
+is installed in the permanent CI configuration.
+
+[47168716416/contributor] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 543b02a9ee6d8a8ba47f666bfe2142ef84b4d9fe
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47168716416/contributor] Frozen install
+node --version && pnpm --version && rustc -vV && python3 --version
+pnpm install --frozen-lockfile
+
+[47168716416/contributor] Focused docs edit and diagnosis
+python3 -c "from pathlib import Path; p=Path('CONTRIBUTING.md'); p.write_bytes(p.read_bytes()+b'\n[Backup practice](docs/backup-practice.md)\n')"
+if pnpm check:docs > diagnostic.txt 2>&1; then echo 'Broken practice link was accepted'; exit 1; fi
+grep -F 'broken link -> docs/backup-practice.md' diagnostic.txt
+python3 -c "from pathlib import Path; p=Path('CONTRIBUTING.md'); p.write_bytes(p.read_bytes().replace(b'(docs/backup-practice.md)',b'(docs/backup-restore.md)'))"
+pnpm check:docs
+python3 -c "from pathlib import Path; p=Path('CONTRIBUTING.md'); p.write_bytes(p.read_bytes().removesuffix(b'\n[Backup practice](docs/backup-restore.md)\n'))"
+rm diagnostic.txt
+
+[47168716416/contributor] Focused task entry
+pnpm exec vitest run src/ui/components/TaskInput.test.tsx
+
+[47168716416/contributor] Regenerate both contracts
+pnpm contract:generate
+pnpm contract:check
+git diff --exit-code -- openapi/junban-v1.json src/ui/api/generated.ts
+
+[47168716416/contributor] Build hosted setup and tools
+pnpm build
+cargo build --locked --release -p junban-server -p junban-plugin-host -p junban-cli -p junban-mcp
+
+[47168716416/contributor] CLI backup and restart
+profile=$(mktemp -d)
+cli=(./target/release/junban --data-dir "$profile/source" --json)
+"${cli[@]}" status
+"${cli[@]}" task add 'Return library books'
+"${cli[@]}" task list --search 'Return library books' > "$profile/list.json"
+id=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['tasks'][0]['id'])" "$profile/list.json")
+"${cli[@]}" task complete "$id" > "$profile/receipt.json"
+op=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['event']['operation_id'])" "$profile/receipt.json")
+"${cli[@]}" task undo "$op"
+"${cli[@]}" data backup --output "$profile/practice.junban-backup"
+practice=(./target/release/junban --data-dir "$profile/dest" --json)
+"${practice[@]}" task add 'Only in practice'
+"${practice[@]}" data restore --input "$profile/practice.junban-backup" --confirm restore
+"${practice[@]}" task list --search 'Return library books' | python3 -c "import json,sys; assert json.load(sys.stdin)['tasks'][0]['title']=='Return library books'"
+"${practice[@]}" task list --search 'Only in practice' | python3 -c "import json,sys; assert not json.load(sys.stdin)['tasks']"
+
+[47168716416/contributor] Scoped MCP stdio
+cargo test --locked -p junban-mcp --test mcp_stdio read_only_and_write_only_credentials_filter_tools_and_prompts -- --exact --color never | tee result.txt
+grep -Fx "test read_only_and_write_only_credentials_filter_tools_and_prompts ... ok" result.txt
+rm result.txt
+
+[47168716416/contributor] Recovery status
+cargo test --locked -p junban-cli --test cli_status valid_recovery_marker_reports_typed_status_without_opening_database -- --exact --color never | tee result.txt
+grep -Fx "test valid_recovery_marker_reports_typed_status_without_opening_database ... ok" result.txt
+rm result.txt
+
+[47168716416/contributor] Backup and plugin browser
+pnpm build:qa
+pnpm exec playwright install --with-deps chromium
+pnpm exec playwright test --project=functional tests/e2e/product-backup.spec.ts tests/e2e/rc-plugin-keyboard.spec.ts
+
+[47168716416/contributor] Linux hosted benchmark
+results=$(mktemp -d)
+pnpm run bench:hosted-server --output "$results/hosted.json"
+
+[47168716416/contributor] Managed web installer
+./install.sh --web target/release dist
+export PATH="$HOME/.local/bin:$PATH"
+junban-web start
+junban-web status
+junban status
+junban task add "Managed restart"
+junban-web stop
+junban-web start
+junban task list --search "Managed restart" | grep -F "Managed restart"
+junban-web stop
+./uninstall.sh --web
+
+[47168716416/contributor] Signed registry integrity
+python3 scripts/check-phase7-plugin-artifacts.py
+
+[47168716416/contributor] Rust guest builds
+rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
+for guest in pomodoro-rust automation-rust; do
+  manifest=plugins/reference/$guest/Cargo.toml
+  cargo test --manifest-path "$manifest" --locked
+  cargo +1.93.0 build --manifest-path "$manifest" --locked --release --target wasm32-wasip2
+done
+
+[47168716416/contributor] Fresh TypeScript guest and retained reference
+npm install --global npm@11.18.0
+cd plugins/reference/import-typescript
+npm ci
+npm audit
+npm run check
+
+[47168716416/native] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 543b02a9ee6d8a8ba47f666bfe2142ef84b4d9fe
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47168716416/native] Frozen install
+node --version && pnpm --version && rustc -vV && python3 --version
+pnpm install --frozen-lockfile
+
+[47168716416/native] Linux desktop prerequisites
+sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+[47168716416/native] Build unsigned native package
+pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
+
+[47168716416/native] Identify built package
+python3 -c "import hashlib,pathlib; files=list(pathlib.Path('target/release/bundle').glob('${{ matrix.bundle }}/*${{ matrix.bundle == 'nsis' && '.exe' || matrix.bundle }}')); assert len(files)==1, files; f=files[0]; print(f, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest())"
+
+[47169590777/diagnostics] Producer never ran (fixture)
+exit 99
+
+[47169590777/diagnostics] Producer ran without writing required result (fixture)
+test ! -e target/phase7-reference-matrix/result.json
+
+[47169590777/diagnostics] Assert historical error, skipped duplicate and retained gate
+test '${{ steps.old.outcome }}' = failure
+test '${{ steps.updated.outcome }}' = skipped
+test '${{ steps.gate.outcome }}' = failure
+
+[47169590777/starter] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 543b02a9ee6d8a8ba47f666bfe2142ef84b4d9fe
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47169590777/starter] Frozen install
+node --version && pnpm --version && rustc -vV && python3 --version
+pnpm install --frozen-lockfile
+
+[47169590777/starter] Exercise signed Pomodoro
+pnpm build
+cargo build --locked --release -p junban-server -p junban-plugin-host
+pnpm exec playwright install --with-deps chromium
+pnpm exec playwright test --project=functional tests/e2e/workspace-quality.spec.ts -g "a signed Pomodoro cold link"
+
+[47169590777/starter] Rust unsigned starter from guide
+export JUNBAN_ROOT="$PWD"
+cd "$(mktemp -d)"
+mkdir my-plugin
+starter="$JUNBAN_ROOT/plugins/templates/rust"
+cp -R "$starter"/.gitignore "$starter"/Cargo.toml "$starter"/Cargo.lock \
+  "$starter"/plugin-source.json "$starter"/src "$starter"/wit my-plugin/
+cd my-plugin
+# Install the lockfile audit tool if not already available.
+cargo +1.100.0 install --locked cargo-audit --version 0.23.0
+rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
+cargo +1.93.0 build --locked --release --target wasm32-wasip2
+# If the audit subcommand isn't installed, first run: cargo install --locked cargo-audit
+cargo audit --file Cargo.lock
+export COMPONENT="$PWD/target/wasm32-wasip2/release/junban_starter_panel.wasm"
+
+test -s "$COMPONENT"
+
+[47169590777/starter] TypeScript unsigned starter from guide
+npm install --global npm@11.18.0
+export JUNBAN_ROOT="$PWD"
+cd "$(mktemp -d)"
+mkdir my-plugin
+starter="$JUNBAN_ROOT/plugins/templates/typescript"
+cp -R "$starter"/.gitignore "$starter"/package.json "$starter"/package-lock.json \
+  "$starter"/plugin-source.json "$starter"/tsconfig.json "$starter"/src "$starter"/wit my-plugin/
+cd my-plugin
+npm ci
+npm audit
+npm run build
+npm run inspect
+export COMPONENT="$PWD/starter-command.wasm"
+
+test -s "$COMPONENT"
+
+[47171205900/installed] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 543b02a9ee6d8a8ba47f666bfe2142ef84b4d9fe
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47171205900/installed] Frozen install
+node --version && pnpm --version && rustc -vV && python3 --version
+pnpm install --frozen-lockfile
+
+[47171205900/installed] Linux native prerequisites
+sudo apt-get update
+sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev acl binutils p7zip-full
+
+[47171205900/installed] Build and actually install native package
+pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
+python3 -B scripts/desktop-package/install.py --target ${{ matrix.target }} --bundle-dir target/release/bundle --evidence target/desktop-evidence/package.json
+
+[47171205900/installed] Build matching automation tools
+cargo build --locked --release -p junban-cli -p junban-mcp -p junban-server -p junban-plugin-host
+
+[47171205900/installed] Explicit scoped MCP on real server
+python3 - <<'PY'
+import contextlib, datetime, json, os, pathlib, subprocess, tempfile, time
+
+exe = pathlib.Path('target/release').resolve()
+def binary(name): return exe / (name + ('.exe' if os.name == 'nt' else ''))
+def run(*args):
+    result = subprocess.run(args, capture_output=True, encoding='utf-8', timeout=35)
+    if result.returncode: raise RuntimeError(f'{pathlib.Path(args[0]).name} failed: {result.stderr[:250]}')
+    return json.loads(result.stdout)
+
+with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as processes:
+    root = pathlib.Path(tmp)
+    profile = root / 'source'
+    server = subprocess.Popen([binary('junban-server'), '--bind', '127.0.0.1:0', '--data-dir', profile, '--web-dir', 'dist'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def stop(proc):
+        if proc.poll() is None: proc.terminate()
+        proc.wait(timeout=15)
+    processes.callback(stop,server)
+    limit = time.monotonic() + 25
+    while not (profile/'runtime.json').exists():
+        if time.monotonic() > limit or server.poll() is not None: raise RuntimeError('host not ready')
+        time.sleep(.1)
+    url = 'http://'+json.loads((profile/'runtime.json').read_bytes())['address']
+    def cli(*args): return run(binary('junban'), '--json', '--data-dir', profile, *args)
+    cli('task','add','A5 reader task','--due-date','2020-01-01')
+    credfile = root/'assistant.token'
+    credential = cli('auth','create','--name','assistant','--scope','read','--write-token',credfile)
+    client = subprocess.Popen([binary('junban-mcp'),'--server',url,'--credential-file',credfile], stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+    processes.callback(stop,client)
+    def send(method,params,id=None):
+        msg={'jsonrpc':'2.0','method':method,'params':params}
+        if id is not None: msg['id']=id
+        client.stdin.write(json.dumps(msg)+'\n'); client.stdin.flush()
+        if id is not None:
+            response=json.loads(client.stdout.readline()); assert response.get('id')==id
+            return response
+    init=send('initialize',{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'contributor-trial','version':'1'}},1)
+    assert init['result']['protocolVersion']=='2025-11-25'
+    send('notifications/initialized',{})
+    tools={x['name'] for x in send('tools/list',{},2)['result']['tools']}
+    assert 'list_tasks' in tools and 'create_task' not in tools and 'restore_backup' not in tools
+    today=send('resources/read',{'uri':'junban://today'},3)['result']['contents']
+    assert any('A5 reader task' in part.get('text','') for part in today)
+    cli('auth','list'); cli('auth','revoke',credential['id'],'--confirm','revoke')
+    assert 'error' in send('tools/list',{},4)
+    client.stdin.close(); assert client.wait(timeout=10)==0
+    print('Scoped MCP: initialize, list, recognizable overdue task, no writes, revoke, EOF confirmed.')
+PY
+
+[47171205900/installed] Confirmed recovery restore
+testcase=tests::recovery::catastrophic_runtime_boundary_accepts_authenticated_recovery_restore
+cargo test --locked --release -p junban-server --lib "$testcase" -- --exact --color never | tee recovery.txt
+grep -Fx "test $testcase ... ok" recovery.txt
+
+[47174352453/diagnose] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 543b02a9ee6d8a8ba47f666bfe2142ef84b4d9fe
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47174352453/diagnose] Private rollback handle durability on NTFS
+cat > "$RUNNER_TEMP/a5-flush.rs" <<'RS'
+use std::fs::{File, OpenOptions};
+fn main() -> std::io::Result<()> {
+    let path = std::env::temp_dir().join("a5-fresh-rollback-handle");
+    drop(File::create_new(&path)?);
+    let read_only = File::open(&path)?.sync_all();
+    let writable = OpenOptions::new().write(true).open(&path)?.sync_all();
+    std::fs::remove_file(path)?;
+    println!("read-only sync_all: {read_only:?}; write sync_all: {writable:?}");
+    assert_eq!(read_only.unwrap_err().raw_os_error(), Some(5));
+    writable
+}
+RS
+rustc "$RUNNER_TEMP/a5-flush.rs" -o "$RUNNER_TEMP/a5-flush.exe"
+"$RUNNER_TEMP/a5-flush.exe"
+
+[47174352453/diagnose] Underlying storage round trip
+cargo test --locked -p junban-storage --lib backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover -- --exact --color never | tee storage.txt
+grep -Fx "test backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover ... ok" storage.txt
+
+[47174352453/diagnose] Observe documented restart and inspect remedy
+cargo build --locked -p junban-cli
+python3 - <<'PY'
+import json, os, pathlib, subprocess, tempfile
+j=pathlib.Path('target/debug/junban.exe').resolve()
+with tempfile.TemporaryDirectory() as root:
+    r=pathlib.Path(root); source=r/'source'; dest=r/'destination'; backup=r/'practice.junban-backup'
+    def call(profile,*args,expected=True):
+        done=subprocess.run([j,'--json','--data-dir',profile,*args],capture_output=True,encoding='utf-8',timeout=35)
+        if expected and done.returncode: raise RuntimeError(f'command {args[:2]}: {done.stdout[:150]}')
+        return done.returncode, json.loads(done.stdout)
+    call(source,'task','add','Original library task');call(source,'data','backup','--output',backup)
+    call(dest,'task','add','Only in practice')
+    rc,reply=call(dest,'data','restore','--input',backup,'--confirm','restore',expected=False)
+    if rc:
+        print('Single restore result:',reply['error']['code']); assert reply['error']['code']=='restore_outcome_unknown'
+    else: print('Single restore returned restart_required:',reply['restart_required'])
+    # Each new CLI process reacquires the temporary owner; do not submit restore twice.
+    call(dest,'status'); _,maint=call(dest,'server','maintenance'); print('Maintenance after reopening:',maint)
+    _,rec=call(dest,'server','recovery','status'); print('Recovery after reopening:',rec)
+    def includes(profile,title): return bool(call(profile,'task','list','--search',title)[1]['tasks'])
+    src_ok=includes(source,'Original library task'); saved=includes(dest,'Original library task'); before=includes(dest,'Only in practice')
+    print(f'Original preserved: {src_ok}; destination contains backup: {saved}; destination contains practice sentinel: {before}')
+    assert src_ok and (saved != before)
+    if rc==0: assert saved and not before
+
+PY
+
+[47180769046/round-trip] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 8fdbbfd78dbecf0cb4beb3b3a3bb69ffa0d6f8d9
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47180769046/round-trip] Restore and require named positive receipt
+test_name=backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover
+cargo test --locked -p junban-storage --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/restore-test.log"
+grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/restore-test.log"
+
+[47180769046/round-trip] Interrupted recovery-only cutover reopens the original task
+test_name=backup_ops::tests::recovery_cutover_reconciles_every_rename_boundary_without_empty_profile
+cargo test --locked -p junban-storage --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/restore-test.log"
+grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/restore-test.log"
+
+[47180769046/round-trip] Rollback snapshot stays intact
+test_name=backup_ops::tests::syncing_rollback_snapshot_preserves_its_contents
+cargo test --locked -p junban-storage --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/restore-test.log"
+grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/restore-test.log"
+
+[47180769046/round-trip] Synced private file stays readable
+test_name=tests::advise_dont_need_pages_succeeds_on_private_synced_file
+cargo test --locked -p junban-storage --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/restore-test.log"
+grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/restore-test.log"
+
+[47180769046/product] Identify clean source
+git rev-parse HEAD
+test "$(git rev-parse HEAD)" = 8fdbbfd78dbecf0cb4beb3b3a3bb69ffa0d6f8d9
+test -z "$(git status --porcelain)"
+test ! -d target && test ! -d node_modules && test ! -d dist
+
+[47180769046/product] Frozen install
+node --version && pnpm --version && rustc -vV && python3 --version
+pnpm install --frozen-lockfile
+
+[47180769046/product] Build Windows release owner and tools
+pnpm build
+cargo build --locked --release -p junban-server -p junban-cli -p junban-plugin-host
+
+[47180769046/product] Submit exactly one restore then reopen and inspect
+python3 - <<'PY'
+import json, os, pathlib, subprocess, tempfile
+j=pathlib.Path('target/release/junban.exe').resolve()
+with tempfile.TemporaryDirectory() as root:
+    r=pathlib.Path(root); source=r/'source'; dest=r/'destination'; backup=r/'practice.junban-backup'
+    def call(profile,*args,expected=True):
+        done=subprocess.run([j,'--json','--data-dir',profile,*args],capture_output=True,encoding='utf-8',timeout=35)
+        if expected and done.returncode: raise RuntimeError(f'command {args[:2]}: {done.stdout[:150]}')
+        return done.returncode, json.loads(done.stdout)
+    call(source,'task','add','Original library task');call(source,'data','backup','--output',backup)
+    call(dest,'task','add','Only in practice')
+    rc,reply=call(dest,'data','restore','--input',backup,'--confirm','restore',expected=False)
+    if rc:
+        print('Single restore result:',reply['error']['code']); assert reply['error']['code']=='restore_outcome_unknown'
+    else: print('Single restore returned restart_required:',reply['restart_required'])
+    # Each new CLI process reacquires the temporary owner; do not submit restore twice.
+    call(dest,'status'); _,maint=call(dest,'server','maintenance'); print('Maintenance after reopening:',maint)
+    _,rec=call(dest,'server','recovery','status'); print('Recovery after reopening:',rec)
+    def includes(profile,title): return bool(call(profile,'task','list','--search',title)[1]['tasks'])
+    src_ok=includes(source,'Original library task'); saved=includes(dest,'Original library task'); before=includes(dest,'Only in practice')
+    print(f'Original preserved: {src_ok}; destination contains backup: {saved}; destination contains practice sentinel: {before}')
+    assert src_ok and (saved != before)
+    assert rc==0 and reply['restart_required'] and saved and not before
+
+PY
+
+[47180769046/product] Confirm real downloaded backup restore in Chromium
+pnpm exec playwright install --with-deps chromium
+pnpm exec playwright test --project=functional tests/e2e/product-backup.spec.ts -g "cancels without uploading"
+
+[47180769046/product] Recovery boundary accepts a confirmed restore
+testcase=tests::recovery::catastrophic_runtime_boundary_accepts_authenticated_recovery_restore
+cargo test --locked -p junban-server --lib "$testcase" -- --exact --color never | tee "$RUNNER_TEMP/recovery-test.log"
+grep -Fx "test $testcase ... ok" "$RUNNER_TEMP/recovery-test.log"
+
+[47180769046/product] Recover corrupt practice profile in real owner and restart
+python3 - <<'PY'
+import contextlib,json,pathlib,signal,subprocess,tempfile,time,urllib.request
+
+exe=pathlib.Path('target/release').resolve()
+def cli(profile,*cmd):
+    run=subprocess.run([exe/'junban.exe','--json','--data-dir',profile,*cmd],capture_output=True,encoding='utf-8',timeout=40)
+    if run.returncode: raise RuntimeError(f'{cmd[:2]} failed: {run.stdout[:220]}')
+    return json.loads(run.stdout)
+def public(base,uri):
+    with urllib.request.urlopen(base+uri,timeout=5) as reply: return json.load(reply)
+@contextlib.contextmanager
+def serve(profile):
+    proc=subprocess.Popen([exe/'junban-server.exe','--bind','127.0.0.1:0','--data-dir',profile,'--web-dir','dist'],creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        deadline=time.monotonic()+25
+        while True:
+            if proc.poll() is not None or time.monotonic()>deadline: raise RuntimeError('server did not publish live discovery')
+            try: meta=json.loads((profile/'runtime.json').read_bytes())
+            except (OSError,ValueError): time.sleep(.05); continue
+            if meta['pid']!=proc.pid: time.sleep(.05); continue
+            base='http://'+meta['address']; assert base.startswith('http://127.0.0.1:')
+            health=public(base,'/api/v1/health');assert health['instance_id']==meta['instance_id'];break
+        yield base,health
+        proc.send_signal(signal.CTRL_BREAK_EVENT); assert proc.wait(timeout=20)==0
+    finally:
+        if proc.poll() is None: proc.kill();proc.wait(timeout=10)
+with tempfile.TemporaryDirectory() as root:
+    tmp=pathlib.Path(root); donor=tmp/'donor'; dest=tmp/'practice'; dest.mkdir()
+    title='A5 survives recovery-only process restart'
+    cli(donor,'task','add',title); taskid=cli(donor,'task','list','--search',title)['tasks'][0]['id']
+    backup=tmp/'verified.junban-backup';cli(donor,'data','backup','--output',backup)
+    # This brand-new practice folder has never held a user database.
+    original=b'A5 deliberately non-SQLite practice fixture';(dest/'junban.sqlite3').write_bytes(original)
+    with serve(dest) as (base,health):
+        assert health['status']=='recovery'; old=health['instance_id']
+        assert public(base,'/api/v1/recovery/status')=={'mode':'recovery','restart_required':False}
+        assert cli(dest,'data','restore','--input',backup,'--confirm','restore')['restart_required']
+        assert public(base,'/api/v1/recovery/status')=={'mode':'recovery','restart_required':True}
+    with serve(dest) as (base,healthy):
+        assert healthy['status']=='ok' and healthy['instance_id']!=old
+        assert public(base,'/api/v1/recovery/status')['mode']=='normal'
+        tasks=cli(dest,'task','list','--search',title)['tasks'];assert len(tasks)==1 and tasks[0]['id']==taskid and tasks[0]['title']==title
+    assert any(path.read_bytes()==original for path in (dest/'backups'/'pre-recovery').glob('*/junban.sqlite3'))
+    assert cli(donor,'task','list','--search',title)['tasks'][0]['id']==taskid
+    print('PASS: real recovery-only owner confirmed one restore; restart produced a new healthy owner, same exact task ID/title and untouched donor. Original invalid database preserved in pre-recovery.')
+PY

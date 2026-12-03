@@ -1,0 +1,19 @@
+run	job	duration_s	conclusion	pnpm_primary_cache_hits	empty_test_targets	artifact_retention	job_url
+47140747438	Plugin real composition (ubuntu-latest)	774	success	0	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375501847
+47140747438	Plugin real composition (windows-latest)	1197	success	0	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502115
+47140747438	Release binary E2E	782	success	1	0	failure only, 7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502161
+47140747438	Exact plugin references (ubuntu-latest)	659	success	1	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502212
+47140747438	Plugin real composition (macos-latest)	1204	success	0	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502238
+47140747438	Exact plugin references (macos-latest)	760	success	1	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502246
+47140747438	Rust	980	success	0	16	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502296
+47140747438	Exact plugin references (windows-latest)	1593	success	1	0	14d	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502309
+47140747438	Frontend and repository	272	success	1	0	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502326
+47140747438	Plugin host containment (windows-latest)	308	success	0	0	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502357
+47140747438	Plugin host containment (macos-latest)	402	success	0	0	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502440
+47140747438	Plugin host containment (ubuntu-latest)	264	success	0	0	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502508
+47140747438	Rust supply chain	33	success	0	0	none	https://github.com/Artificial-Source/Junban/actions/runs/47140747438/job/144375502918
+47140747317	x86_64-unknown-linux-gnu (deb)	1634	success	0	0	7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747317/job/144375540833
+47140747317	aarch64-apple-darwin (dmg)	2802	success	0	0	7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747317/job/144375541253
+47140747317	x86_64-pc-windows-msvc (nsis)	3508	success	0	0	7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747317/job/144375541420
+47140747317	x86_64-apple-darwin (dmg)	4302	success	0	0	7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747317/job/144375541452
+47140747317	aarch64-pc-windows-msvc (nsis)	4354	success	0	0	7d	https://github.com/Artificial-Source/Junban/actions/runs/47140747317/job/144375541836

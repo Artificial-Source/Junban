@@ -3116,6 +3116,7 @@ export interface components {
       date_time?: components["schemas"]["DateTimeSettingsDto"] | null;
       favorite_view?: components["schemas"]["FavoriteViewPatchDto"] | null;
       features?: components["schemas"]["FeatureSettingsDto"] | null;
+      fields?: components["schemas"]["SettingsFieldsDto"] | null;
       frog_morning_only?: boolean | null;
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;
       notifications?: components["schemas"]["NotificationSettingsDto"] | null;
@@ -4006,6 +4007,18 @@ export interface components {
       /** Format: int64 */
       package_generation: number;
       value: components["schemas"]["PluginSettingValueDto"];
+    };
+    SettingsFieldsDto: {
+      accent?: string | null;
+      eat_the_frog_enabled?: boolean | null;
+      /** @description Replace which rules are enabled, preserving their thresholds. */
+      enabled_nudges?: components["schemas"]["NudgeRuleKindDto"][] | null;
+      nudges_enabled?: boolean | null;
+      theme?: components["schemas"]["ThemeDto"] | null;
+      /** Format: int32 */
+      work_end_minute?: number | null;
+      /** Format: int32 */
+      work_start_minute?: number | null;
     };
     SettleReminderDeliveredRequest: {
       channel: components["schemas"]["ReminderChannelDto"];
@@ -5521,6 +5534,22 @@ export interface operations {
         };
         content?: never;
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       403: {
         headers: {
           [name: string]: unknown;
@@ -5530,6 +5559,14 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -11769,7 +11806,40 @@ export interface operations {
           "application/json": components["schemas"]["ExtractedTaskPreview"][];
         };
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too many action items (too_many_actions) */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -13690,6 +13760,14 @@ export interface operations {
           "application/json": components["schemas"]["SchedulePreviewResponse"];
         };
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       401: {
         headers: {
           [name: string]: unknown;
@@ -13698,7 +13776,39 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
         headers: {
           [name: string]: unknown;
         };

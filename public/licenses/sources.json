@@ -2,6 +2,7 @@
   "scope": "Junban renderer voice engines, linguistic data and packaged detector model; separate historical TypeScript reference guest. See NOTICE.txt. This is not a complete corresponding-source distribution or a written source offer.",
   "notices": [
     "NOTICE.txt",
+    "THIRD-PARTY.txt",
     "GPL-3.0.txt",
     "espeak-Unicode.txt",
     "espeak-BSD2.txt",
@@ -19,6 +20,10 @@
     "MPL-2.0.txt"
   ],
   "assetDigests": {
+    "assets/kokoro-*.js": [
+      "9defa20c8c2cf2d1fa178128626495a1bb5f325ee1a3401ab2a6001b0a8d4934",
+      "7cd4c40fcb7caa42e4cb939579cf15b400e6083e8a2e7418854c6ab6dabdefdb"
+    ],
     "assets/*.wasm": [
       "b777cd107a91d2bcc6a1ea46f2c26a662a7407394fe84589198aeaa83dd7a9d6",
       "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",

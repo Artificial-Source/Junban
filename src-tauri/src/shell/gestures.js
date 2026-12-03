@@ -16,7 +16,12 @@
         }
       }
       const a = event.target.closest("a[href]");
-      if (a && !a.hasAttribute("download") && a.origin !== location.origin) {
+      // This read-only local document opens in the browser, not the privileged webview.
+      if (
+        a &&
+        !a.hasAttribute("download") &&
+        (a.origin !== location.origin || a.href === `${location.origin}/licenses/THIRD-PARTY.txt`)
+      ) {
         event.preventDefault();
         void report("link", a.href);
       }

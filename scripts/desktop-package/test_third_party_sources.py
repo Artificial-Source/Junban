@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from scan import ScanError, asset_manifest, hash_file
+from third_party_notices import LOCKS, OUTPUT, lock_stamp
 from third_party_sources import collect_inputs, verify_distribution
 
 
@@ -16,6 +17,11 @@ class ThirdPartySourcesTests(unittest.TestCase):
             licenses = root / "public/licenses"
             licenses.mkdir(parents=True)
             (licenses / "NOTICE.txt").write_text("Voice engine notices")
+            for name in LOCKS:
+                lock = root / name
+                lock.parent.mkdir(parents=True, exist_ok=True)
+                lock.write_text("frozen")
+            (licenses / OUTPUT).write_text("Attributions\n" + lock_stamp(root) + "\n")
             dist = root / "dist"
             (dist / "assets").mkdir(parents=True)
             (dist / ".vite").mkdir()
@@ -24,7 +30,7 @@ class ThirdPartySourcesTests(unittest.TestCase):
             engine = dist / "assets/voice-hash.wasm"
             engine.write_bytes(b"engine version one")
             (licenses / "sources.json").write_text(json.dumps({
-                "notices": ["NOTICE.txt"], "assetDigests": {"assets/*.wasm": [hash_file(engine)]},
+                "notices": ["NOTICE.txt", OUTPUT], "assetDigests": {"assets/*.wasm": [hash_file(engine)]},
             }))
             shutil.copytree(licenses, dist / "licenses")
             verify_distribution(asset_manifest(dist), licenses)

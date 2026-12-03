@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from feed import Feed, Offer
@@ -229,6 +230,9 @@ def installed_stage(name, owner, ui, feed, result):
                     DOWNLOAD_FAILURE, "Downloading", "Check for updates",
                 ) if ui.query(pid, text, prefix=True)
             ]
+        elif platform.system() == "Windows":
+            from windows_handoff import observe
+            diagnostic["windows_handoff"] = observe(owner, result)
         raise
 
 
@@ -292,7 +296,7 @@ def run_cases(directory, target, bundles, production, result):
             opener.wait(timeout=15)
             test_preinstall(owner, ui, feed, offer, old, task, faults, tests)
         with (Owner(binary, profile, cwd, launch_args=("--hidden",), path=restricted_path) as owner,
-              installed_stage("valid_upgrade", owner, ui, feed, result)):
+              installed_stage("valid_upgrade", owner, ui, feed, result), contextlib.ExitStack() as handoff):
             old_pid, instance = owner.pid, owner.instance
             if ui.query(old_pid, "Settings"):
                 raise RuntimeError("hidden updater fixture already had a visible workspace")
@@ -301,8 +305,16 @@ def run_cases(directory, target, bundles, production, result):
             ui.about(old_pid)
             if opened.wait(timeout=15) != 0:
                 raise RuntimeError("native second invocation did not open the existing hidden owner")
-            feed.set(offer)
+            ready = threading.Event() if target == "aarch64-pc-windows-msvc" else None
+            feed.set(dataclasses.replace(offer, artifact_ready=ready) if ready is not None else offer)
             start_download(ui, old_pid, B, feed)
+            if ready is not None:
+                from windows_shell import private_shell
+                # Explorer's first-login windows can cover the consent button.
+                # NSIS needs its shell only for relaunch, after a real approval.
+                wait_for("download request after consent", lambda: "/artifact" in feed.hits(), seconds=10)
+                handoff.enter_context(private_shell())
+                ready.set()
             tests["valid_upgrade"] = run_successor(owner, ui, instance, old_pid, new, task, dist)
             tests["valid_upgrade"]["hidden_owner_opened_before_consent"] = True
             verify_downloads(feed, "/update", "/artifact")

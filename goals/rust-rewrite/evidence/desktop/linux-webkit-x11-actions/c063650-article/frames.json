@@ -1,0 +1,203 @@
+{
+  "package_sha256": "e3a4812d4b2922a3a50eba9578ea5617955079c5d2955012de85d94ceb8a688e",
+  "environment": "Private Xvfb/Openbox. Only the focused owned client was captured. XTest drag on noninteractive article padding; keyboard Enter on the focused Move button then Enter on the focused destination menuitem. No document event listener or script injection.",
+  "article_rect": [
+    292,
+    237,
+    296,
+    52
+  ],
+  "drag_from": [
+    296,
+    241
+  ],
+  "drag_to": [
+    776,
+    261
+  ],
+  "destination_section_id": "01a23a58-e845-75db-8575-03e939a83c37",
+  "observations": {
+    "pointer_before": {
+      "task": {
+        "id": "01a23a58-e896-70c7-adc6-c679f5f9308d",
+        "title": "Paint the fence",
+        "section_id": null,
+        "section_id_present": false,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": true,
+      "under_destination": false
+    },
+    "pointer_after": {
+      "task": {
+        "id": "01a23a58-e896-70c7-adc6-c679f5f9308d",
+        "title": "Paint the fence",
+        "section_id": "01a23a58-e845-75db-8575-03e939a83c37",
+        "section_id_present": true,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": false,
+      "under_destination": true
+    },
+    "keyboard_before": {
+      "task": {
+        "id": "01a23a58-e8e6-7437-a5d0-8497ea3fa02f",
+        "title": "Plant the herbs",
+        "section_id": null,
+        "section_id_present": false,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": true,
+      "under_destination": false
+    },
+    "keyboard_after": {
+      "task": {
+        "id": "01a23a58-e8e6-7437-a5d0-8497ea3fa02f",
+        "title": "Plant the herbs",
+        "section_id": "01a23a58-e845-75db-8575-03e939a83c37",
+        "section_id_present": true,
+        "response_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ],
+        "task_keys": [
+          "created_at",
+          "description",
+          "id",
+          "project_id",
+          "revision",
+          "section_id",
+          "someday",
+          "sort_order",
+          "status",
+          "tag_ids",
+          "title",
+          "updated_at"
+        ]
+      },
+      "under_source": false,
+      "under_destination": true
+    }
+  },
+  "shots": {
+    "article-before": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "852c363b0ee0e860abe77c430dd5b1074b4ad4b6ae7c2b33b058ff50beea4110"
+    },
+    "article-after": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "70835219ff2c9e971ebab286ddefd0f5a126acb3b2b7984978b187b9403e1da1"
+    },
+    "keyboard-move-menu": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "ead02b50b7b69184d88d0ccc9bb5ade749e54fe7cd6c8fd9ea7a25d7be9e9572"
+    },
+    "keyboard-after": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "c1bf0f1c3b0bf6a96735b5b9211e7bbadc8241b78be3ffc8e5d99eb5a5c0b279"
+    }
+  },
+  "pointer_passed": true,
+  "keyboard_passed": true,
+  "product_revision": "c0636503a9e826204a34159813e0bc25ebe1df68",
+  "wrapper_result": "Article and keyboard assertions passed, but private supervisor teardown reported EPERM after the saved evidence; wrapper nonzero."
+}

@@ -2283,11 +2283,16 @@ export interface components {
       appearance: components["schemas"]["AppearanceSettingsDto"];
       capture_shortcut: components["schemas"]["CaptureShortcutDto"];
       date_time: components["schemas"]["DateTimeSettingsDto"];
+      favorite_views: string[];
       features: components["schemas"]["FeatureSettingsDto"];
+      frog_morning_only: boolean;
       keyboard_shortcuts: components["schemas"]["KeyboardShortcutDto"][];
       notifications: components["schemas"]["NotificationSettingsDto"];
       planning: components["schemas"]["PlanningSettingsDto"];
       task_defaults: components["schemas"]["TaskDefaultsDto"];
+      timeblocking: components["schemas"]["TimeblockingSettingsDto"];
+      visible_views: string[];
+      workflow: components["schemas"]["WorkflowSettingsDto"];
     };
     AppearanceSettingsDto: {
       accent: string;
@@ -2421,6 +2426,8 @@ export interface components {
       enabled: boolean;
     };
     CatalogResponse: {
+      /** @description Direct project totals (pending plus completed); absent projects have zero tasks. */
+      project_progress: components["schemas"]["ProjectProgressDto"][];
       projects: components["schemas"]["ProjectDto"][];
       /** Format: int64 */
       revision: number;
@@ -2764,6 +2771,10 @@ export interface components {
       /** @description One of `json`, `csv`, or `markdown`. */
       format: string;
     };
+    FavoriteViewPatchDto: {
+      favorite: boolean;
+      view: string;
+    };
     FeatureSettingsDto: {
       daily_planning_enabled: boolean;
       eat_the_frog_enabled: boolean;
@@ -3030,11 +3041,17 @@ export interface components {
     PatchSettingsRequest: {
       appearance?: components["schemas"]["AppearanceSettingsDto"] | null;
       date_time?: components["schemas"]["DateTimeSettingsDto"] | null;
+      favorite_view?: components["schemas"]["FavoriteViewPatchDto"] | null;
       features?: components["schemas"]["FeatureSettingsDto"] | null;
+      frog_morning_only?: boolean | null;
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;
       notifications?: components["schemas"]["NotificationSettingsDto"] | null;
       planning?: components["schemas"]["PlanningSettingsDto"] | null;
       task_defaults?: components["schemas"]["TaskDefaultsDto"] | null;
+      timeblocking?: components["schemas"]["TimeblockingPatchDto"] | null;
+      /** @description Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu. */
+      visible_views?: string[] | null;
+      workflow?: components["schemas"]["WorkflowPatchDto"] | null;
     };
     PatchTagRequest: {
       /** @description Six-digit RGB color, for example `#2D6A4F`. */
@@ -3514,6 +3531,14 @@ export interface components {
       updated_at: string;
       view: components["schemas"]["ProjectViewDto"];
     };
+    ProjectProgressDto: {
+      /** Format: int64 */
+      completed: number;
+      /** Format: uuid */
+      project_id: string;
+      /** Format: int64 */
+      total: number;
+    };
     /** @enum {string} */
     ProjectViewDto: "list" | "board" | "calendar";
     /** @enum {string} */
@@ -3554,6 +3579,7 @@ export interface components {
       dread?: number | null;
       /** Format: date */
       due_date?: string | null;
+      due_time?: components["schemas"]["LocalDueTimeDto"] | null;
       /** Format: int32 */
       estimated_minutes?: number | null;
       /** Format: int32 */
@@ -4190,6 +4216,34 @@ export interface components {
       revision: number;
       time_slots: components["schemas"]["TimeSlotDto"][];
     };
+    TimeblockingPatchDto: {
+      /** Format: int32 */
+      columns?: number | null;
+      /**
+       * Format: int32
+       * @description Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+       */
+      default_duration_minutes?: number | null;
+      /**
+       * Format: int32
+       * @description Grid spacing in minutes: 15, 30 or 60.
+       */
+      grid_interval_minutes?: number | null;
+    };
+    TimeblockingSettingsDto: {
+      /** Format: int32 */
+      columns: number;
+      /**
+       * Format: int32
+       * @description Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+       */
+      default_duration_minutes: number;
+      /**
+       * Format: int32
+       * @description Grid spacing in minutes: 15, 30 or 60.
+       */
+      grid_interval_minutes: number;
+    };
     /** @description One-time response after a successful access-token rotation. */
     TokenRotationResponse: {
       /** @description Fresh bearer token. Never logged or cached by intermediaries. */
@@ -4322,6 +4376,24 @@ export interface components {
       end_minute: number;
       /** Format: int32 */
       start_minute: number;
+    };
+    WorkflowPatchDto: {
+      board_enabled?: boolean | null;
+      chords_enabled?: boolean | null;
+      comments_enabled?: boolean | null;
+      deadlines_enabled?: boolean | null;
+      duration_enabled?: boolean | null;
+      filters_enabled?: boolean | null;
+      sections_enabled?: boolean | null;
+    };
+    WorkflowSettingsDto: {
+      board_enabled: boolean;
+      chords_enabled: boolean;
+      comments_enabled: boolean;
+      deadlines_enabled: boolean;
+      duration_enabled: boolean;
+      filters_enabled: boolean;
+      sections_enabled: boolean;
     };
   };
   responses: never;

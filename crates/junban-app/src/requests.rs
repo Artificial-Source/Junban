@@ -328,8 +328,15 @@ pub struct TaskListPage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectProgress {
+    pub project_id: ProjectId,
+    pub completed: u64,
+    pub total: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogSnapshot {
     pub projects: Vec<Project>,
+    pub project_progress: Vec<ProjectProgress>,
     pub sections: Vec<Section>,
     pub tags: Vec<Tag>,
     pub templates: Vec<Template>,

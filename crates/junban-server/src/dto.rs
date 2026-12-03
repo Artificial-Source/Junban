@@ -877,8 +877,17 @@ impl From<SavedFilter> for SavedFilterDto {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+pub struct ProjectProgressDto {
+    #[schema(format = Uuid)]
+    pub project_id: String,
+    pub completed: u64,
+    pub total: u64,
+}
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CatalogResponse {
     pub projects: Vec<ProjectDto>,
+    /// Direct project totals (pending plus completed); absent projects have zero tasks.
+    pub project_progress: Vec<ProjectProgressDto>,
     pub sections: Vec<SectionDto>,
     pub tags: Vec<TagDto>,
     pub templates: Vec<TemplateDto>,
@@ -890,6 +899,15 @@ impl From<CatalogSnapshot> for CatalogResponse {
     fn from(snapshot: CatalogSnapshot) -> Self {
         Self {
             projects: snapshot.projects.into_iter().map(Into::into).collect(),
+            project_progress: snapshot
+                .project_progress
+                .into_iter()
+                .map(|progress| ProjectProgressDto {
+                    project_id: progress.project_id.to_string(),
+                    completed: progress.completed,
+                    total: progress.total,
+                })
+                .collect(),
             sections: snapshot.sections.into_iter().map(Into::into).collect(),
             tags: snapshot.tags.into_iter().map(Into::into).collect(),
             templates: snapshot.templates.into_iter().map(Into::into).collect(),
@@ -2285,6 +2303,8 @@ pub struct QuickEntryDto {
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_time: Option<LocalDueTimeDto>,
     #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
@@ -2309,22 +2329,46 @@ pub struct QuickEntryDto {
     pub as_of_date: Option<Date>,
 }
 
-impl From<QuickEntry> for QuickEntryDto {
-    fn from(entry: QuickEntry) -> Self {
-        Self {
+impl QuickEntryDto {
+    pub fn from_entry(
+        entry: QuickEntry,
+        zone: &jiff::tz::TimeZone,
+    ) -> Result<Self, ValidationError> {
+        let local_time = |time| -> Result<LocalDueTime, ValidationError> {
+            let name = zone.iana_name().ok_or(ValidationError::Invalid {
+                field: "time_zone",
+                reason: "timed capture requires an owner IANA timezone",
+            })?;
+            let name = TimeZoneName::new(name).or_else(|error| {
+                zone.primary_iana_name()
+                    .ok_or(error)
+                    .and_then(TimeZoneName::new)
+            })?;
+            Ok(LocalDueTime::new(time, name))
+        };
+        let due_time = entry.due_time.map(local_time).transpose()?;
+        let deadline = match entry.deadline_local {
+            Some(civil) => Some(junban_domain::resolve_due_instant(
+                civil.date(),
+                &local_time(civil.time())?,
+            )?),
+            None => entry.deadline,
+        };
+        Ok(Self {
             title: entry.title.to_string(),
             due_date: entry.due_date,
+            due_time: due_time.as_ref().map(Into::into),
             priority: entry.priority.map(Priority::get),
             project_name: entry.project_name.map(|name| name.to_string()),
             tag_names: entry.tag_names.iter().map(ToString::to_string).collect(),
             estimated_minutes: entry.estimated_minutes.map(EstimatedMinutes::get),
             dread: entry.dread.map(DreadLevel::get),
             someday: entry.someday,
-            deadline: entry.deadline,
+            deadline,
             recurrence_rule: entry.recurrence_rule.map(|rule| rule.to_string()),
             tokens: None,
             as_of_date: None,
-        }
+        })
     }
 }
 
@@ -3544,6 +3588,105 @@ pub struct CaptureShortcutDto {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WorkflowSettingsDto {
+    pub sections_enabled: bool,
+    pub board_enabled: bool,
+    pub deadlines_enabled: bool,
+    pub duration_enabled: bool,
+    pub comments_enabled: bool,
+    pub chords_enabled: bool,
+    pub filters_enabled: bool,
+}
+
+impl From<junban_domain::WorkflowSettings> for WorkflowSettingsDto {
+    fn from(value: junban_domain::WorkflowSettings) -> Self {
+        Self {
+            sections_enabled: value.sections_enabled,
+            board_enabled: value.board_enabled,
+            deadlines_enabled: value.deadlines_enabled,
+            duration_enabled: value.duration_enabled,
+            comments_enabled: value.comments_enabled,
+            chords_enabled: value.chords_enabled,
+            filters_enabled: value.filters_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowPatchDto {
+    pub sections_enabled: Option<bool>,
+    pub board_enabled: Option<bool>,
+    pub deadlines_enabled: Option<bool>,
+    pub duration_enabled: Option<bool>,
+    pub comments_enabled: Option<bool>,
+    pub chords_enabled: Option<bool>,
+    pub filters_enabled: Option<bool>,
+}
+
+impl From<WorkflowPatchDto> for junban_domain::WorkflowPatch {
+    fn from(value: WorkflowPatchDto) -> Self {
+        Self {
+            sections_enabled: value.sections_enabled,
+            board_enabled: value.board_enabled,
+            deadlines_enabled: value.deadlines_enabled,
+            duration_enabled: value.duration_enabled,
+            comments_enabled: value.comments_enabled,
+            chords_enabled: value.chords_enabled,
+            filters_enabled: value.filters_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TimeblockingSettingsDto {
+    #[schema(minimum = 1, maximum = 7)]
+    pub columns: u8,
+    /// Grid spacing in minutes: 15, 30 or 60.
+    pub grid_interval_minutes: u8,
+    /// Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+    pub default_duration_minutes: u8,
+}
+
+impl From<junban_domain::TimeblockingSettings> for TimeblockingSettingsDto {
+    fn from(value: junban_domain::TimeblockingSettings) -> Self {
+        Self {
+            columns: value.columns,
+            grid_interval_minutes: value.grid_interval_minutes,
+            default_duration_minutes: value.default_duration_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimeblockingPatchDto {
+    #[schema(minimum = 1, maximum = 7)]
+    pub columns: Option<u8>,
+    /// Grid spacing in minutes: 15, 30 or 60.
+    pub grid_interval_minutes: Option<u8>,
+    /// Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+    pub default_duration_minutes: Option<u8>,
+}
+
+impl From<TimeblockingPatchDto> for junban_domain::TimeblockingPatch {
+    fn from(value: TimeblockingPatchDto) -> Self {
+        Self {
+            columns: value.columns,
+            grid_interval_minutes: value.grid_interval_minutes,
+            default_duration_minutes: value.default_duration_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FavoriteViewPatchDto {
+    pub view: String,
+    pub favorite: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AppSettingsResponse {
     pub capture_shortcut: CaptureShortcutDto,
     pub appearance: AppearanceSettingsDto,
@@ -3551,6 +3694,11 @@ pub struct AppSettingsResponse {
     pub task_defaults: TaskDefaultsDto,
     pub notifications: NotificationSettingsDto,
     pub features: FeatureSettingsDto,
+    pub workflow: WorkflowSettingsDto,
+    pub timeblocking: TimeblockingSettingsDto,
+    pub favorite_views: Vec<String>,
+    pub visible_views: Vec<String>,
+    pub frog_morning_only: bool,
     pub planning: PlanningSettingsDto,
     pub keyboard_shortcuts: Vec<KeyboardShortcutDto>,
 }
@@ -3567,6 +3715,11 @@ impl From<AppSettings> for AppSettingsResponse {
             task_defaults: value.task_defaults.into(),
             notifications: value.notifications.into(),
             features: value.features.into(),
+            workflow: value.workflow.into(),
+            timeblocking: value.timeblocking.into(),
+            favorite_views: value.favorite_views,
+            visible_views: value.visible_views,
+            frog_morning_only: value.frog_morning_only,
             planning: value.planning.into(),
             keyboard_shortcuts: value
                 .keyboard_shortcuts
@@ -3590,6 +3743,14 @@ pub struct PatchSettingsRequest {
     pub notifications: Option<NotificationSettingsDto>,
     #[serde(default)]
     pub features: Option<FeatureSettingsDto>,
+    /// Change only the supplied visibility switches.
+    pub workflow: Option<WorkflowPatchDto>,
+    pub timeblocking: Option<TimeblockingPatchDto>,
+    /// Add or remove one sidebar favorite without replacing other pins.
+    pub favorite_view: Option<FavoriteViewPatchDto>,
+    /// Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu.
+    pub visible_views: Option<Vec<String>>,
+    pub frog_morning_only: Option<bool>,
     #[serde(default)]
     pub planning: Option<PlanningSettingsDto>,
     #[serde(default)]
@@ -3713,6 +3874,16 @@ impl PatchSettingsRequest {
             task_defaults,
             notifications,
             features,
+            workflow: self.workflow.map(Into::into),
+            timeblocking: self.timeblocking.map(Into::into),
+            favorite_view: self
+                .favorite_view
+                .map(|edit| junban_domain::FavoriteViewPatch {
+                    view: edit.view,
+                    favorite: edit.favorite,
+                }),
+            visible_views: self.visible_views,
+            frog_morning_only: self.frog_morning_only,
             planning,
             keyboard_shortcuts,
             // AI and voice configuration use their dedicated endpoints.

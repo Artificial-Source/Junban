@@ -44,15 +44,16 @@ def bsee(n, q):
 
 def theme(to):
     H.open("/settings/appearance")
-    waittext('radio "Nord"')
+    current = match(waittext('radio "Nord"'), r'radio "(System|Light|Dark|Nord)" \[checked\]')
     choices = ["System", "Light", "Dark", "Nord"]
-    for _ in range(5):
-        cur = match(H.tree(), r'radio "(System|Light|Dark|Nord)" \[checked\]')
-        if cur == to:
-            return
-        press("radio", cur, "ArrowRight" if choices.index(to) > choices.index(cur) else "ArrowLeft")
-        time.sleep(0.16)
-    raise ValueError("Cannot reach theme " + to)
+    index = choices.index(current)
+    target = choices.index(to)
+    while index != target:
+        step = 1 if index < target else -1
+        press("radio", choices[index], "ArrowRight" if step == 1 else "ArrowLeft")
+        index += step
+        # Arrow navigation saves asynchronously. The old checked radio stops being a Tab stop.
+        H.wait("radio", choices[index], checked=True, disabled=False)
 
 
 def configurations():

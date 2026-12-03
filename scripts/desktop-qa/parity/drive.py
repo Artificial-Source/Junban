@@ -39,8 +39,8 @@ class Hosted:
     def open(self, p):
         return self.call(dict(action="open", path=p))[0]
 
-    def wait(self, r, n):
-        return self.call(dict(action="wait", role=r, name=n))[0]
+    def wait(self, r, n, **extra):
+        return self.call(dict(action="wait", role=r, name=n, **extra))[0]
 
     def shot(self, n):
         return self.call(dict(action="shot", name=n))[0]

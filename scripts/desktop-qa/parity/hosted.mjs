@@ -133,7 +133,12 @@ if (process.argv[2] === "send") {
     }
     if (op.action === "wait") {
       await page
-        .getByRole(op.role, { name: op.name, exact: true })
+        .getByRole(op.role, {
+          name: op.name,
+          exact: true,
+          checked: op.checked,
+          disabled: op.disabled,
+        })
         .first()
         .waitFor({ state: op.state ?? "visible", timeout: 4000 });
       return await info();

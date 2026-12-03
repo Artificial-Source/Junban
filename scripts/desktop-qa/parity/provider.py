@@ -1,22 +1,12 @@
 """A draft provider selection must work without a key or provider network access."""
 
+import time
+from circuit import theme
 from drive import H
 
 H.size(1440, 900)
 H.media("active", "reduce")
-H.open("/settings/appearance")
-H.wait("radio", "Dark")
-for _ in range(4):
-    current = next(
-        n
-        for n in ("System", "Light", "Dark", "Nord")
-        if H.call(dict(action="state", role="radio", name=n))[0]["checked"] in (True, "true")
-    )
-    if current == "Dark":
-        break
-    H.tab("radio", current)
-    H.key("ArrowLeft" if current == "Nord" else "ArrowRight")
-    H.wait("radio", "Dark")
+theme("Dark")
 start = H.info()
 assert "dark" in start["theme"] and start["forced"] and start["reduced"], start
 H.open("/settings/ai")
@@ -24,7 +14,6 @@ H.wait("combobox", "Provider")
 H.tab("combobox", "Provider")
 H.key("ArrowDown")
 H.key("Enter")
-import time
 
 for _ in range(25):
     tree = H.tree()

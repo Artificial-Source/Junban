@@ -2,7 +2,7 @@
 
 Junban is a local-first task planner. Capture a task in a sentence, plan your day, and keep the data in a SQLite profile you control.
 
-![Junban’s Today planner showing five Community garden tasks due today, including “Confirm pickup with the tool library.”](docs/images/today.png)
+![Today shows five Community garden tasks due December 2, including “Confirm pickup with the tool library.”](docs/images/today.png)
 
 [Try it locally](#try-it-locally) · [Connect an AI assistant](#connect-an-ai-assistant) · [Build a plugin](#build-a-plugin)
 

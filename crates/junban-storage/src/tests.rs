@@ -3543,6 +3543,33 @@ async fn p3_rec_daily_weekly_monthly_yearly_weekdays_every_n() {
 }
 
 #[tokio::test]
+async fn daily_reminder_keeps_new_york_wall_time_across_spring_forward() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let mut draft = recurring_draft("Morning task", "daily", Some("2027-03-13"));
+    draft.due_time = Some(LocalDueTime::parse("09:00", "America/New_York").unwrap());
+    draft.remind_at = Some("2027-03-13T13:45:00Z".parse().unwrap()); // 08:45 EST
+    let source = create_draft(&repo, draft).await;
+
+    repo.complete_task(
+        operation(),
+        source,
+        "2027-03-13T14:00:00Z".parse().unwrap(),
+        TemporalContext::new(date(2027, 3, 13), TimeZone::UTC),
+    )
+    .await
+    .unwrap();
+    let next = find_generated(&repo, source).await.unwrap();
+    assert_eq!(next.due_date, Some(date(2027, 3, 14)));
+    // 08:45 EDT is one hour earlier in UTC than the previous day's reminder.
+    assert_eq!(
+        next.remind_at,
+        Some("2027-03-14T12:45:00Z".parse().unwrap())
+    );
+}
+
+#[tokio::test]
 async fn p3_rec_date_only_timed_dst_no_due_overdue_offsets() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

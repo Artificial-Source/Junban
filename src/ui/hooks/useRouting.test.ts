@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   parseRoute,
   parseSettingsLocation,
-  pathToView,
   routeToPath,
   settingsToPath,
-  viewToPath,
   viewToRoute,
 } from "./useRouting";
 
@@ -72,7 +70,7 @@ describe("parseRoute rejection", () => {
   });
 });
 
-describe("Phase 4 settings route matrix", () => {
+describe("settings routes", () => {
   it("parses the closed settings tab set", () => {
     expect(parseSettingsLocation("/settings")).toEqual({ open: true, tab: null });
     expect(parseSettingsLocation("/settings/essentials")).toEqual({
@@ -121,23 +119,12 @@ describe("Phase 4 settings route matrix", () => {
   });
 });
 
-describe("view helpers", () => {
-  it("maps views without settings", () => {
-    expect(viewToRoute("today")).toEqual({ name: "today" });
-    expect(pathToView("/inbox")).toBe("inbox");
-    expect(viewToPath("inbox")).toBe("/inbox");
-    expect(pathToView("/settings")).toBe("today");
-  });
-});
-
-describe("Wave 4a ai-chat route", () => {
+describe("AI chat route", () => {
   it("parses and serializes the canonical /ai-chat path only", () => {
     expect(parseRoute("/ai-chat")).toEqual({ name: "ai-chat" });
     expect(parseRoute("/ai-chat/")).toEqual({ name: "ai-chat" });
     expect(routeToPath({ name: "ai-chat" })).toBe("/ai-chat");
     expect(viewToRoute("ai-chat")).toEqual({ name: "ai-chat" });
-    expect(viewToPath("ai-chat")).toBe("/ai-chat");
-    expect(pathToView("/ai-chat")).toBe("ai-chat");
   });
 
   it("rejects /ai alias and other non-canonical AI paths", () => {

@@ -8,6 +8,8 @@ import type {
   TaskListParams,
   TaskListResponse,
 } from "../api/client";
+import { NetworkError } from "../api/client";
+import { isOutcomeUnknown } from "./useMutations";
 import { WorkspaceProvider, useWorkspace } from "../context/WorkspaceContext";
 import { RefreshCoalescer } from "./liveQuery";
 import { useTaskQuery } from "./useTaskQuery";
@@ -127,6 +129,27 @@ it("runs the newest trailing refresh even if the first snapshot read fails", asy
   await Promise.all([first, trailing]);
   expect(obsolete).not.toHaveBeenCalled();
   expect(newest).toHaveBeenCalledTimes(1);
+});
+
+it("runs one trailing refresh after a burst", async () => {
+  const coalescer = new RefreshCoalescer();
+  const first = deferred<void>();
+  const firstRun = coalescer.run(() => first.promise);
+  const refresh = vi.fn(async () => undefined);
+  const secondRun = coalescer.run(refresh);
+  const thirdRun = coalescer.run(refresh);
+  expect(refresh).not.toHaveBeenCalled();
+
+  first.resolve();
+  await Promise.all([firstRun, secondRun, thirdRun]);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(coalescer.isInFlight).toBe(false);
+});
+
+it("marks retryable network failures, but not cancellation, as outcome-unknown", () => {
+  expect(isOutcomeUnknown(new NetworkError("boom", true))).toBe(true);
+  expect(isOutcomeUnknown(new NetworkError("aborted", false, true))).toBe(false);
+  expect(isOutcomeUnknown(new Error("nope"))).toBe(false);
 });
 
 it("a local revision 12 receipt does not skip remote revision 11 and retries leave one subscription", async () => {

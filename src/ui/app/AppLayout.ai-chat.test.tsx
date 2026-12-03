@@ -1,5 +1,4 @@
 /**
- * Wave 4a: thin AppLayout ownership of the lazy /ai-chat route seam.
  * @vitest-environment jsdom
  */
 import { act } from "react";
@@ -104,8 +103,8 @@ vi.mock("../hooks/useIsMobile", () => ({
   useIsMobile: () => false,
 }));
 
-vi.mock("../hooks/useKeyboardShortcuts", () => ({
-  useKeyboardShortcuts: () => ({ chord: null }),
+vi.mock("../hooks/useChord", () => ({
+  useChord: () => ({ chord: null }),
   ChordIndicator: () => null,
   formatShortcutBinding: (value: string) => value,
   shortcutBindingFor: (_shortcuts: unknown, _action: string, fallback: string) => fallback,

@@ -66,6 +66,8 @@ jobs:
         run: |
           cargo clippy --locked --release -p junban-desktop --all-targets --all-features -- -D warnings
           xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features \
+            shell::views::tests::workspace_uses_low_memory_compositing_and_keeps_voice -- --ignored --exact
           JUNBAN_TEST_CLIPBOARD=isolated xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop \
             delayed_cross_process_paste_after_copy_returns -- --ignored
       - name: Test native singleton, login and file permissions

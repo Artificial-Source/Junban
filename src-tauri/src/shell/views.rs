@@ -442,6 +442,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[ignore = "requires an isolated WebKit display; run by the desktop package workflow"]
     fn workspace_uses_low_memory_compositing_and_keeps_voice() {
         use webkit2gtk::{
             HardwareAccelerationPolicy, SettingsExt, WebContext, WebView, WebViewExt,

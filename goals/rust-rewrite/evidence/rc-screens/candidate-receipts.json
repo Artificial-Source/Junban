@@ -1,0 +1,124 @@
+{
+  "source": "f3c2b643867432a4112c6ecf3a23c38d4c649045",
+  "artifact_sha256": {
+    "installer": "54bd1b64f541978a7c8388e09e69583773324aa2d993c78a9f87e975d97ecfd9",
+    "installedDesktop": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+    "installedPluginHost": "78f0087cab2d7046c11cfaf4f569ba775539fa0ee0fd10d483bc820cee9992fe",
+    "installedCli": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+    "installedMcp": "80d8a44eeb212c5d627dcd15b5a84ce18dc3e8eb751f3738a0a58b32476f1f3b",
+    "hostedServer": "bbdefec43fb9c3566ecea450669edfbf7b202e7b006aa88fb57ad16f41bcf4a7",
+    "scaleSeeder": "2dc8d81836e92b9ed5c1ea1acd7ab0a025e82e89bf235c67478c7f4d1db7e81d",
+    "productionManifest": "62c9ddd0f92f98a0d8ae01cfb07c7d447787ee6e3e30c1b16ea77512d8bc938a",
+    "qaManifest": "ecaa3f5c2f93dd8b4909a9133ba4aa0b955e851d648432b76d778867a2ff3652"
+  },
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "arch": "x86_64",
+  "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+  "playwright_raw_sha256": {
+    "results.json": "e67e2852ba695b93635cb1b44bdaf22ad30836e6938184bdf6d9f73eb5d580b2",
+    "renderer-axe.json": "74e620329089fa92f719df772ab0639789da9298320e741c636f2d965fa5da45"
+  },
+  "installed_board": {
+    "command_exit": 1,
+    "teardown_error": "private desktop teardown: [Errno 1] Operation not permitted",
+    "observed": {
+      "deb_sha256": "54bd1b64f541978a7c8388e09e69583773324aa2d993c78a9f87e975d97ecfd9",
+      "binary_sha256": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+      "package": "junban",
+      "version": "0.1.0",
+      "verified_payload_files": 82,
+      "revision": "f3c2b643867432a4112c6ecf3a23c38d4c649045",
+      "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+      "cli_sha256": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+      "method": "XTest from the center of the focused Move button and from noninteractive card padding on a private Xvfb/Openbox display; AT-SPI destination and matched CLI readback before and after desktop quit/reopen.",
+      "start": [
+        317,
+        283
+      ],
+      "end": [
+        776,
+        305
+      ],
+      "article_start": [
+        296,
+        320
+      ],
+      "article_task": "01a23b5f-5e25-712e-bf0d-7c7ba5049582",
+      "task_id": "01a23b5f-5dc4-76cb-9304-60057f268dd4",
+      "untouched_id": "01a23b5f-5df5-7355-bf23-a51cd56d9374",
+      "section_id": "01a23b5f-5d93-76cb-b9fc-1470177e125d",
+      "grip_persisted": true,
+      "article_persisted": true,
+      "keyboard_move": true
+    },
+    "raw_sha256": "4f3e5b1e877ed473cf335295a7c153b429025b5d460dec2a57c5ae454c743208"
+  },
+  "installed_capture": {
+    "command_exit": 0,
+    "method": "installed .deb, private X11/WebKitGTK; real keyboard; matching CLI read after native Quit",
+    "after_quit": [
+      {
+        "due_date": "2026-12-04",
+        "due_time": {
+          "time": "15:00:00",
+          "time_zone": "America/New_York"
+        },
+        "id": "01a23b5f-85cc-70f9-b129-2da2e84169f8",
+        "priority": 1,
+        "project_id": "01a23b5f-82d4-7510-9979-f83684186a0d",
+        "recurrence_rule": "daily",
+        "someday": false,
+        "tag_ids": [
+          "01a23b5f-85cb-7535-a28b-28841aeb1368"
+        ],
+        "title": "Buy milk"
+      },
+      {
+        "deadline": "2031-11-02T21:30:00Z",
+        "estimated_minutes": 90,
+        "id": "01a23b5f-86ab-7094-aa5d-ae1073428912",
+        "recurrence_rule": "every 2 weeks",
+        "someday": true,
+        "tag_ids": [],
+        "title": "File daily notes"
+      }
+    ],
+    "project": "shopping",
+    "tag": "groceries",
+    "raw_sha256": "d7f7cc3e5e522f225a9585bbc3de6c8d3cb13ba521f19674fbeb5dfb037a1777"
+  },
+  "frozen_backend_cases": [
+    "quick_entry_duplicate_tags_and_order_independence",
+    "quick_entry_deadlines_do_not_steal_the_due_date",
+    "quick_entry_does_not_turn_unsupported_recurrence_into_a_one_off",
+    "quick_entry_duration_rounds_hours_and_combines_minutes",
+    "quick_entry_iso_and_relative_dates",
+    "quick_entry_guide_preserves_the_local_clock_and_exact_source_spans",
+    "quick_entry_keeps_the_extra_plus_project_visible",
+    "quick_entry_literal_corrections_preserve_other_metadata",
+    "quick_entry_metadata_chips_cover_whole_phrases_without_marking_escaped_literals",
+    "quick_entry_named_relative_and_abbreviated_days_are_civil_dates",
+    "quick_entry_parses_complete_temporal_suffixes_without_losing_title_words",
+    "quick_entry_preview_spans_cover_every_consumed_word_in_utf16",
+    "quick_entry_priorities_and_invalid_values",
+    "quick_entry_someday_and_dread_markers_can_precede_the_title",
+    "quick_entry_spoken_repeats_remain_rules_without_an_invented_due_date",
+    "quick_entry_rejects_empty_title_and_size_boundary",
+    "quick_entry_weekday_matrix_loop",
+    "quick_entry_clock_uses_the_supplied_reference_across_dst_and_midnight",
+    "schedule_preview::tests::review_ranks_across_pages_and_reports_grid_aligned_partials_and_omissions",
+    "tests::ai_response_action_tests::local_model_action_requires_operator_and_confirmed_target_before_egress",
+    "ai_tool_executor::tests::extract_preview_is_read_and_schedule_previews_do_not_mutate",
+    "tests::rc_preferences::catalog_progress_counts_project_tasks_and_excludes_cancelled_and_inbox",
+    "tests::diagnostics_counts_include_inbox_tasks_without_exposing_task_text",
+    "tests::rc_preferences::pin_and_unpin_change_only_the_named_view",
+    "tests::rc_preferences::timed_preview_modes_return_the_same_owner_wall_time_and_deadline",
+    "tests::rc_preferences::theme_and_task_navigation_shortcuts_can_be_rebound",
+    "tests::rc_preferences::timeline_choices_survive_independent_edits_and_invalid_values",
+    "tests::rc_preferences::workflow_edits_preserve_other_switches_and_old_feature_clients",
+    "tests::today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins",
+    "tests::rc_preferences::existing_profile_and_backup_keep_custom_choices_with_missing_preferences"
+  ],
+  "backend_log_sha256": "4e54aaf5dfe520697c82ca04413f25c1c126cfc20d960a9e4909700d09043d2b"
+}

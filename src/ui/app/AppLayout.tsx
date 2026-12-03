@@ -131,6 +131,7 @@ export function AppLayout() {
     registerTaskEventHandler,
     settings,
     restartRequired,
+    restartReason,
   } = useWorkspace();
   const {
     contributions: pluginContributions,
@@ -798,7 +799,7 @@ export function AppLayout() {
       ? (catalog?.projects.find((p) => p.id === route.projectId) ?? null)
       : null;
 
-  if (native && restartRequired) return <DesktopRestart />;
+  if (native && restartReason !== null) return <DesktopRestart reason={restartReason} />;
 
   return (
     <div

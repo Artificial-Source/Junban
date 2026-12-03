@@ -501,6 +501,7 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   await dialog.getByRole("button", { name: "Replace tasks and settings", exact: true }).click();
   const restart = page.getByRole("button", { name: "Restart Junban", exact: true });
   await expect(restart).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Restore complete.");
   await expect.poll(() => commands(page, "desktop_restart")).toHaveLength(0);
   await restart.click();
   await expect.poll(() => commands(page, "desktop_restart")).toHaveLength(1);
@@ -510,6 +511,35 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   await page.reload();
   await expect(page.getByText("Original backup task", { exact: true })).toBeVisible();
   await expect(page.getByText("Task created after backup", { exact: true })).toHaveCount(0);
+});
+
+test("a lost restore reply requires a restart without announcing success", async ({
+  page,
+  request,
+}) => {
+  await wireNativeBoundary(page);
+  const backup = await request.get(`${server.baseUrl}/api/v1/backup`, { headers: auth() });
+  expect(backup.ok()).toBe(true);
+  await page.route("**/api/v1/backup/restore", async (route) => {
+    // Let the disposable owner commit the restore, then lose only the reply.
+    const restored = await route.fetch();
+    expect(restored.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await page.goto(`${server.baseUrl}/#/settings/data`);
+  const fileChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Restore a backup…" }).click();
+  await (await fileChooser).setFiles({
+    name: "original.junban-backup",
+    mimeType: "application/octet-stream",
+    buffer: await backup.body(),
+  });
+  await page.getByRole("button", { name: "Replace tasks and settings", exact: true }).click();
+  const gate = page.getByRole("main");
+  await expect(gate.getByRole("button", { name: "Restart Junban", exact: true })).toBeVisible();
+  await expect(gate).toContainText(/couldn.t confirm/i);
+  await expect(gate).not.toContainText(/backup was restored|restore complete/i);
+  expect(await commands(page, "desktop_restart")).toHaveLength(0);
 });
 
 test("the desktop titlebar follows the theme and reads window state from named native controls", async ({

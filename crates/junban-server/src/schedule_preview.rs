@@ -1,9 +1,12 @@
 //! First available civil-time intervals for a reviewed day, without any provider.
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeSet, VecDeque},
+    ops::Range,
+};
 
 use jiff::civil::{Date, Time};
-use junban_app::TimeblockingRangePage;
-use junban_domain::{MAX_ENTITY_NAME_CHARS, Task, WorkHours};
+use junban_app::{SyncState, TimeblockingRangePage};
+use junban_domain::{MAX_ENTITY_NAME_CHARS, Task, TaskId, TaskTitle, WorkHours};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -18,9 +21,34 @@ pub struct ProposedScheduleBlock {
     pub estimated_minutes: u32,
 }
 
+impl ProposedScheduleBlock {
+    fn new(
+        id: TaskId,
+        title: &TaskTitle,
+        date: Date,
+        start: Time,
+        end: Time,
+        zone: &str,
+        minutes: u32,
+    ) -> Self {
+        Self {
+            task_id: id.to_string(),
+            title: title.as_str().chars().take(MAX_ENTITY_NAME_CHARS).collect(),
+            date: date.to_string(),
+            start: start.to_string(),
+            end: end.to_string(),
+            time_zone: zone.to_owned(),
+            estimated_minutes: minutes,
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct SchedulePreviewResponse {
     pub proposed_blocks: Vec<ProposedScheduleBlock>,
+    /// Eligible tasks with no proposed block, excluding partial placements.
+    pub unplaced_tasks: u64,
+    pub unplaced_minutes: u64,
     pub revision: u64,
     pub event_epoch: String,
 }
@@ -55,14 +83,13 @@ impl DaySchedule {
         }
     }
 
-    /// Returns false when no further page can add a proposal.
     pub fn fill<'a>(
         &mut self,
         tasks: impl Iterator<Item = &'a Task>,
         zone: &str,
         default_minutes: u32,
         limit: usize,
-    ) -> bool {
+    ) {
         for task in tasks {
             if self.scheduled.contains(&task.id) {
                 continue;
@@ -78,26 +105,168 @@ impl DaySchedule {
                 continue;
             };
             self.scheduled.insert(task.id);
-            self.blocks.push(ProposedScheduleBlock {
-                task_id: task.id.to_string(),
-                title: task
-                    .title
-                    .as_str()
-                    .chars()
-                    .take(MAX_ENTITY_NAME_CHARS)
-                    .collect(),
-                date: self.date.to_string(),
-                start: start.to_string(),
-                end: end.to_string(),
-                time_zone: zone.to_owned(),
-                estimated_minutes: minutes,
-            });
+            self.blocks.push(ProposedScheduleBlock::new(
+                task.id,
+                &task.title,
+                self.date,
+                start,
+                end,
+                zone,
+                minutes,
+            ));
             self.cursor = end;
             if self.cursor == self.end || self.blocks.len() == limit {
-                return false;
+                break;
             }
         }
-        find_gap_for_duration(self.cursor, self.end, 15, &self.occupied).is_some()
+    }
+
+    /// The timeline can propose a partial estimate; chat tools retain their
+    /// exact-duration first-fit policy. Both use the same occupied intervals.
+    pub fn review(self, grid: u32) -> ScheduleReview {
+        let mut gaps = VecDeque::new();
+        let mut start = self.cursor;
+        let mut capacity = 0;
+        for (occupied_start, occupied_end) in
+            self.occupied.into_iter().chain([(self.end, self.end)])
+        {
+            let whole_minute = time_to_minutes(start);
+            let first = whole_minute + u32::from(start > minutes_to_time(whole_minute as u16));
+            let from = first.div_ceil(grid) * grid;
+            let to = time_to_minutes(occupied_start) / grid * grid;
+            if from < to {
+                capacity += ((to - from) / grid) as usize;
+                gaps.push_back(from..to);
+            }
+            start = occupied_end;
+        }
+        ScheduleReview {
+            date: self.date,
+            grid,
+            gaps,
+            capacity,
+            scheduled: self.scheduled,
+            ranked: Vec::new(),
+            unplaced_tasks: 0,
+            unplaced_minutes: 0,
+        }
+    }
+}
+
+struct RankedTask {
+    id: TaskId,
+    title: TaskTitle,
+    minutes: u32,
+    early: bool,
+    score: f64,
+}
+
+pub(crate) struct ScheduleReview {
+    date: Date,
+    grid: u32,
+    gaps: VecDeque<Range<u32>>,
+    capacity: usize,
+    scheduled: BTreeSet<TaskId>,
+    ranked: Vec<RankedTask>,
+    unplaced_tasks: u64,
+    unplaced_minutes: u64,
+}
+
+impl ScheduleReview {
+    pub fn consider(&mut self, tasks: Vec<Task>, today: Date, default_minutes: u32) {
+        for task in tasks {
+            if self.scheduled.contains(&task.id) {
+                continue;
+            }
+            let minutes = task.estimated_minutes.map_or(default_minutes, |m| m.get());
+            self.unplaced_tasks += 1;
+            self.unplaced_minutes += u64::from(minutes);
+            if self.capacity == 0 {
+                continue;
+            }
+            let priority = task.priority.map_or(4, |p| p.get());
+            let early = priority <= 2;
+            let days = task
+                .due_date
+                .and_then(|due| today.until(due).ok())
+                .map(|span| span.get_days());
+            let urgency = match days {
+                None => 0.2,
+                Some(..=0) => 1.0,
+                Some(1) => 0.9,
+                Some(2..=3) => 0.7,
+                Some(4..=7) => 0.4,
+                Some(n) => (0.4 * (-0.1 * f64::from(n - 7)).exp()).max(0.1),
+            };
+            let energy = if early { 0.9 } else { 0.3 };
+            let score = 0.4 * f64::from(5 - priority) / 4.0 + 0.35 * urgency + 0.25 * energy;
+            // Only as many titles as could fit on this day are retained, even
+            // when a later page contains the most urgent task in the profile.
+            let index = self.ranked.partition_point(|other| {
+                other.score > score || (other.score == score && other.id < task.id)
+            });
+            if index >= self.capacity {
+                continue;
+            }
+            if self.ranked.len() == self.capacity {
+                self.ranked.pop();
+            }
+            self.ranked.insert(
+                index,
+                RankedTask {
+                    id: task.id,
+                    title: task.title,
+                    minutes,
+                    early,
+                    score,
+                },
+            );
+        }
+    }
+
+    pub fn finish(mut self, zone: &str, snapshot: SyncState) -> SchedulePreviewResponse {
+        let mut blocks = Vec::new();
+        for task in self.ranked {
+            let gap = if task.early {
+                self.gaps.front_mut()
+            } else {
+                self.gaps.back_mut()
+            };
+            let Some(gap) = gap else {
+                break;
+            };
+            let start = gap.start;
+            let duration = task.minutes.max(self.grid).min(gap.end - start);
+            let end = start + duration / self.grid * self.grid;
+            blocks.push(ProposedScheduleBlock::new(
+                task.id,
+                &task.title,
+                self.date,
+                minutes_to_time(start as u16),
+                minutes_to_time(end as u16),
+                zone,
+                task.minutes,
+            ));
+            self.unplaced_tasks -= 1;
+            self.unplaced_minutes -= u64::from(task.minutes);
+            // Leave five minutes between proposed blocks, then advance to the next grid mark.
+            gap.start = (end + 5).div_ceil(self.grid) * self.grid;
+            if gap.start >= gap.end {
+                if task.early {
+                    self.gaps.pop_front();
+                } else {
+                    self.gaps.pop_back();
+                }
+            }
+        }
+        blocks.sort_unstable_by(|a, b| a.start.cmp(&b.start));
+        SchedulePreviewResponse {
+            proposed_blocks: blocks,
+            unplaced_tasks: self.unplaced_tasks,
+            unplaced_minutes: self.unplaced_minutes,
+            revision: snapshot.revision,
+            event_epoch: snapshot.event_epoch,
+        }
     }
 }
 
@@ -151,7 +320,7 @@ pub(crate) fn clamp_and_merge_intervals(
             clamped.push((start, end));
         }
     }
-    clamped.sort_by_key(|(start, end)| (time_to_minutes(*start), time_to_minutes(*end)));
+    clamped.sort_unstable();
     let mut merged = Vec::new();
     for (start, end) in clamped {
         if let Some((_, last_end)) = merged.last_mut() {
@@ -201,5 +370,97 @@ pub(crate) fn find_gap_for_duration(
             continue;
         }
         return Some((start, end));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use junban_domain::{
+        CivilTimeRange, EntityName, EstimatedMinutes, Priority, TimeBlock, TimeBlockDraft,
+        TimeBlockId, TimeZoneName,
+    };
+
+    #[test]
+    fn review_ranks_across_pages_and_reports_grid_aligned_partials_and_omissions() {
+        let date = Date::constant(2027, 7, 23);
+        let now = "2027-07-23T00:00Z".parse().unwrap();
+        let booked = |start: &str, end: &str| {
+            let range = CivilTimeRange::new(
+                date,
+                start.parse().unwrap(),
+                end.parse().unwrap(),
+                TimeZoneName::new("UTC").unwrap(),
+            )
+            .unwrap();
+            TimeBlock::from_draft(
+                TimeBlockId::new(),
+                TimeBlockDraft::new(EntityName::new("Booked").unwrap(), range),
+                now,
+                1,
+            )
+        };
+        let day = DaySchedule::new(
+            date,
+            WorkHours::new(550, 1270).unwrap(),
+            &TimeblockingRangePage {
+                blocks: vec![booked("11:05", "11:11"), booked("12:09", "14:06")],
+                slots: vec![],
+                revision: 1,
+            },
+        );
+        let task = |title: &str, priority, due, minutes: Option<u32>| {
+            let mut task = Task::new(TaskId::new(), TaskTitle::new(title).unwrap(), due, now, 1);
+            task.priority = Some(Priority::new(priority).unwrap());
+            task.estimated_minutes = minutes.map(|m| EstimatedMinutes::new(m).unwrap());
+            task
+        };
+        let mut review = day.review(30);
+        review.consider(
+            vec![
+                task("Important", 1, None, Some(75)),
+                task("Long reading", 3, None, Some(400)),
+                task("No room", 4, Some(Date::constant(2027, 9, 30)), Some(75)),
+            ],
+            date,
+            30,
+        );
+        review.consider(
+            vec![
+                task("Due today", 2, Some(date), Some(30)),
+                task("Short reading", 4, None, None),
+            ],
+            date,
+            30,
+        );
+        let result = review.finish(
+            "UTC",
+            SyncState {
+                revision: 1,
+                event_epoch: "test".into(),
+            },
+        );
+        let blocks: Vec<_> = result
+            .proposed_blocks
+            .iter()
+            .map(|b| {
+                (
+                    b.title.as_str(),
+                    b.start.as_str(),
+                    b.end.as_str(),
+                    b.estimated_minutes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                ("Due today", "09:30:00", "10:00:00", 30),
+                ("Important", "10:30:00", "11:00:00", 75),
+                ("Short reading", "11:30:00", "12:00:00", 30),
+                ("Long reading", "14:30:00", "21:00:00", 400),
+            ]
+        );
+        assert_eq!((result.unplaced_tasks, result.unplaced_minutes), (1, 75));
     }
 }

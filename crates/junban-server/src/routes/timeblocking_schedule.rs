@@ -4,7 +4,7 @@ use axum::{
 };
 use jiff::{ZonedDateTime, civil::Date};
 use junban_app::{AppError, TaskListAsOf};
-use junban_domain::{TaskQuery, TaskSort, TaskStatus, WorkHours};
+use junban_domain::{TaskQuery, TaskStatus, WorkHours};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -38,7 +38,6 @@ pub async fn preview_schedule(
     let snapshot = service.get_sync_state().await.map_err(err)?;
     let settings = service.get_settings().await.map_err(err)?;
     let mut candidates = TaskQuery::new().with_status(TaskStatus::Pending);
-    candidates.sort = TaskSort::PriorityAsc;
     candidates.limit = Some(100);
     let schedule = service
         .list_timeblocking_range(query.date, query.date)
@@ -51,7 +50,8 @@ pub async fn preview_schedule(
         start_minute: 540,
         end_minute: 1020,
     });
-    let mut plan = DaySchedule::new(query.date, hours, &schedule);
+    let mut review = DaySchedule::new(query.date, hours, &schedule)
+        .review(u32::from(settings.timeblocking.grid_interval_minutes));
     loop {
         let tasks = service
             .list_tasks(candidates.clone(), as_of)
@@ -60,22 +60,18 @@ pub async fn preview_schedule(
         if snapshot.revision != tasks.revision {
             return Err(err(AppError::Conflict));
         }
-        if !plan.fill(
-            tasks.tasks.iter(),
-            now.time_zone().iana_name().unwrap_or("UTC"),
+        review.consider(
+            tasks.tasks,
+            now.date(),
             u32::from(settings.timeblocking.default_duration_minutes),
-            16,
-        ) {
-            break;
-        }
+        );
         let Some(cursor) = tasks.next_cursor else {
             break;
         };
         candidates.cursor = Some(cursor);
     }
-    Ok(Json(SchedulePreviewResponse {
-        proposed_blocks: plan.blocks,
-        revision: snapshot.revision,
-        event_epoch: snapshot.event_epoch,
-    }))
+    Ok(Json(review.finish(
+        now.time_zone().iana_name().unwrap_or("UTC"),
+        snapshot,
+    )))
 }

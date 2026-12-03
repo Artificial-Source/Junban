@@ -1,0 +1,16 @@
+area	tracked_files	scanned_sources
+(root)	32	8
+.agents	1	0
+.github	5	0
+crates	292	267
+docs	15	0
+dogfood-output	29	0
+goals	602	0
+openapi	1	1
+patches	4	0
+plugins	65	27
+public	4	0
+scripts	129	124
+src	451	451
+src-tauri	37	25
+tests	145	54

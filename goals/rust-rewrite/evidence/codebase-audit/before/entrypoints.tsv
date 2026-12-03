@@ -1,0 +1,20 @@
+kind	owner	entry	contract
+CLI	junban-cli	crates/junban-cli/src/main.rs	One-shot HTTP automation client; may acquire a local API-only owner.
+desktop	junban-desktop	src-tauri/src/main.rs	Native event loop, boot document, in-process owner; main and capture webviews use loopback HTTP.
+MCP	junban-mcp	crates/junban-mcp/src/main.rs	Persistent stdio automation client; same authenticated CLI session/catalog.
+child	junban-plugin-host	crates/junban-plugin-host/src/main.rs	On-demand adjacent process; bounded Wasmtime execution, not in the owner.
+author CLI	junban-plugin-sdk	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	Offline package/registry and signature tooling; not a resident service.
+generator	junban-plugin-sdk	crates/junban-plugin-sdk/src/bin/junban-plugin-body-codegen.rs	WIT-derived private Rust types and host adapters.
+generator	junban-server	crates/junban-server/src/bin/generate-openapi.rs	Utoipa API schema authority; scripts/contract.mjs also regenerates client types.
+hosted	junban-server	crates/junban-server/src/main.rs	Tokio/Axum listener + static UI and shared HostedOwner.
+measurement	junban-storage	crates/junban-storage/src/bin/junban-scale-seed.rs	Seed/measure SQLite workloads; not a user-facing runtime.
+document	web	index.html	Hosted and desktop main document
+document	web	capture.html	Lazy Quick Capture document
+document	junban-desktop	src-tauri/boot/index.html	Embedded pre-listener Retry/Quit shell
+document	web	tests/harness/index.html	Separate QA harness, not the production build
+worker	browser voice	src/ui/voice/local/workers/kokoro.worker.ts	Dedicated on-demand module worker via src/ui/voice/local/worker-host.ts
+worker	browser voice	src/ui/voice/local/workers/piper.worker.ts	Dedicated on-demand module worker via src/ui/voice/local/worker-host.ts
+worker	browser voice	src/ui/voice/local/workers/whisper.worker.ts	Dedicated on-demand module worker via src/ui/voice/local/worker-host.ts
+guest	reference plugin	plugins/reference/automation-rust/src/lib.rs	Guest component WIT exports; hosted in the plugin child, not Node.
+guest	reference plugin	plugins/reference/import-typescript/src/plugin.ts	Guest component WIT exports; hosted in the plugin child, not Node.
+guest	reference plugin	plugins/reference/pomodoro-rust/src/lib.rs	Guest component WIT exports; hosted in the plugin child, not Node.

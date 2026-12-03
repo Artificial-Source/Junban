@@ -36,7 +36,7 @@ export function RestoreSection({ busy, setBusy, disabled }: DataSectionProps) {
     try {
       const result = await restoreBackup(stagedRestoreFile);
       if (result?.restart_required !== true) throw new Error(unconfirmedRestore);
-      enterRestartRequired("Restore complete. Restart Junban to continue.");
+      enterRestartRequired("Restore complete. Restart Junban to continue.", true);
     } catch (error) {
       const notice = await describeRestoreError(error);
       if (notice.restart) enterRestartRequired(notice.text);

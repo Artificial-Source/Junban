@@ -57,6 +57,21 @@ async function chooseFile(page: Page, label: string, backup: BackupFile) {
   await (await file).setFiles(backup);
 }
 
+async function previewPackingList(page: Page) {
+  const section = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Import", exact: true }),
+  });
+  await section.getByLabel("Format").selectOption("markdown");
+  await section.getByLabel("File").setInputFiles({
+    name: "packing.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("- [ ] Pack spare batteries\n"),
+  });
+  await section.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(section.getByText("1 task ready")).toBeVisible();
+  return section;
+}
+
 test("checks a real download on mobile without changing live tasks or requiring a restart", async ({
   page,
 }) => {
@@ -103,8 +118,10 @@ test("reopening Data replays a lost import reply without adding the tasks twice"
   const server = await startServer({ seed: false });
   try {
     const keys: string[] = [];
-    // Keep the owner's checkpoint, but drop the live events as well as the first reply.
-    await page.route("**/api/v1/events?*", (route) => route.abort());
+    // The stream opens before dispatch, but carries no commit event to confirm the lost reply.
+    await page.route("**/api/v1/events?*", (route) =>
+      route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" }),
+    );
     await page.route("**/api/v1/imports/apply", async (route) => {
       keys.push(route.request().headers()["idempotency-key"]);
       const response = await route.fetch();
@@ -112,19 +129,10 @@ test("reopening Data replays a lost import reply without adding the tasks twice"
       if (keys.length === 1) return route.abort("failed");
       await route.fulfill({ response });
     });
-    const checkpoint = page.waitForRequest("**/api/v1/events?*");
+    const checkpoint = page.waitForResponse("**/api/v1/events?*");
     await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/data"));
     await checkpoint;
-    const section = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "Import", exact: true }) });
-    await section.getByLabel("Format").selectOption("markdown");
-    await section.getByLabel("File", { exact: false }).setInputFiles({
-      name: "packing.md",
-      mimeType: "text/markdown",
-      buffer: Buffer.from("- [ ] Pack spare batteries\n"),
-    });
-    await section.getByRole("button", { name: "Preview", exact: true }).click();
+    const section = await previewPackingList(page);
     await section.getByRole("button", { name: "Apply import" }).click();
     await expect(section.getByText(/check your list before applying again/i)).toBeVisible();
 
@@ -176,6 +184,12 @@ test("cancels without uploading, then restores into a different disposable profi
       expect((await api(target, `/tasks/${sentinel}`)).status).toBe(200);
       expect((await api(target, `/tasks/${original}`)).status).toBe(404);
 
+      const observer = await page.context().newPage();
+      const connected = observer.waitForRequest("**/api/v1/events?*");
+      await observer.goto(appUrlWithToken(target.baseUrl, target.token, "/settings/data"));
+      await connected;
+      const oldPreview = await previewPackingList(observer);
+
       await chooseFile(page, "Restore a backup…", backup);
       expect(restoreRequests).toEqual([]);
       const response = page.waitForResponse((reply) => {
@@ -202,6 +216,15 @@ test("cancels without uploading, then restores into a different disposable profi
 
       await target.restart();
       expect((await sync(target)).event_epoch).not.toBe(before.event_epoch);
+      await expect(
+        observer.getByText("Your data was restored; unsaved changes were cleared.", {
+          exact: true,
+        }),
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(oldPreview.getByText("Selected: packing.md")).toHaveCount(0);
+      await expect(oldPreview.getByText("1 task ready")).toHaveCount(0);
+      await expect(oldPreview.getByRole("button", { name: "Apply import" })).toBeDisabled();
+      await observer.close();
       expect((await api(target, `/tasks/${original}`)).status).toBe(200);
       expect((await api(target, `/tasks/${sentinel}`)).status).toBe(404);
       await page.goto(appUrlWithToken(target.baseUrl, target.token, "/inbox"));

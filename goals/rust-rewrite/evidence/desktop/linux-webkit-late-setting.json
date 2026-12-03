@@ -1,0 +1,19 @@
+{
+  "source": "de356b2dfdfb4b07e4d167bf968f12c9f38daa10",
+  "package_sha256": "7b390433a9d69f446647540f7a281e1cd5c0a18e6a0f7f14de905126e23a5a8e",
+  "verdict": "rejected: mapped blank workspace",
+  "environment": "Same private headless Mutter/native WebKit GPU session and trusted prefix as the policy campaign",
+  "reason": "On the first ordinary candidate launch after a stock baseline, the seeded control did not appear in 15 seconds. A matched diagnostic launched ordinary stock then the candidate twice: stock displayed the seeded document; both candidate processes showed only a GTK frame and no web document at 1, 4 and 10 seconds. The observer checked the focused window title and its process, without capturing any output.",
+  "checkpoint_seconds": [
+    1,
+    4,
+    10
+  ],
+  "settled_owned_window_sha256": [
+    "e5b5e77cf4d0b25464ed4f09e23dba375e2d2069eb0c1ab5e6d367bc2ec713f7",
+    "c13214c9bdee745d0ff883b41d7ad1c97035ec521d2740fd976f6b38223e54cd"
+  ],
+  "first_window_pixel_standard_deviation": 0,
+  "image": "linux-webkit-late-setting-blank.png",
+  "not_counted_as_memory_sample": true
+}

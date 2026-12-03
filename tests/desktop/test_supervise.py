@@ -1,5 +1,6 @@
 """Regression: a helper with a new session and a dead parent is still in the product inventory."""
 import json
+import multiprocessing
 import os
 import signal
 import subprocess
@@ -8,14 +9,42 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[2] / 'scripts/desktop-qa'
 sys.path.insert(0, str(TOOLS))
 import accounting
+import supervise
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux procfs and subreaper')
 class SubreaperTest(unittest.TestCase):
+    def test_private_helper_that_refuses_signal_is_still_reaped(self):
+        def drain():
+            # Isolate waitpid(-1) from the test runner's children. The private
+            # helper exits on EOF, synchronized with the denied signal attempt.
+            with subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.buffer.read()'],
+                                  stdin=subprocess.PIPE) as helper:
+                def refuse(pid, sig):
+                    self.assertEqual((pid, sig), (helper.pid, signal.SIGTERM))
+                    helper.stdin.close()
+                    raise PermissionError('signal denied')
+
+                with patch.object(supervise.os, 'kill', side_effect=refuse):
+                    supervise.finish_session()
+                with self.assertRaises(ChildProcessError):
+                    os.waitpid(helper.pid, os.WNOHANG)
+
+        proc = multiprocessing.get_context('fork').Process(target=drain)
+        proc.start()
+        try:
+            proc.join(timeout=5)
+            self.assertEqual(proc.exitcode, 0, 'private helper was not reaped after a refused signal')
+        finally:
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+
     def test_double_fork_is_attributed_and_unrelated_sibling_is_not(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp, 'child')

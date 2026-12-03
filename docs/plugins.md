@@ -1,8 +1,13 @@
 # Portable plugins
 
-Junban plugins are signed JBP1 packages containing WebAssembly Component Model guests for the checked-in `junban:plugin@0.1.0` world. They run in the adjacent, on-demand `junban-plugin-host` process. With no enabled plugin, Junban starts no host, constructs no Wasmtime engine, and starts no plugin event worker.
+## Try a bundled plugin
 
-Signing establishes package and registry **integrity**, not plugin safety. Before enabling a plugin, review its publisher fingerprint, exact package digest, requested capabilities, scopes, dependencies, and declarative contributions. Junban still enforces grants, import validation, application validation, runtime limits, and generation/epoch/session fences.
+1. Open **Settings → Extensions → Browse Community Plugins**. The bundled catalog works offline.
+2. Choose **Pomodoro**, read what it does and install it. Installation leaves it off. You don't need to change Restricted Mode for a bundled plugin.
+3. In Extensions, review the permissions. Approve them only if you're comfortable, then turn the plugin on. Use its timer commands and view.
+4. Turn it off to stop it without removing its settings. To remove it and its plugin data, choose **Uninstall** and confirm.
+
+A signature lets Junban check who signed a package and whether it changed. It does **not** prove the plugin is safe. To make your own, [give this prompt and guide to a coding assistant](plugin-authoring-for-ai.md). Try it on a disposable workspace first.
 
 ## Shipped offline references
 
@@ -28,7 +33,7 @@ Bundled browsing and installed-plugin management are in **Settings → Extension
 
 1. Send the exact `.jbp` bytes as `application/octet-stream` to `POST /api/v1/plugins/packages/inspect` with operator authentication. Inspection does not install, trust, grant, or enable anything.
 2. Review the returned plugin identity and version, publisher key fingerprint, package SHA-256, permission hash and scopes, compatibility, dependencies, and contributions.
-3. Independently verify the publisher's raw public key. If you choose to trust the publisher, explicitly trust that exact `key_id` and `public_key_base64` through `PUT /api/v1/plugins/publishers/{key_id}`. This does not change Restricted Mode; allowing community packages is a separate operator choice.
+3. Independently verify the publisher's raw public key. Make **two separate decisions**: explicitly allow community plugins by confirming the Restricted Mode change in Settings → Extensions, and trust that exact publisher with `PUT /api/v1/plugins/publishers/{key_id}` and its `public_key_base64`. Both are required before an external install. Stop if you do not want either change.
 4. Send the same bytes to `POST /api/v1/plugins/packages/install` with a fresh `Idempotency-Key` and all exact preview confirmations: `expected_plugin_id`, `expected_version`, `expected_package_sha256`, `expected_publisher_key_id`, `expected_permission_hash`, and `expected_compatibility`. Changed bytes, signer, manifest, permissions, compatibility, or confirmation are rejected.
 5. Installation is disabled by default. Review and save the exact grants before choosing to enable the plugin separately. Grant authority is bound to the exact package generation, signer, digest, and permission hash.
 
@@ -78,7 +83,7 @@ The author inputs are the public WIT under `crates/junban-plugin-sdk/wit/`, a co
 
 ### Rust component path
 
-Use Rust 1.93.0, `wasm32-wasip2`, and the package-local locked dependencies. The shipped examples build exactly as follows:
+Run native tests from the checkout root with the workspace toolchain. Build the Wasm guest with Rust 1.93.0, `wasm32-wasip2` and each package's lockfile:
 
 ```sh
 rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
@@ -145,27 +150,9 @@ target/release/junban-plugin-artifact registry include-table \
 
 Signing reads an external file containing exactly one raw 32-byte Ed25519 seed. It never accepts key bytes through arguments or environment variables and never overwrites outputs. On Unix, the seed must be a single-link, non-symlink regular file with an owner-read bit and no executable, special, group, or other permission bits; mode `0600` is the normal choice. The tool rejects keys beneath any Git checkout or path component such as `target`, evidence/dogfood output, and common package-manager caches/stores. Ceremony policy additionally forbids profiles, build roots, logs, CI, and release output even when a path would otherwise pass the tool's metadata checks.
 
-Set shell variables only to external paths; do not record their values:
+For a single plugin, use the [package signing instructions](plugin-authoring-for-ai.md#4-pack-sign-and-verify) with a new output directory and a private seed outside any checkout. Package signing derives the runtime manifest and verifies the finished `.jbp`.
 
-```sh
-target/release/junban-plugin-artifact key public \
-  --key-file "$EXTERNAL_PUBLISHER_SEED" \
-  --output plugins/registry/publisher-public-key.bin
-
-target/release/junban-plugin-artifact package sign \
-  --source "$SOURCE_MANIFEST" --component "$COMPONENT" \
-  --key-file "$EXTERNAL_PUBLISHER_SEED" --output "$NEW_PACKAGE"
-
-target/release/junban-plugin-artifact index sign \
-  --packages plugins/registry/sha256 \
-  --metadata plugins/registry/registry-source.json \
-  --publisher-public-key plugins/registry/publisher-public-key.bin \
-  --key-file "$EXTERNAL_ROOT_SEED" \
-  --root-public-key-output plugins/registry/root-public-key.bin \
-  --output plugins/registry/index.jri
-```
-
-Package signing derives the canonical runtime manifest, signs JBP1, and immediately public-verifies it. Index signing derives entries from already verified packages, signs JRI1, publishes the public root, and immediately verifies it.
+A **new registry** needs a separate ceremony: generate a new publisher public key from the private publisher seed, sign its packages, then sign the matching package directory and metadata with the separate root seed. Write the public keys and signed index to **new paths**; never overwrite the bundled keys, packages, metadata or index. A new key does not verify the retained registry. The `registry verify` example above is for checking the bundled public artifacts, not regenerating them.
 
 Windows public verification, component builds, product runtime, and the reference matrix are supported. Private signing intentionally fails closed on Windows because no reviewed owner-only DACL verifier exists in this tool. Perform a signing ceremony on a supported Unix host; this custody restriction does not reduce Windows runtime support.
 

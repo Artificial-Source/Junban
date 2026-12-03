@@ -1,7 +1,7 @@
 /**
  * Project view: list or board layout with sections.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { TaskInput } from "../components/TaskInput";
 import { TaskList, TaskViewResults } from "../components/TaskList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -12,9 +12,23 @@ import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
 import { TASK_PAGE_LIMIT } from "../api/client";
-import type { ProjectDto, SectionDto, TagDto, TaskDto } from "../api/client";
+import type {
+  MutationResponse,
+  PatchSectionRequest,
+  ProjectDto,
+  SectionDto,
+  TagDto,
+  TaskDto,
+} from "../api/client";
 import { Board } from "./Board";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Plus,
+} from "lucide-react";
 
 type MultiSelectHandler = (
   id: string,
@@ -34,7 +48,10 @@ interface ProjectProps {
 }
 
 export function Project(props: ProjectProps) {
-  const isBoard = props.forceBoard || props.project.view === "board";
+  const { settings } = useWorkspace();
+  const isBoard =
+    settings?.workflow?.board_enabled !== false &&
+    Boolean(props.forceBoard || props.project.view === "board");
   return <ProjectView key={`${props.project.id}:${isBoard}`} {...props} isBoard={isBoard} />;
 }
 
@@ -49,7 +66,8 @@ function ProjectView({
   isBoard,
 }: ProjectProps & { isBoard: boolean }) {
   const today = useToday();
-  const { catalog } = useWorkspace();
+  const { catalog, settings } = useWorkspace();
+  const showSections = settings?.workflow?.sections_enabled !== false;
   const { moveTask, reorderTasks } = useTaskMutations();
   const { createSection, patchSection, deleteSection } = useCatalogMutations();
   const [addingSection, setAddingSection] = useState(false);
@@ -81,13 +99,7 @@ function ProjectView({
     limit: TASK_PAGE_LIMIT,
   });
   const { tasks: projectTasks, error, nextCursor, asOfDate } = query;
-  const completedQuery = useViewTasks({
-    view: "project",
-    project_id: project.id,
-    status: "completed",
-    limit: TASK_PAGE_LIMIT,
-  });
-  const completedCount = completedQuery.tasks.length;
+  const progress = catalog?.project_progress?.find((p) => p.project_id === project.id);
   const { indent, outdent } = useHierarchyActions(projectTasks);
   const { tasksById, tasksBySection } = useMemo(() => {
     const tasksById = new Map<string, TaskDto>();
@@ -138,7 +150,11 @@ function ProjectView({
     if (!name || sectionPending) return;
     setSectionPending(true);
     try {
-      const result = await createSection({ name, project_id: project.id });
+      const result = await createSection({
+        name,
+        project_id: project.id,
+        sort_order: (sections.at(-1)?.sort_order ?? -1) + 1,
+      });
       if (result) {
         setSectionName("");
         setAddingSection(false);
@@ -152,8 +168,7 @@ function ProjectView({
     if (!deleteSectionTarget || sectionPending) return;
     setSectionPending(true);
     try {
-      await deleteSection(deleteSectionTarget.id);
-      setDeleteSectionTarget(null);
+      if (await deleteSection(deleteSectionTarget.id)) setDeleteSectionTarget(null);
     } finally {
       setSectionPending(false);
     }
@@ -162,17 +177,33 @@ function ProjectView({
   const projectName = () => project.name;
   const projectColor = () => project.color;
 
+  function sectionActions(section: SectionDto) {
+    return (
+      <SectionActions
+        section={section}
+        patchSection={patchSection}
+        firstOrder={sections[0]!.sort_order}
+        lastOrder={sections.at(-1)!.sort_order}
+        first={section.id === sections[0]!.id}
+        last={section.id === sections.at(-1)!.id}
+      />
+    );
+  }
+
+  const header = (
+    <ProjectHeader
+      project={project}
+      taskCount={progress ? progress.total - progress.completed : projectTasks.length}
+      completedCount={progress?.completed ?? 0}
+      partial={!progress && Boolean(nextCursor)}
+    />
+  );
+
   // Board view
   if (isBoard) {
     return (
       <div>
-        <ProjectHeader
-          project={project}
-          taskCount={projectTasks.length}
-          completedCount={completedCount}
-          partial={Boolean(nextCursor)}
-          moreCompleted={Boolean(completedQuery.nextCursor)}
-        />
+        {header}
         <TaskInput
           origin={{ name: "project", projectId: project.id, layout: "board" }}
           projectDefault={project}
@@ -185,7 +216,9 @@ function ProjectView({
               project={project}
               tasks={projectTasks}
               partial={Boolean(nextCursor || error)}
-              sections={sections}
+              sections={showSections ? sections : []}
+              showSections={showSections}
+              sectionActions={sectionActions}
               onMoveTask={async (taskId, sectionId) => {
                 const result = await moveTask(taskId, { section_id: sectionId, order: "keep" });
                 return result !== null;
@@ -197,18 +230,20 @@ function ProjectView({
             />
           </div>
         </TaskViewResults>
-        <AddSectionControl
-          adding={addingSection}
-          name={sectionName}
-          pending={sectionPending}
-          onStart={() => setAddingSection(true)}
-          onNameChange={setSectionName}
-          onSubmit={() => void handleCreateSection()}
-          onCancel={() => {
-            setAddingSection(false);
-            setSectionName("");
-          }}
-        />
+        {showSections && (
+          <AddSectionControl
+            adding={addingSection}
+            name={sectionName}
+            pending={sectionPending}
+            onStart={() => setAddingSection(true)}
+            onNameChange={setSectionName}
+            onSubmit={() => void handleCreateSection()}
+            onCancel={() => {
+              setAddingSection(false);
+              setSectionName("");
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -216,13 +251,7 @@ function ProjectView({
   // List view with sections
   return (
     <div>
-      <ProjectHeader
-        project={project}
-        taskCount={projectTasks.length}
-        completedCount={completedCount}
-        partial={Boolean(nextCursor)}
-        moreCompleted={Boolean(completedQuery.nextCursor)}
-      />
+      {header}
       <TaskInput
         origin={{ name: "project", projectId: project.id, layout: "list" }}
         projectDefault={project}
@@ -242,9 +271,9 @@ function ProjectView({
         )}
 
         {/* Unsectioned tasks */}
-        {sections.length === 0 ? (
+        {!showSections || sections.length === 0 ? (
           <TaskList
-            tasks={unsectionedTasks}
+            tasks={showSections ? unsectionedTasks : projectTasks}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
             selectedTaskId={selectedTaskId}
@@ -258,7 +287,7 @@ function ProjectView({
             projectColor={() => projectColor()}
             onIndent={indent}
             onOutdent={outdent}
-            onReorder={handleReorder}
+            onReorder={showSections ? handleReorder : undefined}
           />
         ) : (
           <div className="space-y-4">
@@ -294,6 +323,7 @@ function ProjectView({
                 tagMap={tagMap}
                 onToggleCollapse={() => patchSection(section.id, { collapsed: !section.collapsed })}
                 onRequestDelete={() => setDeleteSectionTarget(section)}
+                actions={sectionActions(section)}
                 onIndent={indent}
                 onOutdent={outdent}
                 onReorder={handleReorder}
@@ -314,7 +344,7 @@ function ProjectView({
           </div>
         )}
 
-        {sections.length === 0 && (
+        {showSections && sections.length === 0 && (
           <div className="mt-3">
             <AddSectionControl
               adding={addingSection}
@@ -355,28 +385,30 @@ function ProjectHeader({
   taskCount,
   completedCount,
   partial,
-  moreCompleted,
 }: {
   project: ProjectDto;
   taskCount: number;
   completedCount: number;
   partial?: boolean;
-  moreCompleted?: boolean;
 }) {
   return (
     <div className="mb-4 md:mb-6">
       <div className="flex items-center gap-3">
-        <span
-          aria-hidden="true"
-          className="h-3 w-3 rounded-full flex-shrink-0"
-          style={{ backgroundColor: project.color }}
-        />
+        {project.icon ? (
+          <span aria-hidden="true">{project.icon}</span>
+        ) : (
+          <span
+            aria-hidden="true"
+            className="h-3 w-3 rounded-full flex-shrink-0"
+            style={{ backgroundColor: project.color }}
+          />
+        )}
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">{project.name}</h1>
       </div>
       <p className="mt-1 text-sm text-on-surface-muted">
         {taskCount} {taskCount === 1 ? "task" : "tasks"}
         {partial && " loaded"}
-        {completedCount > 0 && ` · ${completedCount}${moreCompleted ? "+" : ""} completed`}
+        {completedCount > 0 && ` · ${completedCount} completed`}
       </p>
     </div>
   );
@@ -440,6 +472,7 @@ function SectionGroup({
   tagMap,
   onToggleCollapse,
   onRequestDelete,
+  actions,
   onIndent,
   onOutdent,
   onReorder,
@@ -456,13 +489,14 @@ function SectionGroup({
   tagMap: Map<string, TagDto>;
   onToggleCollapse: () => void;
   onRequestDelete: () => void;
+  actions: ReactNode;
   onIndent: (id: string) => Promise<boolean>;
   onOutdent: (id: string) => Promise<boolean>;
   onReorder: (ids: string[]) => Promise<boolean>;
 }) {
   return (
     <div>
-      <div className="flex items-center mb-1 px-1">
+      <div className="flex flex-wrap items-center gap-1 mb-1 px-1">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -480,11 +514,12 @@ function SectionGroup({
           {tasks.length}
           {partial && " loaded"}
         </span>
+        <div className="ml-auto">{actions}</div>
         <button
           type="button"
           onClick={onRequestDelete}
           aria-label={`Delete section ${section.name}`}
-          className="ml-auto text-xs text-on-surface-muted hover:text-error transition-colors"
+          className="px-1 text-xs text-on-surface-muted hover:text-error transition-colors"
         >
           Delete
         </button>
@@ -505,6 +540,97 @@ function SectionGroup({
           onReorder={onReorder}
         />
       )}
+    </div>
+  );
+}
+
+function SectionActions({
+  section,
+  patchSection,
+  firstOrder,
+  lastOrder,
+  first,
+  last,
+}: {
+  section: SectionDto;
+  patchSection: (id: string, patch: PatchSectionRequest) => Promise<MutationResponse | null>;
+  firstOrder: number;
+  lastOrder: number;
+  first: boolean;
+  last: boolean;
+}) {
+  const [name, setName] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  async function update(patch: { name: string } | { sort_order: number }) {
+    if (pending) return;
+    setPending(true);
+    try {
+      if (await patchSection(section.id, patch)) setName(null);
+    } finally {
+      setPending(false);
+    }
+  }
+  const action =
+    "rounded p-1.5 text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface disabled:opacity-40";
+  if (name !== null)
+    return (
+      <form
+        className="flex flex-wrap items-center gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) void update({ name: name.trim() });
+        }}
+      >
+        <input
+          autoFocus
+          aria-label="Section name"
+          className="w-32 rounded border border-border bg-surface px-2 py-1"
+          value={name}
+          disabled={pending}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setName(null);
+          }}
+        />
+        <button disabled={pending || !name.trim()} className="text-accent-foreground">
+          Save
+        </button>
+        <button type="button" disabled={pending} onClick={() => setName(null)}>
+          Cancel
+        </button>
+      </form>
+    );
+  return (
+    <div className="flex items-center">
+      <button
+        type="button"
+        className={action}
+        title="Rename section"
+        aria-label={`Rename section ${section.name}`}
+        onClick={() => setName(section.name)}
+      >
+        <Pencil size={14} />
+      </button>
+      <button
+        type="button"
+        className={action}
+        disabled={pending || first}
+        title="Move to top"
+        aria-label={`Move ${section.name} to top`}
+        onClick={() => void update({ sort_order: firstOrder - 1 })}
+      >
+        <ArrowUpToLine size={14} />
+      </button>
+      <button
+        type="button"
+        className={action}
+        disabled={pending || last}
+        title="Move to bottom"
+        aria-label={`Move ${section.name} to bottom`}
+        onClick={() => void update({ sort_order: lastOrder + 1 })}
+      >
+        <ArrowDownToLine size={14} />
+      </button>
     </div>
   );
 }

@@ -34,6 +34,12 @@ The [isolated Windows case](https://github.com/Artificial-Source/Junban/actions/
 
 In the [post-fix Windows trial](https://github.com/Artificial-Source/Junban/actions/runs/47180769046), four exact storage cases passed on both x64 and ARM64. On x64 the release CLI and Chromium restored a practice backup, and the recovery-only server replaced an invalid database. After restart, the restored task matched the donor's ID and title; the original invalid database bytes were retained. This verifies the repair on Windows, not a physical file picker or an installer on every platform.
 
+## Windows time zones: a defect the new storage job found
+
+On `496aac579b5ca4bea78ef7fe17f23418db352bbb`, the [first Windows storage library run](https://github.com/Artificial-Source/Junban/actions/runs/47206651357/job/144612553552) passed 326 cases and failed 53. **This was not just a test portability issue.** With only system zoneinfo enabled, a clean Windows installation had no IANA database for `America/New_York`. Valid schedules could be rejected as an unknown zone or invalid time range; queries using local civil-day boundaries could fail. Linux coverage and the named Windows restore tests had not exercised this path.
+
+Two separate test-fixture problems accounted for 32 failures: 31 cleanups tried to delete files while SQLite handles were open, and one fixture set a package's modification time through a read-only handle. Those failures are not evidence of lost user data. The [PR verification addendum](https://github.com/Artificial-Source/Junban/pull/39#issuecomment-7393112877) identifies which revision ran each check, including the hosted and native workflow runs. A release still requires the decisions above.
+
 ## What co-change actually measured
 
 The [baseline](codebase-audit/before/README.md) found 3,133 pairs above the [historical co-change cutoff](https://github.com/Artificial-Source/Junban/blob/72424dc68808c36c0abe8159ef38b7df6a38a77c/goals/rust-rewrite/evidence/codebase-audit/before/cochange-hotspots.tsv). For each pair, count joint commits that touched at most ten paths in the frozen 930-file handwritten population; use the same first-parent diffs and count each path once per commit. This is a way to separate repeated focused edits from large landings, not a second refactor threshold.

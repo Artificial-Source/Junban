@@ -26,7 +26,7 @@ The default week uses the saved week start and the local calendar of the compute
 
 On an older host without that import, the exact report is unsupported. Task reads and resync snapshots don't include completion timestamps. `updated-at` is the last edit, not the completion time. Due dates, events since enablement and operator HTTP aren't substitutes. A guest that only observes events must label that narrower coverage or decline the report. The small aggregate leaves the existing task-view, event and resync signatures intact for older signed plugins; it does not give an event subscriber later-edited task text.
 
-No tagged Junban release yet identifies this optional import. Use a host from the checkout that supplied `history.wit`; the starter manifest’s `^0.1` range alone does not prove that an older build exports it.
+**Which host supports weekly counts?** The first source version is the `wave-4-product` build containing [`history.wit`](../crates/junban-plugin-sdk/wit/history.wit), not a tagged release. Use the server and adjacent host built from the revision linked by **Settings → Extensions → Make a plugin with AI**, or a later revision containing that interface. The starter’s `^0.1` range alone does not distinguish earlier 0.1.0 builds. The preceding desktop build rejected a signed weekly panel during package inspection with HTTP 409 `conflict` (“operation conflicts with current state”); nothing was installed. That older message doesn't identify the missing import. If your component imports `host-completions`, check the host revision before changing anything. Do not broaden grants or trust the signer to get past an inspection error.
 
 ## 2. Copy and build a starter
 
@@ -259,7 +259,8 @@ If any step is denied, stop. Read the current policy, trust, installed generatio
 ## Before handing it over
 
 - [ ] Explain what the plugin reads, writes and shows, and state unsupported history, dates, time zones and other coverage in the UI where applicable.
-- [ ] Keep only the required permissions/scopes; check the locked build, actual component imports, source manifest, and public package verification.
-- [ ] Record the independent signer fingerprint and exact `.jbp` digest for review. Clean up the throwaway private seed; never log credentials.
-- [ ] Show install-disabled, reviewed grants, enable/active, expected output and a negative case on a fresh test profile. Disable/uninstall and stop the test server.
-- [ ] Deliver the source, `.jbp`, and separate public key with user-facing usage, operator approval and removal steps; make no changes to a real profile without its operator's explicit approval.
+- [ ] Keep only the required permissions/scopes. Check the locked build, declared manifest and the finished component’s imports and exports.
+- [ ] **Unsigned handoff:** deliver the source, manifest and `.wasm` component. Report the build, inspection and tests you actually ran. Stop here; an unsigned component is not an installable `.jbp`, and passing guest tests does not establish live behavior.
+- [ ] **Signed handoff:** verify the package and record the independent signer fingerprint and exact `.jbp` digest. Clean up the throwaway private seed; never log credentials.
+- [ ] On a fresh test profile, show install-disabled, reviewed grants, enable/active, the expected output and a negative case. Disable/uninstall and stop the test server.
+- [ ] Deliver the source, verified `.jbp`, separate public key, usage, approval and removal steps. Do not change a real profile without its operator’s explicit approval.

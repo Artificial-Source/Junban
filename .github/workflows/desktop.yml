@@ -47,6 +47,14 @@ jobs:
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
       - run: pnpm install --frozen-lockfile
+      - name: Check isolation and recovery of the Windows ARM64 input desktop
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
       - name: Reject prohibited package fixtures
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
@@ -136,6 +144,8 @@ jobs:
             export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
             export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
             prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
+          elif [ "$DESKTOP_TARGET" = aarch64-pc-windows-msvc ]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
           fi
           "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
             --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \

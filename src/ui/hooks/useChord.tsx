@@ -1,5 +1,5 @@
 /** Server-confirmed keyboard shortcuts and two-key chord indicator. */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { TWO_KEY_CHORD_TIMEOUT_MS } from "../views/settings/keyboardShortcuts";
 
 export interface ShortcutCommand {
@@ -98,7 +98,7 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
 
     function clearChord() {

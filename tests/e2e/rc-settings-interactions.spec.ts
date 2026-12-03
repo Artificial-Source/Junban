@@ -49,8 +49,11 @@ test("Inbox waits for saved key bindings before dispatching shortcuts", async ({
     await route.continue();
   });
   try {
+    const catalog = page.waitForResponse(`${server.baseUrl}/api/v1/catalog`);
     await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
-    await expect(page.locator("[data-task-focus-control]").first()).toBeVisible();
+    expect((await catalog).ok()).toBe(true);
+    await expect(page.getByText("Loading workspace…")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeHidden();
     await expect(page.locator("body")).toBeFocused();
     await page.keyboard.press("j");
     await expect(page.locator("body")).toBeFocused();
@@ -58,13 +61,14 @@ test("Inbox waits for saved key bindings before dispatching shortcuts", async ({
     resolve();
   }
   await expect(page.getByRole("main")).toBeFocused();
+  await expect(page.locator("[data-task-focus-control]").first()).toBeVisible();
   await page.keyboard.press("j");
   await expect(page.getByRole("main")).toBeFocused();
   await page.keyboard.press("Control+j");
   await expect(page.locator("[data-task-focus-control]").first()).toBeFocused();
 });
 
-test("the overdue nudge leaves the focused Restore button clear in a short window", async ({
+test("tabbing to Restore while the overdue nudge is visible keeps its label clear", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 240 });
@@ -73,12 +77,20 @@ test("the overdue nudge leaves the focused Restore button clear in a short windo
   const nudge = page.getByRole("alert").filter({ hasText: "3 overdue tasks" });
   await expect(nudge).toBeInViewport({ ratio: 1 });
   const restore = page.getByRole("button", { name: "Restore a backup…" });
-  await restore.focus();
+  for (let i = 0; i < 20 && !(await restore.evaluate((el) => el.matches(":focus"))); i++) {
+    await page.keyboard.press("Tab");
+  }
   await expect(restore).toBeFocused();
   await expect(restore).toBeInViewport({ ratio: 1 });
   const button = (await restore.boundingBox())!;
   const toast = (await nudge.boundingBox())!;
   expect(button.y + button.height <= toast.y || toast.y + toast.height <= button.y).toBe(true);
+  expect(
+    await restore.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }),
+  ).toBe(true);
   await expect(page).toHaveScreenshot("short-settings-nudge.png", { animations: "disabled" });
 });
 

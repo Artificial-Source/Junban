@@ -9,7 +9,7 @@ import { CalendarCheck, Moon, Sun } from "lucide-react";
 import type { NavigateTarget } from "../hooks/useRouting";
 import { parseRoute, useRouting } from "../hooks/useRouting";
 import { AIChatRouteFallback } from "../ai/AIChatRouteFallback";
-import { useWorkspace } from "../context/WorkspaceContext";
+import { useWorkspace, type WorkspaceContextValue } from "../context/WorkspaceContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import {
   useKeyboardShortcuts,
@@ -117,6 +117,38 @@ function TaskMenuNotice({ children, onClose }: { children: string; onClose: () =
 }
 
 export function AppLayout() {
+  const workspace = useWorkspace();
+  const [opened, setOpened] = useState(false);
+  if (!opened) {
+    const { catalog, catalogError, refreshCatalog, settings, settingsError, refreshSettings } =
+      workspace;
+    if (!catalog || !settings) {
+      const error = catalogError ?? settingsError;
+      return (
+        <main className="space-y-3 p-6 text-sm text-on-surface">
+          <p role={error ? "alert" : "status"}>{error ?? "Loading workspace…"}</p>
+          {error && (
+            <button
+              type="button"
+              className="rounded-lg border border-border px-3 py-2 focus-visible:outline-2 focus-visible:outline-focus"
+              onClick={() => {
+                if (catalogError) refreshCatalog();
+                if (settingsError) void refreshSettings();
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </main>
+      );
+    }
+    // Later catalog resyncs must not unmount an open workspace or its drafts.
+    setOpened(true);
+  }
+  return <WorkspaceLayout workspace={workspace} />;
+}
+
+function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const native = isDesktop();
   // Route-backed overlays replace the pathname and query. Pin explicit fixture
   // identity for this app mount so a visual scene cannot start background work
@@ -161,11 +193,10 @@ export function AppLayout() {
     retrySync,
     registerTaskEventHandler,
     settings,
-    settingsError,
     saveSettings,
     restartRequired,
     restartReason,
-  } = useWorkspace();
+  } = workspace;
   const {
     contributions: pluginContributions,
     loading: pluginContributionsLoading,
@@ -382,7 +413,6 @@ export function AppLayout() {
   }, [blockingLayerOpen]);
 
   const focusState = useRef({ route, startup: true });
-  const startupSettingsSettled = Boolean(settings || settingsError);
   const clearSelection = multiSelect.clear;
   useEffect(() => {
     const state = focusState.current;
@@ -392,14 +422,13 @@ export function AppLayout() {
       clearSelection();
       if (native && untouched) return;
     } else {
-      // Initial web focus should not announce a ready workspace before shortcut preferences settle.
-      if (!state.startup || !startupSettingsSettled) return;
+      if (!state.startup) return;
       state.startup = false;
       // Don't steal early input or skip the desktop window controls.
       if (native || !untouched) return;
     }
     mainRef.current?.focus({ preventScroll: true });
-  }, [route, native, startupSettingsSettled, clearSelection]);
+  }, [route, native, clearSelection]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
@@ -738,20 +767,19 @@ export function AppLayout() {
 
   const { chord } = useKeyboardShortcuts(
     commands.filter((command) => command.binding && commandVisible(command.id)),
-    Boolean(settings) &&
-      shouldEnableAppShortcuts({
-        quickAddOpen,
-        searchOpen,
-        paletteOpen: paletteOpen || extractOpen || taskMenu !== null || pluginCommand !== null,
-        selectedTaskId,
-        projectModalOpen,
-        drawerOpen,
-        planMyDayOpen,
-        endOfDayOpen,
-        weeklyReviewOpen,
-        focusModeOpen,
-        settingsOpen,
-      }),
+    shouldEnableAppShortcuts({
+      quickAddOpen,
+      searchOpen,
+      paletteOpen: paletteOpen || extractOpen || taskMenu !== null || pluginCommand !== null,
+      selectedTaskId,
+      projectModalOpen,
+      drawerOpen,
+      planMyDayOpen,
+      endOfDayOpen,
+      weeklyReviewOpen,
+      focusModeOpen,
+      settingsOpen,
+    }),
   );
 
   const reviewActions = [

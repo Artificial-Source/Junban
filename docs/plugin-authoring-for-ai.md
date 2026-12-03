@@ -28,6 +28,8 @@ On an older host without that import, the exact report is unsupported. Task read
 
 **Which host supports weekly counts?** The first source version is the `wave-4-product` build containing [`history.wit`](../crates/junban-plugin-sdk/wit/history.wit), not a tagged release. Use the server and adjacent host built from the revision linked by **Settings → Extensions → Make a plugin with AI**, or a later revision containing that interface. The starter’s `^0.1` range alone does not distinguish earlier 0.1.0 builds. The preceding desktop build rejected a signed weekly panel during package inspection with HTTP 409 `conflict` (“operation conflicts with current state”); nothing was installed. That older message doesn't identify the missing import. If your component imports `host-completions`, check the host revision before changing anything. Do not broaden grants or trust the signer to get past an inspection error.
 
+In builds with the newer inspection diagnostic, an unsupported import produces HTTP 422 `unsupported_plugin_import` **before installation**. For example: “This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide.” Compare the named interface or function to the matching kit’s WIT. Change the guest to use a supported interface, or use a Junban build that implements the one it needs.
+
 ## 2. Copy and build a starter
 
 These commands assume macOS or Linux with Git, Rustup and Python 3. Tool pins for this checkout (November 2026):

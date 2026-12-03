@@ -139,7 +139,7 @@ export function TaskInput({
           return;
         }
         const parsed = result.parsed;
-        const asOf = ownerDate ?? parsed.as_of_date ?? null;
+        const asOf = parsed.as_of_date ?? ownerDate;
         const effectiveDue = todayDefault ? asOf : null;
         if (!current && parsed.tokens?.length) {
           // The first gesture may fetch a preview, but must not save unreviewed metadata.
@@ -270,7 +270,7 @@ export function TaskInput({
           <QuickEntryPreview
             input={preview.input}
             parsed={preview.parsed}
-            dueDefault={todayDefault ? (ownerDate ?? preview.parsed.as_of_date ?? null) : null}
+            dueDefault={todayDefault ? (preview.parsed.as_of_date ?? ownerDate) : null}
             projectDefault={projectDefault}
             projects={projects}
             tags={tags}

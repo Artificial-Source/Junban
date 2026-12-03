@@ -72,7 +72,10 @@ foreach ($node in $nodes) {
             Trace 'checking matched control visibility or action support'
             if ($env:JUNBAN_UI_ACTION -eq 'observe') {
                 if (-not $node.Current.IsOffscreen) { exit 0 }
-            } elseif ($node.Current.IsEnabled -and $node.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+            } elseif ($node.Current.IsEnabled -and (
+                $node.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -or (
+                    $env:JUNBAN_UI_ACTION -eq 'invoke' -and
+                    $node.Current.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink))) {
                 $pattern = $null
                 if ($node.Current.IsOffscreen -and $node.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$pattern)) {
                     Trace 'scrolling matched control into view'

@@ -33,7 +33,7 @@ class NativeUi:
 
     def query(self, pid, text, *, press=False, prefix=False, invoke=False):
         if self.system == "Linux":
-            return linux(pid, text, press, prefix)
+            return linux(pid, text, press, prefix, invoke)
         flags = ("invoke" if invoke else "press" if press else "observe", "prefix" if prefix else "exact")
         if self.system == "Windows":
             args = [*WINDOWS_UIA_SHELL, "-File", HERE / "native-uia.ps1"]
@@ -117,9 +117,9 @@ class NativeUi:
                    lambda: self.query(pid, text, press=True, prefix=prefix), seconds)
 
     def navigate(self, pid, text):
-        if self.system != "Windows":
+        if self.system == "Darwin":
             return self.click(pid, text)
-        # Navigation and metadata queries do not require a trusted mouse gesture.
+        # Only ordinary navigation may also follow links. Consent still requires a button press.
         self._wait(f"working native navigation control {text!r} (PID {pid})",
                    lambda: self.query(pid, text, invoke=True), 25)
 
@@ -132,7 +132,7 @@ class NativeUi:
                      else "Updates are not configured for this installation.")
 
 
-def linux(pid, text, press, prefix):
+def linux(pid, text, press, prefix, navigate):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -154,9 +154,11 @@ def linux(pid, text, press, prefix):
             if not name and not press and (text_iface := node.get_text_iface()):
                 name = Atspi.Text.get_text(text_iface, 0, min(Atspi.Text.get_character_count(text_iface), 512)) or ""
             match = name.startswith(text) if prefix else name == text
-            if match and not press and state.contains(Atspi.StateType.SHOWING):
+            if match and not (press or navigate) and state.contains(Atspi.StateType.SHOWING):
                 return True
-            if (match and press and node.get_role() == Atspi.Role.PUSH_BUTTON
+            role = node.get_role()
+            actionable = role == Atspi.Role.PUSH_BUTTON or (navigate and role == Atspi.Role.LINK)
+            if (match and (press or navigate) and actionable
                     and state.contains(Atspi.StateType.ENABLED) and node.get_component_iface()):
                 node.scroll_to(Atspi.ScrollType.ANYWHERE)
                 rect = node.get_extents(Atspi.CoordType.SCREEN)

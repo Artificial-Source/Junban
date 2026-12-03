@@ -19,7 +19,7 @@ try {
   let taskId = restoredId;
   if (!restoredId) {
     phase = "write from hosted Chromium";
-    const box = page.getByRole("textbox", { name: "Task", exact: true });
+    const box = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
     await box.fill(hostedTitle);
     await box.press("Enter");
     await page

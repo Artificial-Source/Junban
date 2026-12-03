@@ -4,7 +4,7 @@ Baseline: rewrite `bcedecb4608ce069c27a2069bbe8755eb4b1b140`; legacy behavior `5
 
 [Verified product gaps and decisions](rc-parity-gaps.md) correct the partial-coverage descriptions below. Each `G1`–`G8` is a repair group, not a severity or approval. `C` means baseline source/test coverage, `M` requires manual use, `G` means missing behavior, and `D` requires the referenced existing scope decision. There are 24 distinct product repair rows. Item 211 references 201; item 314 is release evidence, separate from app behavior. The source inventory also distinguishes narrower intentional exceptions within otherwise retained workflows.
 
-On either side `V/`=`src/ui/views/`, `U/`=`src/ui/components/`, `S/`=`src/ui/views/settings/`, `TB/`=`src/plugins/builtin/timeblocking/`; candidate `R/`=`crates/junban-server/src/`, `DB/`=`crates/junban-storage/src/`, `E/`=`tests/e2e/`; `F`, `W`, `N` are respectively `E/functional.spec.ts`, `E/workspace-quality.spec.ts`, `E/desktop-renderer.functional.spec.ts`. `EP`=`goals/rust-rewrite/execplan.md`. 
+On either side `V/`=`src/ui/views/`, `U/`=`src/ui/components/`, `S/`=`src/ui/views/settings/`, `TB/`=`src/plugins/builtin/timeblocking/`; candidate `R/`=`crates/junban-server/src/`, `DB/`=`crates/junban-storage/src/`, `E/`=`tests/e2e/`; `F`, `W`, `N` are respectively `E/functional.spec.ts`, `E/workspace-quality.spec.ts`, `E/desktop-renderer.functional.spec.ts`. `EP`=`goals/rust-rewrite/execplan.md`.
 
 Use two disposable profiles, two authenticated clients, a project with two sections, two labels, parent/child tasks, overdue/today/future/unscheduled/completed/cancelled examples and a timed recurring task. Run hosted first, then installed; repeat the interactive rows with keyboard only, at desktop and phone widths, light/dark/Nord, forced colors, reduced motion and 200% zoom. Record SHA, platform, actual result and screenshot/receipt separately per row. Never photograph connection fragments, provider keys or private paths.
 
@@ -96,7 +96,7 @@ Use two disposable profiles, two authenticated clients, a project with two secti
 - 211 Filters & Labels/saved filter views → row 201; same paths/test  
   **Existing check:** Follow saved deep link, delete from another tab, reload ⇒ valid results or true missing state; failing catalog read must not claim deletion  
   **Manual check:** M for read failures; G3 for management.  
-  **Baseline disposition:** 
+  **Baseline disposition:**
 - 212 Productivity [V/Stats.tsx, screenshots/stats-dark.png] → `/stats` [V/Stats.tsx]  
   **Existing check:** V/Stats.test.tsx # renders Rust-derived aggregates for the normal runtime route  
   **Manual check:** Record known completions/actual minutes on two days, select period ⇒ trend, count, time and streaks agree with seeded dates  

@@ -3625,15 +3625,12 @@ fn validate_persisted_host(
 pub async fn get_diagnostics(State(state): State<ServerState>) -> Json<DiagnosticsResponse> {
     Json(DiagnosticsResponse {
         entries: state.diagnostics.snapshot(),
-        counts: state
-            .service
-            .support_counts()
-            .await
-            .ok()
-            .map(|counts| crate::dto::SupportCountsDto {
+        counts: state.service.support_counts().await.ok().map(|counts| {
+            crate::dto::SupportCountsDto {
                 tasks: counts.tasks,
                 plugins: counts.plugins,
-            }),
+            }
+        }),
     })
 }
 

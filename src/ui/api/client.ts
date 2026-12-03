@@ -1540,6 +1540,7 @@ export function subscribeToEvents(
   options?: {
     resyncOnStart?: boolean;
     onConnected?: () => void;
+    onEpoch?: (epoch: string) => void;
     onCommit?: (event: CommittedEventDto, epoch: string) => void;
     onCheckpoint?: (epoch: string, revision: number) => void;
   },
@@ -1567,6 +1568,8 @@ export function subscribeToEvents(
       return null;
     }
     if (signal.aborted) return null;
+    // Fence obsolete forms before awaiting any list or settings refresh.
+    options?.onEpoch?.(sync.event_epoch);
     if (reason) await resync(all, reason);
     if (signal.aborted) return null;
     const revision = reason ? sync.revision : initialSince;

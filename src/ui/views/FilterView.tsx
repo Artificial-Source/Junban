@@ -24,7 +24,37 @@ interface FilterViewProps {
   onToggleTask: (id: string) => Promise<boolean>;
 }
 
-export function FilterView({
+export function FilterView(props: FilterViewProps) {
+  return (
+    <FilterCatalog>
+      <SavedFilterView {...props} />
+    </FilterCatalog>
+  );
+}
+
+export function FilterCatalog({ children }: { children: React.ReactNode }) {
+  const { catalog, catalogLoading, catalogError, refreshCatalog, settings } = useWorkspace();
+  if (settings?.workflow?.filters_enabled === false)
+    return <p>Filters &amp; Labels is turned off in Settings.</p>;
+  if (catalogError)
+    return (
+      <div role="alert" className="space-y-2 text-sm">
+        <p>Could not load filters and labels. {catalogError}</p>
+        <button className="rounded border border-border px-3 py-1.5" onClick={refreshCatalog}>
+          Retry
+        </button>
+      </div>
+    );
+  if (!catalog || catalogLoading)
+    return (
+      <p role="status" className="text-sm text-on-surface-muted">
+        Loading filters and labels…
+      </p>
+    );
+  return children;
+}
+
+function SavedFilterView({
   filterId,
   onSelectTask,
   selectedTaskId,

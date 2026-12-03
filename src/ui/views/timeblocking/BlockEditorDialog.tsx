@@ -23,7 +23,8 @@ export interface BlockEditorValues {
   date: string;
   start: string;
   end: string;
-  color: string;
+  timeZone?: string;
+  color: string | null;
   locked: boolean;
   taskId: string | null;
   projectId: string | null;

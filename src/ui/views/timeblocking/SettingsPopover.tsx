@@ -1,41 +1,40 @@
-/** Read-only overview of planning settings and calendar defaults. */
 import { Settings, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import {
-  DEFAULT_BLOCK_DURATION_MINUTES,
-  DEFAULT_GRID_INTERVAL_MINUTES,
-  DEFAULT_WORK_DAY_END,
-  DEFAULT_WORK_DAY_START,
-  normalizeCivilTime,
-} from "./timeblockingRange";
+import type { PatchSettingsRequest } from "../../api/client";
+import { civilTimeToMinutes } from "./timeblockingRange";
 
 interface SettingsPopoverProps {
   capacityMinutes: number | null;
-  workDayStart?: string;
-  workDayEnd?: string;
+  workDayStart: string;
+  workDayEnd: string;
+  columns: number;
+  gridInterval: number;
+  defaultDuration: number;
+  pending: boolean;
+  onSave: (patch: PatchSettingsRequest) => Promise<boolean>;
+  planning: NonNullable<PatchSettingsRequest["planning"]> | undefined;
   timeZone?: string | null;
   weekStart?: string | null;
 }
 
-function formatHourOption(time: string): string {
-  const [hRaw] = normalizeCivilTime(time).split(":");
-  const h = Number(hRaw);
-  if (h === 0) return "12:00 AM";
-  if (h < 12) return `${h}:00 AM`;
-  if (h === 12) return "12:00 PM";
-  return `${h - 12}:00 PM`;
-}
-
 export function SettingsPopover({
   capacityMinutes,
-  workDayStart = DEFAULT_WORK_DAY_START,
-  workDayEnd = DEFAULT_WORK_DAY_END,
+  workDayStart,
+  workDayEnd,
+  columns,
+  gridInterval,
+  defaultDuration,
+  pending,
+  onSave,
+  planning,
   timeZone,
   weekStart,
 }: SettingsPopoverProps) {
   const [open, setOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const [error, setError] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -46,6 +45,7 @@ export function SettingsPopover({
       if (event.key === "Escape") {
         event.preventDefault();
         setOpen(false);
+        trigger.current?.focus();
       }
     };
     document.addEventListener("mousedown", onPointer);
@@ -57,10 +57,15 @@ export function SettingsPopover({
   }, [open]);
 
   return (
-    <div className="relative">
+    <div className="relative" ref={popoverRef}>
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        ref={trigger}
+        disabled={!planning}
+        onClick={() => {
+          setError("");
+          setOpen((value) => !value);
+        }}
         className="rounded-md p-1.5 text-on-surface-secondary transition-colors hover:bg-surface-secondary"
         aria-label="Timeblocking settings"
         aria-expanded={open}
@@ -71,7 +76,6 @@ export function SettingsPopover({
       </button>
       {open && (
         <div
-          ref={popoverRef}
           role="dialog"
           aria-labelledby={titleId}
           className="absolute right-0 top-full z-50 mt-1 w-60 space-y-3 rounded-lg border border-border bg-surface p-3 shadow-lg"
@@ -83,41 +87,112 @@ export function SettingsPopover({
             </span>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                trigger.current?.focus();
+              }}
               className="rounded p-0.5 text-on-surface-muted hover:bg-surface-secondary"
               aria-label="Close settings"
             >
               <X size={14} />
             </button>
           </div>
-          <p className="text-[11px] text-on-surface-muted">
-            Change daily capacity and work hours in Settings → Essentials.
-          </p>
+          <form
+            className="space-y-2 text-xs"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!planning || pending) return;
+              const data = new FormData(event.currentTarget);
+              const start = civilTimeToMinutes(String(data.get("start")));
+              const end = civilTimeToMinutes(String(data.get("end")));
+              const endMinute = end === 0 ? 1440 : end;
+              if (start === null || endMinute === null || endMinute <= start) {
+                setError("Work end must be after work start.");
+                return;
+              }
+              const patch: PatchSettingsRequest = {};
+              if (
+                start !== civilTimeToMinutes(workDayStart) ||
+                endMinute !== civilTimeToMinutes(workDayEnd)
+              ) {
+                patch.planning = {
+                  ...planning,
+                  work_hours: { start_minute: start, end_minute: endMinute },
+                };
+              }
+              const choices = {
+                ...(Number(data.get("columns")) !== columns && {
+                  columns: Number(data.get("columns")),
+                }),
+                ...(Number(data.get("grid")) !== gridInterval && {
+                  grid_interval_minutes: Number(data.get("grid")),
+                }),
+                ...(Number(data.get("duration")) !== defaultDuration && {
+                  default_duration_minutes: Number(data.get("duration")),
+                }),
+              };
+              if (Object.keys(choices).length) patch.timeblocking = choices;
+              if (!Object.keys(patch).length || (await onSave(patch))) {
+                setOpen(false);
+                trigger.current?.focus();
+              } else setError("Settings could not be saved. Try again.");
+            }}
+          >
+            {(
+              [
+                ["Work start", "start", workDayStart],
+                ["Work end", "end", workDayEnd === "24:00" ? "00:00" : workDayEnd],
+              ] as const
+            ).map(([label, name, value]) => (
+              <label key={name} className="flex items-center justify-between gap-2">
+                {label}
+                <input
+                  type="time"
+                  name={name}
+                  defaultValue={value}
+                  required
+                  className="rounded border border-border bg-surface px-1"
+                  data-testid={`tb-setting-${name}`}
+                />
+              </label>
+            ))}
+            {(
+              [
+                ["Columns", "columns", columns, [1, 2, 3, 4, 5, 6, 7]],
+                ["Grid interval", "grid", gridInterval, [15, 30, 60]],
+                ["Default duration", "duration", defaultDuration, [15, 30, 45, 60, 90, 120]],
+              ] as const
+            ).map(([label, name, value, options]) => (
+              <label key={name} className="flex items-center justify-between gap-2">
+                {label}
+                <select
+                  name={name}
+                  defaultValue={value}
+                  className="rounded border border-border bg-surface px-1"
+                  data-testid={`tb-setting-${name}`}
+                >
+                  {options.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                      {name === "columns" ? "" : " min"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            {error && (
+              <p role="alert" className="text-error">
+                {error}
+              </p>
+            )}
+            <button
+              disabled={pending}
+              className="rounded bg-accent-action px-2 py-1 text-on-accent-action"
+            >
+              Save settings
+            </button>
+          </form>
           <dl className="space-y-2 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-on-surface-secondary">Work start</dt>
-              <dd className="text-on-surface" data-testid="tb-setting-start">
-                {formatHourOption(workDayStart)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-on-surface-secondary">Work end</dt>
-              <dd className="text-on-surface" data-testid="tb-setting-end">
-                {formatHourOption(workDayEnd)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-on-surface-secondary">Grid interval</dt>
-              <dd className="text-on-surface" data-testid="tb-setting-grid">
-                {DEFAULT_GRID_INTERVAL_MINUTES} min
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-on-surface-secondary">Default duration</dt>
-              <dd className="text-on-surface" data-testid="tb-setting-duration">
-                {DEFAULT_BLOCK_DURATION_MINUTES} min
-              </dd>
-            </div>
             <div className="flex items-center justify-between gap-2">
               <dt className="text-on-surface-secondary">Daily capacity</dt>
               <dd className="text-on-surface" data-testid="tb-setting-capacity">

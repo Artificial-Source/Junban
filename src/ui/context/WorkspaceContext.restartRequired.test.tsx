@@ -151,7 +151,7 @@ describe("WorkspaceContext enterRestartRequired", () => {
   });
 
   it("clears the banner, disables the stream, and ignores late terminal errors on restart", async () => {
-    let enterRestartRequired!: () => void;
+    let enterRestartRequired!: (reason: string) => void;
 
     function Probe() {
       const ws = useWorkspace();
@@ -175,7 +175,7 @@ describe("WorkspaceContext enterRestartRequired", () => {
 
     const handlerBefore = terminalErrorHandler;
     act(() => {
-      enterRestartRequired();
+      enterRestartRequired("Restore rolled back. Restart Junban.");
     });
 
     // State clears immediately; subscription effect tears down on restartRequired.
@@ -194,5 +194,10 @@ describe("WorkspaceContext enterRestartRequired", () => {
 
     // No reconnect/resubscribe after restart-required cutover.
     expect(subscribeToEventsMock).toHaveBeenCalledTimes(1);
+    function ReturningTab() {
+      return createElement("p", null, useWorkspace().restartReason);
+    }
+    mount(createElement(ReturningTab));
+    expect(container.textContent).toBe("Restore rolled back. Restart Junban.");
   });
 });

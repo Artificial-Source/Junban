@@ -19,14 +19,19 @@ use junban_app::{
     TimeBlockPatch, TimeBlockRangePatch,
 };
 use junban_domain::{
-    AI_CONTEXT_MEMORIES_MAX, AppSettings, CivilTimeRange, MAX_ENTITY_NAME_CHARS,
-    MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId, ProjectView, SortOrder, Tag, Task,
-    TaskDraft, TaskQuery, TaskSort, TaskStatus, TimeBlockDraft, TimeZoneName, WorkHours,
-    parse_filter,
+    AI_CONTEXT_MEMORIES_MAX, AppSettings, CivilTimeRange, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK,
+    OperationId, ProjectView, SortOrder, Tag, Task, TaskDraft, TaskQuery, TaskSort, TaskStatus,
+    TimeBlockDraft, TimeZoneName, WorkHours, parse_filter,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+use crate::schedule_preview::{DaySchedule, minutes_to_time, occupied_intervals_for_day};
+#[cfg(test)]
+use crate::schedule_preview::{clamp_and_merge_intervals, find_gap_for_duration};
+#[cfg(test)]
+use junban_domain::MAX_ENTITY_NAME_CHARS;
 
 use crate::ai_tool_registry::{
     AI_TOOL_AUTO_SCHEDULE_BLOCKS_MAX, AI_TOOL_COMPOSITE_CREATE_MAX, AI_TOOL_DEFAULT_COLOR,
@@ -1866,44 +1871,19 @@ async fn exec_schedule_preview<R: Repository, E: EventSink>(
         Ok(page) => page,
         Err(error) => return map_app_error(tool, error),
     };
-    let occupied = occupied_intervals_for_day(date, &page.blocks, &page.slots, work_hours);
-    let day_start = minutes_to_time(work_hours.start_minute);
-    let day_end = minutes_to_time(work_hours.end_minute);
-    let mut cursor = day_start;
-    let mut proposed = Vec::new();
-    let focus = if reschedule {
-        // Prefer overdue + focus for reschedule preview.
-        let mut tasks = plan.overdue_tasks.clone();
-        for task in &plan.focus_tasks {
-            if !tasks.iter().any(|existing| existing.id == task.id) {
-                tasks.push(task.clone());
-            }
-        }
-        tasks
+    let overdue = if reschedule {
+        plan.overdue_tasks.as_slice()
     } else {
-        plan.focus_tasks.clone()
+        &[]
     };
-    let zone_name = ctx.zone_name();
-    for task in focus.iter().take(AI_TOOL_AUTO_SCHEDULE_BLOCKS_MAX) {
-        let minutes = task
-            .estimated_minutes
-            .map(|value| value.get())
-            .unwrap_or(30)
-            .clamp(15, 240);
-        let Some((start, end)) = find_gap_for_duration(cursor, day_end, minutes, &occupied) else {
-            break;
-        };
-        proposed.push(json!({
-            "task_id": task.id.to_string(),
-            "title": truncate_entity_title(task.title.as_str()),
-            "date": date.to_string(),
-            "start": start.to_string(),
-            "end": end.to_string(),
-            "time_zone": zone_name.as_str(),
-            "estimated_minutes": minutes,
-        }));
-        cursor = end;
-    }
+    let mut schedule = DaySchedule::new(date, work_hours, &page);
+    schedule.fill(
+        overdue.iter().chain(&plan.focus_tasks),
+        ctx.zone_name().as_str(),
+        30,
+        AI_TOOL_AUTO_SCHEDULE_BLOCKS_MAX,
+    );
+    let proposed = schedule.blocks;
     ToolResultEnvelope::success(
         tool,
         json!({
@@ -2136,111 +2116,6 @@ async fn exec_apply_auto_schedule_day<R: Repository, E: EventSink>(
             "count": args.blocks.len(),
         }),
     )
-}
-
-fn truncate_entity_title(raw: &str) -> String {
-    raw.chars().take(MAX_ENTITY_NAME_CHARS).collect()
-}
-
-fn minutes_to_time(minute: u16) -> Time {
-    Time::constant((minute / 60) as i8, (minute % 60) as i8, 0, 0)
-}
-
-fn time_to_minutes(time: Time) -> u32 {
-    time.hour() as u32 * 60 + time.minute() as u32
-}
-
-/// Combine authoritative blocks and slots into clamped, merged occupied intervals.
-fn occupied_intervals_for_day(
-    date: Date,
-    blocks: &[junban_domain::TimeBlock],
-    slots: &[junban_domain::TimeSlot],
-    work_hours: WorkHours,
-) -> Vec<(Time, Time)> {
-    let window_start = minutes_to_time(work_hours.start_minute);
-    let window_end = minutes_to_time(work_hours.end_minute);
-    let mut raw = Vec::new();
-    for block in blocks {
-        if block.range.date == date {
-            raw.push((block.range.start, block.range.end));
-        }
-    }
-    for slot in slots {
-        if slot.range.date == date {
-            raw.push((slot.range.start, slot.range.end));
-        }
-    }
-    clamp_and_merge_intervals(raw, window_start, window_end)
-}
-
-fn clamp_and_merge_intervals(
-    mut intervals: Vec<(Time, Time)>,
-    window_start: Time,
-    window_end: Time,
-) -> Vec<(Time, Time)> {
-    let mut clamped = Vec::new();
-    for (start, end) in intervals.drain(..) {
-        let start = if start < window_start {
-            window_start
-        } else {
-            start
-        };
-        let end = if end > window_end { window_end } else { end };
-        if start < end {
-            clamped.push((start, end));
-        }
-    }
-    clamped.sort_by_key(|(start, end)| (time_to_minutes(*start), time_to_minutes(*end)));
-    let mut merged = Vec::new();
-    for (start, end) in clamped {
-        if let Some((_, last_end)) = merged.last_mut() {
-            // Adjacent or overlapping intervals merge so availability is continuous.
-            if start <= *last_end {
-                if end > *last_end {
-                    *last_end = end;
-                }
-                continue;
-            }
-        }
-        merged.push((start, end));
-    }
-    merged
-}
-
-/// Choose the first gap at/after `cursor` large enough for the whole duration.
-fn find_gap_for_duration(
-    cursor: Time,
-    day_end: Time,
-    duration_minutes: u32,
-    occupied: &[(Time, Time)],
-) -> Option<(Time, Time)> {
-    let mut start = cursor;
-    loop {
-        if start >= day_end {
-            return None;
-        }
-        let start_m = time_to_minutes(start);
-        let end_m = start_m + duration_minutes;
-        let day_end_m = time_to_minutes(day_end);
-        if end_m > day_end_m {
-            return None;
-        }
-        let end = minutes_to_time(end_m as u16);
-        // Overlap if any occupied interval intersects [start, end).
-        if let Some((_, occ_end)) = occupied
-            .iter()
-            .copied()
-            .find(|(occ_start, occ_end)| *occ_start < end && *occ_end > start)
-        {
-            start = if occ_end > start { occ_end } else { start };
-            // Guard against zero-progress loops on degenerate data.
-            if time_to_minutes(start) <= start_m {
-                start = minutes_to_time((start_m + 1) as u16);
-            }
-            continue;
-        }
-        return Some((start, end));
-    }
 }
 
 fn free_intervals_from_occupied(

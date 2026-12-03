@@ -16,6 +16,8 @@ This is a **material distribution hold**. Before release the owner must decide w
 
 The [dependency audit](codebase-audit/dependencies.md) separates these embedded files from root and guest advisories, first-party metadata, optional runtime loading and build-only tools.
 
+Recipients can inspect [`licenses/NOTICE.txt`](../../../public/licenses/NOTICE.txt) and the accompanying [pinned source index](../../../public/licenses/sources.json) in the hosted renderer and packaged `dist/`. The offline packaging check rejects a missing notice or a substituted binary, even if both the fresh and packaged trees contain the same mistake. The optional maintainer command `python3 scripts/desktop-package/third_party_sources.py collect DIRECTORY` downloads five digest-checked archives without extracting or executing them; those files are **not** a complete source offer. The package build, install and normal startup never call that command.
+
 ## What co-change actually measured
 
 The [baseline](codebase-audit/before/README.md) found 3,133 pairs above the [historical co-change cutoff](codebase-audit/before/cochange-hotspots.tsv). For each pair, count joint commits that touched at most ten paths in the frozen 930-file handwritten population; use the same first-parent diffs and count each path once per commit. This is a way to separate repeated focused edits from large landings, not a second refactor threshold.

@@ -1,6 +1,8 @@
 # Release candidate rehearsal
 
-**Final frozen product:** `d2e26517f669e24dd71942041e666b76b98d5d51` on [PR #38](https://github.com/Artificial-Source/Junban/pull/38), stacked on `wave-4-product` at `788d58c4a0770e5996fb2b5311ccf58c4fe730cd`. The [final affected-row rehearsal](rc-hardening/d2e26517f6/README.md) observed all five final fixes across production browser, Rust, component and installed native checks. It did not repeat the broader local gates described below. The open read-only memory exception, 320×240 late-nudge clipping and physical-session observations remain release limits.
+**CI repair freeze:** `fbaf173e5dc45f3a36fe2f5e276d2a3943afb749` on [PR #38](https://github.com/Artificial-Source/Junban/pull/38), stacked on `wave-4-product`. The [affected-row rehearsal](rc-hardening/d2e26517f6/README.md) observed the five final review repairs on `d2e26517f6`; the broader local gates below ran on `2b603c7a80`. Neither run is credited to later code. The open read-only memory exception, 320×240 late-nudge clipping and physical-session observations remain release limits.
+
+On `d2e26517f6`, [ordinary CI](https://github.com/Artificial-Source/Junban/actions/runs/47131377913) passed 9/13. Two evidence tables needed formatting. A nudge covered **Skip** in Focus Mode at 390 px; nudges now wait until Focus Mode closes. CLI discovery now distinguishes a one-shot command from a shared owner: a losing contender reports `profile_busy` rather than attaching during shutdown, while desktop startup retains bounded rediscovery. For the [Windows composition timeout](https://github.com/Artificial-Source/Junban/actions/runs/47131377913/job/144341697126): **debug-build call latency on a slow runner, suspected; per-call timings added**. Both sides of production composition now use release builds. Invocation deadlines are unchanged; a slow individual call is not excused as runner slowness.
 
 ## Full local rehearsal (`2b603c7a80`)
 

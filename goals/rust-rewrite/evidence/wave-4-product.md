@@ -47,6 +47,18 @@ On 2026-12-03 UTC, the Intel Core i9-10850K host (20 logical CPUs, Linux 7.0.0-4
 
 The [three paired Chromium/MCP samples](product-measurements/paired.json) show a cost the server memory figures do not: the connection screen gained 45,508 bytes and Today gained 45,510 bytes, with no extra transfer on opening Quick Add. The task-row subtrees stayed at 700/1,400 DOM nodes for 100/200 rows; the whole document gained 35 nodes in both cases. MCP `tools/list` increased from 573,795 to 579,314 bytes for the same 75 scoped tools. These are transfer and DOM costs, not resident server memory.
 
+### Five requests using only MCP
+
+On December 3 (UTC), five fresh GPT agents each received one natural-language request, the relay protocol and one scoped endpoint. They had no repository, CLI, direct HTTP, skill or task-specific tool hints. All five returned answers; all 36 tool calls matched their endpoint traces in order and arguments, without errors. An independent read-only principal then checked each disposable profile:
+
+- **Exact day** (4 requests, no writes): returned only “Review Q4 notes” and “Order printer paper”, excluding overdue tasks. No task changed.
+- **Reschedule overdue** (7 requests, 1 write): moved only the two overdue pending tasks to December 4. Six other rows, including overdue completed and cancelled tasks, were unchanged.
+- **Recurrence** (4 requests, 1 write): created one “Water office plants” task starting Monday, December 7, with `every 2 weeks`. The similarly named lobby task was unchanged.
+- **Project and tag** (14 requests, 4 writes): created Finance and tax, filed the exact receipt task, and preserved its existing work tag, due date and status. The similarly named 2024 task was unchanged.
+- **First reminder** (7 requests, 1 write): the Northwind invoice went from zero reminders to one pending at `2026-12-04T10:00:00Z`, without moving its December 8 due date. The Contoso invoice was unchanged.
+
+The official Python SDK 2.3.0 negotiated MCP `2026-07-28` with the optimized stdio server. The verifier checked server, CLI and MCP hashes against the table above before and after the trial. A provisional launch with shared stdin was discarded; none of its requests or results count here.
+
 ## User-facing contracts
 
 - **Capture and confirmation:** preview offsets address the exact untrimmed input in UTF-16; plain parser callers receive neither offsets nor a sampled date unless requested. The preview's relative dates and `as_of_date` use the same owner clock sample. A confirmed mutation, not a network write or a list refresh, authorizes Undo. A UI-controlled replay sends its original body, operation ID and event epoch; admission checks the epoch inside the owner's restore barrier. A changed profile must not consume the old idempotency key or create the task there. Notifications can link to the canonical destination; native and hosted paths differ, the destination does not.

@@ -249,9 +249,11 @@ test.describe("external signed plugins", () => {
       await expect(page.getByText(/^Junban couldn't confirm the change\./)).toHaveCount(0);
       await page.getByRole("button", { name: "Close settings" }).click();
       const panel = pluginPanel(page, pluginId);
-      await expect(
-        panel.getByText(countText.replace("{count}", "9"), { exact: true }),
-      ).toBeVisible();
+      const expected = countText
+        .replace("{count}", "9")
+        .replace("{from}", from)
+        .replace("{before}", before);
+      await expect(panel.getByText(expected, { exact: true })).toBeVisible();
       await expect(panel).toContainText(from);
       await expect(panel).toContainText(before);
       await test.info().attach(`${stem}-visible.png`, {

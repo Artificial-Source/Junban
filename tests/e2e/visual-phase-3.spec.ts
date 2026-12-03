@@ -748,7 +748,10 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
     timeout: 10_000,
   });
   await settle(page);
-  await expect(page).toHaveScreenshot("stats-smart-nudge-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "stats-smart-nudge-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 11: Timeblocking Day with slots — desktop light ───────────────────

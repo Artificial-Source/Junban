@@ -147,19 +147,33 @@ test("axe: 320x240 representative check has no serious/critical violations", asy
   expect(serious, `${JSON.stringify(serious, null, 2)}`).toHaveLength(0);
 });
 
-test("keyboard: skip link is focusable and functional", async ({ page }) => {
+test("keyboard: navigation and skip focus main; the next control keeps its visible focus", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
 
-  // Tab to focus the skip link
-  await page.keyboard.press("Tab");
+  const main = page.getByRole("main");
+  await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "none");
+  await expect(main).toHaveCSS("box-shadow", "none");
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await expect(skipLink).toBeVisible();
   await skipLink.press("Enter");
 
-  // Main content should be focused
-  const main = page.locator("#main-content");
+  // The skip target remains a keyboard landmark without framing the entire workspace.
   await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "none");
+  await expect(main).toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Tab");
+  const control = main.locator(":is(button, input, a[href]):focus-visible");
+  await expect(control).toBeVisible();
+  expect(
+    await control.evaluate((element) => {
+      const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(element);
+      return (outlineStyle !== "none" && parseFloat(outlineWidth) > 0) || boxShadow !== "none";
+    }),
+  ).toBe(true);
 });
 
 test("keyboard: task input is focusable and operable", async ({ page }) => {

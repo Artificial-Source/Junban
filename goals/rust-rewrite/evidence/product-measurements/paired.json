@@ -1,5 +1,5 @@
 {
-  "date_utc": "2026-12-03T04:04:08.188Z",
+  "date_utc": "2026-12-03T04:25:52.629Z",
   "evidence_status": "matched_observation",
   "host": {
     "os": "Linux",
@@ -579,9 +579,9 @@
             "owner_direct_children": 0
           },
           "today": {
-            "total_completed_encoded_bytes": 879933,
+            "total_completed_encoded_bytes": 879937,
             "same_origin_static_encoded_bytes": 863990,
-            "same_origin_api_encoded_bytes": 15943,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
@@ -631,9 +631,9 @@
             "owner_direct_children": 0
           },
           "quick_add_cumulative": {
-            "total_completed_encoded_bytes": 879933,
+            "total_completed_encoded_bytes": 879937,
             "same_origin_static_encoded_bytes": 863990,
-            "same_origin_api_encoded_bytes": 15943,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
@@ -705,52 +705,52 @@
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 13279232
+            "pid_rss_bytes": 13115392
           },
           "first_list": {
             "stdout_bytes": 573795,
-            "pid_rss_bytes": 36704256
+            "pid_rss_bytes": 35799040
           },
           "repeated_list": [
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37183488
+              "pid_rss_bytes": 36278272
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37183488
+              "pid_rss_bytes": 36278272
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 37187584
+              "pid_rss_bytes": 36282368
             }
           ],
           "tools": [
@@ -1001,52 +1001,52 @@
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 12943360
+            "pid_rss_bytes": 12963840
           },
           "first_list": {
             "stdout_bytes": 573795,
-            "pid_rss_bytes": 36016128
+            "pid_rss_bytes": 36036608
           },
           "repeated_list": [
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36495360
+              "pid_rss_bytes": 36515840
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36495360
+              "pid_rss_bytes": 36515840
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36499456
+              "pid_rss_bytes": 36519936
             }
           ],
           "tools": [
@@ -1297,52 +1297,52 @@
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 13107200
+            "pid_rss_bytes": 12746752
           },
           "first_list": {
             "stdout_bytes": 573795,
-            "pid_rss_bytes": 36179968
+            "pid_rss_bytes": 35823616
           },
           "repeated_list": [
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36659200
+              "pid_rss_bytes": 36302848
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36659200
+              "pid_rss_bytes": 36302848
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573795,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             },
             {
               "stdout_bytes": 573796,
-              "pid_rss_bytes": 36663296
+              "pid_rss_bytes": 36306944
             }
           ],
           "tools": [
@@ -1428,7 +1428,7 @@
   },
   "candidate": {
     "provenance": {
-      "revision": "2097f0fa9387c47e4427c3c07927fc521fced907",
+      "revision": "9bd37c97e4eae92624556ead349010d2833d78e3",
       "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
       "cargo_lock_sha256": "3ac2250d3fe22af644d1d3e5c940693940a7049dc28c4116571985bb8d9c4a7a",
       "pnpm_lock_sha256": "8b259a00dac757df2c0cf684a586a0fdfddda87522c9e118a09dc40fd9344eb3",
@@ -1438,15 +1438,15 @@
       }
     },
     "graph": {
-      "manifest_sha256": "b8210c1144820e155434772e849ae4201f59eb85b5c2fe4610b6705103023148",
+      "manifest_sha256": "a77733ef6e3fbe85848861ac4e30061b5b22d333f16af0120bbfe8195d283653",
       "initial": {
-        "raw_bytes": 904702,
-        "gzip_bytes": 230998,
+        "raw_bytes": 905428,
+        "gzip_bytes": 231282,
         "artifacts": [
           {
-            "file": "assets/main-B4LwiJru.js",
-            "raw_bytes": 541723,
-            "gzip_bytes": 134087
+            "file": "assets/main-DELFdO33.js",
+            "raw_bytes": 542422,
+            "gzip_bytes": 134354
           },
           {
             "file": "assets/rolldown-runtime-COiEfhsA.js",
@@ -1454,55 +1454,55 @@
             "gzip_bytes": 627
           },
           {
-            "file": "assets/src-BojbJ9r1.css",
-            "raw_bytes": 107283,
-            "gzip_bytes": 17444
-          },
-          {
-            "file": "assets/src-JRyadPih.js",
+            "file": "assets/src-CPSb3tZ9.js",
             "raw_bytes": 253621,
             "gzip_bytes": 78387
           },
           {
+            "file": "assets/src-DxJp-6t4.css",
+            "raw_bytes": 107310,
+            "gzip_bytes": 17459
+          },
+          {
             "file": "index.html",
             "raw_bytes": 959,
-            "gzip_bytes": 453
+            "gzip_bytes": 455
           }
         ]
       },
       "optional": {
-        "raw_bytes": 53226604,
-        "gzip_bytes": 19944671,
+        "raw_bytes": 53225997,
+        "gzip_bytes": 19944491,
         "artifacts": [
           {
-            "file": "assets/AIChatRoute-DN_yKXoF.js",
-            "raw_bytes": 115525,
-            "gzip_bytes": 32717
+            "file": "assets/AIChatRoute-BDK11Tnv.js",
+            "raw_bytes": 114912,
+            "gzip_bytes": 32516
           },
           {
-            "file": "assets/AiTab-BdANBEKN.js",
+            "file": "assets/AiTab-pjsKCNQz.js",
             "raw_bytes": 16677,
-            "gzip_bytes": 4870
+            "gzip_bytes": 4874
           },
           {
-            "file": "assets/MarkdownPreview-Bj-MQRMP.js",
+            "file": "assets/MarkdownPreview-CzrIn3D2.js",
             "raw_bytes": 2375,
-            "gzip_bytes": 940
+            "gzip_bytes": 941
           },
           {
-            "file": "assets/PluginBrowser-CvweevKO.js",
+            "file": "assets/PluginBrowser-CV2q93nP.js",
             "raw_bytes": 14799,
-            "gzip_bytes": 4514
+            "gzip_bytes": 4513
           },
           {
-            "file": "assets/PluginsTab-D6Wx30iy.js",
-            "raw_bytes": 28346,
-            "gzip_bytes": 7860
+            "file": "assets/PluginsTab-CXWVgzEB.js",
+            "raw_bytes": 28351,
+            "gzip_bytes": 7861
           },
           {
-            "file": "assets/VoiceTab-nyOO6Yol.js",
-            "raw_bytes": 25122,
-            "gzip_bytes": 6913
+            "file": "assets/VoiceTab-Dr5gUMzy.js",
+            "raw_bytes": 25123,
+            "gzip_bytes": 6914
           },
           {
             "file": "assets/__vite-browser-external-wwA6K3d-.js",
@@ -1510,9 +1510,9 @@
             "gzip_bytes": 108
           },
           {
-            "file": "assets/configure-transformers-D5Ix2DK8.js",
+            "file": "assets/configure-transformers-DEf_crXH.js",
             "raw_bytes": 463,
-            "gzip_bytes": 323
+            "gzip_bytes": 322
           },
           {
             "file": "assets/core-CwBWH9_g.js",
@@ -1525,9 +1525,9 @@
             "gzip_bytes": 116114
           },
           {
-            "file": "assets/download-Bvkl9WP4.js",
+            "file": "assets/download-DRUnhY1d.js",
             "raw_bytes": 259,
-            "gzip_bytes": 211
+            "gzip_bytes": 213
           },
           {
             "file": "assets/event-BPUXyo88.js",
@@ -1545,44 +1545,44 @@
             "gzip_bytes": 1614
           },
           {
-            "file": "assets/lib-AjbT_TUE.js",
+            "file": "assets/lib-B7ZL_odj.js",
             "raw_bytes": 153654,
-            "gzip_bytes": 45230
+            "gzip_bytes": 45231
           },
           {
-            "file": "assets/load-kokoro-BGw-H2jN.js",
+            "file": "assets/load-kokoro-BgfHZyHN.js",
             "raw_bytes": 2841,
             "gzip_bytes": 1319
           },
           {
-            "file": "assets/load-piper-Ct0CcyvW.js",
+            "file": "assets/load-piper-w7swBvIQ.js",
             "raw_bytes": 2501,
-            "gzip_bytes": 1160
+            "gzip_bytes": 1163
           },
           {
-            "file": "assets/load-vad-7E9SXu0G.js",
+            "file": "assets/load-vad-BKezUEUj.js",
             "raw_bytes": 688,
-            "gzip_bytes": 376
+            "gzip_bytes": 379
           },
           {
-            "file": "assets/load-whisper-DFA3TawJ.js",
+            "file": "assets/load-whisper-Cem0N0UJ.js",
             "raw_bytes": 1721,
-            "gzip_bytes": 864
+            "gzip_bytes": 865
           },
           {
-            "file": "assets/loader-circle-CSEguLmr.js",
+            "file": "assets/loader-circle-DyPtG3fN.js",
             "raw_bytes": 192,
-            "gzip_bytes": 181
+            "gzip_bytes": 182
           },
           {
-            "file": "assets/local-BY5I-ZJW.js",
+            "file": "assets/local-DuI5TkAm.js",
             "raw_bytes": 11419,
-            "gzip_bytes": 3932
+            "gzip_bytes": 3931
           },
           {
-            "file": "assets/local-adapters-uzrQqKvJ.js",
+            "file": "assets/local-adapters-Bo04QGV1.js",
             "raw_bytes": 9594,
-            "gzip_bytes": 3150
+            "gzip_bytes": 3147
           },
           {
             "file": "assets/manifest--hslZIxP.js",
@@ -1590,9 +1590,9 @@
             "gzip_bytes": 3159
           },
           {
-            "file": "assets/microphone-BAxBnT55.js",
+            "file": "assets/microphone-BpIVlhcY.js",
             "raw_bytes": 4144,
-            "gzip_bytes": 1597
+            "gzip_bytes": 1599
           },
           {
             "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
@@ -1645,9 +1645,9 @@
             "gzip_bytes": 23954
           },
           {
-            "file": "assets/piper-tts-web-K0RXOP8h.js",
+            "file": "assets/piper-tts-web-CXQW_Qqy.js",
             "raw_bytes": 15649,
-            "gzip_bytes": 5010
+            "gzip_bytes": 5011
           },
           {
             "file": "assets/piper.worker-CElM_A7A.js",
@@ -1680,9 +1680,9 @@
             "gzip_bytes": 5614
           },
           {
-            "file": "assets/same-origin-assets-lumV5lv_.js",
+            "file": "assets/same-origin-assets-ztFSxkbR.js",
             "raw_bytes": 1242,
-            "gzip_bytes": 452
+            "gzip_bytes": 453
           },
           {
             "file": "assets/silero_vad_v5-DTO5FgpV.js",
@@ -1700,19 +1700,19 @@
             "gzip_bytes": 145817
           },
           {
-            "file": "assets/transport-6CK_Xj8R.js",
+            "file": "assets/transport-BoCyBHsV.js",
             "raw_bytes": 18044,
-            "gzip_bytes": 5028
+            "gzip_bytes": 5030
           },
           {
-            "file": "assets/useAiConfigController-ErX-DVp6.js",
+            "file": "assets/useAiConfigController-BYvQXEL1.js",
             "raw_bytes": 8107,
-            "gzip_bytes": 3034
+            "gzip_bytes": 3035
           },
           {
-            "file": "assets/vad-loader-6jK1ZazJ.js",
+            "file": "assets/vad-loader-JYVqOl_B.js",
             "raw_bytes": 817,
-            "gzip_bytes": 478
+            "gzip_bytes": 480
           },
           {
             "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
@@ -1733,12 +1733,12 @@
       },
       "voice": {
         "raw_bytes": 54825513,
-        "gzip_bytes": 20712745,
+        "gzip_bytes": 20712754,
         "artifacts": [
           {
-            "file": "assets/configure-transformers-D5Ix2DK8.js",
+            "file": "assets/configure-transformers-DEf_crXH.js",
             "raw_bytes": 463,
-            "gzip_bytes": 323
+            "gzip_bytes": 322
           },
           {
             "file": "assets/kokoro-B-PNQoaf.js",
@@ -1756,7 +1756,7 @@
             "gzip_bytes": 1614
           },
           {
-            "file": "assets/load-kokoro-BGw-H2jN.js",
+            "file": "assets/load-kokoro-BgfHZyHN.js",
             "raw_bytes": 2841,
             "gzip_bytes": 1319
           },
@@ -1771,24 +1771,24 @@
             "gzip_bytes": 6021
           },
           {
-            "file": "assets/load-piper-Ct0CcyvW.js",
+            "file": "assets/load-piper-w7swBvIQ.js",
             "raw_bytes": 2501,
-            "gzip_bytes": 1160
+            "gzip_bytes": 1163
           },
           {
-            "file": "assets/load-vad-7E9SXu0G.js",
+            "file": "assets/load-vad-BKezUEUj.js",
             "raw_bytes": 688,
-            "gzip_bytes": 376
+            "gzip_bytes": 379
+          },
+          {
+            "file": "assets/load-whisper-Cem0N0UJ.js",
+            "raw_bytes": 1721,
+            "gzip_bytes": 865
           },
           {
             "file": "assets/load-whisper-CqnTfNxj.js",
             "raw_bytes": 16144,
             "gzip_bytes": 6386
-          },
-          {
-            "file": "assets/load-whisper-DFA3TawJ.js",
-            "raw_bytes": 1721,
-            "gzip_bytes": 864
           },
           {
             "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
@@ -1851,9 +1851,9 @@
             "gzip_bytes": 23954
           },
           {
-            "file": "assets/piper-tts-web-K0RXOP8h.js",
+            "file": "assets/piper-tts-web-CXQW_Qqy.js",
             "raw_bytes": 15649,
-            "gzip_bytes": 5010
+            "gzip_bytes": 5011
           },
           {
             "file": "assets/piper-tts-web-v_nXYUsY.js",
@@ -1911,9 +1911,9 @@
             "gzip_bytes": 137217
           },
           {
-            "file": "assets/vad-loader-6jK1ZazJ.js",
+            "file": "assets/vad-loader-JYVqOl_B.js",
             "raw_bytes": 817,
-            "gzip_bytes": 478
+            "gzip_bytes": 480
           },
           {
             "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
@@ -1933,8 +1933,8 @@
         "as_of_date": "2026-12-03",
         "frontend": {
           "connection": {
-            "total_completed_encoded_bytes": 909516,
-            "same_origin_static_encoded_bytes": 909516,
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
             "same_origin_api_encoded_bytes": 0,
             "static_assets": [
               [
@@ -1942,20 +1942,20 @@
                 1669
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -1972,29 +1972,29 @@
             "owner_direct_children": 0
           },
           "today": {
-            "total_completed_encoded_bytes": 925443,
-            "same_origin_static_encoded_bytes": 909498,
-            "same_origin_api_encoded_bytes": 15945,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2024,29 +2024,29 @@
             "owner_direct_children": 0
           },
           "quick_add_cumulative": {
-            "total_completed_encoded_bytes": 925443,
-            "same_origin_static_encoded_bytes": 909498,
-            "same_origin_api_encoded_bytes": 15945,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2085,65 +2085,65 @@
               "rows": 100,
               "row_elements": 700,
               "main_elements": 2425,
-              "document_elements": 2633
+              "document_elements": 2651
             },
             "two_pages": {
               "rows": 200,
               "row_elements": 1400,
               "main_elements": 4825,
-              "document_elements": 5033
+              "document_elements": 5051
             }
           }
         },
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 10510336
+            "pid_rss_bytes": 10539008
           },
           "first_list": {
             "stdout_bytes": 579314,
-            "pid_rss_bytes": 33562624
+            "pid_rss_bytes": 33480704
           },
           "repeated_list": [
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34099200
+              "pid_rss_bytes": 34017280
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34099200
+              "pid_rss_bytes": 34017280
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34099200
+              "pid_rss_bytes": 34017280
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34103296
+              "pid_rss_bytes": 34021376
             }
           ],
           "tools": [
@@ -2229,8 +2229,8 @@
         "as_of_date": "2026-12-03",
         "frontend": {
           "connection": {
-            "total_completed_encoded_bytes": 909516,
-            "same_origin_static_encoded_bytes": 909516,
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
             "same_origin_api_encoded_bytes": 0,
             "static_assets": [
               [
@@ -2238,20 +2238,20 @@
                 1669
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2268,29 +2268,29 @@
             "owner_direct_children": 0
           },
           "today": {
-            "total_completed_encoded_bytes": 925441,
-            "same_origin_static_encoded_bytes": 909498,
-            "same_origin_api_encoded_bytes": 15943,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2320,29 +2320,29 @@
             "owner_direct_children": 0
           },
           "quick_add_cumulative": {
-            "total_completed_encoded_bytes": 925441,
-            "same_origin_static_encoded_bytes": 909498,
-            "same_origin_api_encoded_bytes": 15943,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
                 "/today",
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2381,65 +2381,65 @@
               "rows": 100,
               "row_elements": 700,
               "main_elements": 2425,
-              "document_elements": 2633
+              "document_elements": 2651
             },
             "two_pages": {
               "rows": 200,
               "row_elements": 1400,
               "main_elements": 4825,
-              "document_elements": 5033
+              "document_elements": 5051
             }
           }
         },
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 10797056
+            "pid_rss_bytes": 10579968
           },
           "first_list": {
             "stdout_bytes": 579314,
-            "pid_rss_bytes": 33693696
+            "pid_rss_bytes": 33476608
           },
           "repeated_list": [
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34177024
+              "pid_rss_bytes": 34025472
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34177024
+              "pid_rss_bytes": 34025472
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34177024
+              "pid_rss_bytes": 34025472
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 34181120
+              "pid_rss_bytes": 34029568
             }
           ],
           "tools": [
@@ -2525,8 +2525,8 @@
         "as_of_date": "2026-12-03",
         "frontend": {
           "connection": {
-            "total_completed_encoded_bytes": 909516,
-            "same_origin_static_encoded_bytes": 909516,
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
             "same_origin_api_encoded_bytes": 0,
             "static_assets": [
               [
@@ -2534,20 +2534,20 @@
                 1669
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2564,8 +2564,8 @@
             "owner_direct_children": 0
           },
           "today": {
-            "total_completed_encoded_bytes": 925445,
-            "same_origin_static_encoded_bytes": 909498,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
             "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
@@ -2573,20 +2573,20 @@
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2616,8 +2616,8 @@
             "owner_direct_children": 0
           },
           "quick_add_cumulative": {
-            "total_completed_encoded_bytes": 925445,
-            "same_origin_static_encoded_bytes": 909498,
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
             "same_origin_api_encoded_bytes": 15947,
             "static_assets": [
               [
@@ -2625,20 +2625,20 @@
                 1651
               ],
               [
-                "/assets/main-B4LwiJru.js",
-                542424
+                "/assets/main-DELFdO33.js",
+                543123
               ],
               [
                 "/assets/rolldown-runtime-COiEfhsA.js",
                 1815
               ],
               [
-                "/assets/src-JRyadPih.js",
+                "/assets/src-CPSb3tZ9.js",
                 254322
               ],
               [
-                "/assets/src-BojbJ9r1.css",
-                107977
+                "/assets/src-DxJp-6t4.css",
+                108004
               ],
               [
                 "/images/logo.svg",
@@ -2677,65 +2677,65 @@
               "rows": 100,
               "row_elements": 700,
               "main_elements": 2425,
-              "document_elements": 2633
+              "document_elements": 2651
             },
             "two_pages": {
               "rows": 200,
               "row_elements": 1400,
               "main_elements": 4825,
-              "document_elements": 5033
+              "document_elements": 5051
             }
           }
         },
         "mcp": {
           "initialize": {
             "stdout_bytes": 397,
-            "pid_rss_bytes": 10608640
+            "pid_rss_bytes": 10612736
           },
           "first_list": {
             "stdout_bytes": 579314,
-            "pid_rss_bytes": 33443840
+            "pid_rss_bytes": 33525760
           },
           "repeated_list": [
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33927168
+              "pid_rss_bytes": 34066432
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33927168
+              "pid_rss_bytes": 34066432
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33927168
+              "pid_rss_bytes": 34066432
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579314,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             },
             {
               "stdout_bytes": 579315,
-              "pid_rss_bytes": 33931264
+              "pid_rss_bytes": 34070528
             }
           ],
           "tools": [
@@ -2824,25 +2824,25 @@
       "initial": {
         "raw_bytes": {
           "base": 859194,
-          "candidate": 904702,
-          "delta": 45508
+          "candidate": 905428,
+          "delta": 46234
         },
         "gzip_bytes": {
           "base": 215895,
-          "candidate": 230998,
-          "delta": 15103
+          "candidate": 231282,
+          "delta": 15387
         }
       },
       "optional": {
         "raw_bytes": {
           "base": 53224936,
-          "candidate": 53226604,
-          "delta": 1668
+          "candidate": 53225997,
+          "delta": 1061
         },
         "gzip_bytes": {
           "base": 19943893,
-          "candidate": 19944671,
-          "delta": 778
+          "candidate": 19944491,
+          "delta": 598
         }
       },
       "voice": {
@@ -2853,8 +2853,8 @@
         },
         "gzip_bytes": {
           "base": 20712740,
-          "candidate": 20712745,
-          "delta": 5
+          "candidate": 20712754,
+          "delta": 14
         }
       }
     },
@@ -2862,13 +2862,13 @@
       "connection": {
         "total_completed_encoded_bytes": {
           "base": 864008,
-          "candidate": 909516,
-          "delta": 45508
+          "candidate": 910242,
+          "delta": 46234
         },
         "same_origin_static_encoded_bytes": {
           "base": 864008,
-          "candidate": 909516,
-          "delta": 45508
+          "candidate": 910242,
+          "delta": 46234
         },
         "same_origin_api_encoded_bytes": {
           "base": 0,
@@ -2878,36 +2878,36 @@
       },
       "today": {
         "total_completed_encoded_bytes": {
-          "base": 879933,
-          "candidate": 925443,
-          "delta": 45510
+          "base": 879937,
+          "candidate": 926171,
+          "delta": 46234
         },
         "same_origin_static_encoded_bytes": {
           "base": 863990,
-          "candidate": 909498,
-          "delta": 45508
+          "candidate": 910224,
+          "delta": 46234
         },
         "same_origin_api_encoded_bytes": {
-          "base": 15943,
-          "candidate": 15945,
-          "delta": 2
+          "base": 15947,
+          "candidate": 15947,
+          "delta": 0
         }
       },
       "quick_add_cumulative": {
         "total_completed_encoded_bytes": {
-          "base": 879933,
-          "candidate": 925443,
-          "delta": 45510
+          "base": 879937,
+          "candidate": 926171,
+          "delta": 46234
         },
         "same_origin_static_encoded_bytes": {
           "base": 863990,
-          "candidate": 909498,
-          "delta": 45508
+          "candidate": 910224,
+          "delta": 46234
         },
         "same_origin_api_encoded_bytes": {
-          "base": 15943,
-          "candidate": 15945,
-          "delta": 2
+          "base": 15947,
+          "candidate": 15947,
+          "delta": 0
         }
       },
       "quick_add_increment": {
@@ -2947,8 +2947,8 @@
         },
         "document_elements": {
           "base": 2598,
-          "candidate": 2633,
-          "delta": 35
+          "candidate": 2651,
+          "delta": 53
         }
       },
       "two_pages": {
@@ -2969,8 +2969,8 @@
         },
         "document_elements": {
           "base": 4998,
-          "candidate": 5033,
-          "delta": 35
+          "candidate": 5051,
+          "delta": 53
         }
       }
     },
@@ -2982,9 +2982,9 @@
           "delta": 0
         },
         "pid_rss_bytes": {
-          "base": 13107200,
-          "candidate": 10608640,
-          "delta": -2498560
+          "base": 12963840,
+          "candidate": 10579968,
+          "delta": -2383872
         }
       },
       "first_list": {
@@ -2994,9 +2994,9 @@
           "delta": 5519
         },
         "pid_rss_bytes": {
-          "base": 36179968,
-          "candidate": 33562624,
-          "delta": -2617344
+          "base": 35823616,
+          "candidate": 33480704,
+          "delta": -2342912
         }
       },
       "repeated_list": {
@@ -3006,9 +3006,9 @@
           "delta": 5519
         },
         "pid_rss_bytes": {
-          "base": 36663296,
-          "candidate": 34103296,
-          "delta": -2560000
+          "base": 36306944,
+          "candidate": 34029568,
+          "delta": -2277376
         }
       },
       "tool_count": {

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type {
+  AppSettingsResponse,
+  MutationResponse,
+  TaskDto,
+  TaskListResponse,
+} from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
@@ -10,19 +16,29 @@ test.afterEach(async () => {
   await server?.cleanup();
 });
 
-async function create(resource: string, data: Record<string, unknown>) {
+async function owner<T>(resource: string, method = "GET", data?: object): Promise<T> {
   const response = await fetch(`${server.baseUrl}/api/v1/${resource}`, {
-    method: "POST",
+    method,
     headers: {
       Authorization: `Bearer ${server.token}`,
       Origin: server.baseUrl,
       "Content-Type": "application/json",
-      "Idempotency-Key": randomUUID(),
+      ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }),
     },
     body: JSON.stringify(data),
   });
   expect(response.ok, await response.clone().text()).toBe(true);
-  return (await response.json()).event.primary.id as string;
+  return response.json();
+}
+
+async function create(resource: string, data: Record<string, unknown>) {
+  const { event } = await owner<MutationResponse>(resource, "POST", data);
+  return event.primary!.id;
+}
+
+async function chooseTaskAction(page: Page, id: string, action: string) {
+  await page.locator(`[data-task-focus-control][data-task-id="${id}"]`).press("Shift+F10");
+  await page.getByRole("menuitem", { name: action, exact: true }).press("Enter");
 }
 
 test("dragging the Move grip transfers the intended card and keeps keyboard Move available", async ({
@@ -123,6 +139,103 @@ test("keyboard and pointer menus duplicate independently and copy only the origi
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("Undo on Task duplicated removes the copy and its reminder together", async ({ page }) => {
+  const tag = await create("tags", { name: "Workshop", color: "#2563eb" });
+  const id = await create("tasks", { title: "Return the clamps", tag_ids: [tag] });
+  const remind_at = "2099-01-15T09:00:00Z";
+  await owner(`tasks/${id}/reminders/reschedule`, "POST", { remind_at });
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+  await chooseTaskAction(page, id, "Duplicate");
+  const copy = page
+    .locator("[data-task-focus-control]")
+    .filter({ hasText: "Return the clamps (copy)" });
+  await expect(copy).toBeVisible();
+  const copyId = await copy.getAttribute("data-task-id");
+  expect((await owner<TaskDto>(`tasks/${copyId}`)).tag_ids).toEqual([tag]);
+  await expect
+    .poll(async () => (await owner<TaskDto>(`tasks/${copyId}`)).remind_at)
+    .toBe(remind_at);
+  await page
+    .getByText("Task duplicated", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(copy).toHaveCount(0);
+  expect((await owner<TaskDto>(`tasks/${id}`)).remind_at).toBe(remind_at);
+});
+
+test("duplicating February preserves the monthly anchor and empty planning fields", async ({
+  page,
+}) => {
+  const id = await create("tasks", {
+    title: "Close the month",
+    due_date: "2099-01-31",
+    recurrence_rule: "monthly",
+  });
+  await owner(`tasks/${id}/complete`, "POST");
+  const pending = async () => (await owner<TaskListResponse>("tasks?status=pending")).tasks;
+  const [february] = await pending();
+  expect(february.due_date).toBe("2099-02-28");
+  const { task_defaults } = await owner<AppSettingsResponse>("settings");
+  await owner("settings", "PATCH", {
+    task_defaults: { ...task_defaults, default_priority: 1, default_estimated_minutes: 30 },
+  });
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+  await chooseTaskAction(page, february.id, "Duplicate");
+  await expect(
+    page.getByRole("button", { name: "Edit task: Close the month (copy)", exact: true }),
+  ).toBeVisible();
+  const copy = (await pending()).find((task) => task.id !== february.id)!;
+  expect(copy.priority ?? null).toBeNull();
+  expect(copy.estimated_minutes ?? null).toBeNull();
+  await owner(`tasks/${february.id}/complete`, "POST");
+  await owner(`tasks/${copy.id}/complete`, "POST");
+  expect((await pending()).map((task) => task.due_date)).toEqual(["2099-03-31", "2099-03-31"]);
+});
+
+test("a task with a maximum-length title can be duplicated", async ({ page }) => {
+  const title = "x".repeat(500);
+  const id = await create("tasks", { title });
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+  await chooseTaskAction(page, id, "Duplicate");
+  await expect(page.locator("[data-task-focus-control]")).toHaveCount(2);
+  expect((await owner<TaskListResponse>("tasks")).tasks.map((task) => task.title)).toEqual([
+    title,
+    title,
+  ]);
+});
+
+for (const [browserZone, instant] of [
+  ["America/Los_Angeles", "2027-01-02T01:00:00Z"], // UTC owner has already started Saturday.
+  ["Europe/London", "2027-01-03T04:30:00Z"], // New York owner is still on Saturday at 23:30.
+]) {
+  test.describe(`owner civil day shortcuts in ${browserZone}`, () => {
+    test.use({ timezoneId: browserZone });
+    test("relative menu dates use the owner day, including weekday shortcuts", async ({ page }) => {
+      const id = await create("tasks", { title: "Sweep the floor" });
+      await page.clock.setFixedTime(new Date(instant));
+      await page.route(/\/api\/v1\/tasks\?/, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), as_of_date: "2027-01-02" },
+        });
+      });
+      await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+      for (const [choice, date] of [
+        ["Today", "2027-01-02"],
+        ["Tomorrow", "2027-01-03"],
+        ["Next week", "2027-01-04"],
+        ["Next weekend", "2027-01-09"],
+      ]) {
+        await chooseTaskAction(page, id, "Due date");
+        await page.getByRole("menuitem", { name: choice, exact: true }).press("Enter");
+        await expect.poll(async () => (await owner<TaskDto>(`tasks/${id}`)).due_date).toBe(date);
+      }
+    });
+  });
+}
+
 for (const width of [390, 1280]) {
   test(`row menu is readable and keyboard-operable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -143,6 +256,15 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(row).toBeFocused();
+    await row.press("Shift+F10");
+    await panel.getByRole("menuitem", { name: "Add subtask" }).press("Enter");
+    const child = page.getByRole("textbox", { name: "New subtask name" });
+    await expect(child).toBeFocused();
+    await page.keyboard.type("Fold the map");
+    await expect(child).toHaveValue("Fold the map");
+    await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
+      "Bind the field notes",
+    );
   });
 }
 

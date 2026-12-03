@@ -1801,6 +1801,23 @@ impl Repository for SqliteRepository {
             }
         )
     }
+    fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            DuplicateTask {
+                operation_id,
+                source_id,
+                expected_revision,
+                now
+            }
+        )
+    }
     fn get_task(&self, task_id: TaskId) -> RepositoryFuture<'_, Task> {
         mut_cmd!(self, GetTask { task_id })
     }
@@ -3330,6 +3347,13 @@ enum Command {
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    DuplicateTask {
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     GetTask {
         task_id: TaskId,
         reply: oneshot::Sender<Result<Task, RepositoryError>>,
@@ -4045,6 +4069,21 @@ fn run_worker(
                     operation_id,
                     task_id,
                     draft,
+                    now,
+                ));
+            }
+            Command::DuplicateTask {
+                operation_id,
+                source_id,
+                expected_revision,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::duplicate_task(
+                    connection,
+                    operation_id,
+                    source_id,
+                    expected_revision,
                     now,
                 ));
             }

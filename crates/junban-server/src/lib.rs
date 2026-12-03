@@ -1588,6 +1588,10 @@ fn api_route_table() -> Router<ServerState> {
             "/api/v1/tasks/{task_id}",
             get(get_task).patch(patch_task).delete(delete_task),
         )
+        .route(
+            "/api/v1/tasks/{task_id}/duplicate",
+            post(routes::duplicate_task),
+        )
         .route("/api/v1/tasks/{task_id}/complete", post(complete_task))
         .route("/api/v1/tasks/{task_id}/uncomplete", post(uncomplete_task))
         .route("/api/v1/tasks/{task_id}/cancel", post(cancel_task))
@@ -2640,6 +2644,7 @@ impl Modify for SecurityAddon {
         routes::get_sync_state,
         routes::list_tasks,
         routes::create_task,
+        routes::duplicate_task,
         routes::get_task,
         routes::patch_task,
         routes::complete_task,
@@ -2797,6 +2802,7 @@ impl Modify for SecurityAddon {
         dto::LocalDueTimeDto,
         dto::TaskDto,
         dto::CreateTaskRequest,
+        dto::DuplicateTaskRequest,
         dto::PatchTaskRequest,
         dto::TaskListResponse,
         dto::OrderAnchorDto,

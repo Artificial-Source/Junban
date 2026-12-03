@@ -16,6 +16,7 @@ export type TaskFilterDto = Schemas["TaskFilterDto"];
 export type LocalDueTimeDto = Schemas["LocalDueTimeDto"];
 
 export type CreateTaskRequest = Schemas["CreateTaskRequest"];
+export type DuplicateTaskRequest = Schemas["DuplicateTaskRequest"];
 export type PatchTaskRequest = Schemas["PatchTaskRequest"];
 export type MoveTaskRequest = Schemas["MoveTaskRequest"];
 export type ReorderTasksRequest = Schemas["ReorderTasksRequest"];

@@ -36,6 +36,8 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "health",
     "events",
     "reminder_events",
+    // Task row action, not an automation tool.
+    "duplicate_task",
     // Renderer-only backup, task extraction and recurrence previews.
     "validate_backup",
     "preview_task_recurrence",

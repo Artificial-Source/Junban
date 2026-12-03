@@ -36,6 +36,25 @@ async function open(page: Page, path: string) {
   await page.goto(appUrlWithToken(server.baseUrl, server.token, path));
 }
 
+test("Escape discards an unsaved description before a later due-date save", async ({ page }) => {
+  const task = await createTask({ title: "Book the room", description: "Keep this description" });
+  await open(page, "/inbox");
+  const openDetails = page.getByRole("button", { name: `Edit task: ${task.title}` });
+  await openDetails.click();
+  const panel = page.getByRole("dialog", { name: `Task: ${task.title}` });
+  await panel.getByRole("button", { name: "Description", exact: true }).click();
+  await panel.getByRole("textbox", { name: "Edit description" }).fill("Discard this edit");
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await openDetails.click();
+  await panel.locator("#task-due-date").fill("2027-02-01");
+  await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => owner<TaskDto>(`/tasks/${task.id}`)).toMatchObject({
+    due_date: "2027-02-01",
+    description: "Keep this description",
+  });
+});
+
 test("the short-month successor keeps its anchor through edit, completion and Undo", async ({
   page,
 }) => {

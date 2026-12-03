@@ -116,6 +116,7 @@ const readyToSave = {
   operationId: null as string | null,
   notice: null as string | null,
 };
+const expiredSave = "Couldn’t confirm the save. Check your list before saving again.";
 
 function useDetailSave(key: string, onSaved: (receipt: MutationResponse) => void) {
   const [state, setState, clear] = useFormDraft(key, readyToSave);
@@ -133,12 +134,13 @@ function useDetailSave(key: string, onSaved: (receipt: MutationResponse) => void
       forgetMutation(operationId!);
       setState({
         ...readyToSave,
-        notice: "Couldn’t confirm the save. Check your list before saving again.",
+        notice: expiredSave,
       });
     },
   );
   return {
     ...state,
+    discard: clear,
     start: () => setState((s) => ({ ...s, busy: true, notice: null })),
     finish: () => setState((s) => (s.busy ? { ...s, busy: false } : s)),
     settle(result: MutationOutcome) {
@@ -296,6 +298,17 @@ export function TaskDetailPanel({
   const pending = pendingAction || editSave.busy;
   const unconfirmedReminder = reminderSave.operationId;
   const savingReminder = reminderSave.busy;
+  const closeDetails = () => {
+    if (!editSave.busy && !unconfirmedEdit && editSave.notice !== expiredSave) {
+      clearChanges();
+      editSave.discard();
+    }
+    if (!savingReminder && !unconfirmedReminder && reminderSave.notice !== expiredSave) {
+      clearReminderInput();
+      reminderSave.discard();
+    }
+    onClose();
+  };
   const checkList = () => {
     void refreshTaskViews().catch(() =>
       setError("Couldn’t refresh the list. Check it before saving again."),
@@ -476,7 +489,7 @@ export function TaskDetailPanel({
     if (page || confirmDelete || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      closeDetails();
       return;
     }
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -877,7 +890,7 @@ export function TaskDetailPanel({
         role={page ? undefined : "dialog"}
         aria-modal={page ? undefined : true}
         aria-label={page ? undefined : `Task: ${committed.title}`}
-        onClick={page ? undefined : onClose}
+        onClick={page ? undefined : closeDetails}
         onKeyDown={page ? undefined : handleDialogKeyDown}
       >
         <div
@@ -955,7 +968,7 @@ export function TaskDetailPanel({
               )}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={closeDetails}
                 aria-label="Close task details"
                 className="ml-0.5 min-h-7 min-w-7 rounded-md p-2 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface min-[240px]:p-2.5 md:p-1.5"
               >

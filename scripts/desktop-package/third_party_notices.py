@@ -93,6 +93,14 @@ def cargo_texts(pkg):
     directory = Path(pkg["manifest_path"]).parent
     declared = [pkg["license_file"]] if pkg["license_file"] else []
     texts = named_texts(directory, declared)
+    if name == "jiff-tzdb":
+        # The crate's own license does not describe its embedded IANA TZif data.
+        with (directory / "tzname.rs").open(encoding="utf-8") as names:
+            version = re.search(r'\bVERSION:.*?"([0-9]{4}[a-z]+)"', names.readline())
+        if not version:
+            raise ValueError(f"Cannot identify the IANA data release in {name}@{pkg['version']}")
+        url = f"https://data.iana.org/time-zones/tzdb-{version[1]}/LICENSE"
+        texts[f"concatenated-zoneinfo.dat (IANA TZif data, {version[1]}): {url}"] = upstream(url)
     # A dependency's vendored library license is not a license for the dependency itself.
     if any("/" not in n or n in declared or n.lower().startswith("licenses/") for n in texts):
         return texts

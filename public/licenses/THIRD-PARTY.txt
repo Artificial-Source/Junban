@@ -1710,14 +1710,16 @@ cargo jiff-tzdb@0.1.10 [other locked]
   [65314a6c96683f76] COPYING
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
+  [9393adf7bfad704d] concatenated-zoneinfo.dat (IANA TZif data, 2026f): https://data.iana.org/time-zones/tzdb-2026f/LICENSE
 
-cargo jiff-tzdb@1.0.0 [other locked]
+cargo jiff-tzdb@1.0.0 [native]
   Declared license: Unlicense OR MIT
   Package: https://crates.io/api/v1/crates/jiff-tzdb/1.0.0/download
   Authors: Andrew Gallant <jamslam@gmail.com>
   [65314a6c96683f76] COPYING
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
+  [9393adf7bfad704d] concatenated-zoneinfo.dat (IANA TZif data, 2026f): https://data.iana.org/time-zones/tzdb-2026f/LICENSE
 
 cargo jiff-tzdb-platform@0.1.3 [other locked]
   Declared license: Unlicense OR MIT
@@ -1727,7 +1729,7 @@ cargo jiff-tzdb-platform@0.1.3 [other locked]
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
 
-cargo jiff-tzdb-platform@1.0.0 [other locked]
+cargo jiff-tzdb-platform@1.0.0 [native]
   Declared license: Unlicense OR MIT
   Package: https://crates.io/api/v1/crates/jiff-tzdb-platform/1.0.0/download
   Authors: Andrew Gallant <jamslam@gmail.com>
@@ -17339,6 +17341,13 @@ Permission is granted to anyone to use this software for any purpose, including 
 2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
+
+[9393adf7bfad704d]
+Unless specified below, all files in the tz code and data (including
+this LICENSE file) are in the public domain.
+
+If the files date.c, newstrftime.3, and strftime.c are present, they
+contain material derived from BSD and use the BSD 3-clause license.
 
 [943312cc53d8eb84]
 Third Party Notices

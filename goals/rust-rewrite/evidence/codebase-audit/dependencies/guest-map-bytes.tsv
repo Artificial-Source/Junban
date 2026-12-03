@@ -1,0 +1,14 @@
+guest	object owner (full LTO)	core section	attributed non-BSS bytes
+automation	WASI libc	CODE	14489
+automation	WASI libc	DATA	8
+automation	guest LTO unit incl. generated bindings + sysroot Rust	CODE	70179
+automation	guest LTO unit incl. generated bindings + sysroot Rust	DATA	4027
+automation	linker synthesized	CODE	3
+automation	linker synthesized	DATA	971
+pomodoro	WASI libc	CODE	14563
+pomodoro	WASI libc	DATA	8
+pomodoro	guest LTO unit incl. generated bindings + sysroot Rust	CODE	92191
+pomodoro	guest LTO unit incl. generated bindings + sysroot Rust	DATA	5249
+pomodoro	linker synthesized	CODE	3
+pomodoro	linker synthesized	DATA	1013
+pomodoro	other sysroot/runtime	CODE	111

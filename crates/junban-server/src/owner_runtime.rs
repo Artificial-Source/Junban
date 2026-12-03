@@ -132,16 +132,23 @@ pub struct LocalApiOwner {
 
 impl LocalApiOwner {
     pub async fn start(profile_dir: impl Into<PathBuf>) -> Result<Self, LocalApiOwnerError> {
+        Self::start_with_lifetime(profile_dir, crate::OwnerLifetime::Shared).await
+    }
+
+    pub async fn start_with_lifetime(
+        profile_dir: impl Into<PathBuf>,
+        lifetime: crate::OwnerLifetime,
+    ) -> Result<Self, LocalApiOwnerError> {
         let profile_dir = profile_dir.into();
-        let inner = crate::HostedOwner::start(crate::HostedConfig {
+        let config = crate::HostedConfig {
             profile_dir: profile_dir.clone(),
             bind: ([127, 0, 0, 1], 0).into(),
             additional_hosts: Vec::new(),
             web_dir: None,
             desktop: false,
             presenter: None,
-        })
-        .await?;
+        };
+        let inner = crate::HostedOwner::start_inner(config, true, lifetime).await?;
         Ok(Self { profile_dir, inner })
     }
     #[must_use]

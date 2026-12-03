@@ -5,7 +5,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::SystemTime,
@@ -15,8 +15,8 @@ use junban_cli::{
     Session, SessionMode, TargetOptions, collect_status, discovery::validate_explicit_server,
 };
 use junban_server::{
-    LocalApiOwner, OwnerKeyPin, OwnerTransport, RUNTIME_FILE, RUNTIME_METADATA_VERSION,
-    RuntimeMetadata, RuntimeMetadataFile, TOKEN_FILE,
+    LocalApiOwner, OwnerKeyPin, OwnerLifetime, OwnerTransport, RUNTIME_FILE,
+    RUNTIME_METADATA_VERSION, RuntimeMetadata, RuntimeMetadataFile, TOKEN_FILE,
 };
 use junban_storage::ProfileOwner;
 use serde_json::json;
@@ -46,6 +46,7 @@ fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &s
         pid: 1,
         instance_id: instance_id.to_owned(),
         owner_key_pin: OwnerKeyPin([0; 32]),
+        lifetime: OwnerLifetime::Shared,
     };
     junban_storage::write_private_file(
         &profile.join(RUNTIME_FILE),
@@ -290,7 +291,14 @@ async fn every_new_connection_requires_the_discovered_owner_key() {
         tokio::spawn(transport.serve(listener, router, Default::default()))
     };
     let first = OwnerTransport::generate().unwrap();
-    let metadata = RuntimeMetadataFile::create(&profile, address, "fixture", first.pin()).unwrap();
+    let metadata = RuntimeMetadataFile::create(
+        &profile,
+        address,
+        "fixture",
+        first.pin(),
+        OwnerLifetime::Shared,
+    )
+    .unwrap();
     let trusted = Arc::new(AtomicUsize::new(0));
     let first_server = start_fixture(listener, first, trusted.clone());
     let mut session = Session::connect(TargetOptions {
@@ -683,89 +691,128 @@ async fn explicit_public_health_get_does_not_reconnect_after_target_exit() {
 }
 
 #[tokio::test]
+async fn fallback_discovers_a_desktop_owner_that_publishes_after_the_first_probe() {
+    let root = unique_temp("starting-desktop");
+    let profile = root.join("profile");
+    let web = root.join("web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("index.html"), "Junban").unwrap();
+    let owner = junban_server::HostedOwner::start(junban_server::HostedConfig {
+        profile_dir: profile.clone(),
+        bind: ([127, 0, 0, 1], 0).into(),
+        web_dir: Some(web),
+        additional_hosts: vec![],
+        desktop: true,
+        presenter: None,
+    })
+    .await
+    .unwrap();
+    let runtime = profile.join(RUNTIME_FILE);
+    let published = fs::read(&runtime).unwrap();
+    let stale = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    write_runtime(&profile, stale.local_addr().unwrap(), "stale-owner");
+
+    // Withhold the desktop's record through the initial probe and lock loss.
+    // A second probe of the stale address signals that rediscovery has begun.
+    let publish = async move {
+        drop(stale.accept().await.unwrap());
+        let _probe = stale.accept().await.unwrap();
+        junban_storage::atomic_replace_private_file(&runtime, &published).unwrap();
+    };
+    let command = junban_cli::session::with_session(
+        TargetOptions {
+            profile_dir: profile.clone(),
+            server: None,
+            credential_file: None,
+        },
+        async |session| {
+            assert_eq!(session.mode(), SessionMode::Discovered);
+            assert_eq!(session.instance_id(), Some(owner.instance_id.as_str()));
+            session.principal_capabilities().await
+        },
+    );
+    let (principal, published) = tokio::join!(
+        command,
+        tokio::time::timeout(std::time::Duration::from_secs(5), publish)
+    );
+    published.expect("CLI must rediscover after losing the lock");
+    assert!(
+        principal
+            .expect("CLI must attach to the starting desktop")
+            .is_operator()
+    );
+    owner.shutdown().await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn running_one_shot_command_is_not_a_shared_owner() {
+    let profile = unique_temp("running-command");
+    let options = TargetOptions {
+        profile_dir: profile.clone(),
+        server: None,
+        credential_file: None,
+    };
+    junban_cli::session::with_session(options.clone(), async |owner| {
+        assert_eq!(owner.mode(), SessionMode::TemporaryOwner);
+        let error = Session::connect(options)
+            .await
+            .err()
+            .expect("a one-shot owner cannot accept another session");
+        assert_eq!(error.code(), "profile_busy");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fs::remove_dir_all(profile).unwrap();
+}
+
+#[tokio::test]
 async fn two_fallback_contenders_never_both_open_sqlite() {
     let root = unique_temp("race");
     let profile = root.join("profile");
     write_token(&profile, &"22".repeat(32));
 
-    let opens = Arc::new(AtomicUsize::new(0));
-    let list_ok = Arc::new(AtomicUsize::new(0));
-    let errors = Arc::new(Mutex::new(Vec::new()));
-
-    let mut handles = Vec::new();
-    for _ in 0..2 {
-        let profile = profile.clone();
-        let opens = Arc::clone(&opens);
-        let list_ok = Arc::clone(&list_ok);
-        let errors = Arc::clone(&errors);
-        handles.push(tokio::spawn(async move {
-            match Session::connect(TargetOptions {
-                profile_dir: profile,
+    // Hold both probes at the same stale listener until both clients have read
+    // the old metadata. Neither can discover the winner on its first probe.
+    let stale = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    write_runtime(&profile, stale.local_addr().unwrap(), "stale-owner");
+    let connect = || {
+        Session::connect_with_lifetime(
+            TargetOptions {
+                profile_dir: profile.clone(),
                 server: None,
                 credential_file: None,
-            })
-            .await
-            {
-                Ok(mut session) => {
-                    opens.fetch_add(1, Ordering::SeqCst);
-                    // Exercise post-discovery catalog handoff, not merely connect/drop.
-                    match session
-                        .call_tool("list_tasks", json!({ "limit": 100 }))
-                        .await
-                    {
-                        Ok(result) => {
-                            let tasks = result
-                                .value
-                                .get("tasks")
-                                .and_then(|value| value.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                            assert!(tasks.is_empty(), "expected empty page, got {result:?}");
-                            list_ok.fetch_add(1, Ordering::SeqCst);
-                        }
-                        Err(error) => {
-                            assert_eq!(
-                                error.code(),
-                                "profile_busy",
-                                "contender catalog failure must be explicit busy, got {}",
-                                error.code()
-                            );
-                            errors.lock().unwrap().push(error.code().to_owned());
-                        }
-                    }
-                    session.shutdown().await;
-                }
-                Err(error) => {
-                    assert_eq!(
-                        error.code(),
-                        "profile_busy",
-                        "connect failure must be explicit busy, got {}",
-                        error.code()
-                    );
-                    errors.lock().unwrap().push(error.code().to_owned());
-                }
-            }
-        }));
-    }
-    for handle in handles {
-        handle.await.unwrap();
-    }
+            },
+            OwnerLifetime::Command,
+        )
+    };
+    let probes = async move {
+        let _first = stale.accept().await.unwrap();
+        let _second = stale.accept().await.unwrap();
+    };
+    let (first, second, probed) = tokio::join!(
+        connect(),
+        connect(),
+        tokio::time::timeout(std::time::Duration::from_secs(5), probes)
+    );
+    probed.expect("both clients must probe the stale owner");
 
-    let open_count = opens.load(Ordering::SeqCst);
-    let ok_count = list_ok.load(Ordering::SeqCst);
-    let error_codes = errors.lock().unwrap().clone();
-    assert!(
-        open_count >= 1,
-        "at least one contender must obtain a session, got errors {error_codes:?}"
-    );
-    assert!(
-        ok_count >= 1,
-        "at least one contender must complete list_tasks, got errors {error_codes:?}"
-    );
-    assert!(
-        error_codes.iter().all(|code| code == "profile_busy"),
-        "only profile_busy is allowed alongside ok, got {error_codes:?}"
-    );
+    // Keep the winner alive through both attempts. Losing the exclusive lock
+    // must end fallback, not turn the loser into a client of the one-shot owner.
+    let (mut owner, busy) = match (first, second) {
+        (Ok(owner), Err(busy)) | (Err(busy), Ok(owner)) => (owner, busy),
+        (Ok(_), Ok(_)) => panic!("both fallback contenders obtained sessions"),
+        (Err(a), Err(b)) => panic!("neither fallback contender obtained a session: {a}, {b}"),
+    };
+    assert_eq!(busy.code(), "profile_busy");
+    assert_eq!(owner.mode(), SessionMode::TemporaryOwner);
+    let listed = owner
+        .call_tool("list_tasks", json!({ "limit": 100 }))
+        .await
+        .unwrap();
+    assert_eq!(listed.value["tasks"], json!([]));
+    owner.shutdown().await;
     // After both finish, lock must be free and DB consistent.
     assert!(
         !profile.join(RUNTIME_FILE).exists(),

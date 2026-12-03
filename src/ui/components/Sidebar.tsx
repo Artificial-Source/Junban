@@ -105,7 +105,7 @@ interface SidebarProps {
   mobile?: boolean;
   searchBinding?: string;
   addBinding?: string;
-  reviewActions?: readonly { label: string; onClick: () => void }[];
+  reviewActions?: readonly { label: string; icon: NavItem["icon"]; onClick: () => void }[];
   /** Omit when a real count is unavailable — never pass a fabricated zero. */
   inboxCount?: number;
   todayCount?: number;
@@ -567,13 +567,14 @@ export function Sidebar({
                     </a>
                   );
                 })}
-                {reviewActions.map(({ label, onClick }) => (
+                {reviewActions.map(({ label, icon: Icon, onClick }) => (
                   <button
                     key={label}
                     type="button"
                     onClick={onClick}
-                    className={`w-full rounded-md px-3 py-1.5 text-left text-sm text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${mobile ? "min-h-11" : ""}`}
+                    className={`flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${mobile ? "min-h-11" : ""}`}
                   >
+                    <Icon size={18} strokeWidth={1.75} aria-hidden={true} />
                     {label}
                   </button>
                 ))}

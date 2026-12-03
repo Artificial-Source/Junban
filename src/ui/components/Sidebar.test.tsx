@@ -1,4 +1,5 @@
-import { act, createElement } from "react";
+import { act, createElement, type ComponentProps } from "react";
+import { CalendarCheck } from "lucide-react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse } from "../api/client";
@@ -52,7 +53,7 @@ describe("Sidebar", () => {
     collapsed?: boolean;
     pristine?: boolean;
     onToggleCollapsed?: () => void;
-    reviewActions?: readonly { label: string; onClick: () => void }[];
+    reviewActions?: ComponentProps<typeof Sidebar>["reviewActions"];
   }) {
     act(() => {
       root.render(
@@ -123,7 +124,7 @@ describe("Sidebar", () => {
 
   it("defaults More closed for a new workspace, expands on its deep links and launches enabled reviews", () => {
     const onReview = vi.fn();
-    const reviewActions = [{ label: "Weekly Review", onClick: onReview }];
+    const reviewActions = [{ label: "Weekly Review", icon: CalendarCheck, onClick: onReview }];
     render({ pristine: true, reviewActions });
     const more = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "More views",

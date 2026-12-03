@@ -249,7 +249,9 @@ export function TaskDetailPanel({
   const edit = { committed, base: editBase, draft };
   const editRef = useRef(edit);
   const lastAuthorityEpoch = useRef(authorityEpoch);
-  editRef.current = edit;
+  useLayoutEffect(() => {
+    editRef.current = edit;
+  });
   const publishEdit = useCallback(
     (next: typeof edit) => {
       editRef.current = next;
@@ -1630,7 +1632,7 @@ export function TaskDetailPanel({
                     : "hidden"
                 }
               >
-                {draftDirty && !unconfirmedEdit && !savingEdit.current && (
+                {draftDirty && !unconfirmedEdit && !editSave.busy && (
                   <p className="mb-1 text-xs text-on-surface-muted">Unsaved changes</p>
                 )}
                 {unconfirmedEdit && (
@@ -1644,12 +1646,12 @@ export function TaskDetailPanel({
                 )}
                 <button
                   type="button"
-                  aria-busy={savingEdit.current || undefined}
+                  aria-busy={editSave.busy || undefined}
                   onClick={() => void handleSave()}
                   disabled={pending || (!unconfirmedEdit && conflicts.length > 0)}
                   className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {savingEdit.current
+                  {editSave.busy
                     ? "Saving…"
                     : unconfirmedEdit
                       ? "Retry same change"

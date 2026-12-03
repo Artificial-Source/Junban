@@ -47,7 +47,7 @@ let root: Root;
 let input: HTMLInputElement;
 
 function render(children: React.ReactNode) {
-  root.render(createElement(FormDraftProvider, { children }));
+  root.render(<FormDraftProvider>{children}</FormDraftProvider>);
 }
 
 function edit(text: string) {
@@ -128,6 +128,8 @@ it("adds an undated task to the owner's new day while Today still shows yesterda
     as_of_date: "2026-11-26",
   });
   act(() => edit("Read"));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(container.textContent).toContain(`Due ${new Date(2026, 10, 26).toLocaleDateString()}`);
   await act(async () => submit());
   expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-26" });
   expect(prepare.mock.calls[0]?.[3]).toBe("2026-11-26");

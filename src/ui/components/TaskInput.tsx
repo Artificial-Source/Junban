@@ -72,7 +72,9 @@ export function TaskInput({
   const setError = (message: string | null) => setDraft((d) => ({ ...d, error: message }));
   const inputRef = useRef<HTMLInputElement>(null);
   const textRef = useRef(value);
-  textRef.current = value;
+  useLayoutEffect(() => {
+    textRef.current = value;
+  }, [value]);
   const version = useRef(0);
   const isComposing = useRef(false);
   const submitting = useRef(false);

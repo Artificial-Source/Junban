@@ -1,17 +1,10 @@
-/**
- * Template management surface used in Settings.
- * Recurrence controls stay hidden even though the schema stores a field.
- */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FileStack, Pencil, Plus, Trash2 } from "lucide-react";
-import type {
-  CreateTemplateRequest,
-  PatchTemplateRequest,
-  TagDto,
-  TemplateDto,
-} from "../api/client";
+import type { TagDto, TemplateDto } from "../api/client";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
+import { formatRecurrenceLabel } from "../lib/recurrence";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { RecurrencePicker } from "./RecurrencePicker";
 
 interface TemplatesSectionProps {
   templates: TemplateDto[];
@@ -24,10 +17,11 @@ interface TemplateFormState {
   description: string;
   priority: string;
   tagNames: string[];
+  recurrence: string | null;
 }
 
 function emptyForm(): TemplateFormState {
-  return { name: "", title: "", description: "", priority: "", tagNames: [] };
+  return { name: "", title: "", description: "", priority: "", tagNames: [], recurrence: null };
 }
 
 function formFromTemplate(template: TemplateDto): TemplateFormState {
@@ -37,6 +31,7 @@ function formFromTemplate(template: TemplateDto): TemplateFormState {
     description: template.description ?? "",
     priority: template.priority != null ? String(template.priority) : "",
     tagNames: [...template.tag_names],
+    recurrence: template.recurrence_rule ?? null,
   };
 }
 
@@ -87,33 +82,24 @@ export function TemplatesSection({ templates, tags }: TemplatesSectionProps) {
     setPending(true);
     setError(null);
     try {
-      const priority = form.priority ? Number.parseInt(form.priority, 10) : null;
-      if (editing) {
-        const body: PatchTemplateRequest = {
-          name,
-          title,
-          description: form.description.trim() || null,
-          priority,
-          tag_names: form.tagNames,
-        };
-        const result = await patchTemplate(editing.id, body);
-        if (!result) {
-          setError("Could not update template.");
-          return;
-        }
-      } else {
-        const body: CreateTemplateRequest = {
-          name,
-          title,
-          description: form.description.trim() || null,
-          priority,
-          tag_names: form.tagNames,
-        };
-        const result = await createTemplate(body);
-        if (!result) {
-          setError("Could not create template.");
-          return;
-        }
+      const fields = {
+        name,
+        title,
+        description: form.description.trim() || null,
+        priority: form.priority ? Number.parseInt(form.priority, 10) : null,
+        tag_names: form.tagNames,
+      };
+      const result = editing
+        ? await patchTemplate(editing.id, {
+            ...fields,
+            ...(form.recurrence !== (editing.recurrence_rule ?? null)
+              ? { recurrence_rule: form.recurrence }
+              : {}),
+          })
+        : await createTemplate({ ...fields, recurrence_rule: form.recurrence });
+      if (!result) {
+        setError(editing ? "Could not update template." : "Could not create template.");
+        return;
       }
       closeForm();
     } catch (err) {
@@ -197,6 +183,11 @@ export function TemplatesSection({ templates, tags }: TemplatesSectionProps) {
                       P{template.priority}
                     </span>
                   )}
+                  {template.recurrence_rule && (
+                    <span className="rounded bg-surface-tertiary px-1.5 py-0.5 text-xs text-on-surface-secondary">
+                      {formatRecurrenceLabel(template.recurrence_rule)}
+                    </span>
+                  )}
                   {template.tag_names.map((tag) => (
                     <span
                       key={tag}
@@ -267,6 +258,8 @@ function TemplateForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const [choosingRepeat, setChoosingRepeat] = useState(false);
+  const repeatTrigger = useRef<HTMLButtonElement>(null);
   const availableTags = tags.filter((tag) => !form.tagNames.includes(tag.name));
 
   return (
@@ -361,6 +354,38 @@ function TemplateForm({
           <option value="3">P3 - Medium</option>
           <option value="4">P4 - Low</option>
         </select>
+      </div>
+
+      <div className="relative">
+        <label
+          htmlFor="template-repeat"
+          className="mb-1 block text-sm font-medium text-on-surface-secondary"
+        >
+          Repeat
+        </label>
+        <button
+          id="template-repeat"
+          type="button"
+          ref={repeatTrigger}
+          aria-haspopup="dialog"
+          aria-expanded={choosingRepeat}
+          disabled={pending}
+          onClick={() => setChoosingRepeat(!choosingRepeat)}
+          className="min-h-11 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-on-surface hover:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+        >
+          {form.recurrence ? formatRecurrenceLabel(form.recurrence) : "None"}
+        </button>
+        {choosingRepeat && (
+          <RecurrencePicker
+            value={form.recurrence}
+            trigger={repeatTrigger}
+            onChange={(recurrence) => onChange({ ...form, recurrence })}
+            onClose={(restoreFocus) => {
+              setChoosingRepeat(false);
+              if (restoreFocus) repeatTrigger.current?.focus();
+            }}
+          />
+        )}
       </div>
 
       <div>

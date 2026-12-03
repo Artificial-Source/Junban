@@ -14,6 +14,7 @@ const prepare = vi.fn();
 const save = vi.fn();
 const refreshTaskViews = vi.fn().mockResolvedValue(undefined);
 let operations: Record<string, MutationOperation>;
+let showGettingStarted: boolean;
 const taskQuery = {
   tasks: [],
   loading: false,
@@ -37,7 +38,11 @@ vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
     catalog: { projects: [], tags: [] },
     mutationOperations: operations,
-    showGettingStarted: false,
+    showGettingStarted,
+    dismissGettingStarted: () => {
+      showGettingStarted = false;
+    },
+    settings: { appearance: { theme: "light", accent: "#10b981" } },
     refreshTaskViews,
   }),
 }));
@@ -67,6 +72,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   operations = { "create-1": { status: "outcome-unknown", canRetry: true } };
+  showGettingStarted = false;
   act(() => render(createElement(TaskInput)));
   input = container.querySelector("input")!;
   parse.mockReset();
@@ -80,6 +86,24 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+});
+
+it("keeps the inline draft when first-run setup opens AI settings", async () => {
+  showGettingStarted = true;
+  const openAi = vi.fn();
+  act(() => render(<TaskInput firstRun onOpenAiSettings={openAi} />));
+  act(() => edit("Return library books"));
+  const details = container.querySelector("details")!;
+  act(() => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  act(() => details.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await act(async () => details.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(openAi).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe("Return library books");
+  expect(document.activeElement).toBe(input);
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("shows pending metadata before submitting and restores all duplicate source words literally", async () => {
@@ -180,6 +204,34 @@ it("refreshes the unchanged Today preview when the owner's day changes in either
   expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: day });
 });
 
+it("requires a fresh review if the owner zone changes while a timed draft is open", async () => {
+  const parsed = {
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    as_of_date: "2026-11-01",
+    due_date: "2026-11-01",
+    due_time: { time: "01:30:00", time_zone: "America/New_York" },
+    tokens: [{ field: "due_date", start: 5, end: 15 }],
+  };
+  parse.mockResolvedValueOnce(parsed).mockResolvedValue({
+    ...parsed,
+    due_time: { time: "01:30:00", time_zone: "America/Chicago" },
+  });
+  act(() => edit("Read at 1:30 am"));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(container.textContent).toContain("America/New_York");
+  await act(async () => submit());
+  expect(save).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("America/Chicago");
+  await act(async () => submit());
+  expect(prepare.mock.calls[0]?.[0].due_time).toEqual({
+    time: "01:30:00",
+    time_zone: "America/Chicago",
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 it("does not parse or submit during text composition", async () => {
   parse.mockResolvedValue({ title: "買い物", someday: false, tag_names: [], tokens: [] });
   act(() => {
@@ -276,7 +328,12 @@ it("reopens Quick Add with an editable draft after its retry expires; Enter star
 });
 
 it("keeps the same focused Inbox draft and retry across a failed task-list refresh", async () => {
-  const props = { selectedTaskId: null, onSelectTask: vi.fn(), onToggleTask: vi.fn() };
+  const props = {
+    selectedTaskId: null,
+    onSelectTask: vi.fn(),
+    onToggleTask: vi.fn(),
+    onOpenAiSettings: vi.fn(),
+  };
   const renderInbox = () => act(() => render(createElement(Inbox, props)));
   renderInbox();
   input = container.querySelector("input")!;

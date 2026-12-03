@@ -6,6 +6,7 @@ import type {
   CatalogResponse,
   CreateTaskRequest,
   TaskListResponse,
+  TemporalSettingsResponse,
 } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
@@ -245,7 +246,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   expect(page.context().pages()).toEqual([page]);
   expect(dependencies.some((path) => /\/(?:main|AIChatRoute|PluginsTab)-/.test(path))).toBe(false);
 
-  const draft = "Bring lunch tomorrow @Events #Fieldwork";
+  const draft = "Bring lunch tomorrow at 3pm +Events #Fieldwork every 2 weeks";
   await input.fill(draft);
   await input.press("Enter");
   await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
@@ -292,9 +293,16 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   expect(tags).toHaveLength(1);
   const projectId = catalog.projects.find(({ name }) => name === "Events")?.id;
   expect(projectId).toBeTruthy();
+  const temporal = await request.get(`${server.baseUrl}/api/v1/settings/temporal`, {
+    headers: auth(),
+  });
+  await expect(temporal).toBeOK();
+  const { time_zone }: TemporalSettingsResponse = await temporal.json();
   const body = JSON.parse(taskAttempts[0].body) as CreateTaskRequest;
   expect(body).toMatchObject({
     due_date: firstDueDate,
+    due_time: { time: "15:00:00", time_zone },
+    recurrence_rule: "every 2 weeks",
     project_id: projectId,
     tag_ids: [tags[0].id],
   });
@@ -302,7 +310,14 @@ test("capture before main replays lost tag and task receipts exactly once and ke
     await request.get(`${server.baseUrl}/api/v1/tasks`, { headers: auth() })
   ).json()) as TaskListResponse;
   expect(list.tasks).toHaveLength(1);
-  expect(list.tasks[0]).toMatchObject({ title: "Bring lunch", tag_ids: [tags[0].id] });
+  expect(list.tasks[0]).toMatchObject({
+    title: "Bring lunch",
+    due_date: firstDueDate,
+    due_time: { time: "15:00:00", time_zone },
+    recurrence_rule: "every 2 weeks",
+    project_id: projectId,
+    tag_ids: [tags[0].id],
+  });
   expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token"))).toBeNull();
 
   const hosted = await browser.newPage();

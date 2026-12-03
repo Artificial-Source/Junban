@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Calendar, X } from "lucide-react";
 import type { ProjectDto, QuickEntryDto, QuickEntryTokenDto, TagDto } from "../api/types";
 import { catalogNameKey, resolveCatalogEntity } from "../lib/catalogResolve";
-import { formatDate, formatTimestampTime } from "../lib/dates";
+import { formatCivilTime, formatDate, formatTimestampTime } from "../lib/dates";
 import { formatRecurrenceLabel } from "../lib/recurrence";
 
 type Field = QuickEntryTokenDto["field"];
@@ -97,6 +97,8 @@ export function QuickEntryPreview({
       value: (
         <>
           <Calendar size={11} aria-hidden="true" /> Due {formatDate(due, undefined, "short")}
+          {parsed.due_time &&
+            ` · ${formatCivilTime(parsed.due_time.time)} ${parsed.due_time.time_zone}`}
         </>
       ),
     });

@@ -280,38 +280,57 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     expect(ws.current!.canUndo).toBe(true);
   });
 
-  it("clears the redo stack after a new user mutation", async () => {
-    const ws = captureWorkspace();
-    await act(async () => {
-      await Promise.resolve();
-    });
+  it.each([true, false])(
+    "new edit prevents Redo even with a delayed Undo (late: %s)",
+    async (late) => {
+      const ws = captureWorkspace();
+      await act(async () => {
+        await Promise.resolve();
+      });
 
-    await act(async () => {
-      await ws.current!.runMutation(
-        async (id) =>
-          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
-        { undoLabel: "Edit A" },
+      await act(async () => {
+        await ws.current!.runMutation(
+          async (id) =>
+            mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
+          { undoLabel: "Edit A" },
+        );
+      });
+
+      let release!: () => void;
+      undoOperationApi.mockImplementationOnce(
+        (sourceId, id) =>
+          new Promise((resolve) => {
+            release = () => resolve(undoResponse(sourceId, id, 3));
+          }),
       );
-    });
+      let undo!: Promise<void>;
+      await act(async () => {
+        undo = ws.current!.undo();
+      });
+      if (!late)
+        await act(async () => {
+          release();
+          await undo;
+        });
 
-    undoOperationApi.mockImplementationOnce(async (sourceId, id) => undoResponse(sourceId, id, 3));
-    await act(async () => {
-      await ws.current!.undo();
-    });
-    expect(ws.current!.canRedo).toBe(true);
+      await act(async () => {
+        await ws.current!.runMutation(
+          async (id) =>
+            mutationResponse(id, makeTask("22222222-2222-4222-8222-222222222222", "B", 4), 4),
+          { undoLabel: "Edit B" },
+        );
+      });
+      if (late)
+        await act(async () => {
+          release();
+          await undo;
+        });
 
-    await act(async () => {
-      await ws.current!.runMutation(
-        async (id) =>
-          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "B", 4), 4),
-        { undoLabel: "Edit B" },
-      );
-    });
-
-    expect(ws.current!.canRedo).toBe(false);
-    expect(ws.current!.redoStack).toEqual([]);
-    expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit B"]);
-  });
+      expect(ws.current!.canRedo).toBe(false);
+      expect(ws.current!.redoStack).toEqual([]);
+      expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit B"]);
+    },
+  );
 
   it("does not mutate undo/redo stacks on outcome-unknown undo", async () => {
     const ws = captureWorkspace();

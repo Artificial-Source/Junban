@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse, CommittedEventDto, MutationResponse, TaskDto } from "../api/client";
 import { ApiError, NetworkError, type SseTerminalError } from "../api/client";
 import type { WorkspaceContextValue } from "./WorkspaceContext";
-import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
+import { WorkspaceProvider, useFormDraft, useWorkspace } from "./WorkspaceContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,6 +62,8 @@ const getSettings = vi.fn(async () => ({
 }));
 const hasStoredToken = vi.fn(() => true);
 let checkpoint: ((epoch: string, revision: number) => void) | undefined;
+let connected: (() => void) | undefined;
+let commitEvent: ((event: CommittedEventDto, epoch: string) => void) | undefined;
 let credentialGeneration = 1;
 const patchSettings = vi.fn();
 vi.mock("../api/client", async () => {
@@ -79,11 +81,19 @@ vi.mock("../api/client", async () => {
       _terminal: (error: SseTerminalError) => void,
       _revision: unknown,
       _resync: unknown,
-      options: { onCheckpoint?: (epoch: string, revision: number) => void },
+      options: {
+        onCheckpoint?: typeof checkpoint;
+        onConnected?: typeof connected;
+        onCommit?: typeof commitEvent;
+      },
     ) => {
       checkpoint = options.onCheckpoint;
+      connected = options.onConnected;
+      commitEvent = options.onCommit;
       return () => {
         checkpoint = undefined;
+        connected = undefined;
+        commitEvent = undefined;
       };
     },
   };
@@ -318,9 +328,125 @@ describe("WorkspaceContext mutation receipts", () => {
     },
   );
 
-  it("keeps an ambiguous draft through other receipts and reuses the exact key and epoch", async () => {
+  it("keeps a pending draft with its eventual retry key when the user changes views", async () => {
+    type Draft = { text: string; retry: string | null };
+    let type!: (text: string) => void;
+    let save!: () => Promise<void>;
+    let loseReply!: () => void;
+    function Composer({ view }: { view: string }) {
+      const ws = useWorkspace();
+      const [draft, setDraft] = useFormDraft<Draft>(view, { text: "", retry: null });
+      type = (text) => setDraft({ text, retry: null });
+      save = async () => {
+        const outcome = await ws.submitMutation(
+          () =>
+            new Promise((_, reject) => {
+              loseReply = () => reject(new NetworkError("Lost reply"));
+            }),
+          { replay: true },
+        );
+        if (outcome.status === "outcome-unknown")
+          setDraft((prev) => ({ ...prev, retry: outcome.operationId }));
+      };
+      return createElement(
+        "p",
+        null,
+        draft.text,
+        draft.retry && ws.mutationOperations[draft.retry]?.canRetry ? " — Retry" : "",
+      );
+    }
+    mount(createElement(Composer, { view: "today" }));
+    await act(async () => {
+      checkpoint?.("owner-a", 1);
+      connected?.();
+      type("Book a room");
+    });
+    let sent!: Promise<void>;
+    await act(async () => {
+      sent = save();
+    });
+    mount(createElement(Composer, { key: "inbox", view: "inbox" }));
+    act(() => type("Keep this separate"));
+    await act(async () => {
+      loseReply();
+      await sent;
+    });
+    expect(container.textContent).toBe("Keep this separate");
+    mount(createElement(Composer, { view: "today" }));
+    expect(container.textContent).toBe("Book a room — Retry");
+  });
+
+  it.each([true, false])(
+    "accepts a matching stream confirmation once (reply already lost: %s)",
+    async (lost) => {
+      const ws = workspace();
+      await act(async () => {
+        checkpoint?.("owner-a", 1);
+        connected?.();
+      });
+      let id!: string;
+      let drop!: () => void;
+      const write = vi.fn(
+        (operationId: string) =>
+          new Promise<MutationResponse>((_, reject) => {
+            id = operationId;
+            drop = () => reject(new NetworkError("Reply lost"));
+          }),
+      );
+      let status = "";
+      await act(async () => {
+        void ws()
+          .submitMutation(write, { replay: true, undoLabel: "Add task", successToast: "Added" })
+          .then((outcome) => {
+            status = outcome.status;
+          });
+      });
+      if (lost) await act(async () => drop());
+      const event = mutationWithTask(makeTask(), id, 2).event;
+      await act(async () => {
+        commitEvent?.({ ...event, operation_id: "someone-else" }, "owner-a");
+        commitEvent?.(event, "other-epoch");
+      });
+      expect(ws().canUndo).toBe(false);
+      await act(async () => {
+        commitEvent?.(event, "owner-a");
+        commitEvent?.(event, "owner-a");
+      });
+      if (lost) {
+        expect(ws().mutationOperations[id]).toMatchObject({ status: "confirmed" });
+        expect((await ws().retryMutation(id)).status).toBe("confirmed");
+      } else {
+        expect(status).toBe("confirmed");
+        await act(async () => drop());
+      }
+      expect(write).toHaveBeenCalledOnce();
+      expect(ws().undoStack.map((entry) => entry.operationId)).toEqual([id]);
+      expect(ws().toasts.map((toast) => toast.message)).toEqual(["Added"]);
+    },
+  );
+
+  it("does not offer a retry for a save sent before the stream first opened", async () => {
     const ws = workspace();
     await act(async () => checkpoint?.("owner-a", 1));
+    const write = vi.fn(async () => {
+      throw new NetworkError("Reply lost");
+    });
+    let id = "";
+    await act(async () => {
+      id = (await ws().submitMutation(write, { replay: true })).operationId;
+    });
+    await act(async () => connected?.());
+    expect(ws().mutationOperations[id]?.canRetry).toBe(false);
+    expect((await ws().retryMutation(id)).status).toBe("outcome-unknown");
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an ambiguous draft through other receipts and reuses the exact key and epoch", async () => {
+    const ws = workspace();
+    await act(async () => {
+      checkpoint?.("owner-a", 1);
+      connected?.();
+    });
     const execute = vi
       .fn<(id: string, epoch?: string) => Promise<MutationResponse>>()
       .mockRejectedValueOnce(new NetworkError("reply lost"))
@@ -377,7 +503,10 @@ describe("WorkspaceContext mutation receipts", () => {
       vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
       try {
         const ws = workspace();
-        await act(async () => checkpoint?.("owner-a", 1));
+        await act(async () => {
+          checkpoint?.("owner-a", 1);
+          connected?.();
+        });
         const execute = vi.fn(async () => {
           throw new NetworkError("reply lost");
         });
@@ -389,7 +518,7 @@ describe("WorkspaceContext mutation receipts", () => {
           if (reason === "epoch") checkpoint?.("owner-b", 2);
           if (reason === "credential") credentialGeneration++;
           if (reason === "expiry") vi.advanceTimersByTime(5 * 60_000);
-          if (reason === "restart") ws().enterRestartRequired();
+          if (reason === "restart") ws().enterRestartRequired("Restart Junban.");
           expect((await ws().retryMutation(id)).status).toBe("outcome-unknown");
         });
         expect(execute).toHaveBeenCalledOnce();
@@ -447,10 +576,11 @@ describe("WorkspaceContext mutation receipts", () => {
     });
     expect(Object.values(ws().mutationOperations)[0]?.status).toBe("pending");
     expect(ws().settings?.appearance.theme).toBe("dark");
-    await act(async () => ws().enterRestartRequired());
+    const rejected = expect(save).rejects.toThrow("Couldn’t confirm the save");
+    await act(async () => ws().enterRestartRequired("Restart Junban."));
     await act(async () => {
       complete();
-      await expect(save).rejects.toThrow("Couldn’t confirm the save");
+      await rejected;
     });
     expect(ws().settings?.appearance.theme).toBe("dark");
     expect(ws().toasts).toHaveLength(0);

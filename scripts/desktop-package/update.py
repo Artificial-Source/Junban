@@ -359,7 +359,7 @@ def main():
     except HostedUiUnavailable as error:
         result["status"] = "not_observed_hosted_runner_limit"
         result["limitation"] = str(error)
-        print(f"::warning::{error}; installed update interaction was not observed")
+        raise
     finally:
         evidence(args.output, result)
         print(json.dumps({k: v for k, v in result.items() if k not in ("installed_a", "expected_b")}, indent=2))

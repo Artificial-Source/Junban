@@ -366,6 +366,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             access: RouteAccess::OperatorOnly,
         },
         ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/ai/providers/lm_studio/model-action",
+            access: RouteAccess::OperatorOnly,
+        },
+        ClassifiedRoute {
             method: "GET",
             path: "/api/v1/ai/config",
             access: RouteAccess::OperatorOnly,
@@ -607,6 +612,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
         ClassifiedRoute {
             method: "GET",
             path: "/api/v1/time-blocks/replan/preview",
+            access: RouteAccess::Scope(AutomationScope::Read),
+        },
+        ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/tasks/extract-preview",
             access: RouteAccess::Scope(AutomationScope::Read),
         },
         ClassifiedRoute {

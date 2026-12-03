@@ -36,9 +36,10 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "health",
     "events",
     "reminder_events",
-    // UI-only backup rehearsal and recurrence projection.
+    // Renderer-only backup, task extraction and recurrence previews.
     "validate_backup",
     "preview_task_recurrence",
+    "preview_extracted_tasks",
     // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
     "get_principal",
     // Reminder delivery control plane (operator process ownership, not user automation).
@@ -57,6 +58,7 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "put_ai_credential",
     "delete_ai_credential",
     "discover_ai_provider_models",
+    "lm_studio_model_action",
     "list_ai_sessions",
     "create_ai_session",
     "get_ai_session",

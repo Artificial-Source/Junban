@@ -13,6 +13,7 @@ mod authz;
 mod credentials;
 mod cursor;
 mod diagnostics;
+mod schedule_preview;
 mod dto;
 mod error;
 mod hosted_owner;
@@ -1576,6 +1577,10 @@ fn api_route_table() -> Router<ServerState> {
         .route("/api/v1/profile", get(get_profile))
         .route("/api/v1/sync-state", get(get_sync_state))
         .route("/api/v1/tasks", get(list_tasks).post(create_task))
+        .route(
+            "/api/v1/tasks/extract-preview",
+            post(routes_ai::preview_extracted_tasks).layer(DefaultBodyLimit::max(MAX_AI_RESPONSE_BODY_BYTES)),
+        )
         .route("/api/v1/tasks/actions", post(bulk_tasks))
         .route("/api/v1/tasks/reorder", post(reorder_tasks))
         .route(
@@ -1729,6 +1734,10 @@ fn api_route_table() -> Router<ServerState> {
         .route(
             "/api/v1/ai/providers/{provider}/models",
             get(discover_ai_provider_models),
+        )
+        .route(
+            "/api/v1/ai/providers/lm_studio/model-action",
+            post(routes_ai::lm_studio_model_action).layer(DefaultBodyLimit::max(4 * 1024)),
         )
         .route(
             "/api/v1/ai/config",
@@ -2711,6 +2720,8 @@ impl Modify for SecurityAddon {
         routes_ai::put_ai_credential,
         routes_ai::delete_ai_credential,
         routes_ai::discover_ai_provider_models,
+        routes_ai::lm_studio_model_action,
+        routes_ai::preview_extracted_tasks,
         routes_ai::list_ai_sessions,
         routes_ai::create_ai_session,
         routes_ai::get_ai_session,
@@ -2915,6 +2926,9 @@ impl Modify for SecurityAddon {
         routes_ai::ProviderCapabilityDto,
         routes_ai::AiProviderRegistryEntry,
         routes_ai::AiProviderRegistryResponse,
+        routes_ai::LocalModelActionRequest,
+        routes_ai::ExtractPreviewRequest,
+        routes_ai::ExtractedTaskPreview,
         routes_ai::AiSettingsDto,
         routes_ai::VoiceSettingsDto,
         routes_ai::AiCredentialMetadataDto,

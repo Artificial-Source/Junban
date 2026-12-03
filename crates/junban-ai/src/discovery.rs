@@ -39,7 +39,14 @@ pub async fn discover_models(
     run.check_live()?;
     let descriptor = endpoint.descriptor;
     if descriptor.preset == crate::ProviderPreset::LmStudio {
-        return crate::lm_studio::discover(factory, endpoint, run).await;
+        match crate::lm_studio::discover(factory, endpoint, run).await {
+            Ok(models) if !models.is_empty() => return Ok(models),
+            Err(error @ (ProviderError::Invalid { .. } | ProviderError::Cancelled)) => {
+                return Err(error);
+            }
+            // Older LM Studio versions expose only the OpenAI-compatible list.
+            _ => {}
+        }
     }
     if !descriptor
         .capabilities

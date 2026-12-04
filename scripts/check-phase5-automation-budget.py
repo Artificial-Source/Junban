@@ -3153,7 +3153,7 @@ def run_idle_host_owner_controls(
     return controls
 
 
-_EVIDENCE_PATH_FLAGS = frozenset({"--server", "--cli", "--mcp", "--web-dir", "--output"})
+_EVIDENCE_PATH_FLAGS = frozenset({"--server", "--cli", "--mcp", "--web-dir", "--output", "--repo-root"})
 
 
 def sanitize_evidence_argv(argv: list[str]) -> list[str]:
@@ -3844,6 +3844,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo_root = args.repo_root.resolve() if args.repo_root else Path(__file__).resolve().parent.parent
 
+    if args.build and args.repo_root and Path.cwd() != repo_root:
+        parser.error("--build with --repo-root must be invoked from the artifact checkout")
     if args.self_check:
         try:
             self_check()

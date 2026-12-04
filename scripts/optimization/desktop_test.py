@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from desktop import digest, persona, sequence, summarize
+from desktop import persona, sequence, summarize
+from desktop_env import digest, verified_deb
 from desktop_idle import delta, stat
 
 
@@ -17,6 +18,18 @@ class DesktopSamples(unittest.TestCase):
             path = Path(tmp)
             (path / 'stat').write_text('211 (WebKit) ( worker) S 210 210 210 0 -1 0 0 0 0 0 13 27 71 83 0 0 1 0 9123 0 0')
             self.assertEqual(stat(path), (9123, 40))
+
+    def test_package_cannot_be_relabelled_or_replaced_after_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'package.deb'
+            path.write_bytes(b'build A')
+            receipt = Path(tmp) / 'candidate-inputs.json'
+            receipt.write_text(json.dumps(dict(source='a'*40, sha256={'installer': digest(path)})))
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                verified_deb('b'*40, path, receipt)
+            path.write_bytes(b'build B')
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                verified_deb('a'*40, path, receipt)
 
     def test_persona_refuses_wal_left_beside_frozen_database(self):
         with tempfile.TemporaryDirectory() as tmp:

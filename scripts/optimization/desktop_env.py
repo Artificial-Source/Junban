@@ -1,5 +1,7 @@
 """Shared launcher for installed Linux measurements; never borrows the login session."""
 import contextlib
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -21,6 +23,21 @@ def exact_revision(value):
     if not re.fullmatch('[0-9a-f]{40}', value):
         raise ValueError('expected full 40-character source commit')
     return value
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def verified_deb(revision, deb, receipt):
+    # The receipt belongs to the *builder*, never generated from the DEB by
+    # the observer. This is the existing desktop-qa candidate-inputs format.
+    artifact = Path(deb).resolve(strict=True)
+    data = json.loads(Path(receipt).read_bytes())
+    if data['source'] != exact_revision(revision) or data['sha256']['installer'] != digest(artifact):
+        raise ValueError('installer/revision mismatch with build receipt')
+    return artifact, data['sha256']['installer']
 
 
 @contextlib.contextmanager

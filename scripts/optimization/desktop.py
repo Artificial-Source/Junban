@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Measure installed releases in one disposable X11 session (not a physical-seat RAM gate).
 
-Use junban-heavy and a private TMPDIR. Pass --arm FULL_SHA DEB once (baseline)
- or twice (A/B). --persona points to one stopped personas.py output containing
+Use junban-heavy and a private TMPDIR. Pass --arm FULL_SHA DEB BUILD_RECEIPT once
+(baseline) or twice (A/B). --persona points to one stopped personas.py output containing
 manifest.json and profile/. Each launch gets an independent copy, empty WebKit
 state and retained OS page cache. Default: five samples/arm, 600s idle each.
 --quick: one sample/arm and two seconds idle, never evidence.
 """
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,12 +16,7 @@ import statistics
 import sys
 import tempfile
 
-from desktop_env import exact_revision, install, scratch, x11
-
-
-def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+from desktop_env import digest, install, scratch, verified_deb, x11
 
 
 def persona(directory):
@@ -69,7 +63,7 @@ def summarize(report):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--arm', nargs=2, action='append', required=True, metavar=('REVISION', 'DEB'))
+    p.add_argument('--arm', nargs=3, action='append', required=True, metavar=('REVISION', 'DEB', 'BUILD_RECEIPT'))
     p.add_argument('--persona', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True, help='new private result directory for desktop.json, desktop.md and driver.log')
     p.add_argument('--samples', type=int, help='samples per arm (default 5; fewer than 5 are not evidence)')
@@ -82,15 +76,15 @@ def main():
         p.error('run outside the graphical session: this command creates its own private Xvfb')
     root = args.persona.resolve(strict=True)
     info = persona(root)
-    arms = [(exact_revision(rev), Path(deb).resolve(strict=True)) for rev, deb in args.arm]
+    arms = [(rev, *verified_deb(rev, deb, receipt)) for rev, deb, receipt in args.arm]
     dest = args.output.resolve()
     if dest.is_relative_to(root):
         p.error('output would modify the immutable persona')
     os.umask(0o077)
     dest.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=scratch()) as tmp, contextlib.ExitStack() as stack:
-        variants = {label: dict(revision=rev, artifact=str(deb), binary=str(stack.enter_context(install(deb))))
-                    for label, (rev, deb) in zip('AB', arms)}
+        variants = {label: dict(revision=rev, artifact=str(deb), sha256=expected, binary=str(stack.enter_context(install(deb))))
+                    for label, (rev, deb, expected) in zip('AB', arms)}
         config = dict(variants=variants, persona=str(root), info=info, dest=str(dest), quick=args.quick,
                       count=count, command=sys.argv)
         path = Path(tmp) / 'session.json'
@@ -102,6 +96,8 @@ def main():
         return code
     report = json.loads((dest / 'desktop.json').read_bytes())
     table = summarize(report)
+    report['complete'] = True  # Includes successful teardown of the entire private X11 session.
+    (dest / 'desktop.json').write_text(json.dumps(report, separators=(',', ':')) + '\n')
     (dest / 'desktop.md').write_text(table)
     print(table)
     return 0

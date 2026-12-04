@@ -27,7 +27,7 @@ CAPTURE = 'Capture kumquat'
 def search(title):
     # Today is paginated: the committed task need not be among its first 100.
     # Read it in the rendered search results, not back out of an input or SQLite.
-    ui.key('ctrl+k')
+    ui.click('Search', role='push button', prefix=True)
     ui.observe('Search tasks', role='combo box')
     ui.type_text(title)
     results = ui.observe('Search results', role='list box')
@@ -36,13 +36,22 @@ def search(title):
     ui.observe('Today', role='heading')
 
 
-def sample(arm, pair, binary, persona, seconds):
+def plugin_witness(shot, binary, expected):
+    hosts = [s['pid'] for s in shot['processes'] if s['executable'] == 'junban-plugin-host']
+    if len(hosts) != int(expected) or any(not Path('/proc', str(pid), 'exe').samefile(
+            binary.with_name('junban-plugin-host')) for pid in hosts):
+        raise ValueError('installed plugin-host composition does not match persona')
+    return hosts
+
+
+def sample(arm, pair, binary, persona, seconds, plugin_expected):
     with tempfile.TemporaryDirectory() as tmp:
         profile = Path(tmp)
         shutil.copytree(persona / 'profile', profile / 'data/junban')
         config = profile / 'config'
         config.mkdir()
         os.environ['XDG_CONFIG_HOME'] = str(config)
+        civil_day = time.strftime('%Y-%m-%d')  # same system zone as the installed owner's ZonedDateTime::now()
         with linux.launch(binary, profile=profile) as (guard, receipt):
             pid = receipt['pid']
             window = ui.until('visible product window', lambda: ui.main_window(pid))
@@ -59,11 +68,15 @@ def sample(arm, pair, binary, persona, seconds):
             ui.type_text(WORK)
             ui.key('Return')
             search(WORK)
+            linux.require(not ui.find('Plugins cannot run from this installation.', prefix=True, onscreen=False),
+                          'untrusted install changed the workload')
             time.sleep(linux.SETTLE)
             ui.observe('Complete task: ', prefix=True)
             linux.require(not ui.capture_exists(pid), 'capture open at settlement')
             settled = accounting.snapshot(guard.pid, pid)
+            hosts = plugin_witness(settled, binary, plugin_expected)
             activity = idle(guard.pid, pid, settled, seconds, accounting.snapshot)
+            linux.require(plugin_witness(activity['final'], binary, plugin_expected) == hosts, 'plugin host replaced during idle')
             linux.require(ui.main_window(pid) and not ui.capture_exists(pid), 'workspace changed during idle')
             ui.until('tray registered', tray.menu)
             tray.menu('Hide Junban')
@@ -87,7 +100,9 @@ def sample(arm, pair, binary, persona, seconds):
             search(CAPTURE)
             linux.quit_app(guard)
         linux.require(not linux.runtime(profile / 'data'), 'owner metadata survived Quit')
-    return dict(arm=arm, pair=pair, pid=pid, viewport=viewport, first_row=witness,
+        linux.require(civil_day == time.strftime('%Y-%m-%d'), 'owner civil day changed during sample')
+    return dict(arm=arm, pair=pair, pid=pid, viewport=viewport, first_row=witness, owner_local_date=civil_day,
+                plugin_host_pids=hosts,
                 launch_ms=(observed - receipt['spawn_ns']) / 1e6, render=render, settled=settled,
                 tray_show_ms=tray_show, capture_open_ms=capture_open, idle=activity)
 
@@ -115,12 +130,15 @@ def main():
                                 latency='monotonic to observed AT-SPI ready control, includes driver traversal and 50ms polling',
                                 idle='visible settled Today, capture unopened, no UI polling; proc deltas of identical surviving PID/TID + starttime only; misses short-lived tasks',
                                 wakeups='voluntary switches are a sleep/wake proxy, not hardware wakeups; optional kernel sched wakeups/perf sched_wakeup measure scheduler events'),
-                  samples=[])
+                  requested_per_arm=config['count'], complete=False, samples=[])
+    for arm, artifact in report['artifacts'].items():
+        linux.require(artifact['deb_sha256'] == config['variants'][arm]['sha256'], 'installed payload changed since preflight')
     dest = Path(config['dest']) / 'desktop.json'
     for pair, arm in sequence(list(variants), config['count']):
-        item = sample(arm, pair, variants[arm].binary, Path(config['persona']), secs)
-        if report['samples'] and item['viewport'] != report['samples'][0]['viewport']:
-            raise RuntimeError('main viewport changed across samples')
+        item = sample(arm, pair, variants[arm].binary, Path(config['persona']), secs, config['info']['persona'] != 'light')
+        for key in ('viewport', 'owner_local_date', 'first_row'):
+            if report['samples'] and item[key] != report['samples'][0][key]:
+                raise ValueError(f'{key} changed across samples; not a matched workload')
         report['samples'].append(item)
         dest.write_text(json.dumps(report, separators=(',', ':')) + '\n')
 

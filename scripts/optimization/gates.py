@@ -8,7 +8,6 @@ A quick run executes the real drivers but cannot accept a revision. Desktop
 results apply only to the private X11 display, never a physical GPU seat.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +15,7 @@ import statistics
 import subprocess
 import sys
 
-from desktop_env import QA, exact_revision, install, scratch, x11
+from desktop_env import QA, digest, exact_revision, install, scratch, verified_deb, x11
 
 SCRIPTS = QA.parent
 HOSTED = 'bench-hosted-server.py'
@@ -29,18 +28,13 @@ PATH_BACKPORT = {
     HOSTED: ('2e39691703f4668251a4f73083abfcec4a55d315818e789138b82566d40aa85c',
              '3f7c1054698046898ca3f9b26b7ead1bfebc717ebdb8a1c0887447c7d4cce136'),
     AUTOMATION: ('83596d5f5b17a08e7cbb9fb9d8c7d0f4f2ce81e4ba06c764a77cb598df449576',
-                 '1a89b6af60ad1eaf9cd4c99771f3b95f3b0941bccbbfd6cf1d441b67f9c88053'),
+                 'f4319fa61a01067aaad51f5fc04c5db5683c04f042691d0ce775c8089bbbaf18'),
 }
-
-
-def sha(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
 def driver(repo, name):
     original, runner = repo / 'scripts' / name, SCRIPTS / name
-    pair = sha(original), sha(runner)
+    pair = digest(original), digest(runner)
     if pair[0] == pair[1]:
         return original
     if pair != PATH_BACKPORT[name]:
@@ -83,6 +77,9 @@ def run(args):
     if any(os.environ.get(k) for k in ('JUNBAN_ACCESS_TOKEN', 'JUNBAN_CREDENTIAL_FILE', 'JUNBAN_SERVER', 'JUNBAN_DATA_DIR')):
         raise ValueError('remove inherited Junban credentials, owner and data directory')
     scratch()
+    deb, expected = verified_deb(args.revision, args.deb, args.build_receipt)
+    if not (repo / 'dist/index.html').is_file():
+        raise ValueError('production dist/index.html required')
     dest = args.output.resolve()
     if dest.is_relative_to(repo):
         raise ValueError('use a new output directory outside the artifact checkout')
@@ -96,13 +93,14 @@ def run(args):
             with (dest / f'{name}.log').open('x') as log:
                 if name == 'desktop':
                     # Keep the existing five-launch seed/add/settle protocol, not the persona workload.
-                    with install(args.deb.resolve(strict=True)) as binary:
+                    with install(deb) as binary:
                         cmd = [QA / 'linux.py', 'calibrate' if args.quick else 'measure', '--binary', binary,
-                               '--artifact', args.deb.resolve(), '--revision', args.revision, '--output', raw]
+                               '--artifact', deb, '--revision', args.revision, '--output', raw]
                         rc = x11(cmd, stdout=log, stderr=log)
                     doc = json.loads(raw.read_bytes())
                     samples = doc['runs']
-                    if doc['artifact']['revision'] != args.revision or len(samples) != (1 if args.quick else 5):
+                    if (doc['artifact']['revision'] != args.revision or doc['artifact']['deb_sha256'] != expected
+                            or len(samples) != (1 if args.quick else 5)):
                         raise ValueError('wrong package identity or missing desktop launches')
                     pss = statistics.median([s['settled']['bytes'] for s in samples])
                     result = dict(passed=doc['verdict'] == 'passed' and pss <= 250_000_000,
@@ -121,7 +119,7 @@ def run(args):
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
             result = dict(passed=False, error=str(exc))
         if raw.exists():
-            result.update(raw=raw.name, sha256=sha(raw))
+            result.update(raw=raw.name, sha256=digest(raw))
         report['gates'][name] = result
         print(f"{name}: {'PASS' if result['passed'] else 'FAIL'} ({report['evidence']})", flush=True)
         (dest / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -135,6 +133,7 @@ if __name__ == '__main__':
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--revision', type=exact_revision, required=True)
     parser.add_argument('--deb', type=Path, required=True)
+    parser.add_argument('--build-receipt', type=Path, required=True, help="builder's candidate-inputs.json with source and sha256.installer")
     parser.add_argument('--output', type=Path, required=True, help='new private results directory')
     parser.add_argument('--quick', action='store_true', help='minimal real workloads, never evidence')
     sys.exit(run(parser.parse_args()))

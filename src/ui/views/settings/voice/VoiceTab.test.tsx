@@ -106,7 +106,8 @@ describe("VoiceTab", () => {
       await Promise.resolve();
     });
     expect(container.textContent).toContain("Local Models");
-    expect(container.textContent).toMatch(/Whisper|Kokoro|Piper/i);
+    expect(container.textContent).toContain("Kokoro");
+    expect(container.textContent).not.toContain("Piper");
     expect(container.textContent).toMatch(/License/);
     expect(container.textContent).toMatch(/Browser speech/i);
     expect(container.querySelector("#local-stt-selection")).toBeTruthy();
@@ -136,7 +137,7 @@ describe("VoiceTab", () => {
 
   it("does not statically import local engine packages from the tab module", async () => {
     const source = (await import("./VoiceTab.tsx?raw")).default as string;
-    expect(source).not.toMatch(/@huggingface\/transformers|kokoro-js|piper-tts-web|vad-web/);
+    expect(source).not.toMatch(/@huggingface\/transformers|vad-web/);
     expect(source).not.toMatch(/voice\/local\/engines|worker-host/);
   });
 });

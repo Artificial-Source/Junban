@@ -1,5 +1,5 @@
 /**
- * Local TTS playback helpers (PCM AudioContext + WAV object URL).
+ * Local TTS playback helpers (PCM AudioContext).
  *
  * No workers or engine packages. Callers own cancel/dispose cleanup.
  */
@@ -139,91 +139,6 @@ export function playPcmWithAudioContext(
       settled = true;
       cleanup();
       settleErr?.(voiceError("playback_failed"));
-    }
-  });
-
-  return { done, stop };
-}
-
-/** Play a WAV/blob via HTMLAudioElement + object URL. */
-export function playWavBlob(
-  blob: Blob,
-  options: {
-    signal?: AbortSignal;
-    audioElement?: HTMLAudioElement;
-    createObjectUrl?: (blob: Blob) => string;
-    revokeObjectUrl?: (url: string) => void;
-  } = {},
-): LocalPlaybackHandle {
-  const createUrl = options.createObjectUrl ?? URL.createObjectURL.bind(URL);
-  const revokeUrl = options.revokeObjectUrl ?? URL.revokeObjectURL.bind(URL);
-  const audio = options.audioElement ?? new Audio();
-  let url: string | null = null;
-  let stopped = false;
-
-  const cleanup = () => {
-    try {
-      audio.pause();
-    } catch {
-      // ignore
-    }
-    try {
-      audio.removeAttribute("src");
-      audio.load();
-    } catch {
-      // ignore
-    }
-    if (url) {
-      try {
-        revokeUrl(url);
-      } catch {
-        // ignore
-      }
-      url = null;
-    }
-  };
-
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    cleanup();
-  };
-
-  if (options.signal?.aborted) {
-    return { done: Promise.resolve(), stop };
-  }
-
-  const onAbort = () => stop();
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-
-  const done = new Promise<void>((resolve, reject) => {
-    try {
-      url = createUrl(blob);
-      audio.preload = "auto";
-      audio.src = url;
-      const settleOk = () => {
-        options.signal?.removeEventListener("abort", onAbort);
-        cleanup();
-        resolve();
-      };
-      const settleErr = () => {
-        options.signal?.removeEventListener("abort", onAbort);
-        cleanup();
-        if (stopped) resolve();
-        else reject(voiceError("playback_failed"));
-      };
-      audio.onended = () => settleOk();
-      audio.onerror = () => settleErr();
-      const playResult = audio.play();
-      if (playResult && typeof playResult.then === "function") {
-        playResult.then(() => {
-          if (stopped) settleOk();
-        }, settleErr);
-      }
-    } catch {
-      options.signal?.removeEventListener("abort", onAbort);
-      cleanup();
-      reject(voiceError("playback_failed"));
     }
   });
 

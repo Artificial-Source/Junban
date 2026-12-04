@@ -1,5 +1,5 @@
 /**
- * Same-origin URL helpers for worklet / ORT / phonemizer support assets.
+ * Same-origin URL helpers for worklet / ORT support assets.
  *
  * These imports are only reachable from dynamic engine loaders so ordinary
  * application startup does not fetch them.
@@ -24,18 +24,6 @@ export type WhisperRuntimeAssets = {
 export type VadRuntimeAssets = {
   workletUrl: string;
   modelUrl: string;
-  ortWasmBaseUrl: string;
-  ortWasmPaths: OrtWasmPaths;
-};
-
-export type PiperRuntimeAssets = {
-  onnxWasmBaseUrl: string;
-  ortWasmPaths: OrtWasmPaths;
-  piperWasmUrl: string;
-  piperDataUrl: string;
-};
-
-export type KokoroRuntimeAssets = {
   ortWasmBaseUrl: string;
   ortWasmPaths: OrtWasmPaths;
 };
@@ -74,35 +62,5 @@ export async function loadVadRuntimeAssets(): Promise<VadRuntimeAssets> {
     modelUrl,
     ortWasmBaseUrl: directoryOfAssetUrl(wasmUrl),
     ortWasmPaths: { mjs: mjsUrl, wasm: wasmUrl },
-  };
-}
-
-/** Resolve Piper phonemize + ORT assets from exact package versions. */
-export async function loadPiperRuntimeAssets(): Promise<PiperRuntimeAssets> {
-  const [
-    { default: piperWasmUrl },
-    { default: piperDataUrl },
-    { default: wasmUrl },
-    { default: mjsUrl },
-  ] = await Promise.all([
-    import("@diffusionstudio/piper-wasm/build/piper_phonemize.wasm?url"),
-    import("@diffusionstudio/piper-wasm/build/piper_phonemize.data?url"),
-    import("@junban/ort-vad-wasm?url"),
-    import("@junban/ort-vad-mjs?url"),
-  ]);
-  return {
-    onnxWasmBaseUrl: directoryOfAssetUrl(wasmUrl),
-    ortWasmPaths: { mjs: mjsUrl, wasm: wasmUrl },
-    piperWasmUrl,
-    piperDataUrl,
-  };
-}
-
-/** Kokoro uses the same transformers ORT assets as Whisper. */
-export async function loadKokoroRuntimeAssets(): Promise<KokoroRuntimeAssets> {
-  const whisper = await loadWhisperRuntimeAssets();
-  return {
-    ortWasmBaseUrl: whisper.ortWasmBaseUrl,
-    ortWasmPaths: whisper.ortWasmPaths,
   };
 }

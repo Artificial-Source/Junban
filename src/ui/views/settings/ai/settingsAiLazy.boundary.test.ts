@@ -42,7 +42,7 @@ describe("settings AI/Voice lazy boundary", () => {
     for (const source of eager) {
       expect(source).not.toMatch(/views\/settings\/ai|views\/settings\/voice/);
       expect(source).not.toMatch(/ai\/transport|voice\/local/);
-      expect(source).not.toMatch(/@huggingface\/transformers|kokoro-js|piper-tts-web/);
+      expect(source).not.toMatch(/@huggingface\/transformers/);
     }
   });
 
@@ -51,9 +51,7 @@ describe("settings AI/Voice lazy boundary", () => {
     expect(localModelCardSource).not.toMatch(
       /voice\/local\/engines|worker-host|verify-fetch|opfs-store|worker-client/,
     );
-    expect(localModelCardSource).not.toMatch(
-      /@huggingface\/transformers|kokoro-js|piper-tts-web|vad-web/,
-    );
+    expect(localModelCardSource).not.toMatch(/@huggingface\/transformers|vad-web/);
   });
 
   it("Voice tab does not statically import local engines or workers", async () => {

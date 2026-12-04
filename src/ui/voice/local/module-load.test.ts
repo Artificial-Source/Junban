@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import indexSource from "./index.ts?raw";
 import loadKokoroSource from "./engines/load-kokoro.ts?raw";
-import loadPiperSource from "./engines/load-piper.ts?raw";
 import loadVadSource from "./engines/load-vad.ts?raw";
 import loadWhisperSource from "./engines/load-whisper.ts?raw";
 import engineStatusSource from "./engine-status.ts?raw";
@@ -11,16 +10,12 @@ import verifySource from "./verify-fetch.ts?raw";
 import workerClientSource from "./worker-client.ts?raw";
 import workerHostSource from "./worker-host.ts?raw";
 import kokoroWorkerSource from "./workers/kokoro.worker.ts?raw";
-import piperWorkerSource from "./workers/piper.worker.ts?raw";
 import whisperWorkerSource from "./workers/whisper.worker.ts?raw";
 import workerRuntimeSource from "./workers/worker-runtime.ts?raw";
 
 const ENGINE_PACKAGES = [
   "@huggingface/transformers",
   "@ricky0123/vad-web",
-  "kokoro-js",
-  "@mintplex-labs/piper-tts-web",
-  "@diffusionstudio/piper-wasm",
   "onnxruntime-web",
   "onnxruntime-node",
   "sharp",
@@ -47,8 +42,6 @@ describe("local voice ordinary module load", () => {
     }
 
     expect(indexSource).not.toContain('import("@huggingface/transformers")');
-    expect(indexSource).not.toContain('import("kokoro-js")');
-    expect(indexSource).not.toContain('import("@mintplex-labs/piper-tts-web")');
     expect(indexSource).not.toContain('import("@ricky0123/vad-web")');
     expect(indexSource).not.toContain("new Worker(");
     expect(workerClientSource).not.toContain('import("@huggingface/transformers")');
@@ -68,13 +61,13 @@ describe("local voice ordinary module load", () => {
     );
 
     const mod = await import("./index.ts");
-    expect(mod.LOCAL_VOICE_MANIFEST.packages.length).toBe(3);
+    expect(mod.LOCAL_VOICE_MANIFEST.packages.length).toBe(2);
     expect(
       mod
         .listLocalVoicePackages()
         .map((pkg) => pkg.engine)
         .sort(),
-    ).toEqual(["kokoro", "piper", "whisper"]);
+    ).toEqual(["kokoro", "whisper"]);
     expect(typeof mod.createLocalWhisperClient).toBe("function");
     expect(typeof mod.getLocalEngineStatus).toBe("function");
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -87,11 +80,9 @@ describe("local voice ordinary module load", () => {
     const files = [
       loadWhisperSource,
       loadKokoroSource,
-      loadPiperSource,
       loadVadSource,
       whisperWorkerSource,
       kokoroWorkerSource,
-      piperWorkerSource,
     ];
     for (const source of files) {
       for (const pkg of ENGINE_PACKAGES) {

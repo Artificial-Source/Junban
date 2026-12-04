@@ -3,7 +3,7 @@
  * No engine package types are imported here so ordinary module load stays inert.
  */
 
-export type LocalVoiceEngine = "whisper" | "kokoro" | "piper";
+export type LocalVoiceEngine = "whisper" | "kokoro";
 
 export type LocalVoiceLicense =
   "Apache-2.0" | "MIT" | "ISC" | "public-domain" | "OpenAI-Whisper-MIT";

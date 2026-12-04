@@ -50,8 +50,8 @@ describe("localVoicePreferences", () => {
         version: 1,
         stt: "whisper-tiny.en-q4",
         tts: "piper-en_US-ljspeech-medium",
-      }).tts,
-    ).toBe("piper-en_US-ljspeech-medium");
+      }),
+    ).toEqual({ version: 1, stt: "whisper-tiny.en-q4", tts: "unavailable" });
   });
 
   it("fails closed to browser on stale package ids and secrets", () => {

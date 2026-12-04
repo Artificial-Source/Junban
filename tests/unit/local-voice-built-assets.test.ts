@@ -12,12 +12,9 @@ const ONNXRUNTIME_NODE_IMPORT = /(?:from\s*|import\s*\(|require\s*\()\s*["'`]onn
 
 const ENGINE_MARKERS = [
   "@huggingface/transformers",
-  "kokoro-js",
-  "@mintplex-labs/piper-tts-web",
   "@ricky0123/vad-web",
   "whisper-tiny.en",
   "Kokoro-82M",
-  "piper_phonemize",
   "silero_vad",
 ];
 
@@ -93,7 +90,7 @@ describe("local voice built assets", () => {
       return;
     }
     const files = listFiles(distDir).map((file) => path.basename(file));
-    // The VAD/Piper and Transformers ORT installs have different versions.
+    // The VAD and Transformers ORT installs have different versions.
     const hashedMjs = new Set(
       files.filter((name) => /^ort-wasm-simd-threaded-[A-Za-z0-9_-]+\.mjs$/.test(name)),
     );

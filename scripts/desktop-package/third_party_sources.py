@@ -1,4 +1,4 @@
-"""Verify packaged voice assets or collect the identified source inputs (not a complete source offer)."""
+"""Verify packaged voice assets or retrieve the pinned dictionary and its license."""
 import argparse
 import json
 import shutil
@@ -53,11 +53,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest="action", required=True)
     cmd.add_parser("verify", help="check a built renderer tree offline").add_argument("dist", type=Path)
-    cmd.add_parser("collect", help="fetch the identified Piper/Kokoro inputs and candidates only").add_argument(
+    cmd.add_parser("collect", help="fetch the verified pronunciation dictionary and license").add_argument(
         "directory", type=Path)
     args = parser.parse_args()
     if args.action == "verify":
         verify_distribution(asset_manifest(args.dist))
     else:
         collect_inputs(args.directory, json.loads((LICENSES / "sources.json").read_bytes())["archives"])
-        print("Inputs collected; see NOTICE.txt for the unverified source and build steps.")
+        print("Inputs verified; see scripts/build-cmu-lexicon.py to reproduce the lexicon.")

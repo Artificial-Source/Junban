@@ -3,7 +3,7 @@
  * No secrets, tokens, raw model bytes, or provider credentials.
  */
 
-export type AcceptanceEngineId = "whisper" | "kokoro" | "piper";
+export type AcceptanceEngineId = "whisper" | "kokoro";
 
 export type AcceptancePackageEvidence = {
   packageId: string;
@@ -40,18 +40,18 @@ export type AcceptanceWhisperResult = {
 };
 
 export type AcceptanceSynthesisResult = {
-  engine: "kokoro" | "piper";
+  engine: "kokoro";
   ok: boolean;
   package: AcceptancePackageEvidence;
   timing: AcceptanceTiming;
-  format: "pcm-f32" | "wav" | null;
+  format: "pcm-f32" | null;
   sampleRateHz: number | null;
   channels: number | null;
-  /** Output payload bytes (PCM buffer or WAV container). */
+  /** Output payload bytes (PCM buffer). */
   byteLength: number | null;
   /** Derived duration seconds when sample rate is known. */
   durationSeconds: number | null;
-  /** True when AudioContext/HTMLAudio playback path produced playable audio. */
+  /** True when AudioContext playback path produced playable audio. */
   playable: boolean;
   error: string | null;
 };
@@ -60,7 +60,6 @@ export type AcceptanceCleanupObservation = {
   workersTerminated: boolean;
   audioContextsClosed: boolean;
   mediaTracksStopped: boolean;
-  objectUrlsRevoked: boolean;
   notes: string[];
 };
 
@@ -100,7 +99,6 @@ export type LocalVoiceAcceptanceReport = {
   packages: AcceptancePackageEvidence[];
   whisper: AcceptanceWhisperResult | null;
   kokoro: AcceptanceSynthesisResult | null;
-  piper: AcceptanceSynthesisResult | null;
   cache: AcceptanceCacheObservation;
   cleanup: AcceptanceCleanupObservation;
   requestLog: AcceptanceRequestLogEntry[];

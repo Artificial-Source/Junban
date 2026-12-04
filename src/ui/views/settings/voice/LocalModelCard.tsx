@@ -243,7 +243,7 @@ export function LocalModelsSection({ controller }: { controller?: LocalModelCont
   const ttsValue = prefs?.tts ?? "browser";
 
   return (
-    <fieldset className="space-y-4" data-testid="local-models-section">
+    <fieldset className="min-w-0 space-y-4" data-testid="local-models-section">
       <legend className="mb-2 text-sm font-semibold text-on-surface">Local Models</legend>
       <p className="-mt-2 text-xs text-on-surface-muted">
         Local models run in your browser after an explicit load. Browser speech is used only when
@@ -324,6 +324,11 @@ export function LocalModelsSection({ controller }: { controller?: LocalModelCont
                 }}
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
               >
+                {ttsValue === "unavailable" && (
+                  <option value="unavailable" disabled>
+                    Previous voice unavailable — choose a voice
+                  </option>
+                )}
                 <option value="browser">Browser speech</option>
                 {packages
                   .filter((pkg) => isLocalTtsPackageId(pkg.id))

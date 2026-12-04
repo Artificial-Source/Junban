@@ -1,9 +1,8 @@
 /**
  * Browser-local, non-secret local-model preference authority.
  *
- * Persists only explicit STT/TTS model consent/selection. Invalid or stale
- * package IDs fail closed to Browser on parse. Runtime local failures must not
- * rewrite these preferences.
+ * A retired local voice blocks speech until the user makes a new selection;
+ * sending its text to a browser-managed voice would cross the consent boundary.
  */
 
 export const LOCAL_VOICE_PREFERENCES_STORAGE_KEY = "junban.voice.local.v1";
@@ -15,13 +14,13 @@ export const LOCAL_VOICE_PREFERENCES_EVENT = "junban-voice-local-preferences";
 export const LOCAL_VOICE_PREFERENCES_MAX_BYTES = 512;
 
 export const LOCAL_STT_PACKAGE_IDS = ["whisper-tiny.en-q4"] as const;
-export const LOCAL_TTS_PACKAGE_IDS = ["kokoro-82m-v1-q8", "piper-en_US-ljspeech-medium"] as const;
+export const LOCAL_TTS_PACKAGE_IDS = ["kokoro-82m-v1-q8"] as const;
 
 export type LocalSttPackageId = (typeof LOCAL_STT_PACKAGE_IDS)[number];
 export type LocalTtsPackageId = (typeof LOCAL_TTS_PACKAGE_IDS)[number];
 
 export type LocalSttPreference = "browser" | LocalSttPackageId;
-export type LocalTtsPreference = "browser" | LocalTtsPackageId;
+export type LocalTtsPreference = "browser" | "unavailable" | LocalTtsPackageId;
 
 export type LocalVoicePreferences = {
   version: 1;
@@ -58,11 +57,7 @@ function utf8Bytes(value: string): number {
     : value.length;
 }
 
-function looksSecret(value: string): boolean {
-  return /sk-|api[_-]?key|bearer\s|token/i.test(value);
-}
-
-/** Strict parse: unknown shapes and stale package IDs become Browser defaults. */
+/** Unknown local TTS selections never authorize browser speech. */
 export function parseLocalVoicePreferences(raw: unknown): LocalVoicePreferences {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_PREFS };
   const record = raw as Record<string, unknown>;
@@ -71,23 +66,11 @@ export function parseLocalVoicePreferences(raw: unknown): LocalVoicePreferences 
   const sttRaw = typeof record.stt === "string" ? record.stt.trim() : "";
   const ttsRaw = typeof record.tts === "string" ? record.tts.trim() : "";
 
-  if (
-    !sttRaw ||
-    sttRaw.length > 64 ||
-    looksSecret(sttRaw) ||
-    !STT_SET.has(sttRaw) ||
-    !ttsRaw ||
-    ttsRaw.length > 64 ||
-    looksSecret(ttsRaw) ||
-    !TTS_SET.has(ttsRaw)
-  ) {
-    return { ...DEFAULT_PREFS };
-  }
-
+  // Each direction has its own consent. A retired voice must not deselect Whisper.
   return {
     version: 1,
-    stt: sttRaw as LocalSttPreference,
-    tts: ttsRaw as LocalTtsPreference,
+    stt: STT_SET.has(sttRaw) ? (sttRaw as LocalSttPreference) : "browser",
+    tts: !ttsRaw ? "browser" : TTS_SET.has(ttsRaw) ? (ttsRaw as LocalTtsPreference) : "unavailable",
   };
 }
 

@@ -14,13 +14,13 @@ Each run copies the stopped `heavy/profile/` into a private directory. The workl
 
 One initial heavy run, **not speedup evidence**:
 
-| Operation | Count | p50 ms | p95 ms | Total s |
-| --- | ---: | ---: | ---: | ---: |
-| Discovered CLI read | 100 | 46.34 | 64.56 | 4.84 |
-| No-owner CLI read | 100 | 335.67 | 375.90 | 37.57 |
-| MCP list | 12 | 5.30 | 5.83 | 0.064 |
-| MCP search | 12 | 3.53 | 4.39 | 0.044 |
-| MCP bulk priority | 12 | 6.56 | 42.61 | 0.214 |
+| Operation           | Count | p50 ms | p95 ms | Total s |
+| ------------------- | ----: | -----: | -----: | ------: |
+| Discovered CLI read |   100 |  46.34 |  64.56 |    4.84 |
+| No-owner CLI read   |   100 | 335.67 | 375.90 |   37.57 |
+| MCP list            |    12 |   5.30 |   5.83 |   0.064 |
+| MCP search          |    12 |   3.53 |   4.39 |   0.044 |
+| MCP bulk priority   |    12 |   6.56 |  42.61 |   0.214 |
 
 MCP initialized in 23.06 ms; first catalog discovery took 19.45 ms. The first CLI on the pristine no-owner profile took 4.47 s; starting the owner and its enabled plugin is not free. A size-1 task list still cost 43.15 ms vs 35.07 ms for pinned local `status` (eight-process stage probe, medians). An explicit, intentionally loopback HTTP target measured 12.30 / 3.71 ms respectively. This is an attribution control, **not** a proposed replacement for pinned discovery. `strace -f -c` on a separate 10,000-task probe counted one `connect` and twenty `clone3` calls per attached CLI; discovery already reuses the verified connection. Do not skip verification or reuse another process's authority to save a round trip.
 
@@ -34,16 +34,16 @@ The CLI formerly parsed the checked 539,756-byte OpenAPI document and built all 
 
 Five alternating pairs (AB, BA, AB, BA, AB), each with 100 checked reads per mode per side. Values are medians **of run-level statistics**, with **min–max over runs**. Loop time sums spawn-to-exit latencies, excluding driver validation between processes.
 
-| Metric | Baseline median [range] | Compiled dispatch median [range] | Paired change median [range] |
-| --- | ---: | ---: | ---: |
-| Attached CLI p50, ms | 48.60 [48.02, 50.10] | 41.21 [40.12, 43.51] | −7.39 [−8.44, −6.45] |
-| Attached CLI p95, ms | 66.33 [58.73, 72.22] | 61.15 [43.12, 63.17] | −9.05 [−15.61, −0.17] |
-| Attached 100 commands, s | 5.05 [5.02, 5.31] | 4.30 [4.08, 4.64] | −0.77 [−0.95, −0.57] |
-| No-owner CLI p50, ms | 302.47 [286.63, 406.29] | 280.76 [277.90, 292.16] | −19.69 [−122.90, −8.73] |
-| No-owner CLI p95, ms | 406.57 [333.08, 519.60] | 323.97 [313.83, 372.15] | −59.83 [−151.79, −19.25] |
-| No-owner 100 commands, s | 33.70 [30.16, 41.96] | 29.87 [28.26, 40.77] | −1.91 [−11.52, +7.07] |
-| Heavy read-only group current delta, MiB | +0.27 [−0.06, +0.70] | +0.51 [+0.35, +0.97] | +0.40 [−0.22, +0.71] |
-| Heavy read-only owner PSS delta, MiB | +0.56 [+0.40, +0.66] | +0.56 [+0.44, +0.63] | +0.07 [−0.22, +0.16] |
+| Metric                                   | Baseline median [range] | Compiled dispatch median [range] | Paired change median [range] |
+| ---------------------------------------- | ----------------------: | -------------------------------: | ---------------------------: |
+| Attached CLI p50, ms                     |    48.60 [48.02, 50.10] |             41.21 [40.12, 43.51] |         −7.39 [−8.44, −6.45] |
+| Attached CLI p95, ms                     |    66.33 [58.73, 72.22] |             61.15 [43.12, 63.17] |        −9.05 [−15.61, −0.17] |
+| Attached 100 commands, s                 |       5.05 [5.02, 5.31] |                4.30 [4.08, 4.64] |         −0.77 [−0.95, −0.57] |
+| No-owner CLI p50, ms                     | 302.47 [286.63, 406.29] |          280.76 [277.90, 292.16] |      −19.69 [−122.90, −8.73] |
+| No-owner CLI p95, ms                     | 406.57 [333.08, 519.60] |          323.97 [313.83, 372.15] |     −59.83 [−151.79, −19.25] |
+| No-owner 100 commands, s                 |    33.70 [30.16, 41.96] |             29.87 [28.26, 40.77] |        −1.91 [−11.52, +7.07] |
+| Heavy read-only group current delta, MiB |    +0.27 [−0.06, +0.70] |             +0.51 [+0.35, +0.97] |         +0.40 [−0.22, +0.71] |
+| Heavy read-only owner PSS delta, MiB     |    +0.56 [+0.40, +0.66] |             +0.56 [+0.44, +0.63] |         +0.07 [−0.22, +0.16] |
 
 **Claim:** the reproducible 100-command win is for the attached client. No-owner p50 improved in these runs, but profile/plugin startup varied: first reads spanned 0.29–11.79 s; the full no-owner loop did **not** consistently improve. `status` showed no reliable change. There is no owner-memory reduction claim: these clients talk to the same external owner. Frozen Section A measured 7.7656 → 7.8516 MiB for the new client (+0.0860; allowed 1.1648); neither this nor the baseline section failed the raw check. No charge draining, retries, threshold changes or write-workload disposition.
 

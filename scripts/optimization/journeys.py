@@ -122,6 +122,10 @@ def automation(server, binaries, root, manifest):
         if not r.ok:
             raise ValueError(f'MCP {tool}: {r.value["error"]["code"]}')
         return r.value
+    def record_rows(key, tasks):
+        ids = [task['id'] for task in tasks]
+        if identity.setdefault(key, ids) != ids:
+            raise ValueError(f'Unstable ordered results within {key} query loop')
     def query():
         for key, params in [('today', {'view':'today'}), ('project', {'project_id':manifest['board_id']}),
                             ('search', {'search':'Prepare launch brief'}), ('miss', {'search':'no-matching-text-987'})]:
@@ -129,20 +133,20 @@ def automation(server, binaries, root, manifest):
             if bool(result['tasks']) != (key != 'miss'):
                 raise ValueError(f'Unexpected API {key} results')
             loops['api_' + key].append(ms)
-            ids = [t['id'] for t in result['tasks']]
-            if identity.setdefault(key, ids) != ids:
-                raise ValueError(f'Unstable results within {key} query loop')
+            record_rows('api_' + key, result['tasks'])
     try:
         for _ in range(10):
             rows, ms = timed(cli, 'task', 'list', '--view', 'today')
             if not rows['tasks']:
                 raise ValueError('Empty CLI Today')
             loops['cli_today'].append(ms)
+            record_rows('cli_today', rows['tasks'])
             for name, params in [('list', {'view':'today', 'limit':25}), ('search', {'search':'Prepare launch brief'})]:
                 rows, ms = timed(call, 'list_tasks', params)
                 if not rows['tasks']:
                     raise ValueError(f'Empty MCP {name}')
                 loops['mcp_' + name].append(ms)
+                record_rows('mcp_' + name, rows['tasks'])
             query()
         selected = call('list_tasks', {'status':'pending','limit':25})
         ids = [r['id'] for r in selected['tasks']]
@@ -204,7 +208,8 @@ def recovery(server, root, manifest):
     bench.stream_response_to_file('GET', f'{server.base_url}/api/v1/exports/tasks?format=json',
         root/'restored', headers=bench.auth_headers(server.token, server.address, server.base_url, mutation=False),
         expect_statuses={200})
-    if digest(root/'restored') != digest(root/'export'):
+    export_sha = digest(root/'export')
+    if digest(root/'restored') != export_sha:
         raise ValueError('Restored export differs from original')
     if before != witnesses():
         raise ValueError('Restored recurrence, reminder, comments or completion changed')
@@ -214,7 +219,7 @@ def recovery(server, root, manifest):
                 or restored['activation_epoch'] != plugin['activation_epoch'] + 1
                 or restored['package_sha256'] != plugin['package_sha256']):
             raise ValueError('Restored plugin reverification fence mismatch')
-    return {'readings': readings, 'transfer_bytes': files}
+    return {'readings': readings, 'transfer_bytes': files, 'identity': {'export_sha256': export_sha}}
 
 
 def main():

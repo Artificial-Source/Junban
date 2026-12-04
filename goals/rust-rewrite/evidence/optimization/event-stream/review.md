@@ -28,3 +28,25 @@ For Tailnet hosting, [Serve's reverse proxy](https://github.com/tailscale/tailsc
 1. **AI bodies matter, not just locks.** Junban admits four active generation runs. Their real browser response bodies are in addition to the elected reader. Finished replays, setup, downloads and ordinary API calls are not immortal subscriptions. Six slots are a typical HTTP/1 browser limit, not a protocol guarantee. The multi-tab test exercises four distinct streaming chats, a real PATCH and explicit cancellation without ending a chat to make room for Save.
 2. **Do not trust the leader.** No cross-tab data or credential relay. Every request authenticates and retains the existing host/credential/expiry cancellation fence, including finite pages. Plugin invalidations are operator/desktop-only; read-scoped callers may receive reminder wakes and workspace events but not plugin data. Each tab applies its own retained log in order. The process instance plus a separate sequence for each control source detects KV-only plugin changes, independent reminder wakes, and reset counters after a restart.
 3. **Handle exit, denied locks and suspension.** The lock covers the actual live fetch and body consumption, not just header receipt. Unsubscribe/credential changes cancel the old reader. A follower has one finite page in flight, drains backlog, waits between up-to-date pages and wakes promptly on foreground/pageshow. An idle follower costs a finite read at most once per second (background timer throttling may extend the interval); this is a deliberate cost for independent authority and not having to trust or coordinate with a suspended tab.
+
+## Verified browser outcomes
+
+Candidate `20bc1b2acd77a9d9d557622376df69994c5c4894`, direct HTTP/1, private headed X11. Both profiles enabled the signed Pomodoro plugin. Nothing in the test ended a chat to make space for Save.
+
+| Scenario                                                       | Chromium | WebKitGTK |
+| -------------------------------------------------------------- | -------- | --------- |
+| Small profile: original two-tab competing save and resolution  | Pass     | Pass      |
+| Heavy profile: same unmodified two-tab test                    | Pass     | Pass      |
+| Heavy: six tabs, four active AI responses, Save and resolution | Pass     | Pass      |
+| Heavy: miss changes over owner restart, Web Locks available    | Pass     | Pass      |
+| Heavy: same restart, Web Locks explicitly removed              | Pass     | Pass      |
+
+In the two-tab test both Start controls became enabled, both editors received an external edit, and the writer's saved title and other editor's priority survived conflict resolution and reload. In the six-tab test the writer's real PATCH succeeded and an independent API read confirmed the title while four model responses remained open. A KV-only Pomodoro Skip appeared as Break in another tab. A subsequently conflicting edit preserved the remote title and local priority while all four chats were still active. The UI canceled one run; closing the first tab was followed by a new live reader on lock-capable engines and a surviving editor receiving a further committed edit. Only the external model was a fixture. Both restart variants delivered the missed task title and disabled plugin without reloading the tab; the WebKitGTK no-lock case exercised finite reads, not an emulated Web Lock.
+
+| Receipt under `~/.cache/junban-overnight/EventStream/` | SHA-256                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------ |
+| `browser-small.log` (2/2)                              | `4966b7fe164e80e6d0ad5c975d1f6596e022628abe7e631d26bc1aa9a64247dc` |
+| `browser-heavy.log` (8/8)                              | `a1378242a92701baf1238fd0cd705af59b4fd4bba967fad5ce378ff51f5ae9ad` |
+| `target/release/junban-server`                         | `64965e6a595973f31012fe88cb0c2f24d2b64e002de37643b592f79ce9efa8f1` |
+
+The candidate release web manifest (`dist/.vite/manifest.json`) SHA-256 was `3f3af195cd42cd2f0f04a822977c8af86f22464a2d57c6411869a294d92ac58e`. The client Vitest run passed 56/56. AdvisorPerf signed off on the reproduced HTTP/1 fix and functional evidence; this is not a CPU, wakeup, latency, memory or all-browser claim.

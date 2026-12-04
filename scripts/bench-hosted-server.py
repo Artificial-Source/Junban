@@ -636,6 +636,18 @@ def run_sample(
         )
         warm = memory_snapshot(unit_name, server, "warm")
         db_sizes = sqlite_size_bytes(profile_dir)
+        # Only on a budget miss, after all frozen Phase 1 measurements. These
+        # cgroup charges are not heap/PSS and never enter the budget decision.
+        if (warm["cgroup_current_bytes"] > WARM_MEMORY_CEILING_MIB * 1024**2
+                or warm["cgroup_peak_bytes"] > PEAK_MEMORY_CEILING_MIB * 1024**2):
+            try:
+                stat = (cgroup_path(f"{unit_name}.service") / "memory.stat").read_text()
+                warm["post_checkpoint_memory_stat_bytes"] = {
+                    key: int(value) for key, value in (line.split() for line in stat.splitlines())
+                    if key in {"anon", "file", "kernel"}
+                }
+            except (BenchError, OSError, ValueError) as error:
+                warm["post_checkpoint_memory_stat_unavailable"] = str(error)
         stop_server(unit_name, profile_dir)
         started = False
         shutil.rmtree(profile_dir)

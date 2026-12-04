@@ -1,5 +1,6 @@
 //! Authenticated `/api/v1` route handlers.
 
+mod browser_events;
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
 mod staged_download;
@@ -1767,6 +1768,8 @@ pub struct EventQuery {
     since: Option<String>,
     /// Client-held event epoch. Mismatch returns `409 event_reset_required`.
     event_epoch: Option<String>,
+    /// Browser transport: one origin-wide live reader, or one finite catch-up page.
+    browser: Option<browser_events::Delivery>,
 }
 
 #[utoipa::path(
@@ -1776,6 +1779,7 @@ pub struct EventQuery {
     params(
         ("since" = Option<u64>, Query),
         ("event_epoch" = String, Query),
+        ("browser" = Option<String>, Query, description = "live multiplexes workspace and control events; snapshot returns one finite page and current control cursors"),
         ("Last-Event-ID" = Option<u64>, Header)
     ),
     responses(
@@ -1791,6 +1795,7 @@ pub async fn events(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
     Extension(authority): Extension<crate::sse::StreamAuthority>,
+    Extension(principal): Extension<Principal>,
     Query(query): Query<EventQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -1829,25 +1834,48 @@ pub async fn events(
 
     // Subscribe first so commits racing with durable catch-up remain queued.
     let receiver = state.events.subscribe();
-    let catch_up = authority
-        .until_cancelled(state.service.list_events(since))
-        .await
-        .ok_or_else(|| stream_ended(&request_id))?
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let catch_up = if matches!(query.browser, Some(browser_events::Delivery::Snapshot))
+        && since == sync.revision
+    {
+        // The snapshot ends at this sample; a racing commit belongs to the next read.
+        junban_app::EventCatchUp::Page {
+            events: Vec::new(),
+            has_more: false,
+            latest_revision: since,
+        }
+    } else {
+        authority
+            .until_cancelled(state.service.list_events(since))
+            .await
+            .ok_or_else(|| stream_ended(&request_id))?
+            .map_err(|error| ApiError::from_app(error, &request_id))?
+    };
     if matches!(catch_up, junban_app::EventCatchUp::ResyncRequired { .. }) {
         return Err(event_reset_required(&request_id));
     }
 
-    let mut response = open_sse_stream(
-        state.service.clone(),
-        receiver,
-        catch_up,
-        since,
-        authority,
-        permit,
-        std::sync::Arc::clone(&state.active_forwarders),
-    )
-    .into_response();
+    let mut response = if let Some(delivery) = query.browser {
+        browser_events::open(
+            &state,
+            delivery,
+            &principal,
+            receiver,
+            catch_up,
+            since,
+            (authority, permit),
+        )
+    } else {
+        open_sse_stream(
+            state.service.clone(),
+            receiver,
+            catch_up,
+            since,
+            authority,
+            permit,
+            std::sync::Arc::clone(&state.active_forwarders),
+        )
+        .into_response()
+    };
     if let Ok(epoch) = HeaderValue::from_str(&sync.event_epoch) {
         response.headers_mut().insert("x-junban-event-epoch", epoch);
     }
@@ -1919,7 +1947,7 @@ pub async fn plugin_contribution_events(
         authority,
         permit,
         state.active_forwarders,
-        move |sender| forward_contribution_changes(changes, sender),
+        move |sender| forward_contribution_changes(changes, sender, None),
     ))
 }
 
@@ -1927,6 +1955,7 @@ pub async fn plugin_contribution_events(
 pub(crate) async fn forward_contribution_changes(
     mut changes: tokio::sync::broadcast::Receiver<junban_plugin_sdk::PluginId>,
     sender: tokio::sync::mpsc::Sender<Result<axum::response::sse::Event, std::convert::Infallible>>,
+    name: Option<&'static str>,
 ) {
     use axum::response::sse::Event;
     use tokio::sync::broadcast::error::RecvError;
@@ -1934,6 +1963,11 @@ pub(crate) async fn forward_contribution_changes(
     loop {
         let Ok(event) = Event::default().json_data(PluginContributionEventDto { plugin_id }) else {
             return;
+        };
+        let event = if let Some(name) = name {
+            event.event(name)
+        } else {
+            event
         };
         if sender.send(Ok(event)).await.is_err() {
             return;

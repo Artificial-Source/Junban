@@ -444,7 +444,7 @@ async fn plugin_contribution_feed_is_operator_only_and_resets_on_lag() {
         lifetime,
         context.state.try_acquire_sse().unwrap(),
         context.state.active_forwarders.clone(),
-        move |sender| routes::forward_contribution_changes(receiver, sender),
+        move |sender| routes::forward_contribution_changes(receiver, sender, None),
     );
     let mut body = response.into_response().into_body();
     for expected in [reset, reset, "data: {\"plugin_id\":\"last\"}\n\n"] {
@@ -456,4 +456,107 @@ async fn plugin_contribution_feed_is_operator_only_and_resets_on_lag() {
     drop(body);
     context.wait_until_forwarders(0).await;
     context.wait_until_connections(0).await;
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn browser_snapshot_bounds_delivery_and_keeps_control_authorities_separate() {
+    let mut context = TestContext::new();
+    let desktop = crate::DesktopSession::new(HOST.parse().unwrap(), context.state.shutdown_token());
+    context.state.desktop_session = Some(desktop.clone());
+    context.app = router(context.state.clone(), context.directory.join("web"));
+    let (id, reader, _) = create_automation_via_api(&context, &["read"]).await;
+    let path = format!("{}&browser=snapshot", context.event_uri(0).await);
+    let wake = context.state.reminder_wakes.publish_due_wake();
+    for (token, operator) in [
+        (TOKEN, true),
+        (desktop.bearer.as_ref(), true),
+        (reader.as_str(), false),
+    ] {
+        let response = get_with(&context, &path, token).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = tokio::time::timeout(Duration::from_secs(2), response_bytes(response))
+            .await
+            .expect("a snapshot must end without a second wake");
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert!(body.contains(&format!("\"sequence\":{}", wake.sequence)));
+        assert_eq!(body.contains("\"plugin_id\":null"), operator);
+    }
+    let mut queued = stream(&context, &path, &reader).await;
+    let response = context
+        .request(
+            authenticated(Method::DELETE, &format!("/api/v1/auth/credentials/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(queued.frame().await.is_none());
+    assert_eq!(
+        get_with(&context, &path, &reader).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    context.state.plugins_allowed = false;
+    context.app = router(context.state.clone(), context.directory.join("web"));
+    let restricted = response_bytes(get_with(&context, &path, TOKEN).await).await;
+    let restricted = std::str::from_utf8(&restricted).unwrap();
+    assert!(restricted.contains(REMINDER_WAKE_EVENT_TYPE));
+    assert!(!restricted.contains("plugin_id"));
+}
+
+#[tokio::test]
+async fn browser_live_reader_receives_reminder_without_a_workspace_commit() {
+    let context = TestContext::new();
+    let path = format!("{}&browser=live", context.event_uri(0).await);
+    let mut reader = stream(&context, &path, TOKEN).await;
+    // Consume the connect snapshot before publishing: only a subsequent live
+    // notification can satisfy the assertion.
+    while !read_sse_chunk(&mut reader, Duration::from_secs(2))
+        .await
+        .contains(REMINDER_WAKE_EVENT_TYPE)
+    {}
+    let sequence = context.state.reminder_wakes.publish_due_wake().sequence;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let chunk = read_sse_chunk(&mut reader, Duration::from_secs(2)).await;
+            if chunk.contains(REMINDER_WAKE_EVENT_TYPE)
+                && chunk.contains(&format!("\"sequence\":{sequence}"))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the due wake must not wait for a task write");
+    rotate(&context, TOKEN, OperationId::new()).await;
+    assert!(reader.frame().await.is_none());
+}
+
+#[tokio::test]
+async fn browser_snapshot_replays_contiguous_revisions_across_finite_pages() {
+    let context = TestContext::new();
+    let count = junban_app::EVENT_CATCHUP_MAX_COUNT + 1;
+    for _ in 0..count {
+        create_task(&context, "Retained task").await;
+    }
+    let mut revisions = Vec::new();
+    for end in ["more", "end"] {
+        let after = revisions.last().copied().unwrap_or(0);
+        let path = format!("{}&browser=snapshot", context.event_uri(after).await);
+        let response = get_with(&context, &path, TOKEN).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-junban-page"], end);
+        let bytes = tokio::time::timeout(Duration::from_secs(2), response_bytes(response))
+            .await
+            .expect("each page must finish without waiting for further writes");
+        for line in std::str::from_utf8(&bytes).unwrap().lines() {
+            if let Some(data) = line.strip_prefix("data:") {
+                let value: serde_json::Value = serde_json::from_str(data).unwrap();
+                if let Some(revision) = value["revision"].as_u64() {
+                    revisions.push(revision);
+                }
+            }
+        }
+    }
+    assert!(revisions.into_iter().eq(1..=count as u64));
 }

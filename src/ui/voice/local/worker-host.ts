@@ -16,10 +16,3 @@ export function createKokoroWorker(): Worker {
     name: "junban-kokoro",
   });
 }
-
-export function createPiperWorker(): Worker {
-  return new Worker(new URL("./workers/piper.worker.ts", import.meta.url), {
-    type: "module",
-    name: "junban-piper",
-  });
-}

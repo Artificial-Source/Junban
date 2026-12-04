@@ -1,5 +1,5 @@
 Junban third-party attribution
-Dependency locks SHA-256: d370e1f8b30ca7ae41f844254e12aef145f29d087159f056736138b228fc3a57
+Dependency locks SHA-256: dd6c62ffa893a3ad7e28ac7b73b232c4253682e310f3cd0bc49db8668f0f9b8c
 
 Generate: python3 scripts/desktop-package/third_party_notices.py
 Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop
@@ -10,7 +10,7 @@ transitive/prebundled inputs. Graph membership is not proof every byte was linke
 sharp and onnxruntime-node subtrees, external system libraries and toolchains are not browser packages.
 License expressions and author metadata below are from the packages, not a relicensing or a
 claim that every listed author is a copyright holder. Identical texts are printed once in the appendix.
-See NOTICE.txt and sources.json for embedded voice code, models, the TypeScript guest and open source gaps.
+See NOTICE.txt and sources.json for embedded voice code, models, the TypeScript guest and their source locations.
 
 cargo addr2line@0.25.1 [other locked]
   Declared license: Apache-2.0 OR MIT
@@ -4582,12 +4582,6 @@ cargo zvariant_utils@4.2.0 [native]
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
   [30fefc3a7d6a0041] LICENSE
 
-npm @diffusionstudio/piper-wasm@1.0.0 [browser production graph]
-  Declared license: MIT
-  Package: https://registry.npmjs.org/@diffusionstudio/piper-wasm/-/piper-wasm-1.0.0.tgz
-  Authors: Konstantin Paulus
-  [21a2121221d2a35d] Declared permission text; tarball has no license file
-
 npm @huggingface/jinja@0.5.13 [browser production graph]
   Declared license: MIT
   Package: https://registry.npmjs.org/@huggingface/jinja/-/jinja-0.5.13.tgz
@@ -4605,12 +4599,6 @@ npm @huggingface/transformers@4.3.2 [browser production graph]
   Package: https://registry.npmjs.org/@huggingface/transformers/-/transformers-4.3.2.tgz
   Authors: Hugging Face
   [283ea6cc2997a1a7] LICENSE
-
-npm @mintplex-labs/piper-tts-web@1.0.5 [browser production graph]
-  Declared license: MIT
-  Package: https://registry.npmjs.org/@mintplex-labs/piper-tts-web/-/piper-tts-web-1.0.5.tgz
-  Authors: team@mintplexlabs.com
-  [21a2121221d2a35d] Declared permission text; tarball has no license file
 
 npm @protobufjs/aspromise@1.1.2 [browser production graph]
   Declared license: BSD-3-Clause
@@ -4888,12 +4876,6 @@ npm is-plain-obj@4.1.0 [browser production graph]
   Package: https://registry.npmjs.org/is-plain-obj/-/is-plain-obj-4.1.0.tgz
   Authors: Sindre Sorhus
   [1529f88b36750950] license
-
-npm kokoro-js@1.2.1 [browser production graph]
-  Declared license: Apache-2.0
-  Package: https://registry.npmjs.org/kokoro-js/-/kokoro-js-1.2.1.tgz
-  Authors: hexgrad
-  [283ea6cc2997a1a7] LICENSE
 
 npm long@5.3.2 [browser production graph]
   Declared license: Apache-2.0
@@ -5211,12 +5193,6 @@ npm parse-entities@4.0.2 [browser production graph]
   Package: https://registry.npmjs.org/parse-entities/-/parse-entities-4.0.2.tgz
   Authors: Titus Wormer <tituswormer@gmail.com> (https://wooorm.com)
   [c74f9c5a522f5929] license
-
-npm phonemizer@1.2.1 [browser production graph]
-  Declared license: Apache-2.0
-  Package: https://registry.npmjs.org/phonemizer/-/phonemizer-1.2.1.tgz
-  Authors: Xenova
-  [283ea6cc2997a1a7] LICENSE
 
 npm platform@1.3.6 [browser production graph]
   Declared license: MIT

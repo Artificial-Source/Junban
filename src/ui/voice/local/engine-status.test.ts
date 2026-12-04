@@ -2,10 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getAllLocalEngineStatuses,
   getLocalEngineStatus,
-  removeLocalEngine,
   removeLocalEnginePackage,
 } from "./engine-status.ts";
-import { getLocalVoicePackage, listLocalVoicePackages } from "./manifest.ts";
+import {
+  appendPartialChunk,
+  beginPartialWrite,
+  commitPartialWrite,
+  openVerifiedFile,
+} from "./opfs-store.ts";
+import { sha256Hex } from "./verify-fetch.ts";
 import { installMemoryOpfs } from "./opfs-mock.ts";
 
 describe("local engine status/remove", () => {
@@ -30,44 +35,22 @@ describe("local engine status/remove", () => {
     expect(status.revision.length).toBeGreaterThan(0);
 
     const all = await getAllLocalEngineStatuses();
-    expect(all.map((s) => s.engine).sort()).toEqual(["kokoro", "piper", "whisper"]);
+    expect(all.map((s) => s.engine).sort()).toEqual(["kokoro", "whisper"]);
   });
-
-  it("remove clears only the selected package and piper/kokoro seeds", async () => {
-    const deleted: string[] = [];
-    vi.stubGlobal("caches", {
-      open: async () => ({
-        delete: async (req: RequestInfo) => {
-          const url = req instanceof Request ? req.url : String(req);
-          deleted.push(url);
-          return true;
-        },
-      }),
-    });
-
-    const root = await navigator.storage.getDirectory();
-    const piperDir = await root.getDirectoryHandle("piper", { create: true });
-    for (const name of [
-      "en_US-ljspeech-medium.onnx",
-      "en_US-ljspeech-medium.onnx.json",
-      "other-voice.onnx",
-    ]) {
-      const handle = await piperDir.getFileHandle(name, { create: true });
-      const w = await handle.createWritable();
-      await w.write(new Uint8Array([1]));
-      await w.close();
+  it("reclaims only the chosen model's files", async () => {
+    const bytes = new TextEncoder().encode("stored model configuration");
+    for (const id of ["whisper-tiny.en-q4", "kokoro-82m-v1-q8"]) {
+      const write = await beginPartialWrite(
+        id,
+        "config.json",
+        bytes.length,
+        await sha256Hex(bytes),
+      );
+      await appendPartialChunk(write, bytes);
+      await commitPartialWrite(write);
     }
-
-    expect(listLocalVoicePackages()).toHaveLength(3);
-
-    await removeLocalEngine("piper");
-    await expect(piperDir.getFileHandle("other-voice.onnx")).resolves.toBeTruthy();
-    await expect(piperDir.getFileHandle("en_US-ljspeech-medium.onnx")).rejects.toBeTruthy();
-
-    await removeLocalEnginePackage(getLocalVoicePackage("kokoro-82m-v1-q8").id);
-    expect(deleted.some((url) => url.includes("af_heart.bin"))).toBe(true);
-
-    const whisper = await getLocalEngineStatus("whisper");
-    expect(whisper.packageId).toBe("whisper-tiny.en-q4");
+    await removeLocalEnginePackage("kokoro-82m-v1-q8");
+    expect(await openVerifiedFile("kokoro-82m-v1-q8", "config.json")).toBeNull();
+    expect((await openVerifiedFile("whisper-tiny.en-q4", "config.json"))?.size).toBe(bytes.length);
   });
 });

@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 
 /**
- * Kokoro worker entry. kokoro-js is dynamic-imported only after load.
+ * Kokoro worker entry. The inference engine is dynamic-imported only after load.
  * Owns one q8 model and serves protocol synthesize requests for af_heart only.
  */
 

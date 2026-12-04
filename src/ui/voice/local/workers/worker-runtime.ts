@@ -20,10 +20,7 @@ export type WorkerEngineOwner = {
   transcribe?: (pcm: ArrayBuffer, sampleRate: number) => Promise<string>;
   synthesize?: (
     text: string,
-  ) => Promise<
-    | { format: "pcm-f32"; pcm: ArrayBuffer; sampleRate: number; channels: number }
-    | { format: "wav"; wav: ArrayBuffer; sampleRate: number; channels: number }
-  >;
+  ) => Promise<{ format: "pcm-f32"; pcm: ArrayBuffer; sampleRate: number; channels: number }>;
   dispose: () => Promise<void>;
 };
 
@@ -139,33 +136,18 @@ export function installLocalVoiceWorker(
         }
         try {
           const audio = await owner.synthesize(request.text);
-          if (audio.format === "pcm-f32") {
-            post(
-              {
-                type: "audio",
-                requestId,
-                generation,
-                format: "pcm-f32",
-                sampleRate: audio.sampleRate,
-                channels: audio.channels,
-                pcm: audio.pcm,
-              },
-              [audio.pcm],
-            );
-          } else {
-            post(
-              {
-                type: "audio",
-                requestId,
-                generation,
-                format: "wav",
-                sampleRate: audio.sampleRate,
-                channels: audio.channels,
-                wav: audio.wav,
-              },
-              [audio.wav],
-            );
-          }
+          post(
+            {
+              type: "audio",
+              requestId,
+              generation,
+              format: "pcm-f32",
+              sampleRate: audio.sampleRate,
+              channels: audio.channels,
+              pcm: audio.pcm,
+            },
+            [audio.pcm],
+          );
         } catch (error) {
           post(localVoiceError(errorCodeOf(error), requestId, generation));
         }

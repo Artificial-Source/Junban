@@ -7,7 +7,7 @@ import {
   sanitizePcm,
   tryParseWavPcm,
 } from "./local-adapter-audio";
-import { playPcmWithAudioContext, playWavBlob } from "./local-adapter-playback";
+import { playPcmWithAudioContext } from "./local-adapter-playback";
 import { float32ToWav } from "./audio-utils";
 
 describe("local-adapter-audio", () => {
@@ -47,7 +47,7 @@ describe("local-adapter-audio", () => {
     await expect(blobToWhisperPcm(huge)).rejects.toMatchObject({ code: "audio_too_large" });
   });
 
-  it("playPcm and playWav clean up on stop", async () => {
+  it("PCM playback cleans up on stop", async () => {
     const stopSpy = vi.fn();
     const closeSpy = vi.fn(async () => undefined);
     const source = {
@@ -78,25 +78,5 @@ describe("local-adapter-audio", () => {
     });
     playback.stop();
     expect(stopSpy).toHaveBeenCalled();
-
-    const revoke = vi.fn();
-    const audio = {
-      pause: vi.fn(),
-      removeAttribute: vi.fn(),
-      load: vi.fn(),
-      play: vi.fn(async () => undefined),
-      preload: "",
-      src: "",
-      onended: null as null | (() => void),
-      onerror: null as null | (() => void),
-    };
-    const wavPlayback = playWavBlob(new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), {
-      audioElement: audio as unknown as HTMLAudioElement,
-      createObjectUrl: () => "blob:test",
-      revokeObjectUrl: revoke,
-    });
-    wavPlayback.stop();
-    expect(audio.pause).toHaveBeenCalled();
-    expect(revoke).toHaveBeenCalledWith("blob:test");
   });
 });

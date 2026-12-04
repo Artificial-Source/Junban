@@ -9,7 +9,6 @@ import {
   localVoiceError,
   validatePcmAudioOut,
   validateSynthesisText,
-  validateWavAudioOut,
   validateWhisperPcm,
 } from "./protocol.ts";
 
@@ -73,12 +72,6 @@ describe("local voice protocol", () => {
     const pcm = new Float32Array([0.1, -0.1]);
     const pcmOk = validatePcmAudioOut(pcm, 24_000, 1);
     expect(pcmOk.ok).toBe(true);
-
-    const wav = new Uint8Array(44);
-    wav.set([0x52, 0x49, 0x46, 0x46], 0);
-    wav.set([0x57, 0x41, 0x56, 0x45], 8);
-    expect(validateWavAudioOut(wav.buffer).ok).toBe(true);
-    expect(validateWavAudioOut(new ArrayBuffer(8)).ok).toBe(false);
   });
 
   it("emits stable redacted error messages", () => {

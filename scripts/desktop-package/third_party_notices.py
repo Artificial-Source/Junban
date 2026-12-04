@@ -204,8 +204,7 @@ def js_packages():
         if (name, version) == ("@ricky0123/vad-web", "0.0.31"):
             texts["VAD-and-Silero.txt"] = (ROOT / "public/licenses/VAD-and-Silero.txt").read_text(encoding="utf-8")
         if not texts:
-            known = {("@diffusionstudio/piper-wasm", "1.0.0"): "MIT", ("@mintplex-labs/piper-tts-web", "1.0.5"): "MIT",
-                     ("guid-typescript", "1.0.9"): "ISC"}
+            known = {("guid-typescript", "1.0.9"): "ISC"}
             if known.get((name, version)) != pkg["license"]:
                 raise ValueError(f"Review missing npm license file: {name}@{version}")
             texts["Declared permission text; tarball has no license file"] = permission(pkg["license"])
@@ -226,7 +225,7 @@ def render(records, stamp):
             "sharp and onnxruntime-node subtrees, external system libraries and toolchains are not browser packages.",
             "License expressions and author metadata below are from the packages, not a relicensing or a",
             "claim that every listed author is a copyright holder. Identical texts are printed once in the appendix.",
-            "See NOTICE.txt and sources.json for embedded voice code, models, the TypeScript guest and open source gaps.", ""]
+            "See NOTICE.txt and sources.json for embedded voice code, models, the TypeScript guest and their source locations.", ""]
     texts = {}
     for package, mode, license_id, author, url, docs in records:
         body.extend([f"{package} [{mode}]", f"  Declared license: {license_id}", f"  Package: {url}"])

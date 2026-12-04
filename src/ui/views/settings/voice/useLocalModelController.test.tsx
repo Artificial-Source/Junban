@@ -49,7 +49,6 @@ describe("useLocalModelController", () => {
     getAllLocalEngineStatuses.mockReset().mockResolvedValue([
       { packageId: "whisper-tiny.en-q4", verified: false },
       { packageId: "kokoro-82m-v1-q8", verified: true },
-      { packageId: "piper-en_US-ljspeech-medium", verified: false },
     ]);
     downloadLocalEnginePackage.mockReset().mockResolvedValue({});
     removeLocalEnginePackage.mockReset().mockResolvedValue({});

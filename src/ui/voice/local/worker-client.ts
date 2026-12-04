@@ -19,7 +19,7 @@ import {
   validateSynthesisText,
   validateWhisperPcm,
 } from "./protocol.ts";
-import { createKokoroWorker, createPiperWorker, createWhisperWorker } from "./worker-host.ts";
+import { createKokoroWorker, createWhisperWorker } from "./worker-host.ts";
 
 export type LocalVoiceLoadInfo = {
   readonly packageId: string;
@@ -35,11 +35,10 @@ export type LocalTranscribeResult = {
 };
 
 export type LocalSynthesizeResult = {
-  readonly format: "pcm-f32" | "wav";
+  readonly format: "pcm-f32";
   readonly sampleRate: number;
   readonly channels: number;
-  readonly pcm?: Float32Array;
-  readonly wav?: ArrayBuffer;
+  readonly pcm: Float32Array;
   readonly generation: number;
 };
 
@@ -255,26 +254,14 @@ export class LocalVoiceWorkerClient {
       if (response.type !== "audio") {
         throw new LocalVoiceClientError(response.type === "error" ? response.code : "infer_failed");
       }
-      if (response.format === "pcm-f32") {
-        if (!response.pcm) {
-          throw new LocalVoiceClientError("infer_failed");
-        }
-        return {
-          format: "pcm-f32",
-          sampleRate: response.sampleRate,
-          channels: response.channels,
-          pcm: new Float32Array(response.pcm),
-          generation,
-        };
-      }
-      if (!response.wav) {
+      if (!response.pcm) {
         throw new LocalVoiceClientError("infer_failed");
       }
       return {
-        format: "wav",
+        format: "pcm-f32",
         sampleRate: response.sampleRate,
         channels: response.channels,
-        wav: response.wav,
+        pcm: new Float32Array(response.pcm),
         generation,
       };
     });
@@ -475,29 +462,10 @@ export class LocalKokoroClient extends LocalVoiceWorkerClient {
   }
 }
 
-/** Piper TTS client — adapter-compatible synthesize() returning WAV. */
-export class LocalPiperClient extends LocalVoiceWorkerClient {
-  constructor(options: LocalVoiceClientOptions = {}) {
-    super(createPiperWorker, options);
-  }
-
-  async synthesize(
-    text: string,
-    generation: number,
-    signal?: AbortSignal,
-  ): Promise<LocalSynthesizeResult> {
-    return this.requestSynthesize(text, generation, signal);
-  }
-}
-
 export function createLocalWhisperClient(options?: LocalVoiceClientOptions): LocalWhisperClient {
   return new LocalWhisperClient(options);
 }
 
 export function createLocalKokoroClient(options?: LocalVoiceClientOptions): LocalKokoroClient {
   return new LocalKokoroClient(options);
-}
-
-export function createLocalPiperClient(options?: LocalVoiceClientOptions): LocalPiperClient {
-  return new LocalPiperClient(options);
 }

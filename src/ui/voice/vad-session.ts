@@ -70,7 +70,7 @@ export type VadSession = {
 type LoadVadEngineFn = () => Promise<VadEngineHandleLike>;
 
 async function defaultLoadEngine(): Promise<VadEngineHandleLike> {
-  // Bridge keeps Whisper/Kokoro/Piper asset graphs out of the AI chat chunk.
+  // Bridge keeps Whisper/Kokoro asset graphs out of the AI chat chunk.
   const mod = await import("./vad-loader.ts");
   return mod.loadVadEngineBridge() as Promise<VadEngineHandleLike>;
 }

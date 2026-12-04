@@ -18,7 +18,7 @@ const VIEWPORT = { width: 1440, height: 900 };
 const SCOPES = ["read", "write"];
 const PROTOCOL = "2025-11-25";
 const VOICE_FILE =
-  /(?:whisper|kokoro|piper|silero|ort[.-]wasm|configure-transformers|transformers\.web|\bvad[.-]|\.onnx\b|\.wasm$)/i;
+  /(?:whisper|kokoro|cmudict|silero|ort[.-]wasm|configure-transformers|transformers\.web|\bvad[.-]|\.onnx\b|\.wasm$)/i;
 const OPTIONAL_UI_FILE = /(?:AIChatRoute|AiTab-|VoiceTab-|local-adapters|voices_static)/i;
 const EAGER_API =
   /^\/api\/v1\/(?:ai(?:\/|$)|voice(?:\/|$)|plugins\/[^/]+\/(?:invoke|panel|surfaces)\b)/;

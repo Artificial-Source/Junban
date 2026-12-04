@@ -184,8 +184,6 @@ settings:
 overrides:
   brace-expansion: 5.1.0
   js-yaml: 4.3.2
-  kokoro-js>@huggingface/transformers: 4.3.2
-  '@mintplex-labs/piper-tts-web>onnxruntime-web': 1.31.1
   '@ricky0123/vad-web>onnxruntime-web': 1.31.1
   openapi-typescript@7.13.0>typescript:peer: '-'
   sharp: 0.35.5
@@ -195,32 +193,21 @@ packageExtensionsChecksum: sha256-fdoavLGgRbtPbdOBtgkJLYlV6ewxXiEoOYUMTziQfdQ=
 
 patchedDependencies:
   '@huggingface/transformers@4.3.2': d1d06a5fa136674545455883fcf2bf19b79160c1e953ce8bd29b485b7468d259
-  '@mintplex-labs/piper-tts-web@1.0.5': 858ab43c2f068e786a4f050a2eccbfd000ffd5fab2525908e75d4060b6c6474e
-  kokoro-js@1.2.1: 019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0
   lucide-react@1.80.0: a42fe852cfcba5d70d0524cd86c0fc9df8ef7c7a50aa5183db3ab30d110a707f
 
 importers:
 
   .:
     dependencies:
-      '@diffusionstudio/piper-wasm':
-        specifier: 1.0.0
-        version: 1.0.0
       '@huggingface/transformers':
         specifier: 4.3.2
         version: 4.3.2(patch_hash=d1d06a5fa136674545455883fcf2bf19b79160c1e953ce8bd29b485b7468d259)(@types/node@26.6.11)
-      '@mintplex-labs/piper-tts-web':
-        specifier: 1.0.5
-        version: 1.0.5(patch_hash=858ab43c2f068e786a4f050a2eccbfd000ffd5fab2525908e75d4060b6c6474e)(onnxruntime-web@1.31.1)
       '@ricky0123/vad-web':
         specifier: 0.0.31
         version: 0.0.31
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
-      kokoro-js:
-        specifier: 1.2.1
-        version: 1.2.1(patch_hash=019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0)(@types/node@26.6.11)
       lucide-react:
         specifier: 1.80.0
         version: 1.80.0(patch_hash=a42fe852cfcba5d70d0524cd86c0fc9df8ef7c7a50aa5183db3ab30d110a707f)(@types/react@19.3.3)(react@19.3.1)
@@ -314,9 +301,6 @@ packages:
   '@babel/runtime@7.29.17':
     resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
     engines: {node: '>=6.9.0'}
-
-  '@diffusionstudio/piper-wasm@1.0.0':
-    resolution: {integrity: sha512-4Hgh7wJ1PuGEVgVi1CpducESnyXwjFRJN4zXjYRpxgquM+Zh6Eqq8ZaiGpCKm4yXvT1Y2SPQXbv0dEckFD9NaQ==}
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -529,11 +513,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@mintplex-labs/piper-tts-web@1.0.5':
-    resolution: {integrity: sha512-1TtpoY562U7isDJdCBVcVNQjsyryWLRZYuUxyCNswsbPkaN3hMScJeG4d8AAwMkoCrkmrskSuD+5AsXpa16TUg==}
-    peerDependencies:
-      onnxruntime-web: 1.31.1
 
   '@napi-rs/wasm-runtime@1.2.6':
     resolution: {integrity: sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==}
@@ -1487,9 +1466,6 @@ packages:
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
 
-  kokoro-js@1.2.1:
-    resolution: {integrity: sha512-oq0HZJWis3t8lERkMJh84WLU86dpYD0EuBPtqYnLlQzyFP1OkyBRDcweAqCfhNOpltyN9j/azp1H6uuC47gShw==}
-
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
     engines: {node: '>= 12.0.0'}
@@ -1794,9 +1770,6 @@ packages:
 
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
-
-  phonemizer@1.2.1:
-    resolution: {integrity: sha512-v0KJ4mi2T4Q7eJQ0W15Xd4G9k4kICSXE8bpDeJ8jisL4RyJhNWsweKTOi88QXFc4r4LZlz5jVL5lCHhkpdT71A==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -2167,8 +2140,6 @@ snapshots:
 
   '@babel/runtime@7.29.17': {}
 
-  '@diffusionstudio/piper-wasm@1.0.0': {}
-
   '@emnapi/core@2.0.0-beta.2':
     dependencies:
       '@emnapi/wasi-threads': 2.2.0
@@ -2332,10 +2303,6 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
-
-  '@mintplex-labs/piper-tts-web@1.0.5(patch_hash=858ab43c2f068e786a4f050a2eccbfd000ffd5fab2525908e75d4060b6c6474e)(onnxruntime-web@1.31.1)':
-    dependencies:
-      onnxruntime-web: 1.31.1
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
     dependencies:
@@ -3028,13 +2995,6 @@ snapshots:
 
   json-schema-traverse@1.0.0: {}
 
-  kokoro-js@1.2.1(patch_hash=019439e067efe85da7c90e0dfac3b738fbf040cc9990e8d1650910cf41ff99b0)(@types/node@26.6.11):
-    dependencies:
-      '@huggingface/transformers': 4.3.2(patch_hash=d1d06a5fa136674545455883fcf2bf19b79160c1e953ce8bd29b485b7468d259)(@types/node@26.6.11)
-      phonemizer: 1.2.1
-    transitivePeerDependencies:
-      - '@types/node'
-
   lightningcss-android-arm64@1.33.0:
     optional: true
 
@@ -3549,8 +3509,6 @@ snapshots:
   parse5@8.1.1:
     dependencies:
       entities: 9.0.0
-
-  phonemizer@1.2.1: {}
 
   picocolors@1.1.1: {}
 

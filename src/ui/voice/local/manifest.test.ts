@@ -18,7 +18,6 @@ describe("local voice manifest", () => {
     expect(validated.packages.map((pkg) => pkg.id)).toEqual([
       "whisper-tiny.en-q4",
       "kokoro-82m-v1-q8",
-      "piper-en_US-ljspeech-medium",
     ]);
     for (const pkg of validated.packages) {
       expect(pkg.revision).not.toBe("main");

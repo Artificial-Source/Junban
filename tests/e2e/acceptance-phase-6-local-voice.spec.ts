@@ -58,7 +58,7 @@ function writeEvidence(report: unknown, path: string) {
 
 test("settings voice consent download path admits one verified package", async ({ page }) => {
   // Prove the real Settings UI consent Load path for Whisper before the full runner.
-  // Full three-engine inference remains on the acceptance surface (same download APIs).
+  // Whisper and Kokoro inference remains on the acceptance surface (same download APIs).
   test.setTimeout(20 * 60_000);
 
   const requests: string[] = [];
@@ -99,7 +99,7 @@ test("settings voice consent download path admits one verified package", async (
   expect(usedHf).toBe(true);
 });
 
-test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", async ({
+test("real Chromium hash-verified Whisper/Kokoro inference acceptance", async ({
   browser,
 }, testInfo) => {
   test.setTimeout(45 * 60_000);
@@ -233,13 +233,6 @@ test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", as
     playable: boolean;
     package: { revision: string; primarySha256: string; totalBytes: number };
   };
-  const piper = enriched.piper as {
-    ok: boolean;
-    byteLength: number;
-    durationSeconds: number;
-    playable: boolean;
-    package: { revision: string; primarySha256: string; totalBytes: number };
-  };
 
   expect(whisper.ok).toBe(true);
   expect(whisper.transcript.length).toBeGreaterThan(0);
@@ -251,11 +244,6 @@ test("real Chromium hash-verified Whisper/Kokoro/Piper inference acceptance", as
   expect(kokoro.byteLength).toBeGreaterThan(0);
   expect(kokoro.durationSeconds).toBeGreaterThan(0);
   expect(kokoro.playable).toBe(true);
-
-  expect(piper.ok).toBe(true);
-  expect(piper.byteLength).toBeGreaterThan(44);
-  expect(piper.durationSeconds).toBeGreaterThan(0);
-  expect(piper.playable).toBe(true);
 
   const cache = enriched.cache as {
     reverifyPassed: boolean;

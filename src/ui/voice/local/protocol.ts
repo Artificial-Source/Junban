@@ -1,5 +1,5 @@
 /**
- * Dependency-free worker protocol for local Whisper / Kokoro / Piper engines.
+ * Dependency-free worker protocol for local Whisper / Kokoro engines.
  *
  * Every request and response carries requestId + caller generation. Only the
  * discriminated message shapes below are valid; unknown messages are rejected.
@@ -16,10 +16,10 @@ export const LOCAL_VOICE_MAX_PCM_BYTES = 25 * 1024 * 1024;
 /** Maximum UTF-8 transcript bytes returned from Whisper. */
 export const LOCAL_VOICE_MAX_TRANSCRIPT_BYTES = 32 * 1024;
 
-/** Maximum UTF-8 synthesis input bytes for Kokoro/Piper. */
+/** Maximum UTF-8 synthesis input bytes for Kokoro. */
 export const LOCAL_VOICE_MAX_SYNTHESIS_TEXT_BYTES = 32 * 1024;
 
-/** Maximum WAV/PCM audio bytes returned from one synthesis. */
+/** Maximum PCM audio bytes returned from one synthesis. */
 export const LOCAL_VOICE_MAX_AUDIO_OUT_BYTES = 25 * 1024 * 1024;
 
 /** Default host timeout for engine load (model construct). */
@@ -65,8 +65,6 @@ export const LOCAL_VOICE_ERROR_MESSAGES: Readonly<Record<LocalVoiceErrorCode, st
   worker_error: "Local voice worker failed",
 };
 
-export type LocalVoiceEngineKind = "whisper" | "kokoro" | "piper";
-
 export type LocalVoiceRequest =
   | { readonly type: "ping"; readonly requestId: string; readonly generation: number }
   | { readonly type: "load"; readonly requestId: string; readonly generation: number }
@@ -85,8 +83,6 @@ export type LocalVoiceRequest =
       readonly text: string;
     }
   | { readonly type: "dispose"; readonly requestId: string; readonly generation: number };
-
-export type LocalVoiceAudioFormat = "pcm-f32" | "wav";
 
 export type LocalVoiceResponse =
   | { readonly type: "pong"; readonly requestId: string; readonly generation: number }
@@ -109,13 +105,11 @@ export type LocalVoiceResponse =
       readonly type: "audio";
       readonly requestId: string;
       readonly generation: number;
-      readonly format: LocalVoiceAudioFormat;
+      readonly format: "pcm-f32";
       readonly sampleRate: number;
       readonly channels: number;
       /** Transferable PCM float32 bytes when format is pcm-f32. */
-      readonly pcm?: ArrayBuffer;
-      /** Transferable WAV bytes when format is wav. */
-      readonly wav?: ArrayBuffer;
+      readonly pcm: ArrayBuffer;
     }
   | { readonly type: "disposed"; readonly requestId: string; readonly generation: number }
   | {
@@ -282,34 +276,6 @@ export function validatePcmAudioOut(
   const copy = new Float32Array(pcm.length);
   copy.set(pcm);
   return { ok: true, buffer: copy.buffer };
-}
-
-/** Validate nonempty WAV bytes from Piper. */
-export function validateWavAudioOut(
-  bytes: ArrayBuffer,
-): { ok: true; buffer: ArrayBuffer } | { ok: false; code: LocalVoiceErrorCode } {
-  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 44) {
-    return { ok: false, code: "infer_failed" };
-  }
-  if (bytes.byteLength > LOCAL_VOICE_MAX_AUDIO_OUT_BYTES) {
-    return { ok: false, code: "infer_failed" };
-  }
-  const view = new Uint8Array(bytes);
-  // RIFF....WAVE
-  if (
-    view[0] !== 0x52 ||
-    view[1] !== 0x49 ||
-    view[2] !== 0x46 ||
-    view[3] !== 0x46 ||
-    view[8] !== 0x57 ||
-    view[9] !== 0x41 ||
-    view[10] !== 0x56 ||
-    view[11] !== 0x45
-  ) {
-    return { ok: false, code: "infer_failed" };
-  }
-  const copy = bytes.slice(0);
-  return { ok: true, buffer: copy };
 }
 
 export class LocalVoiceClientError extends Error {

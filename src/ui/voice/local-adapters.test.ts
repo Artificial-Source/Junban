@@ -3,18 +3,15 @@ import { float32ToWav } from "./audio-utils";
 
 const getLocalEngineStatus = vi.fn();
 const playPcmWithAudioContext = vi.fn();
-const playWavBlob = vi.fn();
 
 vi.mock("./local/index", () => ({
   getLocalEngineStatus: (...args: unknown[]) => getLocalEngineStatus(...args),
   createLocalWhisperClient: () => createMockWhisper(),
   createLocalKokoroClient: () => createMockKokoro(),
-  createLocalPiperClient: () => createMockPiper(),
 }));
 
 vi.mock("./local-adapter-playback", () => ({
   playPcmWithAudioContext: (...args: unknown[]) => playPcmWithAudioContext(...args),
-  playWavBlob: (...args: unknown[]) => playWavBlob(...args),
 }));
 
 const { createLocalTtsAdapter, createLocalWhisperAdapter } = await import("./local-adapters");
@@ -59,34 +56,9 @@ function createMockKokoro() {
   };
 }
 
-function createMockPiper() {
-  return {
-    async load() {
-      return {
-        packageId: "piper-en_US-ljspeech-medium",
-        modelId: "m",
-        revision: "r",
-        generation: 3,
-      };
-    },
-    async synthesize(_text: string, generation: number) {
-      const wav = await float32ToWav(new Float32Array([0.2, 0.1]), 22_050).arrayBuffer();
-      return {
-        format: "wav" as const,
-        sampleRate: 22_050,
-        channels: 1,
-        wav,
-        generation,
-      };
-    },
-    async dispose() {},
-  };
-}
-
 afterEach(() => {
   getLocalEngineStatus.mockReset();
   playPcmWithAudioContext.mockReset();
-  playWavBlob.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -165,25 +137,5 @@ describe("local adapters", () => {
     expect(stop).toHaveBeenCalled();
     adapter.dispose();
     expect(adapter.status).toBe("unavailable");
-  });
-
-  it("piper adapter synthesizes wav and cleans via playback handle", async () => {
-    getLocalEngineStatus.mockResolvedValue({
-      verified: true,
-      packageId: "piper-en_US-ljspeech-medium",
-    });
-    const stop = vi.fn();
-    playWavBlob.mockReturnValue({
-      done: Promise.resolve(),
-      stop,
-    });
-
-    const adapter = createLocalTtsAdapter({ packageId: "piper-en_US-ljspeech-medium" });
-    await adapter.prepare();
-    await expect(adapter.speak("hello")).resolves.toBeUndefined();
-    expect(playWavBlob).toHaveBeenCalled();
-    const blobArg = playWavBlob.mock.calls[0]?.[0] as Blob;
-    expect(blobArg.type).toBe("audio/wav");
-    adapter.dispose();
   });
 });

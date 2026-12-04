@@ -1,22 +1,20 @@
 /**
- * Local Whisper/Kokoro/Piper adapter owners.
+ * Local Whisper/Kokoro adapter owners.
  *
  * Dynamically imported by the AI-route hook only when confirmed browser
  * provider + explicit local preference select a package. Not a global singleton.
  */
 
 import { blobToWhisperPcm } from "./local-adapter-audio";
-import { playPcmWithAudioContext, playWavBlob } from "./local-adapter-playback";
+import { playPcmWithAudioContext } from "./local-adapter-playback";
 import { isAbortLike, voiceError } from "./speech-errors";
 import type { LocalAdapterStatus, LocalSttAdapter, LocalTtsAdapter } from "./types";
 import type { LocalSttPackageId, LocalTtsPackageId } from "./localPreferences";
 import {
   createLocalKokoroClient,
-  createLocalPiperClient,
   createLocalWhisperClient,
   getLocalEngineStatus,
   type LocalKokoroClient,
-  type LocalPiperClient,
   type LocalWhisperClient,
 } from "./local/index";
 
@@ -40,7 +38,6 @@ export type CreateLocalSttAdapterOptions = {
 export type CreateLocalTtsAdapterOptions = {
   packageId: LocalTtsPackageId;
   createKokoroClient?: () => LocalKokoroClient;
-  createPiperClient?: () => LocalPiperClient;
   onStatus?: (status: LocalAdapterStatus) => void;
 };
 
@@ -168,14 +165,11 @@ export function createLocalWhisperAdapter(
 
 export function createLocalTtsAdapter(options: CreateLocalTtsAdapterOptions): LocalTtsAdapterOwner {
   let kokoro: LocalKokoroClient | null = null;
-  let piper: LocalPiperClient | null = null;
   let generation = 0;
   let disposed = false;
   let preparePromise: Promise<void> | null = null;
   let playbackStop: (() => void) | null = null;
   let activePcm: Float32Array | null = null;
-
-  const engine = options.packageId.startsWith("kokoro") ? "kokoro" : "piper";
 
   const clearAudio = () => {
     if (activePcm) {
@@ -207,52 +201,32 @@ export function createLocalTtsAdapter(options: CreateLocalTtsAdapterOptions): Lo
       preparePromise = (async () => {
         try {
           setStatus(owner, "loading", options.onStatus);
-          const status = await getLocalEngineStatus(engine);
+          const status = await getLocalEngineStatus("kokoro");
           if (disposed) return;
           if (!status.verified || status.packageId !== options.packageId) {
             setStatus(owner, "unavailable", options.onStatus);
             return;
           }
-          if (engine === "kokoro") {
-            const next = options.createKokoroClient?.() ?? createLocalKokoroClient();
-            if (disposed) {
-              await next.dispose();
-              return;
-            }
-            kokoro = next;
-            const info = await next.load();
-            if (disposed || info.packageId !== options.packageId) {
-              await next.dispose();
-              if (kokoro === next) kokoro = null;
-              if (!disposed) setStatus(owner, "unavailable", options.onStatus);
-              return;
-            }
-            generation = info.generation;
-          } else {
-            const next = options.createPiperClient?.() ?? createLocalPiperClient();
-            if (disposed) {
-              await next.dispose();
-              return;
-            }
-            piper = next;
-            const info = await next.load();
-            if (disposed || info.packageId !== options.packageId) {
-              await next.dispose();
-              if (piper === next) piper = null;
-              if (!disposed) setStatus(owner, "unavailable", options.onStatus);
-              return;
-            }
-            generation = info.generation;
+          const next = options.createKokoroClient?.() ?? createLocalKokoroClient();
+          if (disposed) {
+            await next.dispose();
+            return;
           }
+          kokoro = next;
+          const info = await next.load();
+          if (disposed || info.packageId !== options.packageId) {
+            await next.dispose();
+            if (kokoro === next) kokoro = null;
+            if (!disposed) setStatus(owner, "unavailable", options.onStatus);
+            return;
+          }
+          generation = info.generation;
           setStatus(owner, "ready", options.onStatus);
         } catch {
           if (!disposed) setStatus(owner, "error", options.onStatus);
           const dyingK = kokoro;
-          const dyingP = piper;
           kokoro = null;
-          piper = null;
           if (dyingK) await dyingK.dispose().catch(() => undefined);
-          if (dyingP) await dyingP.dispose().catch(() => undefined);
         }
       })();
       return preparePromise;
@@ -267,32 +241,19 @@ export function createLocalTtsAdapter(options: CreateLocalTtsAdapterOptions): Lo
       stopPlayback();
 
       try {
-        if (engine === "kokoro") {
-          if (!kokoro) throw voiceError("unsupported", "Local speech model is not ready.");
-          const result = await kokoro.synthesize(text, generation, signal);
-          if (disposed || signal?.aborted) throw voiceError("aborted");
-          if (result.format !== "pcm-f32" || !result.pcm) {
-            throw voiceError("playback_failed");
-          }
-          activePcm = result.pcm;
-          const playback = playPcmWithAudioContext(result.pcm, result.sampleRate, {
-            signal,
-            channels: result.channels,
-          });
-          playbackStop = () => playback.stop();
-          await playback.done;
-        } else {
-          if (!piper) throw voiceError("unsupported", "Local speech model is not ready.");
-          const result = await piper.synthesize(text, generation, signal);
-          if (disposed || signal?.aborted) throw voiceError("aborted");
-          if (result.format !== "wav" || !result.wav) {
-            throw voiceError("playback_failed");
-          }
-          const blob = new Blob([result.wav], { type: "audio/wav" });
-          const playback = playWavBlob(blob, { signal });
-          playbackStop = () => playback.stop();
-          await playback.done;
+        if (!kokoro) throw voiceError("unsupported", "Local speech model is not ready.");
+        const result = await kokoro.synthesize(text, generation, signal);
+        if (disposed || signal?.aborted) throw voiceError("aborted");
+        if (result.format !== "pcm-f32" || !result.pcm) {
+          throw voiceError("playback_failed");
         }
+        activePcm = result.pcm;
+        const playback = playPcmWithAudioContext(result.pcm, result.sampleRate, {
+          signal,
+          channels: result.channels,
+        });
+        playbackStop = () => playback.stop();
+        await playback.done;
       } catch (error) {
         const wasCancelled = disposed || signal?.aborted;
         stopPlayback();
@@ -318,12 +279,9 @@ export function createLocalTtsAdapter(options: CreateLocalTtsAdapterOptions): Lo
       setStatus(owner, "unavailable", options.onStatus);
       stopPlayback();
       const dyingK = kokoro;
-      const dyingP = piper;
       kokoro = null;
-      piper = null;
       generation = 0;
       if (dyingK) void dyingK.dispose().catch(() => undefined);
-      if (dyingP) void dyingP.dispose().catch(() => undefined);
     },
   };
 

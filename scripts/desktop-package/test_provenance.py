@@ -1,4 +1,5 @@
 """Public create/verify boundary with small inert payloads; no candidate is run."""
+import gzip
 import hashlib
 import json
 import os
@@ -77,6 +78,7 @@ class OfflineEvidence(unittest.TestCase):
         put('dist/.vite/manifest.json', json.dumps(manifest).encode())
         for name in ('index.html', 'capture.html', *(v['file'] for v in manifest.values()), 'assets/worker-789.js'):
             put('dist/' + name, name.encode())
+        put('dist/assets/main-123.js.gz', gzip.compress(b'assets/main-123.js', mtime=0))
         sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
         self.receipt = dict(commit=self.sha, target=TARGET, package=dict(name=self.artifact.name,
             format='nsis', sha256=sha(self.artifact), os_signature='do not publish this secret'),
@@ -104,6 +106,8 @@ class OfflineEvidence(unittest.TestCase):
         self.assertIn('./dist/assets/worker-789.js', files)  # copied/worker files need not have graph edges
         self.assertIn({'spdxElementId':files['./dist/assets/main-123.js'], 'relationshipType':'DEPENDS_ON',
                        'relatedSpdxElement':files['./dist/assets/lazy-456.js']}, sbom['relationships'])
+        self.assertIn({'spdxElementId':files['./dist/assets/main-123.js.gz'], 'relationshipType':'GENERATED_FROM',
+                       'relatedSpdxElement':files['./dist/assets/main-123.js']}, sbom['relationships'])
         packages = {p['name']: p for p in sbom['packages']}
         self.assertEqual(packages['KERNEL32.dll']['comment'], 'Host-provided dynamic library')
         self.assertEqual(packages['WebView2']['versionInfo'], '130.0.1.2')
@@ -114,6 +118,18 @@ class OfflineEvidence(unittest.TestCase):
         self.assertEqual(stmt['subject'][0]['digest']['sha256'], hashlib.sha256(b'inert installer').hexdigest())
         self.assertEqual(stmt['predicate']['source'], {'commit':self.sha,'tree':self.tree})
         self.assertEqual(stmt['predicate']['signingStatus'], 'UNSIGNED')
+
+    def test_rejects_rehashed_but_wrong_or_trailing_encoded_payload(self):
+        sidecar = self.root/'dist/assets/main-123.js.gz'
+        data = sidecar.read_bytes()
+        for variant in (gzip.compress(b'x' * len(b'assets/main-123.js')),
+                        gzip.compress(b'x' * 65536), data[:-1], data + gzip.compress(b'')):
+            with self.subTest(variant=variant):
+                sidecar.write_bytes(variant)
+                self.receipt['assets_sha256']['assets/main-123.js.gz'] = p.hash_file(sidecar)
+                self.evidence.write_text(json.dumps(self.receipt))
+                with self.assertRaises(p.ScanError):
+                    self.run_action('create')
 
     def test_rejects_swapped_package_binary_or_asset_bytes(self):
         self.run_action('create')

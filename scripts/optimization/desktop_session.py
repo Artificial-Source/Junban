@@ -113,7 +113,8 @@ def sample(arm, pair, binary, persona, seconds, plugin_expected):
 def main():
     linux.require(Path.home() == Path(os.environ['JUNBAN_QA_HOME']) and (Path.home() / 'tray-ready').is_file()
                   and os.environ.get('XDG_CURRENT_DESKTOP') == 'OPENBOX' and os.environ.get('GDK_BACKEND') == 'x11'
-                  and not os.environ.get('WAYLAND_DISPLAY'), 'private Xvfb only')
+                  and 'WAYLAND_DISPLAY' not in os.environ and 'WAYLAND_SOCKET' not in os.environ,
+                  'private Xvfb only')
     config = json.loads(Path(sys.argv[1]).read_bytes())
     variants = {k: argparse.Namespace(binary=Path(v['binary']), artifact=Path(v['artifact']), revision=v['revision'])
                 for k, v in config['variants'].items()}

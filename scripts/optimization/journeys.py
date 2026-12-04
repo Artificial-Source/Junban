@@ -59,7 +59,7 @@ def browser_sample(engine, server, root, package_root, persona):
            'GIO_USE_VFS': 'local', 'GVFS_DISABLE_FUSE': '1', 'GTK_USE_PORTAL': '0',
            'JUNBAN_BENCH_RECEIPT': str(root / 'browser.json'),
            'PLAYWRIGHT_BROWSERS_PATH': os.environ.get('PLAYWRIGHT_BROWSERS_PATH', str(Path.home() / '.cache/ms-playwright'))}
-    for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
+    for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                 'DBUS_STARTER_ADDRESS', 'DBUS_STARTER_BUS_TYPE', 'PULSE_SERVER', 'PIPEWIRE_REMOTE'):
         env.pop(key, None)
     cmd = ['xvfb-run', '-a', '-s', '-screen 0 1440x1000x24 -nolisten tcp', 'dbus-run-session', '--',

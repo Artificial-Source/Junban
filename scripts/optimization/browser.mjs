@@ -10,6 +10,10 @@ const [engine, packageRoot] = process.argv.slice(2);
 const checkpoint = (name) => writeSync(Number(process.env.JUNBAN_BENCH_SIGNAL_FD), `${name}\n`);
 assert(["chromium", "webkit"].includes(engine));
 assert(process.env.DISPLAY, "Run on a private Xvfb display");
+assert.equal(process.env.GDK_BACKEND, "x11", "Private X11 backend required");
+for (const key of ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]) {
+  assert.equal(process.env[key], undefined, `Refusing inherited ${key}`);
+}
 const { chromium, webkit, expect } = createRequire(resolve(packageRoot, "package.json"))(
   "@playwright/test",
 );

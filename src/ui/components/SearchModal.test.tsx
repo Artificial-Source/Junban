@@ -54,6 +54,7 @@ describe("SearchModal accessibility (P2-A11Y-006)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear search" }));
     await user.keyboard(key);
     expect(query.value).toBe("");
+    expect(document.activeElement).toBe(query);
     expect(screen.queryByText("No results found.")).toBeNull();
   });
 
@@ -93,6 +94,7 @@ describe("SearchModal accessibility (P2-A11Y-006)", () => {
     await user.keyboard("{Enter}");
     await screen.findByRole("option", { name: title });
     expect(query.value).toBe(title);
+    expect(document.activeElement).toBe(query);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -213,6 +213,9 @@ test.describe("Production artifact", () => {
     await expect(page.getByTestId("local-model-card-whisper-tiny.en-q4")).toBeVisible();
     await expect(page.getByTestId("local-model-card-kokoro-82m-v1-q8")).toBeVisible();
     await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toHaveCount(0);
+    // Don't bake the unrelated time-dependent daily nudge into the voice baselines.
+    const dismiss = page.getByRole("alert").getByRole("button", { name: "Dismiss", exact: true });
+    if (await dismiss.isVisible()) await dismiss.click();
     // The immutable legacy fixtures predate the real local-model controls.
     await expect(page.getByTestId("local-models-section")).toHaveScreenshot(
       "english-local-models.png",
@@ -222,9 +225,9 @@ test.describe("Production artifact", () => {
     await expect(
       page.getByRole("combobox", { name: "Local text-to-speech selection" }),
     ).toBeVisible();
-    await expect(page.getByTestId("local-models-section")).toHaveScreenshot(
-      "english-local-models-mobile.png",
-    );
+    const mobileCard = page.getByTestId("local-model-card-kokoro-82m-v1-q8");
+    await expect.poll(async () => (await mobileCard.boundingBox())?.width).toBeLessThanOrEqual(390);
+    await expect(mobileCard).toHaveScreenshot("english-local-models-mobile.png");
 
     // No worker construction / engine package fetch until consent Load.
     const workerFetches = voice.requests.filter(

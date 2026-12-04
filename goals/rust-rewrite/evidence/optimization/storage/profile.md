@@ -1,11 +1,11 @@
 # SQLite journey profiles
 
-Real authenticated loopback HTTP against release binaries. Fixture copies, binaries and private raw data: `$HOME/.cache/junban-overnight/OptStorage/`. The two diagnostic traces cover SQLite statements in startup, Today, Upcoming, project, board, section, list, literal search hit/miss, tag, catalog, backup, JSON export, 50 individual completions, recurring completion/exact reversal and reminder lease/claim/settle. The linker diagnostic records actual query plans (bound parameters), statement preparation and step timings, execution/row counts, sort, full-scan and VM step counters; these are not end-to-end A/B samples. Durability and the v7 schema/catalog were not changed.
+Real authenticated loopback HTTP against release binaries. Fixture copies, binaries and private raw data: `$HOME/.cache/junban-overnight/OptStorage/`. The two parent traces cover SQLite statements in startup, Today, Upcoming, project, board, section, list, literal search hit/miss, tag, catalog, backup, JSON export, 50 individual completions, recurring completion/exact reversal and reminder lease/claim/settle. The linker diagnostic times preparation and actual VM steps, with run/row, sort and full-scan counters; these are not end-to-end A/B samples. It separately re-prepares `EXPLAIN QUERY PLAN` on expanded SQL for the first bindings. Unlike the counters, this plan text can differ from the parameterized plan (notably `IS ?` versus literal `IS NULL`). Durability and the v7 schema/catalog were not changed.
 
 | Base bottleneck | Heavy (25k tasks) | Extreme (100k tasks) |
 |---|---:|---:|
 | Task page hydration | 2 lookups per returned task | same |
-| Backup SQL executions | 103,979 | 408,948 |
+| Backup SQLite VM runs (including subprograms) | 103,979 | 408,948 |
 | Backup nullable-start key scans | ~4.94M prefix steps | 78,373,412 prefix steps |
 | End-to-end backup / JSON export (diagnostic, not speed claims) | see `base-heavy.json` | 12.64 s / 60.64 s |
 | Startup `integrity_check` / `foreign_key_check` | 168.5 / 12.15 ms | 610.5 / 49.4 ms |
@@ -33,3 +33,18 @@ eb22db9eb490d1e1f1daf6812cad3fa8dd77860756586c1d94c0d4b1a0fe5330  reads-light.js
 d5412e71f8eed5ea4f472b770471b3f749cb1f6c479e14a4b82cb90712cdf52d  planner-heavy.json
 63dcce2e15660402ad27243c21f11b05c0e5ac563faa87d2171a5aa83e7370a7  planner-extreme.json
 ```
+
+## Fenced heavy and extreme page control
+
+The repeat did not strip the revision. Every complete response digest (including cursor, revision, order and task bodies) matched across five AB/BA pairs on each persona. Same page candidate and parent binary hashes as `review.md`. Median paired changes (after − before, ms; full range in brackets):
+
+| Endpoint | Heavy | Extreme |
+|---|---:|---:|
+| Today | −2.459 [−2.927,−2.228] | −2.817 [−7.744,−0.405] |
+| Project | −2.648 [−3.048,−2.372] | −2.308 [−2.882,−2.072] |
+| Board | −2.851 [−4.068,−2.378] | −2.595 [−2.656,−2.079] |
+| Tag | −9.078 [−11.879,−7.775] | −30.906 [−32.128,−27.263] |
+| Search hit | −0.442 [−2.429,+1.076] | +0.014 [−2.595,+0.756] |
+| Search miss | +0.350 [−2.026,+0.648] | −0.899 [−1.794,+2.409] |
+
+Extreme Upcoming and global list improved in four rather than all five pairs. No literal-search gain is claimed: a rare hit or miss still examines candidates under the existing substring/escape semantics. `fenced-heavy.json` SHA-256 `d95f67d49ebe99a35e85b4be71b6fbb4bfc7d426fca2172afafd8f9aa8578701`; `fenced-extreme.json` `0c8bb7d243d7b3d126837e3e18bca10022503d0803ee24516ae129a0ec1fe178`.

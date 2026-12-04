@@ -66,6 +66,19 @@ On the first candidate launch the owner PSS was 18.4639 MiB. Post-checkpoint cgr
 
 Raw Phase 1 reports under `~/.cache/junban-overnight/EventStream/`: `phase1-base.json` SHA-256 `dc2b07f06288eb82a4f96f2b1314b1bfa0b77b1f22cdc10defd2f499ad65a671`; `phase1-candidate.json` SHA-256 `d5e7e1a18c21f2e96e4fa3de9db4d9c8e352b60a6bb1c64bfde2159dbc7a066a`.
 
+### Matched cold-file repeat
+
+OptHarness repeated five alternating launches per arm from clean detached checkouts of the same two commits. Before each arm's **first** launch, eviction left zero resident pages across its 94 measured inputs: 0/25,192 base pages and 0/25,204 candidate pages. Both arms exceeded 24 MiB warm only on their first launch; both stayed below 32 MiB peak throughout.
+
+| Build     | First warm (MiB) | Warm median (MiB) | Peak max (MiB) | First owner PSS (MiB) | First post-checkpoint cgroup file bytes |
+| --------- | ---------------: | ----------------: | -------------: | --------------------: | -------------------------------------: |
+| `99fd840` |          27.5273 |            9.7266 |        27.5273 |               18.9395 |                             20,860,928 |
+| `20bc1b2` |          27.7266 |            9.7031 |        27.9180 |               18.6318 |                             20,738,048 |
+
+The first-launch warm miss was **not candidate-only** under this matched condition. This does not establish cold-file charging as the sole cause, erase either miss, or confer final frozen-gate acceptance. No transport change is justified by this comparison alone. The one-tab interaction timings and composed browser regressions are separate tests.
+
+Receipts under `~/.cache/junban-overnight/OptLead/event-cold-repeat/` (SHA-256): `base-result.json` `52880169e84a92f45b3280b4daa7610ae5e918c2b7280443e8490e9cba709b1f`; `candidate-result.json` `348e3129ab7d259adf7f7a9bd70b703e2028f34fa8cf34739e8db0da7859f37b`; `observations.jsonl` `d8a102779a7e6c4a603b3d9afda83b7b09365f5c976c95b11bca05c4d9e029d6`. The `base-cold-pages.json` and `candidate-cold-pages.json` files record before/after residency for every input.
+
 ## Ten-minute idle accounting
 
 This comparison answers “what does one old tab cost versus six corrected tabs?” It is **not** a same-tab-count speedup, a whole-browser power measurement, or the frozen hosted cgroup gate. Six old tabs cannot serve as a functional steady-state control on the shipped HTTP/1 transport.

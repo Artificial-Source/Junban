@@ -380,13 +380,13 @@ pub async fn get_profile(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<ProfileResponse>, ApiError> {
-    let catalog = state
+    let sync = state
         .service
-        .list_catalog()
+        .get_sync_state()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ProfileResponse {
-        revision: catalog.revision,
+        revision: sync.revision,
     }))
 }
 

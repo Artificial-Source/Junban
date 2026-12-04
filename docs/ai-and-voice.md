@@ -151,6 +151,8 @@ Rules:
 - Selecting a local package does **not** silently fall back to Browser speech on failure — fix or remove the package, or choose Browser explicitly.
 - Local model weights and runtime stay in the browser. They do **not** count against the hosted server cgroup memory budget.
 
+To reproduce the English lexicon, run `python3 scripts/desktop-package/third_party_sources.py collect ./voice-inputs`, then `python3 scripts/build-cmu-lexicon.py ./voice-inputs/cmudict.dict`. If you change the dictionary revision, review its license and update both the input hashes and the shipped lexicon digest in `public/licenses/sources.json`. After `pnpm build`, run `python3 scripts/desktop-package/voice_guard.py dist --tauri` and `python3 scripts/desktop-package/third_party_sources.py verify dist`. `node scripts/run-phase6-local-voice-acceptance.mjs --build` exercises pinned downloads, Whisper transcription and Kokoro task phrases in Chromium; it requires network access and is not an ordinary unit test.
+
 ### Microphone and VAD lifecycle
 
 - Microphone access is requested from a user gesture. Tracks are stopped when capture ends or the controller unmounts.

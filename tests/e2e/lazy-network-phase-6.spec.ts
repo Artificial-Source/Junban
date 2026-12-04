@@ -213,22 +213,28 @@ test.describe("Production artifact", () => {
     await expect(page.getByTestId("local-model-card-whisper-tiny.en-q4")).toBeVisible();
     await expect(page.getByTestId("local-model-card-kokoro-82m-v1-q8")).toBeVisible();
     await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toHaveCount(0);
+    // The immutable legacy fixtures predate the real local-model controls.
     await expect(page.getByTestId("local-models-section")).toHaveScreenshot(
       "english-local-models.png",
     );
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+      page.getByRole("combobox", { name: "Local text-to-speech selection" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("local-models-section")).toHaveScreenshot(
+      "english-local-models-mobile.png",
+    );
+
     // No worker construction / engine package fetch until consent Load.
     const workerFetches = voice.requests.filter(
-      (r) =>
-        r.resourceType === "worker" || /whisper\.worker|kokoro\.worker/i.test(r.url),
+      (r) => r.resourceType === "worker" || /whisper\.worker|kokoro\.worker/i.test(r.url),
     );
     expect(workerFetches, JSON.stringify(workerFetches)).toEqual([]);
     expect(
       voice
         .urls()
-        .some((u) =>
-          /transformers\.web|\/kokoro-|cmudict-en-us|load-whisper|load-kokoro/i.test(u),
-        ),
+        .some((u) => /transformers\.web|\/kokoro-|cmudict-en-us|load-whisper|load-kokoro/i.test(u)),
     ).toBe(false);
   });
 

@@ -374,6 +374,13 @@ export async function runLocalVoiceAcceptance(
           cleanup.audioContextsClosed = false;
           cleanup.notes.push("Kokoro AudioContext not closed after playback stop");
         }
+        // Exercise names, abbreviations, times and dates through the same verified worker.
+        for (const phrase of ["Meet Dr. Patel at 9:05 PM.", "Review 12 tasks on 2026-12-03."]) {
+          const sample = await client.synthesize(phrase, info.generation);
+          if (!sample.pcm.some((value) => value !== 0))
+            throw new Error(`Silent task speech: ${phrase}`);
+          sample.pcm.fill(0);
+        }
         audio.pcm.fill(0);
         await client.dispose();
         if (client.isLoaded) cleanup.workersTerminated = false;

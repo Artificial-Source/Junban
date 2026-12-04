@@ -2746,8 +2746,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Validate protocol constants/argument defaults and exit",
     )
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--repo-root", type=Path, help="Checkout owning the optimized artifacts (default: this checkout)")
     args = parser.parse_args(argv)
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = args.repo_root.resolve() if args.repo_root else Path(__file__).resolve().parent.parent
 
     if args.self_check:
         try:
@@ -2790,7 +2791,7 @@ def main(argv: list[str] | None = None) -> int:
             "temporal": "junban-temporal-",
             "phase4": "junban-phase4-",
         }.get(args.mode, "junban-bench-")
-        work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir="/tmp"))
+        work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir=os.environ.get("TMPDIR", "/tmp")))
         os.chmod(work_root, 0o700)
         samples: list[dict[str, Any]] = []
         try:

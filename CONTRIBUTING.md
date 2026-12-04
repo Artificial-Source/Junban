@@ -35,7 +35,7 @@ For a browser regression, use [the existing fixture](tests/e2e/fixtures.ts) and 
 ```sh
 pnpm build
 cargo build --locked --release -p junban-server --bin junban-server
-pnpm exec playwright test --project=functional tests/e2e/product-capture.spec.ts -g "live commit confirms a lost create reply"
+pnpm exec playwright test --project=functional tests/e2e/product-capture.spec.ts --grep "live commit confirms a lost create reply"
 ```
 
 The fixture looks in `dist/` and `target/release/`; if using a custom Cargo target, make the matching binary available there. QA/visual cases need the separate `build:qa` assets in `target/qa-web/`; plugin cases need a matching release host beside the server and author cases need signed fixture packages. [CI](.github/workflows/ci.yml) is the executable setup for all cases; the frontend `check` script alone does not run browser tests. Don't regenerate screenshots to hide a behavioral failure.

@@ -1,6 +1,6 @@
 # Mutation diagnostics
 
-On the 10k temporal fixture, the 250-source bulk exact reversal visited all **1,447** parent edges for **each of 250 roots**. The domain invariant already returns immediately when `parent_id` is absent: there is no edge to introduce a cycle. The draft skips the graph load in exactly that case, *after* checking project, section and tag references. Non-root ancestry, missing parent conflicts, reminder snapshots and atomic rollback are unchanged. The raw baseline recorded 22.1 ms in this SELECT alone (it excludes the cost of decoding 361,750 pairs of typed UUIDs). Additionally, 1,500 identical task selects consumed 17.8 ms in preparation; 250 foreign-key-aware deletes took 12.8 ms in preparation. The 250-source completion prepared 500 identical task selects and 250 full-row updates; it was rewriting task tags and unrelated indexed columns to change status. These are SQLite diagnostic times, not end-to-end speed claims.
+On the 10k temporal fixture, the 250-source bulk exact reversal visited all **1,447** parent edges for **each of 250 roots**. The domain invariant already returns immediately when `parent_id` is absent: there is no edge to introduce a cycle. The draft skips the graph load in exactly that case, _after_ checking project, section and tag references. Non-root ancestry, missing parent conflicts, reminder snapshots and atomic rollback are unchanged. The raw baseline recorded 22.1 ms in this SELECT alone (it excludes the cost of decoding 361,750 pairs of typed UUIDs). Additionally, 1,500 identical task selects consumed 17.8 ms in preparation; 250 foreign-key-aware deletes took 12.8 ms in preparation. The 250-source completion prepared 500 identical task selects and 250 full-row updates; it was rewriting task tags and unrelated indexed columns to change status. These are SQLite diagnostic times, not end-to-end speed claims.
 
 ### Isolating the root-only change
 
@@ -13,9 +13,9 @@ The old ancestry statement was already cached and used the covering parent index
 Inputs in `$HOME/.cache/junban-overnight/OptStorage/`: `temporal10/junban.sqlite3` SHA-256 `effa3f300aeda80075356003516754abb38109b86778372105914203c8195513`; `temporal10/scale-seed-manifest.json` `efda80eb16060470ff6c67e85cb54cdf5407517832d75fc4461c7b1cc661e36f`; `journeys.py` `a5af386ba5c7bdf2279708b391f65cf0ae38803ce64905ae3970aa4505e7e2b3`. The measured command is `python3 journeys.py temporal10/junban.sqlite3 ./base-server ./parent-only-server --ops bulk_complete,bulk_uncomplete --pairs 7 --output temporal-parent-only.json`. These are individual HTTP operation samples, not the seven-request warm means used for list pages.
 
 | 10k tasks / 250 recurring roots, HTTP ms | Baseline median [min,max] | Root guard median [min,max] | Paired delta median [min,max] | Faster |
-|---|---:|---:|---:|---:|
-| Completion (control) | 81.974 [80.428,94.197] | 80.648 [77.833,82.030] | −3.927 [−13.549,+1.602] | 5/7 |
-| Exact reversal | 148.103 [146.384,149.764] | 93.849 [91.611,95.256] | −54.900 [−56.678,−51.127] | 7/7 |
+| ---------------------------------------- | ------------------------: | --------------------------: | ----------------------------: | -----: |
+| Completion (control)                     |    81.974 [80.428,94.197] |      80.648 [77.833,82.030] |       −3.927 [−13.549,+1.602] |    5/7 |
+| Exact reversal                           | 148.103 [146.384,149.764] |      93.849 [91.611,95.256] |     −54.900 [−56.678,−51.127] |    7/7 |
 
 The range of paired reversal differences does not cross zero; both independent arm ranges are also disjoint. Completion's ranges overlap: no completion performance claim. Expanded and restored source-linked digests were identical across all 14 processes. Raw `temporal-parent-only.json` SHA-256: `0c004987e421157b8c0cfcc29a24ceb400d97f5a7756d0d9981bce7ca039805d`; baseline/candidate binaries `9407effc50cc441c2f03da91d9222eeb838437b4f8caa0319a751034c765ef44` / `a809994f5b035a7184a7f306e2607c5ee502c074f4ab401c97fd1e2716d32c4e`.
 
@@ -23,14 +23,14 @@ Owner VmHWM medians at reversal were 22.76 vs 25.66 MiB; a similar difference wa
 
 Other observed costs on the 100k persona:
 
-| Journey | Hot spots on the parent | Interpretation |
-|---|---|---|
-| Capture | event byte total 0.97 ms plus count 0.50 ms | Scanning old JSON payloads on every mutation is unnecessary for a byte count. |
-| 50 edits | commits 103.1 ms; byte total 43.5 ms; count 21.7 ms | Keep all 50 individual commits under the existing WAL/NORMAL policy; this is not a bulk operation. |
-| 50 completions | commits 512.0 ms; byte total 51.1 ms; count 28.3 ms | Timing varies with filesystem; use paired HTTP claims only. |
-| Board reorder (25 cards) | rank scan 22.3 ms, 504,418 VM steps | The visible section has 400 tasks but all 100k have a null parent. |
-| Board move | existing max-rank scan 11.4 ms | The bound `IS ?` predicate can pick a very broad parent index on a root column. |
-| Reminders | commits 124.7 ms, event byte total 0.97 ms | Lease/fence/claim updates are durable; no change to settlement or clocks. |
+| Journey                  | Hot spots on the parent                             | Interpretation                                                                                     |
+| ------------------------ | --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Capture                  | event byte total 0.97 ms plus count 0.50 ms         | Scanning old JSON payloads on every mutation is unnecessary for a byte count.                      |
+| 50 edits                 | commits 103.1 ms; byte total 43.5 ms; count 21.7 ms | Keep all 50 individual commits under the existing WAL/NORMAL policy; this is not a bulk operation. |
+| 50 completions           | commits 512.0 ms; byte total 51.1 ms; count 28.3 ms | Timing varies with filesystem; use paired HTTP claims only.                                        |
+| Board reorder (25 cards) | rank scan 22.3 ms, 504,418 VM steps                 | The visible section has 400 tasks but all 100k have a null parent.                                 |
+| Board move               | existing max-rank scan 11.4 ms                      | The bound `IS ?` predicate can pick a very broad parent index on a root column.                    |
+| Reminders                | commits 124.7 ms, event byte total 0.97 ms          | Lease/fence/claim updates are durable; no change to settlement or clocks.                          |
 
 **Plan precision:** on SQLite 3.54.1 `EXPLAIN QUERY PLAN` of the original bound board statement chooses `idx_tasks_parent_sort`; expanding `IS ?1` to the literal `IS NULL` instead chooses `idx_tasks_section_sort`. The baseline `.trace` stores actual VM counters and timings, but its independently prepared expanded EQP text is diagnostic, not proof of a particular index for nullable predicates. Distinguish this from the unparameterized export sort. New diagnostic captures use `sqlite3_stmt_explain` on the original statement and retain its bindings. Do not add a blanket scope-index hint from a single fixture: a nested parent, a section column and an unsectioned project have different access paths.
 

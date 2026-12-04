@@ -71,9 +71,9 @@ Raw Phase 1 reports under `~/.cache/junban-overnight/EventStream/`: `phase1-base
 OptHarness repeated five alternating launches per arm from clean detached checkouts of the same two commits. Before each arm's **first** launch, eviction left zero resident pages across its 94 measured inputs: 0/25,192 base pages and 0/25,204 candidate pages. Both arms exceeded 24 MiB warm only on their first launch; both stayed below 32 MiB peak throughout.
 
 | Build     | First warm (MiB) | Warm median (MiB) | Peak max (MiB) | First owner PSS (MiB) | First post-checkpoint cgroup file bytes |
-| --------- | ---------------: | ----------------: | -------------: | --------------------: | -------------------------------------: |
-| `99fd840` |          27.5273 |            9.7266 |        27.5273 |               18.9395 |                             20,860,928 |
-| `20bc1b2` |          27.7266 |            9.7031 |        27.9180 |               18.6318 |                             20,738,048 |
+| --------- | ---------------: | ----------------: | -------------: | --------------------: | --------------------------------------: |
+| `99fd840` |          27.5273 |            9.7266 |        27.5273 |               18.9395 |                              20,860,928 |
+| `20bc1b2` |          27.7266 |            9.7031 |        27.9180 |               18.6318 |                              20,738,048 |
 
 The first-launch warm miss was **not candidate-only** under this matched condition. This does not establish cold-file charging as the sole cause, erase either miss, or confer final frozen-gate acceptance. No transport change is justified by this comparison alone. The one-tab interaction timings and composed browser regressions are separate tests.
 

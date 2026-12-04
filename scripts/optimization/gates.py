@@ -15,7 +15,7 @@ import statistics
 import subprocess
 import sys
 
-from desktop_env import QA, digest, exact_revision, install, scratch, verified_deb, x11
+from desktop_env import QA, digest, exact_revision, install, require_native, scratch, verified_deb, x11
 
 SCRIPTS = QA.parent
 HOSTED = 'bench-hosted-server.py'
@@ -102,6 +102,9 @@ def run(args):
                     if (doc['artifact']['revision'] != args.revision or doc['artifact']['deb_sha256'] != expected
                             or len(samples) != (1 if args.quick else 5)):
                         raise ValueError('wrong package identity or missing desktop launches')
+                    for sample in samples:
+                        require_native(sample['render'])
+                        require_native(sample['settled'])
                     pss = statistics.median([s['settled']['bytes'] for s in samples])
                     result = dict(passed=doc['verdict'] == 'passed' and pss <= 250_000_000,
                                   settled_median_bytes=pss, target_bytes=250_000_000, deb_sha256=doc['artifact']['deb_sha256'],

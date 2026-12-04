@@ -40,6 +40,13 @@ def verified_deb(revision, deb, receipt):
     return artifact, data['sha256']['installer']
 
 
+def require_native(snapshot):
+    forbidden = {'node', 'nodejs', 'npm', 'npx', 'pnpm', 'vite', 'playwright'}
+    for process in snapshot['processes']:
+        if process['executable'] in forbidden:
+            raise ValueError('non-release process in installed desktop tree: ' + process['executable'])
+
+
 @contextlib.contextmanager
 def install(deb):
     with tempfile.TemporaryDirectory(dir=Path.home() / '.cache', prefix='junban-opt-install.') as tmp:
@@ -51,7 +58,6 @@ def install(deb):
 def x11(command, **streams):
     # Do not pass through compositor sockets, inherited profile/credential overrides,
     # WebKit flags, the user's audio server, or other login-session settings.
-    env = dict(PATH=os.environ['PATH'], TMPDIR=str(scratch()), HOME=str(Path.home()),
-               LANG='C.UTF-8', GSETTINGS_BACKEND='memory')
+    env = dict(PATH=os.environ['PATH'], TMPDIR=str(scratch()), HOME=str(Path.home()), LANG='C.UTF-8')
     return subprocess.run(['bash', QA / 'x11-session.sh', '/usr/bin/python3', '-B', *command],
                           env=env, **streams).returncode

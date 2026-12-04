@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from desktop import sequence
-from desktop_env import QA
+from desktop_env import QA, require_native
 from desktop_idle import idle
 
 sys.path.insert(0, str(QA))
@@ -59,6 +59,7 @@ def sample(arm, pair, binary, persona, seconds, plugin_expected):
             row = ui.observe('Complete task: ', prefix=True)
             observed = time.monotonic_ns()
             render = accounting.snapshot(guard.pid, pid)
+            require_native(render)
             linux.require(linux.runtime(profile / 'data', pid), 'wrong profile owner')
             linux.require(not ui.capture_exists(pid), 'capture open at first render')
             geometry = dict(line.split('=', 1) for line in ui.geometry(window).splitlines())
@@ -74,8 +75,10 @@ def sample(arm, pair, binary, persona, seconds, plugin_expected):
             ui.observe('Complete task: ', prefix=True)
             linux.require(not ui.capture_exists(pid), 'capture open at settlement')
             settled = accounting.snapshot(guard.pid, pid)
+            require_native(settled)
             hosts = plugin_witness(settled, binary, plugin_expected)
             activity = idle(guard.pid, pid, settled, seconds, accounting.snapshot)
+            require_native(activity['final'])
             linux.require(plugin_witness(activity['final'], binary, plugin_expected) == hosts, 'plugin host replaced during idle')
             linux.require(ui.main_window(pid) and not ui.capture_exists(pid), 'workspace changed during idle')
             ui.until('tray registered', tray.menu)

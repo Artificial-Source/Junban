@@ -15,6 +15,10 @@ def stat(path):
 
 def counters(rows):
     cpu, switches, wakeups = {}, {}, {}
+    knob = Path('/proc/sys/kernel/sched_schedstats')
+    # Some kernels keep the fields visible but stop incrementing them. Never
+    # mistake disabled scheduler accounting for a product with zero wakeups.
+    schedstats = not knob.exists() or knob.read_text().strip() == '1'
     for process in rows:
         path = Path('/proc', str(process['pid']))
         born, ticks = stat(path)
@@ -25,7 +29,7 @@ def counters(rows):
             try:
                 born, _ = stat(task)
                 status = (task / 'status').read_text()
-                sched = (task / 'sched').read_text()
+                sched = (task / 'sched').read_text() if schedstats else ''
                 if stat(task)[0] != born:
                     continue
             except (ProcessLookupError, FileNotFoundError):
@@ -61,7 +65,7 @@ def idle(guard, pid, settled, seconds, snapshot):
     perf = perf_start(t, seconds)
     start = time.monotonic_ns()
     try:
-        time.sleep(seconds)  # no AT-SPI, HTTP, timers in the product or other driver interactions
+        time.sleep(seconds)  # No AT-SPI, HTTP or other driver interactions during idle.
         end = time.monotonic_ns()
         final = snapshot(guard, pid)
         b, u, x = counters(final['processes'])

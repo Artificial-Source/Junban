@@ -29,3 +29,18 @@ Release parent `9407effc50cc441c2f03da91d9222eeb838437b4f8caa0319a751034c765ef44
 |---|---|---|
 | `staging-heavy.json` | `52f46b62428091bcd06251a0e82a284073e440f1e59e3169c1e1daad0806b3ef` | `a183cdb06aeef44c64cbd617e50cf9f11e5cf0697f62e276ec77704a9fbde272` |
 | `staging-extreme.json` | `8a4a02c72f83c67f3082c62161043dd4bfc7563b9a66a19608b692ecc5507931` | `ce1b22f60828fe0bab78f88be15f74b23d66fdddcd6a6380c7faf12cb6690461` |
+
+## Paired backup and real restore
+
+Same pinned release executables and independently restored persona copies as above; five alternating pairs each. Median [min,max] seconds. Restore elapsed stops at the successful response; the subsequent restart and data comparisons are mandatory correctness checks, not timed as part of that response.
+
+| Tasks / endpoint | Parent | Candidate | Paired savings [range] |
+|---|---:|---:|---:|
+| 25k backup | 2.924 [2.806,2.956] | 1.486 [1.470,1.502] | 1.454 [1.321,1.459] |
+| 25k restore | 4.390 [4.330,4.444] | 2.177 [2.159,2.239] | 2.186 [2.130,2.267] |
+| 100k backup | 12.651 [12.144,14.930] | 4.197 [4.167,8.095] | 8.153 [4.555,10.758] |
+| 100k restore | 18.971 [18.431,19.354] | 6.157 [5.984,6.283] | 12.717 [12.148,13.197] |
+
+Every backup passed both checksum validations and exact v7 inventory. After the post-backup edit, every restored owner returned the original full task. Its entire task, ordered task-tag, project, tag and section tables matched the seed rows, not merely their counts. Owner VmHWM at 100k backup was 30.86 [30.63,31.07] vs 30.81 [30.21,31.04] MiB, not the cgroup gate. No claim of identical envelope bytes or activation secrets. Raw `backup-heavy.json` `82d495819ac75aa2ff2a47620e52d372ca04539306f4d4e6456c20ae7b1aae86`; `backup-extreme.json` `13608b84ccc56aca77050974f2ec5f65cf10cf402985a183e0ff39a4ec4eda06`; restore driver `journeys.py` `a5af386ba5c7bdf2279708b391f65cf0ae38803ce64905ae3970aa4505e7e2b3`.
+
+The validator merge-reads task and task-tag keys, retains a single task's bounded tag set, and still checks typed values, duplicate domain tag IDs, revision heads, canonical task IDs, referential integrity, graph safety, and both live and sanitized snapshots. Tag-key order is only used for validation, not rendering or rewriting the database. Other key validations now use one cursor rather than repeatedly scanning the same prefix. A streaming release test exercised an invalid row after the old page boundary; focused release checks also covered malformed serialized rows, tag group separation/UUID aliases and epoch rotation.

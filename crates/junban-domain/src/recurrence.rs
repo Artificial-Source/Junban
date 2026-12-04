@@ -123,8 +123,8 @@ pub fn shift_occurrence_absolutes(
     };
     let next_basis = next_due_basis(next, server_zone)?;
     Ok(OccurrenceAbsoluteOffsets {
-        remind_at: shift_absolute(source_basis, next_basis, source_remind_at)?,
-        deadline: shift_absolute(source_basis, next_basis, source_deadline)?,
+        remind_at: shift_absolute(source_basis, next_basis, source_remind_at, "remind_at")?,
+        deadline: shift_absolute(source_basis, next_basis, source_deadline, "deadline")?,
     })
 }
 
@@ -164,6 +164,7 @@ fn shift_absolute(
     source_basis: Timestamp,
     next_basis: Timestamp,
     absolute: Option<Timestamp>,
+    field: &'static str,
 ) -> Result<Option<Timestamp>, ValidationError> {
     let Some(absolute) = absolute else {
         return Ok(None);
@@ -173,7 +174,7 @@ fn shift_absolute(
         .checked_add(offset)
         .map(Some)
         .map_err(|_| ValidationError::Invalid {
-            field: "remind_at",
+            field,
             reason: "shifted absolute timestamp is out of range",
         })
 }

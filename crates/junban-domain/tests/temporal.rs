@@ -347,6 +347,22 @@ fn unrepresentable_recurrence_intervals_return_a_date_error() {
 }
 
 #[test]
+fn an_unshiftable_deadline_identifies_the_deadline_not_the_reminder() {
+    let start = date(2028, 2, 29);
+    let request = req("monthly", Some(start), None, None, start);
+    let next = next_occurrence(&request).unwrap();
+    let error = junban_domain::shift_occurrence_absolutes(
+        &request.source,
+        &next,
+        None,
+        Some(jiff::Timestamp::MAX),
+        &jiff::tz::TimeZone::UTC,
+    )
+    .unwrap_err();
+    assert_eq!(error.field(), "deadline");
+}
+
+#[test]
 fn date_only_reminders_follow_local_midnight_through_half_hour_dst() {
     let zone = jiff::tz::TimeZone::get("Australia/Lord_Howe").unwrap();
     // DST ends on April 5 and starts on October 4, both after midnight.

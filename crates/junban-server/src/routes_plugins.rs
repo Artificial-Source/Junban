@@ -1324,14 +1324,7 @@ async fn stage_package_upload(
         )
     })?;
     let path = directory.join(format!(".upload-{}.jbp", Uuid::now_v7()));
-    let guard = StagedUploadGuard(path.clone());
-    let mut options = tokio::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
-    }
-    let mut file = options.open(&path).await.map_err(|_| {
+    let (guard, mut file) = StagedUploadGuard::create(path).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "storage_error",
@@ -1405,19 +1398,32 @@ async fn stage_package_upload(
     Ok((guard.into_staged(length as u64), permit))
 }
 
-struct StagedUploadGuard(std::path::PathBuf);
+struct StagedUploadGuard(Option<PathBuf>);
 
 impl StagedUploadGuard {
-    fn into_staged(self, length: u64) -> StagedFile {
-        let path = self.0.clone();
-        std::mem::forget(self);
-        StagedFile::new(path, length)
+    async fn create(path: PathBuf) -> io::Result<(Self, tokio::fs::File)> {
+        // Keep exclusive creation and cleanup ownership together even if the request is cancelled.
+        tokio::task::spawn_blocking(move || {
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let file = options.open(&path)?;
+            Ok((Self(Some(path)), tokio::fs::File::from_std(file)))
+        })
+        .await?
+    }
+
+    fn into_staged(mut self, length: u64) -> StagedFile {
+        StagedFile::new(self.0.take().expect("guard owns the staged path"), length)
     }
 }
 
 impl Drop for StagedUploadGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -1753,22 +1759,16 @@ pub async fn install_plugin_registry_entry(
         )
     })?;
     let staged_path = staging.join(format!(".registry-{}.jbp", Uuid::now_v7()));
-    let staged_guard = StagedUploadGuard(staged_path.clone());
-    let mut options = tokio::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
-    }
-    let mut staged_file = options.open(&staged_path).await.map_err(|_| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "registry_package_unavailable",
-            "could not create bundled registry staging file",
-            true,
-            &request_id,
-        )
-    })?;
+    let (staged_guard, mut staged_file) =
+        StagedUploadGuard::create(staged_path).await.map_err(|_| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "registry_package_unavailable",
+                "could not create bundled registry staging file",
+                true,
+                &request_id,
+            )
+        })?;
     staged_file.write_all(package_bytes).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -3133,6 +3133,17 @@ mod tests {
         PermissionScope, Publisher, RuntimeProfile, SettingDeclaration, SettingOption,
         UnscopedPermission, WitAuthority, private_body_types::PluginOutcome,
     };
+
+    #[tokio::test]
+    async fn staging_collision_preserves_existing_file() {
+        let root = crate::temp_dir::unique_temp("plugin-staging");
+        let path = root.join("package.jbp");
+        fs::write(&path, b"existing package").unwrap();
+        let result = StagedUploadGuard::create(path.clone()).await;
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
+        assert_eq!(fs::read(path).unwrap(), b"existing package");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn committed(
         outcome: PluginInvocationPublicOutcome,

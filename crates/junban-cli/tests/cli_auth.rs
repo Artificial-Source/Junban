@@ -2,10 +2,8 @@
 
 use std::{
     fs,
-    path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use junban_server::TOKEN_FILE;
@@ -13,16 +11,9 @@ use junban_storage::ProfileOwner;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-cli-auth-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 fn write_operator_token(profile: &std::path::Path) {
     junban_storage::ensure_private_dir(profile).unwrap();
@@ -394,7 +385,6 @@ fn data_commands_reject_non_utf8_wire_paths_before_opening_a_profile() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
     let root = unique_temp("wire-path");
-    fs::create_dir(&root).unwrap();
     let profile = root.join("profile");
     let destination = root.join(OsStr::from_bytes(b"file-\xff"));
     let control = root.join("file-\u{fffd}");
@@ -539,7 +529,6 @@ async fn committed_truncated_response_reconciles_exact_request_and_keeps_token_f
     use junban_server::AutomationScope;
 
     let root = unique_temp("reconcile");
-    fs::create_dir_all(&root).unwrap();
     let credential_file = root.join("operator.token");
     fs::write(&credential_file, "operator-for-fake-server\n").unwrap();
     let output = root.join("automation.token");
@@ -629,7 +618,6 @@ async fn repeated_ambiguity_retains_secret_and_reports_possible_live_id() {
     use junban_server::AutomationScope;
 
     let root = unique_temp("unknown");
-    fs::create_dir_all(&root).unwrap();
     let credential_file = root.join("operator.token");
     fs::write(&credential_file, "operator-for-fake-server\n").unwrap();
     let output = root.join("automation.token");

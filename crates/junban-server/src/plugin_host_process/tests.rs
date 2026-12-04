@@ -4,7 +4,7 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use junban_plugin_sdk::{
@@ -16,6 +16,8 @@ use junban_plugin_sdk::{
 };
 
 use super::*;
+#[cfg(unix)]
+use crate::temp_dir::unique_temp;
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER_SESSION: &str = "00000000-0000-4000-8000-000000000099";
@@ -163,8 +165,7 @@ impl Fixture {
     fn new(label: &str, body: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
 
-        let root = unique_root(label);
-        fs::create_dir_all(&root).unwrap();
+        let root = unique_temp(label);
         let executable = root.join(format!("fixture{}", std::env::consts::EXE_SUFFIX));
         fs::write(&executable, format!("#!/bin/sh\n{body}")).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -181,17 +182,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
-}
-
-fn unique_root(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-plugin-parent-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
 }
 
 fn load(index: usize, component: Vec<u8>) -> PluginHostLoad {
@@ -417,8 +407,7 @@ fn shutdown_eof_observation_is_strictly_inside_the_control_deadline() {
 fn discovery_resolves_only_the_exact_current_executable_sibling() {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = unique_root("discovery");
-    fs::create_dir_all(&root).unwrap();
+    let root = unique_temp("discovery");
     let current = root.join("junban-server");
     fs::write(&current, b"server").unwrap();
     let alternative = root.join("junban-plugin-host-alternative");
@@ -451,8 +440,7 @@ fn executable_validation_rejects_relative_missing_directory_symlink_and_non_exec
         validate_explicit_executable(Path::new("relative-host")),
         Err(PluginHostProcessError::ExecutableNotAbsolute)
     );
-    let root = unique_root("path-matrix");
-    fs::create_dir_all(&root).unwrap();
+    let root = unique_temp("path-matrix");
     assert_eq!(
         validate_explicit_executable(&root.join("missing")),
         Err(PluginHostProcessError::ExecutableMissing)

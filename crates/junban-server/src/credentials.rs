@@ -551,17 +551,9 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_profile() -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "junban-cred-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+        crate::temp_dir::unique_temp("credentials")
     }
 
     fn sample_record(
@@ -585,7 +577,6 @@ mod tests {
     #[test]
     fn load_missing_file_is_empty() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AutomationCredentialStore::load(&profile).unwrap();
         assert_eq!(store.list_metadata().len(), 0);
         fs::remove_dir_all(profile).unwrap();
@@ -594,7 +585,6 @@ mod tests {
     #[test]
     fn rejects_unknown_version_fields_duplicates_and_bound() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let path = profile.join(AUTOMATION_CREDENTIALS_FILE);
 
         fs::write(&path, br#"{"version":99,"credentials":[]}"#).unwrap();
@@ -636,7 +626,6 @@ mod tests {
     #[test]
     fn create_list_revoke_and_constant_time_auth_path() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AutomationCredentialStore::load(&profile).unwrap();
         let id = Uuid::now_v7();
         let (token, record) = sample_record(
@@ -707,7 +696,6 @@ mod tests {
     fn credential_authentication_progresses_while_revocation_is_persisting() {
         use std::{sync::mpsc, time::Duration};
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AutomationCredentialStore::load(&profile).unwrap();
         let id = Uuid::now_v7();
         let (token, record) = sample_record(id, "reader", &[AutomationScope::Read]);
@@ -738,7 +726,6 @@ mod tests {
     #[test]
     fn persist_failure_keeps_prior_durable_and_memory() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AutomationCredentialStore::load(&profile).unwrap();
         let id = Uuid::now_v7();
         let (_, record) = sample_record(id, "keep", &[AutomationScope::Data]);
@@ -770,7 +757,6 @@ mod tests {
     #[test]
     fn revoke_replace_failure_keeps_credential_in_memory() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AutomationCredentialStore::load(&profile).unwrap();
         let id = Uuid::now_v7();
         let (_, mut record) = sample_record(id, "keep", &[AutomationScope::Read]);

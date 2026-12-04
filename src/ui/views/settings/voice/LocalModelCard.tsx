@@ -324,6 +324,11 @@ export function LocalModelsSection({ controller }: { controller?: LocalModelCont
                 }}
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
               >
+                {ttsValue === "unavailable" && (
+                  <option value="unavailable" disabled>
+                    Previous voice unavailable — choose a voice
+                  </option>
+                )}
                 <option value="browser">Browser speech</option>
                 {packages
                   .filter((pkg) => isLocalTtsPackageId(pkg.id))

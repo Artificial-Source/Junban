@@ -20,22 +20,18 @@ const MODEL_HOST_RE = /(^|\.)huggingface\.co$|(^|\.)hf\.co$/i;
 
 /** Path/filename markers that must not be fetched on ordinary boot. */
 const BOOT_FORBIDDEN_FETCH_RE =
-  /LocalVoiceAcceptanceRoot|runLocalVoiceAcceptance|Phase6VisualRoot|AIChatRoute|AiTab-|VoiceTab-|load-whisper|load-kokoro|load-piper|load-vad|local-adapters|transformers\.web|\/kokoro-|piper-tts-web|piper-o91|ort\.bundle|vad\.worklet|voices_static/i;
+  /LocalVoiceAcceptanceRoot|runLocalVoiceAcceptance|Phase6VisualRoot|AIChatRoute|AiTab-|VoiceTab-|load-whisper|load-kokoro|load-vad|local-adapters|transformers\.web|\/kokoro-|cmudict-en-us|ort\.bundle|vad\.worklet|voices_static/i;
 
 /** Engine runtime markers that must not appear in scripts that *were* fetched on boot. */
 const BOOT_SCRIPT_FORBIDDEN = [
   "whisper-tiny.en",
   "Kokoro-82M",
-  "piper_phonemize",
   "silero_vad",
   "@huggingface/transformers",
-  "kokoro-js",
-  "@mintplex-labs/piper-tts-web",
   "@ricky0123/vad-web",
   "onnxruntime-node",
   "junban-whisper",
   "junban-kokoro",
-  "junban-piper",
 ];
 
 function hostOf(url: string): string {
@@ -194,7 +190,7 @@ test.describe("Production artifact", () => {
       aiNew.some(
         (u) =>
           BOOT_FORBIDDEN_FETCH_RE.test(assetName(u)) &&
-          /load-whisper|transformers|kokoro-|piper/i.test(u),
+          /load-whisper|transformers|kokoro-|cmudict/i.test(u),
       ),
     ).toBe(false);
 
@@ -216,19 +212,22 @@ test.describe("Production artifact", () => {
 
     await expect(page.getByTestId("local-model-card-whisper-tiny.en-q4")).toBeVisible();
     await expect(page.getByTestId("local-model-card-kokoro-82m-v1-q8")).toBeVisible();
-    await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toBeVisible();
+    await expect(page.getByTestId("local-model-card-piper-en_US-ljspeech-medium")).toHaveCount(0);
+    await expect(page.getByTestId("local-models-section")).toHaveScreenshot(
+      "english-local-models.png",
+    );
 
     // No worker construction / engine package fetch until consent Load.
     const workerFetches = voice.requests.filter(
       (r) =>
-        r.resourceType === "worker" || /whisper\.worker|kokoro\.worker|piper\.worker/i.test(r.url),
+        r.resourceType === "worker" || /whisper\.worker|kokoro\.worker/i.test(r.url),
     );
     expect(workerFetches, JSON.stringify(workerFetches)).toEqual([]);
     expect(
       voice
         .urls()
         .some((u) =>
-          /transformers\.web|\/kokoro-|piper-tts-web|load-whisper|load-kokoro|load-piper/i.test(u),
+          /transformers\.web|\/kokoro-|cmudict-en-us|load-whisper|load-kokoro/i.test(u),
         ),
     ).toBe(false);
   });
@@ -373,7 +372,7 @@ test.describe("QA artifact", () => {
     expect(probe.urls().some((u) => /LocalVoiceAcceptanceRoot/i.test(u))).toBe(true);
     expect(probe.urls().filter((u) => isModelOrigin(u))).toEqual([]);
     expect(
-      probe.urls().some((u) => /transformers\.web|\/kokoro-|piper-tts-web|load-whisper/i.test(u)),
+      probe.urls().some((u) => /transformers\.web|\/kokoro-|cmudict-en-us|load-whisper/i.test(u)),
     ).toBe(false);
     await expect(page.getByTestId("local-voice-acceptance-run")).toBeVisible();
   });

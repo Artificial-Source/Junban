@@ -20,6 +20,10 @@ describe("American English task speech", () => {
       ),
     );
   });
+  it("retains the currency as well as the amount", () => {
+    expect(say("$12.50")).toBe(say("twelve dollars and fifty cents"));
+    expect(say("£1.01")).toBe(say("one pound and one penny"));
+  });
   it("pronounces unseen words without a network fallback", () => {
     expect(lookup("shavleigh")).toBeUndefined();
     expect(say("shavleigh")).toBe("ʃævlɛaɪ");

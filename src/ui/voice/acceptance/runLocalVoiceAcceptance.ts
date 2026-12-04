@@ -142,31 +142,6 @@ async function ensurePlayablePcm(
   }
 }
 
-async function ensurePlayableWav(
-  playback: PlaybackModule,
-  wav: ArrayBuffer,
-): Promise<{ playable: boolean; objectUrlRevoked: boolean }> {
-  const blob = new Blob([wav], { type: "audio/wav" });
-  let revoked = false;
-  const createObjectUrl = (b: Blob) => {
-    const url = URL.createObjectURL(b);
-    return url;
-  };
-  const revokeObjectUrl = (url: string) => {
-    URL.revokeObjectURL(url);
-    revoked = true;
-  };
-  try {
-    const handle = playback.playWavBlob(blob, { createObjectUrl, revokeObjectUrl });
-    await Promise.resolve();
-    handle.stop();
-    // stop() revokes in the playback helper
-    return { playable: wav.byteLength > 44, objectUrlRevoked: revoked };
-  } catch {
-    return { playable: wav.byteLength > 44, objectUrlRevoked: revoked };
-  }
-}
-
 export async function runLocalVoiceAcceptance(
   input: LocalVoiceAcceptanceInput,
   onProgress?: (message: string) => void,
@@ -181,7 +156,6 @@ export async function runLocalVoiceAcceptance(
 
   let whisper: AcceptanceWhisperResult | null = null;
   let kokoro: AcceptanceSynthesisResult | null = null;
-  let piper: AcceptanceSynthesisResult | null = null;
   const packages: AcceptancePackageEvidence[] = [];
   const cache: AcceptanceCacheObservation = {
     firstDownloadUsedNetwork: false,
@@ -194,7 +168,6 @@ export async function runLocalVoiceAcceptance(
     workersTerminated: true,
     audioContextsClosed: true,
     mediaTracksStopped: true,
-    objectUrlsRevoked: true,
     notes: [],
   };
 
@@ -206,7 +179,7 @@ export async function runLocalVoiceAcceptance(
 
     if (input.clearBeforeRun !== false) {
       progress("Clearing verified OPFS packages for first-download path…");
-      for (const engine of ["whisper", "kokoro", "piper"] as const) {
+      for (const engine of ["whisper", "kokoro"] as const) {
         await local.removeLocalEngine(engine).catch(() => undefined);
       }
     }
@@ -447,86 +420,13 @@ export async function runLocalVoiceAcceptance(
       }
     }
 
-    // --- Piper ---
-    progress("Piper: first verified download + synthesis…");
-    {
-      const netBefore = requestLog.filter((e) => HF_HOST_RE.test(e.host)).length;
-      const t0 = nowMs();
-      const status = await local.downloadLocalEnginePackage("piper-en_US-ljspeech-medium");
-      const firstDownloadMs = Math.round(nowMs() - t0);
-      const netAfter = requestLog.filter((e) => HF_HOST_RE.test(e.host)).length;
-      if (netAfter > netBefore) cache.firstDownloadUsedNetwork = true;
-      const evidence = packageEvidence(status);
-      packages.push(evidence);
-      const client = local.createLocalPiperClient();
-      try {
-        if (!status.verified) throw new Error("Piper package failed verification");
-        const info = await client.load();
-        const it0 = nowMs();
-        const audio = await client.synthesize(SYNTHESIS_TEXT, info.generation);
-        const inferMs = Math.round(nowMs() - it0);
-        if (audio.format !== "wav" || !audio.wav) {
-          throw new Error("Piper did not return WAV audio");
-        }
-        const byteLength = audio.wav.byteLength;
-        const durationSeconds =
-          audio.sampleRate > 0 ? Math.max(0, (byteLength - 44) / 2 / audio.sampleRate) : null;
-        const play = await ensurePlayableWav(playbackMod, audio.wav);
-        if (!play.objectUrlRevoked) {
-          cleanup.objectUrlsRevoked = false;
-          cleanup.notes.push("Piper object URL not revoked after playback stop");
-        }
-        await client.dispose();
-        if (client.isLoaded) cleanup.workersTerminated = false;
-
-        const wt0 = nowMs();
-        const warmClient = local.createLocalPiperClient();
-        await warmClient.load();
-        const warmLoadMs = Math.round(nowMs() - wt0);
-        await warmClient.dispose();
-
-        const ok = byteLength > 44 && (durationSeconds ?? 0) > 0 && play.playable;
-        if (!ok) errors.push("Piper synthesis produced empty or unplayable audio");
-        piper = {
-          engine: "piper",
-          ok,
-          package: evidence,
-          timing: { firstDownloadMs, warmLoadMs, inferMs },
-          format: "wav",
-          sampleRateHz: audio.sampleRate,
-          channels: audio.channels,
-          byteLength,
-          durationSeconds,
-          playable: play.playable,
-          error: ok ? null : "Piper synthesis produced empty or unplayable audio",
-        };
-      } catch (error) {
-        await client.dispose().catch(() => undefined);
-        const message = error instanceof Error ? error.message : "piper failed";
-        errors.push(message);
-        piper = {
-          engine: "piper",
-          ok: false,
-          package: evidence,
-          timing: { firstDownloadMs, warmLoadMs: null, inferMs: null },
-          format: null,
-          sampleRateHz: null,
-          channels: null,
-          byteLength: null,
-          durationSeconds: null,
-          playable: false,
-          error: message,
-        };
-      }
-    }
-
     progress("Probing MediaStream track cleanup…");
     const media = await probeMediaCleanup();
     cleanup.mediaTracksStopped = media.tracksStopped;
     cleanup.notes.push(...media.notes);
 
     // Final statuses
-    for (const engine of ["whisper", "kokoro", "piper"] as const) {
+    for (const engine of ["whisper", "kokoro"] as const) {
       const status = await local.getLocalEngineStatus(engine);
       if (!status.verified) {
         errors.push(`${engine} not verified at end of run`);
@@ -539,7 +439,7 @@ export async function runLocalVoiceAcceptance(
   }
 
   const finishedAt = new Date().toISOString();
-  const enginesOk = Boolean(whisper?.ok) && Boolean(kokoro?.ok) && Boolean(piper?.ok);
+  const enginesOk = Boolean(whisper?.ok) && Boolean(kokoro?.ok);
   const cacheOk =
     cache.cancelledLoadRecovered &&
     cache.failedLoadRecovered &&
@@ -572,7 +472,6 @@ export async function runLocalVoiceAcceptance(
     packages,
     whisper,
     kokoro,
-    piper,
     cache,
     cleanup,
     requestLog,

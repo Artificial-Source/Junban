@@ -41,7 +41,7 @@ export {
 
 export { createVerifiedTransformersCache } from "./verified-model-cache.ts";
 
-export { createKokoroWorker, createPiperWorker, createWhisperWorker } from "./worker-host.ts";
+export { createKokoroWorker, createWhisperWorker } from "./worker-host.ts";
 
 export {
   LOCAL_VOICE_DISPOSE_TIMEOUT_MS,
@@ -60,9 +60,7 @@ export {
   localVoiceError,
   validatePcmAudioOut,
   validateSynthesisText,
-  validateWavAudioOut,
   validateWhisperPcm,
-  type LocalVoiceAudioFormat,
   type LocalVoiceErrorCode,
   type LocalVoiceRequest,
   type LocalVoiceResponse,
@@ -70,11 +68,9 @@ export {
 
 export {
   LocalKokoroClient,
-  LocalPiperClient,
   LocalVoiceWorkerClient,
   LocalWhisperClient,
   createLocalKokoroClient,
-  createLocalPiperClient,
   createLocalWhisperClient,
   type LocalSynthesizeResult,
   type LocalTranscribeResult,
@@ -109,13 +105,6 @@ export async function loadKokoroEngine(
 ): ReturnType<typeof import("./engines/load-kokoro.ts").loadKokoroEngine> {
   const mod = await import("./engines/load-kokoro.ts");
   return mod.loadKokoroEngine(...args);
-}
-
-export async function loadPiperEngine(
-  ...args: Parameters<typeof import("./engines/load-piper.ts").loadPiperEngine>
-): ReturnType<typeof import("./engines/load-piper.ts").loadPiperEngine> {
-  const mod = await import("./engines/load-piper.ts");
-  return mod.loadPiperEngine(...args);
 }
 
 export async function loadVadEngine(

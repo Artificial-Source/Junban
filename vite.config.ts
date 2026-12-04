@@ -14,10 +14,9 @@ function resolveFrom(specifier: string, fromPackage: string): string {
 }
 
 // Resolve assets from the same ORT installations as the engine imports; the
-// Transformers runtime differs from the shared Piper/VAD runtime.
+// Transformers runtime differs from the VAD runtime.
 const ortVadWasm = resolveFrom("onnxruntime-web/ort-wasm-simd-threaded.wasm", "@ricky0123/vad-web");
 const ortVadMjs = resolveFrom("onnxruntime-web/ort-wasm-simd-threaded.mjs", "@ricky0123/vad-web");
-const ortVadWasmDir = path.dirname(ortVadWasm);
 
 const transformersPackage = "@huggingface/transformers";
 const transformersWeb = path.join(
@@ -64,7 +63,6 @@ export const sharedViteConfig = defineConfig({
     alias: {
       "@junban/ort-vad-wasm": ortVadWasm,
       "@junban/ort-vad-mjs": ortVadMjs,
-      "@junban/ort-vad-wasm-dir": ortVadWasmDir,
       "@junban/ort-transformers-wasm": transformersOrtWasm,
       "@junban/ort-transformers-mjs": transformersOrtMjs,
       // Always the browser build (CDN-neutralized). Avoid the Node export map.
@@ -82,13 +80,7 @@ export const sharedViteConfig = defineConfig({
     manifest: true,
   },
   optimizeDeps: {
-    exclude: [
-      "@huggingface/transformers",
-      "@ricky0123/vad-web",
-      "kokoro-js",
-      "@mintplex-labs/piper-tts-web",
-      "@diffusionstudio/piper-wasm",
-    ],
+    exclude: ["@huggingface/transformers", "@ricky0123/vad-web"],
   },
 });
 

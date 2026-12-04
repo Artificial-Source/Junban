@@ -17,7 +17,7 @@ export type VerifiedCacheLookup = {
 
 /**
  * Map a request URL to a verified package file when the URL matches a
- * committed manifest entry (or the Junban-blocked voice style seed URL).
+ * committed manifest entry.
  */
 export function matchManifestUrl(
   requestUrl: string,
@@ -71,10 +71,8 @@ export function createVerifiedTransformersCache(
 /**
  * Resolve a transformers.js cache key to a verified package-relative path.
  *
- * Keys observed from transformers.js / kokoro-js:
+ * Keys observed from Transformers.js:
  * - exact pinned HF resolve/<revision>/<path> (manifest URL)
- * - HF resolve/main/<path> when a library omits revision (kokoro-js default)
- * - junban-blocked voice seed URLs (patched kokoro voice loader)
  * - localModelPath forms: /models/<repo>/<path> and models/<repo>/<path>
  */
 export function matchPackageFileUrl(pkg: LocalVoicePackage, url: string): string | null {
@@ -93,19 +91,12 @@ export function matchPackageFileUrl(pkg: LocalVoicePackage, url: string): string
   }
 
   const hfPinnedPrefix = `/${pkg.repo}/resolve/${pkg.revision}/`;
-  const hfMainPrefix = `/${pkg.repo}/resolve/main/`;
-  const hfBlockedPrefix = `/${pkg.repo}/resolve/junban-blocked/`;
   const localPrefixA = `/models/${pkg.repo}/`;
   const localPrefixB = `models/${pkg.repo}/`;
 
   let rest: string | null = null;
   if (pathname.startsWith(hfPinnedPrefix)) {
     rest = pathname.slice(hfPinnedPrefix.length);
-  } else if (pathname.startsWith(hfMainPrefix)) {
-    // kokoro-js does not forward revision; map main → pinned verified bytes only.
-    rest = pathname.slice(hfMainPrefix.length);
-  } else if (pkg.engine === "kokoro" && pathname.startsWith(hfBlockedPrefix)) {
-    rest = pathname.slice(hfBlockedPrefix.length);
   } else if (pathname.startsWith(localPrefixA)) {
     rest = pathname.slice(localPrefixA.length);
   } else if (pathname.startsWith(localPrefixB)) {

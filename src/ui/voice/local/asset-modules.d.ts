@@ -37,13 +37,3 @@ declare module "@ricky0123/vad-web/dist/silero_vad_v5.onnx?url" {
   const url: string;
   export default url;
 }
-
-declare module "@diffusionstudio/piper-wasm/build/piper_phonemize.wasm?url" {
-  const url: string;
-  export default url;
-}
-
-declare module "@diffusionstudio/piper-wasm/build/piper_phonemize.data?url" {
-  const url: string;
-  export default url;
-}

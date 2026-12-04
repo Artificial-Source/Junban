@@ -10,7 +10,7 @@ Related: [`architecture.md`](architecture.md) (crate and runtime boundaries), [`
 | -------------------------------------------- | ---------------------------------------- | --------------------------------------------------- |
 | AI chat, tools, approvals, history, memories | Browser **AI** route + Settings → **AI** | Disabled until a provider is configured and enabled |
 | Cloud speech (STT/TTS)                       | Settings → **Voice**, chat mic controls  | Cloud speech disabled; Browser speech selected      |
-| Local Whisper / Kokoro / Piper               | Settings → **Voice** → local models      | Not downloaded; preference is Browser               |
+| Local Whisper / Kokoro                       | Settings → **Voice** → local models      | Not downloaded; preference is Browser               |
 | Daily briefing                               | AI chat when enabled in AI settings      | Off                                                 |
 
 Feature flags under Settings → **Features** control other product surfaces only. They do not enable AI, delete AI data, or authorize providers.
@@ -133,19 +133,20 @@ Switching away from a cloud provider that still has a stored credential prompts 
 
 When STT/TTS is **Browser**, you may optionally download and select pinned local packages. Preferences live in browser storage only (`junban.voice.local.v1`) and never hold secrets.
 
-| Package id                    | Role      | Engine pin                           | Model package license                     |
-| ----------------------------- | --------- | ------------------------------------ | ----------------------------------------- |
-| `whisper-tiny.en-q4`          | Local STT | `@huggingface/transformers@4.3.2`    | OpenAI-Whisper-MIT                        |
-| `kokoro-82m-v1-q8`            | Local TTS | `kokoro-js@1.2.1`                    | Apache-2.0                                |
-| `piper-en_US-ljspeech-medium` | Local TTS | `@mintplex-labs/piper-tts-web@1.0.5` | MIT (LJ Speech source data public domain) |
+| Package id           | Role      | Engine pin                          | Model package license |
+| -------------------- | --------- | ----------------------------------- | --------------------- |
+| `whisper-tiny.en-q4` | Local STT | `@huggingface/transformers@4.3.2`   | OpenAI-Whisper-MIT    |
+| `kokoro-82m-v1-q8`   | Local TTS | Transformers.js + CMUdict (English) | Apache-2.0            |
 
-These licenses describe the model packages you download. They do not cover every library, phonemizer or dictionary bundled with the app. See the [distribution review](../goals/rust-rewrite/evidence/audit-closeout.md#open-before-release-bundled-speech-assets) before redistributing a build.
+The table lists model licenses. English pronunciation uses a bundled CMUdict-derived dictionary (BSD-2-Clause); other words use local pronunciation rules. See the [voice notices](../public/licenses/NOTICE.txt) and [source pins](../public/licenses/sources.json) for runtime and dictionary terms.
+
+If a saved local voice is no longer available, speech stays off until you explicitly select Browser speech or load and select Kokoro. Your speech-to-text selection is unchanged.
 
 Rules:
 
 - Every weight is pinned by Hugging Face repo, **immutable revision**, path, byte length, and SHA-256. Mutable roots such as `resolve/main` are rejected.
 - First use requires an explicit consent checkbox, then a single-flight verified download into Origin Private File System (OPFS). Bytes are admitted only after size + hash checks.
-- Workers, ONNX Runtime glue/WASM, VAD worklet, and Piper support assets are **same-origin** hashed URLs loaded through dynamic imports. Ordinary app startup does not fetch or initialize them.
+- Workers, ONNX Runtime glue/WASM, VAD worklet and the English dictionary ship in **same-origin** assets. Ordinary app startup does not fetch or initialize them.
 - Engines read only the verified cache. Unverified network fallback is not used at inference time.
 - Selecting a local package does **not** silently fall back to Browser speech on failure — fix or remove the package, or choose Browser explicitly.
 - Local model weights and runtime stay in the browser. They do **not** count against the hosted server cgroup memory budget.
@@ -166,7 +167,7 @@ Browser UI ──HTTP/SSE──► junban-server ──► junban-app ──► 
                 │              ├── junban-ai (lazy provider + cloud speech clients)
                 │              └── private ai-secrets.json (raw keys only here)
                 │
-                └── local voice workers / OPFS (Whisper, Kokoro, Piper, VAD)
+                └── local voice workers / OPFS (Whisper, Kokoro, VAD)
 ```
 
 - `junban-ai` is constructed on demand when confirmed AI or cloud speech needs it. Idle default startup does not open provider HTTP clients or load local engines.
@@ -194,7 +195,7 @@ Browser UI ──HTTP/SSE──► junban-server ──► junban-app ──► 
 - **Chat:** the selected provider receives your prompt and task context. Use a trusted loopback provider if you want these to stay on the Junban computer.
 - **Keys:** Junban stores keys privately and sends authentication to the selected provider. Chat responses and backups do not contain the saved keys.
 - **Cloud speech:** when enabled, audio for transcription and text for speech go through Junban to the configured provider.
-- **Browser speech:** whether audio leaves the device depends on the browser. Local Whisper/Kokoro/Piper speech runs on the device after you consent to the model download.
+- **Browser speech:** whether audio leaves the device depends on the browser. Local Whisper/Kokoro speech runs on the device after you consent to the model download.
 - **External assistants:** the CLI and MCP can use a scoped credential or verified local operator connection. Neither returns AI keys. An assistant may send the tasks it reads to its own provider.
 
 ## Related operator docs

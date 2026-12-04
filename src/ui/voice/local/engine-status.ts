@@ -5,7 +5,7 @@
  * inference. Cache admission still goes through exact size+SHA verification.
  */
 
-import { getLocalVoicePackage, listLocalVoicePackages } from "./manifest.ts";
+import { listLocalVoicePackages } from "./manifest.ts";
 import { readVerifiedMarker } from "./opfs-store.ts";
 import type { LocalVoiceEngine, LocalVoiceLicense, LocalVoicePackage } from "./types.ts";
 import {
@@ -14,9 +14,6 @@ import {
   reverifyCachedPackage,
   type FetchVerifiedOptions,
 } from "./verify-fetch.ts";
-
-/** Exact Piper voice basename keys seeded into the patched package OPFS. */
-const PIPER_VOICE_ID = "en_US-ljspeech-medium";
 
 export type LocalEngineFileStatus = {
   readonly path: string;
@@ -145,38 +142,8 @@ export async function downloadLocalEngine(
   return downloadLocalEnginePackage(packageIdForEngine(engine), options);
 }
 
-async function clearKokoroVoiceSeed(pkg: LocalVoicePackage): Promise<void> {
-  if (typeof caches === "undefined") return;
-  try {
-    const cache = await caches.open("kokoro-voices");
-    const patchedVoiceUrl = `https://huggingface.co/${pkg.repo}/resolve/junban-blocked/voices/af_heart.bin`;
-    await cache.delete(new Request(patchedVoiceUrl, { credentials: "omit" }));
-  } catch {
-    // Best-effort; verified store clear is authoritative.
-  }
-}
-
-async function clearPiperSeededVoice(): Promise<void> {
-  if (!navigator.storage?.getDirectory) return;
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle("piper", { create: false });
-    // Only remove LJ Speech basenames — never flush unrelated OPFS entries.
-    const basenames = [`${PIPER_VOICE_ID}.onnx`, `${PIPER_VOICE_ID}.onnx.json`, "MODEL_CARD"];
-    for (const name of basenames) {
-      try {
-        await dir.removeEntry(name);
-      } catch {
-        // absent
-      }
-    }
-  } catch {
-    // piper dir absent
-  }
-}
-
 /**
- * Remove one selected verified package and its derived seed only.
+ * Remove one selected verified package.
  * Never clears other engines.
  */
 export async function removeLocalEnginePackage(packageId: string): Promise<LocalEngineStatus> {
@@ -184,13 +151,7 @@ export async function removeLocalEnginePackage(packageId: string): Promise<Local
   if (!engine) {
     throw new Error(`Unknown local voice package ${packageId}`);
   }
-  const pkg = getLocalVoicePackage(packageId);
   await clearVerifiedPackageCache(packageId);
-  if (engine === "kokoro") {
-    await clearKokoroVoiceSeed(pkg);
-  } else if (engine === "piper") {
-    await clearPiperSeededVoice();
-  }
   return getLocalEngineStatus(engine);
 }
 

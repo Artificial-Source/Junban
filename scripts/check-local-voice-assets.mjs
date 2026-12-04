@@ -6,7 +6,7 @@
  * - Production src boundary: no static engine imports; no package CDN defaults.
  * - Built dist: walk the Vite build manifest static import closure from each
  *   initial entry and keep engine/model code out of that closure.
- * - All shipped JS chunks: reject package CDN defaults, mutable Piper roots,
+ * - All shipped JS chunks: reject package CDN defaults, mutable model roots,
  *   cross-origin workers, and real Node-only module imports.
  *
  * Does not scan node_modules package sources.
@@ -19,12 +19,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const errors = [];
 
 /** Patterns that must never appear in shipped browser JS. */
-const SHIPPED_FORBIDDEN = [
-  "cdn.jsdelivr.net",
-  "cdnjs.cloudflare.com",
-  "diffusionstudio/piper-voices/resolve/main",
-  "huggingface.co/diffusionstudio/piper-voices/resolve/main",
-];
+const SHIPPED_FORBIDDEN = ["cdn.jsdelivr.net", "cdnjs.cloudflare.com"];
 
 const SHIPPED_MODULE_PATTERNS = [
   /from\s+["']onnxruntime-node["']/,
@@ -36,13 +31,7 @@ const SHIPPED_MODULE_PATTERNS = [
 
 const CROSS_ORIGIN_WORKER = /new\s+Worker\s*\(\s*[`'"]https?:\/\//;
 
-const ENGINE_PACKAGE_NAMES = [
-  "@huggingface/transformers",
-  "@ricky0123/vad-web",
-  "kokoro-js",
-  "@mintplex-labs/piper-tts-web",
-  "@diffusionstudio/piper-wasm",
-];
+const ENGINE_PACKAGE_NAMES = ["@huggingface/transformers", "@ricky0123/vad-web"];
 
 const BOUNDARY_SOURCE_FILES = [
   "src/ui/voice/local/index.ts",
@@ -67,10 +56,9 @@ const ENGINE_MARKERS = [
   ...ENGINE_PACKAGE_NAMES,
   "whisper-tiny.en",
   "Kokoro-82M",
-  "piper-tts-web",
   "silero_vad",
+  "cmudict-en-us",
   "ort-wasm-simd-threaded",
-  "piper_phonemize",
   "junban-local-voice",
 ];
 
@@ -167,8 +155,6 @@ const deps = pkg.dependencies ?? {};
 const expected = {
   "@huggingface/transformers": "4.3.2",
   "@ricky0123/vad-web": "0.0.31",
-  "kokoro-js": "1.2.1",
-  "@mintplex-labs/piper-tts-web": "1.0.5",
 };
 for (const [name, version] of Object.entries(expected)) {
   if (deps[name] !== version) {

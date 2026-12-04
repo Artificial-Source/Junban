@@ -43,7 +43,7 @@ Rules:
 - Avoid a generic “shared” crate. A type belongs to the layer that owns its meaning.
 - Transport DTOs are not domain entities.
 - AI chat tools mutate only through `junban-app`; raw provider API keys live outside SQLite in profile-private `ai-secrets.json`.
-- Browser-local speech (Whisper/Kokoro/Piper/VAD) runs in the page with pinned manifests and same-origin workers; it is not a server subsystem. Operator guide: [`ai-and-voice.md`](ai-and-voice.md).
+- Browser-local speech (Whisper/Kokoro/VAD) runs in the page with pinned manifests and same-origin workers; it is not a server subsystem. Operator guide: [`ai-and-voice.md`](ai-and-voice.md).
 
 ## Runtime ownership
 

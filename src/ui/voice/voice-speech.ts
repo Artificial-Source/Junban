@@ -47,10 +47,11 @@ export async function speakText(
         signal: controller.signal,
         voice: conf.tts_voice,
       });
-    } else if (isLocalTtsSelected(localTts)) {
-      // Explicit local TTS selected but not ready — suppress Browser TTS.
-      return;
-    } else if (conf.tts_provider === "browser" && conf.tts_enabled) {
+    } else if (
+      !isLocalTtsSelected(localTts) &&
+      conf.tts_provider === "browser" &&
+      conf.tts_enabled
+    ) {
       await whenBrowserVoicesReady();
       if (!rt.isLive({ response: responseGen, call: callGen })) return;
       const playback = speakBrowserTts(trimmed, {

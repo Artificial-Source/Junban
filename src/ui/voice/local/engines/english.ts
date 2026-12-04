@@ -92,6 +92,19 @@ function normalize(text: string): string {
       (_, h, m) => cardinal(+h) + (+m === 0 ? " o'clock" : (+m < 10 ? " oh " : " ") + cardinal(+m)),
     )
     .replace(/\b\d{1,3}(?:,\d{3})+\b/g, (s) => s.replaceAll(",", ""))
+    .replace(/([$£€])(\d+)(?:\.(\d{1,2})(?!\d))?/g, (_, symbol, amount, fraction = "") => {
+      const unit = symbol === "$" ? "dollar" : symbol === "£" ? "pound" : "euro";
+      const cents = +fraction.padEnd(2, "0");
+      const minor =
+        symbol === "£" ? (cents === 1 ? "penny" : "pence") : cents === 1 ? "cent" : "cents";
+      return (
+        numberWords(amount) +
+        " " +
+        unit +
+        (+amount === 1 ? "" : "s") +
+        (cents ? " and " + cardinal(cents) + " " + minor : "")
+      );
+    })
     .replace(/\b(\d+)(?:st|nd|rd|th)\b/gi, (_, n) => ordinal(n))
     .replace(
       /(\d+)\.(\d+)/g,

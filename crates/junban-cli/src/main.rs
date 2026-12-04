@@ -454,9 +454,7 @@ fn confirm_is(value: &Option<String>, expected: &str) -> bool {
     value.as_deref() == Some(expected)
 }
 
-// One command drives one session. Keep a worker for the temporary owner's listener
-// even when a slow stdout consumer blocks the main future.
-#[tokio::main(worker_threads = 1)]
+#[tokio::main]
 async fn main() -> ExitCode {
     let raw: Vec<_> = std::env::args_os().collect();
     let json_intent = raw

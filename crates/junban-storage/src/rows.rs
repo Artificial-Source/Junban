@@ -43,6 +43,13 @@ pub(crate) fn invalid_sql(error: impl std::fmt::Display) -> rusqlite::Error {
     )
 }
 
+/// Projection consumed by `task_from_row` when composing ordered, joined reads.
+pub(crate) const TASK_COLUMNS: &str = "t.id, t.title, t.description, t.due_date, t.due_time,
+    t.due_timezone, t.deadline, t.status, t.priority, t.dread, t.estimated_minutes,
+    t.actual_minutes, t.project_id, t.section_id, t.parent_id, t.sort_order, t.recurrence_rule,
+    t.someday, t.completed_at, t.cancelled_at, t.created_at, t.updated_at, t.revision,
+    t.remind_at, t.recurrence_anchor_day, t.recurrence_source_id, t.completion_operation_id";
+
 pub(crate) fn load_task(tx: &Connection, id: TaskId) -> Result<Task, RepositoryError> {
     let mut task = tx
         .query_row(
@@ -108,12 +115,12 @@ pub(crate) fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let created_at = parse_sql(created_at, |raw| raw.parse::<Timestamp>())?;
     let mut task = Task::new(
         parse_sql(id, TaskId::parse)?,
-        parse_sql(title, |raw| TaskTitle::new(raw.to_owned()))?,
+        TaskTitle::new(title).map_err(invalid_sql)?,
         None,
         created_at,
         u64::try_from(revision).map_err(|error| invalid_sql(error.to_string()))?,
     );
-    task.description = parse_sql(description, |raw| MarkdownText::new(raw.to_owned()))?;
+    task.description = MarkdownText::new(description).map_err(invalid_sql)?;
     task.due_date = due_date
         .map(|value| parse_sql(value, |raw| raw.parse::<Date>()))
         .transpose()?;

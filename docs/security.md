@@ -32,6 +32,8 @@ The hosted Rust server implements:
 
 Static assets remain public because URL fragments are not sent to the server. The browser accepts only one nonempty, correctly decoded `#access_token=<value>` fragment, moves it to `sessionStorage`, and immediately removes the fragment. Any fragment shape outside that exact form is discarded; `access_token` query parameters are removed without being used, while unrelated query parameters remain. Query-string tokens and native `EventSource` are not supported.
 
+Hosted tabs and the desktop workspace use the same authenticated event endpoint. One tab per origin can hold a Web Lock and follow workspace changes, reminder wakes and authorized plugin invalidations in one response. Other tabs, and browsers without Web Locks, read finite catch-up pages with their own bearers. Closing the live reader lets another tab take over. No tab receives credentials or event data from another: each advances its own workspace revision only after applying it, and compares reminder and plugin counters within the server process that issued them. This leaves HTTP/1 connections available for saves and chat cancellation.
+
 Junban never invokes, installs, or configures Tailscale. Restore retains exclusive admission through cutover even if the initiating client disconnects; health, recovery status and authenticated maintenance status remain readable.
 
 Hosted Settings lists startup CLI hosts separately from persisted custom hostnames. The former are read-only, including port-bearing loopback addresses. Add or remove only plain custom hostnames in the editable list; removing one does not revoke a host supplied at startup.

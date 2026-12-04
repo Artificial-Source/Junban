@@ -3849,6 +3849,15 @@
             }
           },
           {
+            "name": "browser",
+            "in": "query",
+            "description": "live multiplexes workspace and control events; snapshot returns one finite page and current control cursors",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "Last-Event-ID",
             "in": "header",
             "required": false,

@@ -1214,8 +1214,15 @@ mod tests {
     async fn transfer_paged_native_exports_reimport_lossless_text_and_tags() {
         let (_dir, _owner, repo) = repository();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
-        let seed: Vec<_> = (0..EXPORT_PAGE_SIZE)
-            .map(|index| serde_json::json!({"title": format!("Seed {index:03}"), "tags": ["Home, work", "Keep; together", "Quotes \" and \\"]}))
+        let seed: Vec<_> = (0..=EXPORT_PAGE_SIZE)
+            .map(|index| {
+                let tags: &[&str] = match index {
+                    0 => &["First row only"],
+                    EXPORT_PAGE_SIZE => &["Home, work", "Keep; together", "Quotes \" and \\"],
+                    _ => &[],
+                };
+                serde_json::json!({"title": format!("Seed {index:03}"), "tags": tags})
+            })
             .collect();
         let seeded = repo
             .apply_import(
@@ -1227,15 +1234,22 @@ mod tests {
             .unwrap();
         let title = " Multiline \\ title\r\n日本語 ";
         let description = "  first\r\n\n- [x] a literal checklist\n  indented notes\n\n";
-        let mut draft = TaskDraft::new(TaskTitle::new(title).unwrap());
-        draft.description = junban_domain::MarkdownText::new(description).unwrap();
-        draft.tag_ids = seeded.event.affected.tag_ids;
-        draft.sort_order = SortOrder::new(EXPORT_PAGE_SIZE as i64);
-        repo.create_task(operation_id(), TaskId::new(), draft, Timestamp::now())
-            .await
-            .unwrap();
+        let last_id = *seeded.event.affected.task_ids.last().unwrap();
+        repo.patch_task(
+            operation_id(),
+            last_id,
+            junban_app::TaskPatch {
+                title: Some(TaskTitle::new(title).unwrap()),
+                description: Some(junban_domain::MarkdownText::new(description).unwrap()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
 
         for (export, format) in [
+            (ExportFormat::Json, TransferFormat::Json),
             (ExportFormat::Csv, TransferFormat::Csv),
             (ExportFormat::Markdown, TransferFormat::Markdown),
         ] {
@@ -1255,6 +1269,11 @@ mod tests {
             assert_eq!(task.title.as_str(), title);
             assert_eq!(task.description.as_str(), description);
             let catalog = target.list_catalog().await.unwrap();
+            let ids = &applied.event.affected.task_ids;
+            let first = target.get_task(ids[0]).await.unwrap();
+            assert_eq!(first.title.as_str(), "Seed 000");
+            let second = target.get_task(ids[1]).await.unwrap();
+            assert!(second.tag_ids.is_empty());
             let names: BTreeSet<_> = catalog
                 .tags
                 .iter()
@@ -1262,7 +1281,13 @@ mod tests {
                 .map(|tag| tag.name.as_str())
                 .collect();
             match format {
-                TransferFormat::Csv => {
+                TransferFormat::Csv | TransferFormat::Json => {
+                    let first_tag = catalog
+                        .tags
+                        .iter()
+                        .find(|tag| tag.name.as_str() == "First row only")
+                        .unwrap();
+                    assert_eq!(first.tag_ids, [first_tag.id]);
                     assert_eq!(
                         names,
                         BTreeSet::from(["Home, work", "Keep; together", "Quotes \" and \\"])

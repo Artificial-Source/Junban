@@ -584,6 +584,53 @@ fn task_project_tag_export_backup_round_trip_on_temporary_owner() {
 }
 
 #[test]
+fn two_scripts_editing_the_same_revision_commit_only_the_winners_title() {
+    let root = unique_temp("simultaneous-edits");
+    let profile = root.join("profile");
+    write_token(&profile);
+    let rt = runtime();
+    let owner = rt.block_on(LocalApiOwner::start(profile.clone())).unwrap();
+    let (code, created) = run_tool(&profile, "create_task", json!({"title":"未編集"}));
+    assert_eq!(code, 0, "{created}");
+    let id = created["event"]["affected"]["task_ids"][0]
+        .as_str()
+        .unwrap();
+    let revision = created["event"]["revision"].as_u64().unwrap();
+
+    let start = std::sync::Barrier::new(2);
+    let edit = |title| {
+        start.wait();
+        let input = json!({"task_id":id, "expected_revision":revision, "title":title});
+        let (code, body, _) = run_json(
+            &profile,
+            &["tool", "call", "patch_task", "--input", &input.to_string()],
+        );
+        (title, code, body)
+    };
+    let (left, right) = thread::scope(|scope| {
+        let left = scope.spawn(|| edit("café"));
+        let right = edit("明日");
+        (left.join().unwrap(), right)
+    });
+    let (winner, loser) = if left.1 == 0 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    assert_eq!(winner.1, 0, "{}", winner.2);
+    assert_ne!(loser.1, 0, "{}", loser.2);
+    assert_eq!(loser.2["error"]["code"], "conflict");
+    rt.block_on(owner.shutdown());
+
+    let (code, read, _) = run_json(&profile, &["task", "list"]);
+    assert_eq!(code, 0, "{read}");
+    assert_eq!(read["tasks"][0]["id"], id);
+    assert_eq!(read["tasks"][0]["title"], winner.0);
+    assert_eq!(read["tasks"][0]["revision"], revision + 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn discovered_owner_task_list_keeps_single_lock() {
     let root = unique_temp("discovered-list");
     let profile = root.join("profile");

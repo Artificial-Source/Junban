@@ -578,6 +578,42 @@ async fn mutations_write_effect_receipt_activity_revision_and_event_atomically()
 }
 
 #[tokio::test]
+async fn restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts() {
+    let directory = TestDir::new();
+    let op = operation();
+    let removed = TaskId::new();
+    let before_restore = {
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let backup = repo.create_backup().await.unwrap();
+        repo.create_task(op, removed, draft("Only after backup"), now())
+            .await
+            .unwrap();
+        let before_restore = repo.get_sync_state().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
+        repo.restore_backup(candidate).await.unwrap();
+        before_restore
+    };
+
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let restored = repo.get_sync_state().await.unwrap();
+    assert_ne!(restored.event_epoch, before_restore.event_epoch);
+    assert_eq!(restored.revision, 0);
+    assert_eq!(repo.get_task(removed).await, Err(RepositoryError::NotFound));
+
+    // A receipt from the discarded timeline must not acknowledge a nonexistent task.
+    let replacement = TaskId::new();
+    let result = repo
+        .create_task(op, replacement, draft("Only after backup"), now())
+        .await
+        .unwrap();
+    assert_eq!(result.task().unwrap().id, replacement);
+    assert_eq!(repo.get_task(replacement).await.unwrap().revision, 1);
+}
+
+#[tokio::test]
 async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
     let directory = TestDir::new();
     let create_op = operation();

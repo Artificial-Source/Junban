@@ -886,8 +886,8 @@ impl ServerState {
 
     /// Recover every exact consumed mutation approval before any normal service starts.
     ///
-    /// Thin lifecycle delegate; validation, execution, transcript, and terminalization
-    /// live in [`ai_approval_dispatch`]. Never constructs a provider runtime.
+    /// Recovery validates and terminalizes the stored dispatch without constructing
+    /// a provider runtime.
     pub async fn recover_ai_dispatches(&self) -> io::Result<()> {
         ai_approval_dispatch::recover_ai_dispatches(self).await
     }

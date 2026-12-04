@@ -419,6 +419,8 @@ pub fn preview_transfer(
 pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError> {
     ensure_content_bounds(input)?;
     let value = decode_transfer_json(input, "tasks")?;
+    let native = value.get("format").and_then(serde_json::Value::as_str) == Some("junban_tasks")
+        && value.get("version").and_then(serde_json::Value::as_u64) == Some(1);
 
     let mut warnings = Vec::new();
     let tasks = match &value {
@@ -477,10 +479,21 @@ pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError
                 });
             }
         }
-        let title = required_string(object, "title", line)?;
-        validate_title_len(&title, line)?;
-        let description = optional_string(object, "description");
-        if let Some(text) = description.as_ref() {
+        // A native export contains exact task text, including Markdown indentation.
+        let task_text = |key: &str| {
+            object
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(|text| if native { text } else { text.trim() })
+        };
+        let title = task_text("title")
+            .ok_or_else(|| TransferError::parse_at(line, "missing required field `title`"))?;
+        if title.trim().is_empty() {
+            return Err(TransferError::parse_at(line, "title must not be empty"));
+        }
+        validate_title_len(title, line)?;
+        let description = task_text("description").filter(|text| !text.is_empty());
+        if let Some(text) = description {
             validate_description_len(text, line)?;
         }
         let priority = optional_priority(object.get("priority"), line, &mut warnings)?;
@@ -489,8 +502,8 @@ pub fn parse_json_transfer(input: &str) -> Result<TransferPreview, TransferError
             optional_string(object, "project").or_else(|| optional_string(object, "project_name"));
         let tag_names = read_string_list(object.get("tags"), line)?;
         drafts.push(ImportDraft {
-            title,
-            description,
+            title: title.to_owned(),
+            description: description.map(str::to_owned),
             priority,
             due_date,
             project_name,
@@ -1436,24 +1449,6 @@ fn finish_preview(
         tag_names: tag_names.into_iter().collect(),
         warnings,
         content_fingerprint: content_fingerprint(content),
-    }
-}
-
-fn required_string(
-    object: &serde_json::Map<String, serde_json::Value>,
-    key: &str,
-    line: usize,
-) -> Result<String, TransferError> {
-    match object.get(key).and_then(serde_json::Value::as_str) {
-        Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
-        Some(_) => Err(TransferError::parse_at(
-            line,
-            format!("{key} must not be empty"),
-        )),
-        None => Err(TransferError::parse_at(
-            line,
-            format!("missing required field `{key}`"),
-        )),
     }
 }
 

@@ -1929,7 +1929,9 @@ impl HostFixture {
             return Vec::new();
         };
         bytes
-            .split(|byte| *byte == b'\n')
+            // The fixture may still be appending the last JSONL record.
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter_map(|record| record.strip_suffix(b"\n"))
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice::<Value>(line).expect("capture line"))
             .collect()

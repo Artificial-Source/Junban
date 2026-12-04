@@ -1349,6 +1349,61 @@ async fn query_and_combines_two_tags_with_status_list_and_project() {
 }
 
 #[tokio::test]
+async fn query_pages_keep_tag_order_and_break_due_date_ties_by_id() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let mut tags = [TagId::new(), TagId::new()];
+    tags.sort_unstable_by(|a, b| b.cmp(a));
+    for (id, name) in tags.into_iter().zip(["alpha", "beta"]) {
+        repo.create_tag(
+            operation(),
+            id,
+            TagDraft {
+                name: TagName::new(name).unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    let ids = [1, 2, 3, 4].map(|n| TaskId::parse(&Uuid::from_u128(n).to_string()).unwrap());
+    for (index, due) in [
+        (3, None),
+        (2, Some("2026-07-30")),
+        (1, Some("2026-07-30")),
+        (0, Some("2026-07-28")),
+    ] {
+        let mut task = draft("tied task");
+        task.due_date = due.map(|raw| raw.parse().unwrap());
+        task.tag_ids = tags.to_vec();
+        repo.create_task(operation(), ids[index], task, now())
+            .await
+            .unwrap();
+    }
+    for (sort, order) in [
+        (TaskSort::DueAsc, [0, 1, 2, 3]),
+        (TaskSort::DueDesc, [1, 2, 0, 3]),
+    ] {
+        let mut query = TaskQuery::new().with_limit(1).unwrap();
+        query.sort = sort;
+        query.filter.tag_ids = tags.to_vec();
+        for (i, index) in order.into_iter().enumerate() {
+            let page = repo
+                .list_tasks(query.clone(), list_as_of_str("2026-07-28"))
+                .await
+                .unwrap();
+            assert_eq!(page.tasks.len(), 1);
+            assert_eq!(page.tasks[0].id, ids[index]);
+            assert_eq!(page.tasks[0].tag_ids, tags);
+            assert_eq!(page.next_cursor.is_some(), i + 1 < order.len());
+            query.cursor = page.next_cursor;
+        }
+    }
+}
+
+#[tokio::test]
 async fn relations_reject_self_and_cycles_and_duplicates() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

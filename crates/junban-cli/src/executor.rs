@@ -18,7 +18,8 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::catalog::{
-    BodyMode, ResponseMode, ToolDefinition, WrapperKind, empty_success_value, wrappers,
+    BodyMode, ExecutionMapping, ResponseMode, WrapperKind, empty_success_value, named_execution,
+    wrappers,
 };
 use crate::error::CliError;
 use crate::session::Session;
@@ -339,7 +340,7 @@ enum RotationPreparation {
 }
 
 /// Build a request plan from a catalog tool and JSON object input.
-pub fn plan_tool_call(tool: &ToolDefinition, input: Value) -> Result<RequestPlan, CliError> {
+pub fn plan_tool_call(execution: &ExecutionMapping, input: Value) -> Result<RequestPlan, CliError> {
     let Value::Object(mut input) = input else {
         return Err(CliError::usage(
             "invalid_input_json",
@@ -347,11 +348,9 @@ pub fn plan_tool_call(tool: &ToolDefinition, input: Value) -> Result<RequestPlan
         ));
     };
 
-    let confirm_value = tool_confirm_value(tool);
     let wrapper_fields =
-        wrappers::validate_wrapper_input(tool.execution.wrapper, confirm_value, &mut input)?;
+        wrappers::validate_wrapper_input(execution.wrapper, execution.confirm_value, &mut input)?;
 
-    let execution = &tool.execution;
     let mut path = execution.path_template.to_owned();
     for name in execution.path_params {
         let raw = take_string_field(&mut input, name)?.ok_or_else(|| {
@@ -490,7 +489,7 @@ pub fn plan_tool_call(tool: &ToolDefinition, input: Value) -> Result<RequestPlan
         path,
         query,
         body,
-        timeout: tool.timeout_class.duration(),
+        timeout: execution.timeout_class.duration(),
         operation_id,
         never_retry: execution.never_retry,
         response,
@@ -507,24 +506,6 @@ fn reject_extra_fields(input: &Map<String, Value>) -> Result<(), CliError> {
         "unexpected_input_field",
         format!("unexpected fields: {}", extras.join(", ")),
     ))
-}
-
-fn tool_confirm_value(tool: &ToolDefinition) -> Option<&'static str> {
-    match tool.execution.wrapper {
-        Some(WrapperKind::RestoreUpload) => Some("restore"),
-        Some(WrapperKind::RotateToken) => Some("rotate-token"),
-        Some(WrapperKind::ConfirmOnly) => {
-            if tool.name.starts_with("revoke_") {
-                Some("revoke")
-            } else if tool.name.starts_with("clear_") {
-                Some("clear")
-            } else {
-                Some("delete")
-            }
-        }
-        Some(WrapperKind::BulkTasks | WrapperKind::ReplanTimeBlocks) => Some("delete"),
-        _ => None,
-    }
 }
 
 fn take_string_field(
@@ -548,10 +529,7 @@ impl Session {
         name: &str,
         input: Value,
     ) -> Result<ExecutionResult, CliError> {
-        let tool = crate::catalog::catalog()
-            .get(name)
-            .ok_or_else(|| CliError::usage("unknown_tool", format!("unknown tool '{name}'")))?;
-        let plan = plan_tool_call(tool, input)?;
+        let plan = plan_tool_call(&named_execution(name)?, input)?;
         self.execute_plan(plan).await
     }
 
@@ -1306,7 +1284,7 @@ mod tests {
 
     #[test]
     fn plans_list_tasks_query_and_get_method() {
-        let tool = catalog().get("list_tasks").unwrap();
+        let tool = &catalog().get("list_tasks").unwrap().execution;
         let plan = plan_tool_call(
             tool,
             json!({
@@ -1325,7 +1303,7 @@ mod tests {
 
     #[test]
     fn plans_create_task_json_body_with_operation_id() {
-        let tool = catalog().get("create_task").unwrap();
+        let tool = &catalog().get("create_task").unwrap().execution;
         let plan = plan_tool_call(tool, json!({ "title": "Ship wave 2" })).unwrap();
         assert_eq!(plan.method, Method::POST);
         assert_eq!(plan.path, "/api/v1/tasks");
@@ -1342,7 +1320,7 @@ mod tests {
 
     #[test]
     fn restore_never_retries_and_requires_confirm() {
-        let tool = catalog().get("restore_backup").unwrap();
+        let tool = &catalog().get("restore_backup").unwrap().execution;
         let err =
             plan_tool_call(tool, json!({ "input_path": "/tmp/nope.junban-backup" })).unwrap_err();
         assert_eq!(err.code(), "confirmation_required");
@@ -1356,12 +1334,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code(), "upload_file_unreadable");
-        assert!(tool.execution.never_retry);
+        assert!(tool.never_retry);
     }
 
     #[test]
     fn download_requires_output_path() {
-        let tool = catalog().get("create_backup").unwrap();
+        let tool = &catalog().get("create_backup").unwrap().execution;
         let err = plan_tool_call(tool, json!({})).unwrap_err();
         assert_eq!(err.code(), "missing_input_field");
         let plan = plan_tool_call(
@@ -1374,7 +1352,7 @@ mod tests {
 
     #[test]
     fn rejects_non_uuid_path_ids() {
-        let tool = catalog().get("get_task").unwrap();
+        let tool = &catalog().get("get_task").unwrap().execution;
         let err = plan_tool_call(tool, json!({ "task_id": "not-a-uuid" })).unwrap_err();
         assert_eq!(err.code(), "invalid_id");
     }
@@ -1391,7 +1369,7 @@ mod tests {
 
     #[test]
     fn delete_task_requires_confirm_value() {
-        let tool = catalog().get("delete_task").unwrap();
+        let tool = &catalog().get("delete_task").unwrap().execution;
         let id = uuid::Uuid::now_v7().to_string();
         let err = plan_tool_call(tool, json!({ "task_id": id })).unwrap_err();
         assert_eq!(err.code(), "confirmation_required");
@@ -1399,7 +1377,7 @@ mod tests {
 
     #[test]
     fn bulk_delete_conditionally_requires_and_strips_confirmation() {
-        let tool = catalog().get("bulk_tasks").unwrap();
+        let tool = &catalog().get("bulk_tasks").unwrap().execution;
         let id = Uuid::now_v7().to_string();
         let missing = plan_tool_call(
             tool,
@@ -1460,7 +1438,7 @@ mod tests {
 
     fn rotation_plan(path: &Path) -> RequestPlan {
         plan_tool_call(
-            catalog().get("rotate_token").unwrap(),
+            &catalog().get("rotate_token").unwrap().execution,
             json!({
                 "write_token": path.display().to_string(),
                 "confirm": "rotate-token"

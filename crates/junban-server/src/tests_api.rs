@@ -1421,7 +1421,7 @@ async fn static_bundle_encodings_share_a_url_but_not_lengths_or_cached_variants(
         48, 212, 4, 0, 104, 254, 1, 67, 14, 0, 0, 0,
     ];
     fs::write(root.join("entry-ab_CD-Ef.js.gz"), gzip).unwrap();
-    let original = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    let original = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
     fs::OpenOptions::new()
         .write(true)
         .open(root.join("entry-ab_CD-Ef.js"))

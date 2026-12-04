@@ -140,6 +140,11 @@ pub(crate) fn validate_task_refs(tx: &Connection, task: &Task) -> Result<(), Rep
         return Err(RepositoryError::NotFound);
     }
     ensure_tags_exist(tx, &task.tag_ids)?;
+    // Root tasks add no edge. In particular, reversing a batch of recurring
+    // roots must not scan the entire parent graph once per restored source.
+    if task.parent_id.is_none() {
+        return Ok(());
+    }
     let edges = load_parent_edges(tx)?;
     validate_parent_chain(task.id, task.parent_id, &edges).map_err(|error| {
         if matches!(

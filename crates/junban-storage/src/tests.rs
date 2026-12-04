@@ -3948,6 +3948,60 @@ async fn p3_rec_500_bound_counts_generated_children() {
 }
 
 #[tokio::test]
+async fn reversing_parentless_recurrence_rejects_inconsistent_section_atomically() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    for (id, name) in [(project, "A"), (other, "B")] {
+        repo.create_project(operation(), id, project_draft(name), now())
+            .await
+            .unwrap();
+    }
+    let section = junban_domain::SectionId::new();
+    repo.create_section(
+        operation(),
+        section,
+        SectionDraft {
+            project_id: other,
+            name: EntityName::new("Section of B").unwrap(),
+            collapsed: false,
+            sort_order: SortOrder::default(),
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    let (completion, source, generated) = completed_recurrence(&repo, "Root").await;
+    // Both foreign keys exist, but the saved scope is invalid. A shortcut
+    // before reference validation would accept it and delete the successor.
+    repo.execute_batch(format!(
+        "UPDATE operation_undo SET inverse_json = json_set(inverse_json,
+         '$.sources[0].project_id', '{project}', '$.sources[0].section_id', '{section}')
+         WHERE source_operation_id = '{completion}'"
+    ))
+    .await
+    .unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    let before = repo.get_task(source).await.unwrap();
+    let child = repo.get_task(generated).await.unwrap();
+    assert!(matches!(
+        repo.uncomplete_task(operation(), source, now(), temporal())
+            .await,
+        Err(RepositoryError::Validation(
+            junban_domain::ValidationError::Invalid {
+                field: "section_id",
+                ..
+            }
+        ))
+    ));
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(repo.get_task(source).await.unwrap(), before);
+    assert_eq!(repo.get_task(generated).await.unwrap(), child);
+}
+
+#[tokio::test]
 async fn p3_rec_ordinary_exact_uncomplete_source_only_and_divergence() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

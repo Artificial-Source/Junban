@@ -4,6 +4,7 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
+import io
 import json
 import lzma
 import os
@@ -17,6 +18,8 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+
+import prohibited_voice as voice
 
 
 class ScanError(ValueError):
@@ -156,6 +159,14 @@ def binary_info(path):
     return None
 
 
+def brotli_decode(data):
+    # Node is part of the build toolchain; Python has no stdlib Brotli.
+    return subprocess.run(["node", "-e",
+                           'process.stdout.write(require("node:zlib").brotliDecompressSync('
+                           'require("node:fs").readFileSync(0), {maxOutputLength: 128 * 1024 ** 2}))'],
+                          input=data, stdout=subprocess.PIPE, check=True).stdout
+
+
 def asar(header):
     # Electron ASAR starts with two Chromium pickles followed by an archive tree.
     if len(header) < 26 or not header.startswith(b"\x04\x00\x00\x00"):
@@ -195,6 +206,7 @@ class Scanner:
         self.archives = 0
         self.native = {}
         self.decoded = 0
+        self.voice_findings = {}
 
     def tree(self, directory, prefix="", *, dmg_link=False):
         if not directory.is_dir() or directory.is_symlink():
@@ -208,9 +220,10 @@ class Scanner:
                     raise ScanError(f"{label}: unexpected link or reparse point")
             elif item.is_file():
                 with item.open("rb") as stream:
-                    self.inspect(stream, label, 0, item)
+                    self._inspect(stream, label, 0, item)
             elif not item.is_dir():
                 raise ScanError(f"{label}: unsupported filesystem entry")
+        self.require_clean_voice()
         return {"files": self.files, "nested_archives": self.archives, "native_files": self.native}
 
     def nested(self, stream, label, depth):
@@ -221,12 +234,23 @@ class Scanner:
                     raise ScanError(f"{label}: nested package exceeds inspection limit")
                 seekable.write(block)
             seekable.seek(0)
-            self.inspect(seekable, label, depth)
+            self._inspect(seekable, label, depth)
 
     def inspect(self, stream, label, depth, path=None):
+        self._inspect(stream, label, depth, path)
+        self.require_clean_voice()
+
+    def require_clean_voice(self):
+        if self.voice_findings:
+            raise ScanError("prohibited voice components:\n" + "\n".join(
+                f"  {name}: {reason}" for name, reason in sorted(self.voice_findings.items())))
+
+    def _inspect(self, stream, label, depth, path=None):
         if depth > 10:
             raise ScanError(f"{label}: excessive archive nesting")
         self.files += 1
+        if reason := voice.path_reason(label):
+            self.voice_findings[label] = reason
         header = stream.read(512)
         stream.seek(0)
         filename = label.rsplit("!", 1)[-1].rsplit("/", 1)[-1].lower()
@@ -259,8 +283,16 @@ class Scanner:
                 if header.startswith(magic) or filename.endswith(extension):
                     self.archives += 1
                     with (decoder(fileobj=stream) if decoder is gzip.GzipFile else decoder(stream)) as source:
-                        self.nested(source, f"{label}!decoded{filename.removesuffix(extension) if filename.endswith(extension) else ''}", depth + 1)
+                        child = filename.removesuffix(extension) if filename.endswith(extension) else "decoded"
+                        self.nested(source, f"{label}!{child}", depth + 1)
                     return
+            if filename.endswith(".br"):
+                self.archives += 1
+                if stream.seek(0, os.SEEK_END) > 128 * BLOCK:
+                    raise ScanError(f"{label}: Brotli asset exceeds inspection limit")
+                stream.seek(0)
+                self.nested(io.BytesIO(brotli_decode(stream.read())), f"{label}!{filename[:-3]}", depth + 1)
+                return
             if header.startswith(SEVEN_ZIP) or filename.endswith((".7z", ".rar", ".zst", ".deb", ".cab", ".msi")):
                 self.archives += 1
                 with tempfile.TemporaryDirectory() as temp:
@@ -306,11 +338,21 @@ class Scanner:
         script = filename.endswith((".js", ".cjs", ".mjs", ".html", ".map", ".json")) or header.startswith(b"#!")
         wasm = header.startswith(WASM)
         is_deb_control = label.endswith("DEBIAN/control")
-        if not (script or wasm or native or is_deb_control):
-            return
+        prose = not (native or wasm or b"\0" in header) and (
+            filename.endswith((".md", ".txt", ".rst")) or
+            (filename.endswith(".json") and re.search(r"(?:^|[!/])(?:licenses|docs)/", label, re.I)))
+        size = stream.seek(0, os.SEEK_END)
+        digest = voice.candidate_digest(size)
+        if reason := voice.header_reason(stream, header, size):
+            self.voice_findings[label] = reason
+        stream.seek(0)
         overlap = b""
         while block := stream.read(BLOCK):
             data = overlap + block
+            if digest is not None:
+                digest.update(block)
+            if label not in self.voice_findings and (reason := voice.content_reason(data, prose)):
+                self.voice_findings[label] = reason
             if (wasm and SQL_WASM.search(data)) or (script and SCRIPT.search(data)):
                 raise ScanError(f"{label}: prohibited SQL WASM or Node backend in production assets")
             if native and any(marker in data for marker in (b"node_module_register\0", b"napi_register_module_v1\0", b"_ZN4node5StartE")):
@@ -319,6 +361,8 @@ class Scanner:
                 for dependencies in re.findall(rb"^(?:Pre-Depends|Depends|Recommends|Suggests):\s*(.+)$", data, re.M):
                     check_imports(label, re.split(r"[,|\s(]+", dependencies.decode("utf-8")))
             overlap = data[-512:]
+        if digest is not None and digest.hexdigest() == voice.HASHES[size]:
+            self.voice_findings[label] = f"known SHA-256 {digest.hexdigest()}"
 
 
 def asset_manifest(dist):

@@ -15,6 +15,7 @@ mod manifest;
 mod package;
 mod permission;
 mod private_body;
+/// Generated WIT-shaped private protocol types shared by the owner and child.
 pub mod private_body_types;
 mod protocol;
 mod protocol_io;

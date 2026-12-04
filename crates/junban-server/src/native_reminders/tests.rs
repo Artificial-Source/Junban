@@ -1,3 +1,6 @@
+//! Exercise desktop and browser delivery against the same reminder authority
+//! to distinguish a wake signal from a successful presentation.
+
 use super::*;
 use axum::{
     Router,

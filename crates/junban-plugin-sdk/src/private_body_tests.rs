@@ -1,3 +1,6 @@
+//! Pin the typed private protocol bodies to shared wire examples so host and
+//! owner cannot diverge while each still passes an isolated round trip.
+
 use proptest::prelude::*;
 
 use super::*;

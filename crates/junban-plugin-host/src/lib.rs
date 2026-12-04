@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod bindings;
+/// Generated conversions between private protocol types and child WIT bindings.
 mod generated_body_adapters;
 mod runtime;
 mod transfer_bounds;

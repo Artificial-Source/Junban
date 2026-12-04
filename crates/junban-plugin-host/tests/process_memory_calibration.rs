@@ -1,3 +1,6 @@
+//! Measure the separate child process during component loading and execution;
+//! process memory and a guest’s linear memory limit are different measurements.
+
 #![forbid(unsafe_code)]
 
 use std::{

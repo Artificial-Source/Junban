@@ -1,3 +1,6 @@
+//! Exercise supervised child lifecycle and bounded shutdown through protocol
+//! pipes; the parent must reclaim children that stop responding.
+
 use std::{
     cell::Cell,
     fs,

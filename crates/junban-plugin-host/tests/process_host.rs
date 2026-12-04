@@ -1,3 +1,6 @@
+//! Exercise the child protocol end to end with real components and correlated
+//! host callbacks, not just deserialized request shapes.
+
 use std::{
     io::{Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},

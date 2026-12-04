@@ -1,3 +1,6 @@
+//! Declare the native desktop command vocabulary to Tauri at build time; which
+//! documents may invoke it is a separate runtime decision.
+
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "retry_start",

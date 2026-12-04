@@ -1,3 +1,6 @@
+//! Exercise shutdown, ownership and recovery across real process boundaries.
+//! An exited listener is not enough: the profile must be usable on restart.
+
 #![cfg(unix)]
 
 mod support;

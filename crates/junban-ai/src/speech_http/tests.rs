@@ -1,3 +1,6 @@
+//! Check cloud speech limits, cancellation and secret handling with controlled
+//! provider responses instead of live credentials.
+
 use super::*;
 use crate::{ProviderErrorKind, SpeechAudio, SpeechAudioFormat, SpeechVoiceId};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};

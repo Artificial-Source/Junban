@@ -1,3 +1,6 @@
+//! Exercise owner startup and teardown over real listeners; failed startup
+//! must not retain a lock or publish a usable desktop session.
+
 use super::*;
 use junban_domain::{OperationId, TaskDraft, TaskTitle};
 use std::{fs, sync::mpsc, time::Duration};

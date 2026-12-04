@@ -1,6 +1,7 @@
 //! Operator-only HTTP composition for the accepted plugin authorities.
 
 #[rustfmt::skip]
+/// Generated references to the signed offline registry’s content-addressed packages.
 #[path = "bundled_registry_include.rs"]
 mod bundled_registry_include;
 

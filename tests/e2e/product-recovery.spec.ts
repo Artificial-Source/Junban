@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import type { MutationResponse, TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
-const test = base.extend<{ owner: ServerContext }>({
+const test = base.extend<{ owner: ServerContext; primary: string }>({
+  // Desktop Safari emulates macOS even on Linux; ControlOrMeta follows the runner OS.
+  primary: async ({ browserName }, use) => use(browserName === "webkit" ? "Meta" : "ControlOrMeta"),
   owner: async ({}, use) => {
     const owner = await startServer({
       seed: false,
@@ -71,6 +73,7 @@ test("resolving a competing title edit keeps my unrelated priority and the other
 test("keyboard capture, Undo and Redo preserve the reviewed fields without changing its namesake", async ({
   owner,
   page,
+  primary,
 }) => {
   const title = "Approve binder proofs";
   const project = await create(owner, "projects", { name: "Printshop", color: "#305581" });
@@ -98,7 +101,7 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
   await page.goto(appUrlWithToken(owner.baseUrl, owner.token, "/inbox"));
   const main = page.getByRole("main");
   await expect(main).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press(`${primary}+a`);
   const capture = page.getByRole("dialog", { name: "Quick Add" });
   const draft = capture.getByRole("textbox", { name: "Task", exact: true });
   await expect(draft).toBeFocused();
@@ -119,10 +122,10 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
   expect(captured).toMatchObject(reviewed);
 
   await expect(main).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press(`${primary}+z`);
   await expect(page.getByText(/^Undone:/)).toBeVisible();
   expect(await matchingTasks()).toMatchObject([{ id: other.task.id, title, priority: 4 }]);
-  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press(`${primary}+Shift+z`);
   await expect(page.getByText(/^Redone:/)).toBeVisible();
   const restored = await matchingTasks();
   expect(restored).toHaveLength(2);
@@ -133,7 +136,7 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
     ]),
   );
 
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press(`${primary}+k`);
   const search = page.getByRole("dialog", { name: "Search tasks" });
   await expect(search.getByRole("combobox")).toBeFocused();
   await page.keyboard.insertText(title);
@@ -151,6 +154,7 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
 test("dragging from a named board column can be undone without moving the destination card", async ({
   owner,
   page,
+  primary,
 }) => {
   if (!process.env.JUNBAN_HEAVY_PERSONA) {
     // Small CI counterpart to the generated persona's populated Launch board.
@@ -181,6 +185,14 @@ test("dragging from a named board column can be undone without moving the destin
     lane.getByRole("button", { name: /^Move task / }).first();
   await expect(firstGrip(planned)).toBeVisible();
   await expect(firstGrip(inProgress)).toBeVisible();
+  // A moved card can sort beyond the first page in its new lane.
+  const load = page.getByRole("button", { name: "Load more tasks" });
+  const cards = page.getByRole("button", { name: /^Move task / });
+  while (await load.isVisible()) {
+    const before = await cards.count();
+    await load.click();
+    await expect.poll(() => cards.count()).toBeGreaterThan(before);
+  }
   const moved = (await firstGrip(planned).getAttribute("aria-label"))!;
   const neighbor = (await firstGrip(inProgress).getAttribute("aria-label"))!;
   expect(moved).not.toBe(neighbor);
@@ -188,8 +200,9 @@ test("dragging from a named board column can be undone without moving the destin
     lane.getByRole("button", { name, exact: true });
   await grip(planned, moved).dragTo(inProgress, { targetPosition: { x: 12, y: 12 } });
   await expect(grip(inProgress, moved)).toBeVisible();
+  await expect(grip(inProgress, neighbor)).toBeVisible();
   await expect(grip(planned, moved)).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press(`${primary}+z`);
   await expect(grip(planned, moved)).toBeVisible();
   await page.reload();
   await expect(grip(planned, moved)).toBeVisible();

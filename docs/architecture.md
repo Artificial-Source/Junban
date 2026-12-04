@@ -1,100 +1,49 @@
-# Architecture
+# How Junban runs
 
-This document records the stable architecture boundaries for the Junban Rust rewrite. Implementation detail is added by the phase that owns each boundary. The live plan is [`../goals/rust-rewrite/execplan.md`](../goals/rust-rewrite/execplan.md).
+A profile has **one live owner**. A phone, a desktop window and an assistant can see the same tasks because they send requests to that owner, not because they synchronize copies of a database. Node builds and tests the frontend; it is not part of the shipped runtime.
 
-## Goals
-
-- Preserve the approved React interface while replacing the shipped runtime with Rust.
-- Deliver Tailnet/web first; desktop, CLI, and MCP share the same application core.
-- Keep optional AI, voice, and plugins off the default startup path when unused.
-
-## Repository layout
-
-```text
-crates/           Rust workspace crates (created when their phase starts)
-src/              React frontend only
-src-tauri/        Thin Tauri desktop shell and embedded startup page
-tests/            Cross-surface acceptance coverage
-docs/             Canonical documentation
-goals/            Live plans and evidence
+```mermaid
+flowchart LR
+  web[Browser] -->|HTTP + SSE| api[Owner: junban-server library]
+  view[Desktop webview] -->|HTTP + SSE| api
+  view -->|Native actions only| shell[Tauri shell]
+  shell -->|Hosts in-process| api
+  cli[CLI or MCP session] -->|Authenticated HTTP| api
+  api --> app[junban-app]
+  app -->|Repository port| worker[Storage worker]
+  worker --> db[(Profile SQLite)]
+  api -. optional private IPC .-> child[Plugin host child]
 ```
 
-The React client uses generated HTTP types through a handwritten API client. Desktop uses that same HTTP path for workspace data and a native bridge for window, clipboard and other OS actions.
+## Who opens the database?
 
-## Crate boundaries
+- **Hosted:** the [server binary](../crates/junban-server/src/main.rs) starts a [HostedOwner](../crates/junban-server/src/hosted_owner.rs) and serves the built UI and `/api/v1` on the same listener. Binding is loopback by default. [Tailnet access](setup.md#use-over-tailnet) forwards to that owner; it is not another deployment of the data.
+- **Desktop:** the [Tauri shell](../src-tauri/src/shell.rs) starts that same owner **inside the desktop process**. Its main and Quick Capture webviews use HTTP for workspace data; the [native bridge](../src/ui/desktop/bridge.ts) is for OS/window operations. Closing the window can leave the owner running in the tray. Quit shuts it down.
+- **CLI and MCP:** the [session](../crates/junban-cli/src/session.rs) either uses an explicit server and credential file, or discovers the local owner using private `runtime.json`. Local discovery verifies loopback identity and the owner's per-start TLS key **before** sending the bearer. A health response alone is not proof. If no owner is available, the client can start an API-only owner in its process, but only after obtaining the same exclusive profile lock. A busy profile is not permission to open a parallel writer. CLI releases its temporary owner when the command ends; MCP retains its session until shutdown.
 
-| Crate                | Responsibility                                                                                                                                             |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `junban-domain`      | Pure task entities, UUID IDs, title validation, civil dates and UTC instants                                                                               |
-| `junban-storage`     | SQLite schema/migrations, profile lock, receipts, activity and durable events                                                                              |
-| `junban-app`         | Framework-free task use cases and application-owned repository/event ports                                                                                 |
-| `junban-server`      | Axum composition, HTTP DTO/OpenAPI authority, principal/scope auth, static serving, SSE, and reusable API-only owner runtime                               |
-| `junban-cli`         | Native CLI session, HTTP executor, versioned automation catalog, and human/JSON commands                                                                   |
-| `junban-mcp`         | Native MCP stdio server exposing tools, resources, and prompts over the CLI session and automation catalog                                                 |
-| `junban-ai`          | Optional lazy chat/speech provider clients (no default-startup construct)                                                                                  |
-| `junban-plugin-sdk`  | Exact WIT, source/runtime manifests, JBP1/JRI1 trust, artifact tooling, capability/dependency inspection, and private protocol contracts; no runtime owner |
-| `junban-plugin-host` | Adjacent on-demand Wasmtime child with selective linking, bounded multi-plugin runtime ownership, typed callbacks, deadlines, and cleanup                  |
-| `junban-desktop`     | Thin Tauri shell in `src-tauri/`; starts the same owner in-process and handles native windows, tray and OS integration                                     |
+The [storage owner](../crates/junban-storage/src/lib.rs) takes `profile.lock` before opening `junban.sqlite3`. Normal operation uses a bounded command queue and a dedicated thread with one SQLite connection (WAL, foreign keys); async HTTP handlers do not run SQL themselves. Recovery mode keeps the lock but offers a restricted router, not a second live workspace.
 
-Rules:
+## Where the boundaries are
 
-- `junban-domain` depends on none of HTTP, SQLite, Tauri, Wasmtime, AI vendors, or frontend tooling.
-- HTTP, CLI, MCP, desktop, AI tools, and plugins invoke the same application use cases.
-- Avoid a generic “shared” crate. A type belongs to the layer that owns its meaning.
-- Transport DTOs are not domain entities.
-- AI chat tools mutate only through `junban-app`; raw provider API keys live outside SQLite in profile-private `ai-secrets.json`.
-- Browser-local speech (Whisper/Kokoro/Piper/VAD) runs in the page with pinned manifests and same-origin workers; it is not a server subsystem. Operator guide: [`ai-and-voice.md`](ai-and-voice.md).
+| Source                                                        | Owns                                                                                                                          | Keep out                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [junban-domain](../crates/junban-domain/src/lib.rs)           | Validated values, tasks, calendar/recurrence, planning, capture and filter rules                                              | HTTP, SQL, async orchestration                                 |
+| [junban-app](../crates/junban-app/src/lib.rs)                 | Use cases, repository port, mutation receipts and event types                                                                 | Transport or driver code                                       |
+| [junban-storage](../crates/junban-storage/src/lib.rs)         | Owner lock, command worker, migrations, queries, atomic changes, backup and restore                                           | Presentation policy                                            |
+| [junban-server](../crates/junban-server/src/lib.rs)           | Owner composition, Host/origin and principal checks, routes, OpenAPI, live updates, reminder coordination, plugin supervision | Native window controls, Wasmtime engine                        |
+| [junban-cli](../crates/junban-cli/src/lib.rs)                 | Discovery, HTTP session, automation catalog and terminal output                                                               | A second path to SQLite                                        |
+| [junban-mcp](../crates/junban-mcp/src/lib.rs)                 | Stdio tools, resources and prompts over that session                                                                          | Operator-only tools and logs on stdout                         |
+| [junban-ai](../crates/junban-ai/src/lib.rs)                   | Lazy provider clients, chat/speech adapters, bounded streams and cancellation                                                 | Workspace mutation or secret persistence                       |
+| [junban-plugin-sdk](../crates/junban-plugin-sdk/src/lib.rs)   | Typed plugin interfaces (WIT), signed package inspection, grants and private protocol                                         | Guest execution                                                |
+| [junban-plugin-host](../crates/junban-plugin-host/src/lib.rs) | On-demand child process with bounded Wasmtime stores and typed callbacks                                                      | Database, bearer or policy authority; the parent checks grants |
+| [junban-desktop](../src-tauri/src/main.rs)                    | Owner lifecycle, windows, tray, clipboard, shortcuts, updates and native reminders                                            | Task mutation via Tauri commands                               |
+| [React](../src/App.tsx)                                       | Drafts, views, user feedback, presentation of confirmed state; optional browser speech                                        | SQL or a separate application server                           |
 
-## Runtime ownership
+## Follow one click: add a task
 
-At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable. Private `runtime.json` records the owner's loopback address, process and instance IDs, format version, and a pin for its per-start TLS key. A CLI/MCP client must authenticate each automatically discovered connection against that pin before it sends a bearer. The public health ID is not authentication. When no owner is available, an in-process API-only owner (`LocalApiOwner`) must acquire the same exclusive lock for the lifetime of the command or session.
+1. [TaskInput](../src/ui/components/TaskInput.tsx) previews quick entry, resolves its project/tags and freezes the submitted draft. [useTaskMutations](../src/ui/hooks/useTaskMutations.ts) gives the task write a stable operation ID. New tags, when needed, have their own writes.
+2. [The renderer API client](../src/ui/api/client.ts) sends `POST /api/v1/tasks` with an `Idempotency-Key`. [Server middleware](../crates/junban-server/src/lib.rs) checks Host, origin, principal and [route access](../crates/junban-server/src/authz.rs). The [handler](../crates/junban-server/src/routes.rs) converts the wire request to a domain draft and calls [the application service](../crates/junban-app/src/service.rs).
+3. The service supplies a task identity and timestamp to its repository. On the worker, [task creation](../crates/junban-storage/src/task_ops.rs) and the [transaction helpers](../crates/junban-storage/src/tx.rs) commit the write, receipt, activity, revision and event together. Exact replay returns the original result; reusing a key with different input conflicts.
+4. **After commit**, the worker notifies subscribers even if the original HTTP client disconnected. The submitter can learn the outcome from its receipt or the committed event. [WorkspaceContext](../src/ui/context/WorkspaceContext.tsx) coordinates view refresh and Undo. Other windows catch up through [SSE](../crates/junban-server/src/sse.rs); an event outside retained history requires a fresh snapshot. A dropped response is not proof the save failed.
 
-`HostedOwner` composes the binary, desktop shell and API-only fallback. It binds the listener, publishes discovery, starts eligible participants, and joins restore, AI/speech, plugin and reminder work before removing discovery and releasing the profile. Recovery owns the lock but starts neither a database worker nor a native reminder participant. Only the desktop supplies a native presenter. `notifications.channels` remains the single native-delivery preference; the system capture binding is stored in the same SQLite settings aggregate.
-
-The private host policy distinguishes immutable listener/CLI authorities from retained custom hostnames and their enabled switch. Legacy hostname arrays keep their previous effect. A new profile starts without custom hosting. The desktop can use an ephemeral loopback port when the preferred port is busy and custom hosting is off.
-
-The desktop's embedded startup window can show Retry or Quit before any listener exists. Once the owner is ready, the native shell creates the main webview at its exact loopback root; in-page navigation uses hash routes. Quick Capture is a separate, lazy document at `/capture.html`. Neither opens a second database connection. The desktop Quit shortcut and the tray's Quit action stop the owner. Closing the main window hides it only when the tray is usable. On Linux a missing tray host makes Close drain and quit instead. Restoring a backup fences the old workspace and shows a restart-only document with a Quit action, including when another client initiated restore.
-
-Authenticated requests resolve a principal after Host/origin checks: the operator bearer, a desktop-only launch bearer restricted to its exact loopback authority (no raw token rotation or credential administration), or a hashed automation credential with exact scopes `read`, `write`, and/or `data`. Route authorization is centralized and runs before body materialization and maintenance admission. Automation credentials live in private `automation-credentials.json` (not SQLite); operator-only routes cover token rotation, hostname policy, credential admin, restore/recovery mutations, diagnostics, and reminder delivery control-plane.
-
-One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands through a bounded eight-command queue and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) auto-checkpoint. There is no pool.
-
-Tasks, projects, sections, tags, templates, comments, directed relations and saved filters share one workspace. A global revision orders task activity and durable events. A mutation commits its complete effect, canonical-request receipt, activity summary, revision and event together; bulk and cascade work is capped at 500 affected tasks. The SQLite worker signals live subscribers after the successful outer commit and before replying, even if the requester has disconnected. A rollback or an exact replay publishes nothing. Replays return the original bytes and generated IDs; reusing an operation ID for a different canonical request conflicts. Supported task operations retain bounded before/post material for undo.
-
-## HTTP contract and live updates
-
-Transport DTOs live in `junban-server`, not the domain. Utoipa derives the deterministic checked contract at `openapi/junban-v1.json`; `openapi-typescript` generates `src/ui/api/generated.ts`. `pnpm contract:generate` updates both and `pnpm contract:check` regenerates into a temporary directory without mutating the checkout.
-
-SSE clients subscribe before durable catch-up. Revision IDs deduplicate queued/live overlap, and a lagged in-process receiver catches up from SQLite again. Catch-up pages are bounded to 100 events and 2 MiB; retained history is bounded to 2,048 events and 64 MiB, with an explicit resync signal when a client falls behind retained history. This makes SQLite—not the broadcast queue—the live-change authority. Each forwarder selects on client disconnect, process shutdown cancellation, and broadcast work so dropped responses and SIGINT/SIGTERM both release the task promptly. Concurrent SSE connections are hard-capped per process.
-
-Reminder delivery uses one process-global Tokio wake coordinator and an authenticated ephemeral `GET /api/v1/reminders/events` stream. When no reminder is scheduled, the coordinator waits for a notification without polling. For a future reminder it resamples civil time at least every 60 seconds, and recomputes on committed mutations or successful reminder control-plane changes. A due reminder broadcasts a content-free `reminders_due` signal with a process-local sequence. Overdue wakes throttle at 30 seconds unless notified. These wakes do not change the global revision. Reminder streams share the same 64-connection cap as `/api/v1/events`.
-
-## Durable AI response authority
-
-AI chat uses session, message and run tables introduced in schema 6; the current profile schema is 7. A daily briefing reserves one assistant streaming message carrying the owner's `briefing_date`. Only one streaming/completed briefing is allowed per profile date; failed/cancelled attempts remain history. An ephemeral instruction supplies that date, the saved energy preference and a read-only planning request. No scheduler table or durable synthetic user message is involved.
-
-Edit, retry, and regenerate are typed suffix rewrites. Basic chat and typed actions share the same provider/configuration/context/credential preflight under the AI reconfiguration admission mutex before one storage transaction preserves the exact prefix, rejects an active suffix, tombstones removed run IDs for the 30-day receipt horizon, deletes the suffix, appends one completed user plus streaming assistant/run seed, and recomputes quotas. Invalidation session IDs are historical metadata independent of live session deletion and expire only with their receipt horizon. The setup task owns the response sender, SSE permit, mutex, request, and runtime admission through commit, so a dropped handler still terminalizes its durable run without cancelling unrelated runs. Exact terminal retries replay the retained seed and SSE transcript without provider setup or egress.
-
-Mutation tools require an approval bound to canonical tool name and arguments before `AppService` dispatch; streaming uses versioned local SSE envelopes rather than vendor frames. The response-action and chat routes are operator-only HTTP/SSE and intentionally do not extend the frozen CLI/MCP catalog. Configuration, credentials, tools, local voice, and operator troubleshooting: [`ai-and-voice.md`](ai-and-voice.md).
-
-## Frontend boundary
-
-- `src/` is React/Vite/Tailwind only.
-- Node and pnpm build and test the frontend; they are not shipped runtimes.
-- The Rust server serves the production UI from `dist/`. Browser fixtures and voice acceptance run from a separate QA build in `target/qa-web/`, never from the shipped artifact.
-- Components should not import backend, storage, or Node APIs.
-
-## Plugin architecture
-
-Portable, capability-limited packages use the checked-in `junban:plugin@0.1.0` Component Model WIT. `junban-plugin-sdk` is the pure authority for typed author and runtime manifests, bounded JBP1/JRI1 construction and Ed25519 verification, component import/export inspection, dependencies, capabilities, grants, generated WIT bodies, and the fenced parent/child protocol. The `junban-plugin-artifact` CLI derives and signs packages and indexes; the permanent Python wrapper publicly verifies the source manifests, retained components, signed offline registry, content-addressed packages, public keys, and generated server include table. The SDK constructs no process or Wasmtime object and owns no SQLite, HTTP server, profile path, or credential.
-
-`PluginRuntimeSupervisor` owns one adjacent, on-demand `junban-plugin-host` child for a bounded graph of at most 16 plugins. The parent authenticates the private protocol session, enforces compile/load and command deadlines by kill/reap, serializes lifecycle changes, and fences every generation, activation epoch, runtime session, invocation, callback, and contribution action. Server callback adapters are the capability authority: only manifest-declared and operator-granted task/query/effect, KV, settings, log, HTTPS, clock, and service calls can reach application validation. A lazy event worker starts only when runtime reconciliation leaves a non-dormant graph; ordinary startup with no enabled plugin starts neither worker nor child and does not initialize Wasmtime.
-
-Exact `wasmtime` and `wasmtime-wasi` 36.0.23 remain confined to the child. It re-inspects imports, selectively links only granted Junban interfaces and Rust's exact five frozen WASI 0.2.6 interfaces, and gives TypeScript zero WASI. One Engine owns limited per-plugin Stores; watchdog deadlines, fuel, memory/table/stack/output bounds, cancellation, and failed-Store replacement contain guest work. Wasmtime parallel compilation uses one lazily initialized Rayon pool bounded to two 1-MiB-stack workers. The server owns supervision and static SDK/registry authority but links no Wasmtime.
-
-Operator-only OpenAPI routes expose package inspection/install, local publisher trust, Restricted Mode, dependencies, grants, typed settings, lifecycle, the bundled signed registry, and declarative contributions. The bundled Pomodoro, automation, and TypeScript references execute without runtime Node. The React Extensions UI renders only server-confirmed declarative trees; arbitrary plugin React, HTML, and JavaScript are excluded. Restore drains the supervisor, leaves the runtime dormant, disables every restored plugin, requires package re-verification/resync, and requires explicit permission review before re-enable. Product, operator, author, signing, cleanup, and restore details: [`plugins.md`](plugins.md).
-
-## Dependency policy
-
-- Prefer the smallest complete dependency set for the current phase.
-- `cargo-audit` and `cargo-deny` are mandatory CI checks for the production Rust dependency graph. CI installs pinned prebuilt tool binaries rather than compiling those tools from source on every run.
+Continue with [the data model and change recipes](changing-junban.md), [testing and debugging](../CONTRIBUTING.md), or the [glossary](glossary.md).

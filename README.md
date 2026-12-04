@@ -8,23 +8,7 @@ Junban is a task planner that keeps your tasks on the computer running it. Captu
 
 ## Try it locally
 
-Already have a desktop package from the maintainer? Follow the [installation guide](docs/setup.md#open-a-desktop-package). To try the published source in a browser instead, build it with Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**. Running it doesn't require Node.
-
-The clone below selects the default branch, `main`. To review a pull request, check out its exact revision before running `pnpm install`.
-
-```sh
-git clone https://github.com/Artificial-Source/Junban.git
-cd Junban
-pnpm install --frozen-lockfile
-pnpm build
-cargo run --locked --bin junban-server -- --data-dir ./data --web-dir ./dist
-```
-
-Open `data/access-token` privately. In **your browser's address bar only**, replace `TOKEN` in `http://127.0.0.1:4219/#access_token=TOKEN` with the file's contents. This gives full control of your workspace. Don't share the link or put it in a command, chat or screenshot.
-
-Stop Junban with **Ctrl-C**. Rerun the last command from the same folder to reopen the same tasks. To use them on another device, see [private access over Tailnet](docs/setup.md#use-over-tailnet).
-
-These instructions were [tested from source](https://github.com/Artificial-Source/Junban/tree/69750fc001f1522bc54221d072addbff1b22d9e0). This version has no published desktop release or tag. The Linux, macOS and Windows CI packages are not publisher-signed releases; the [desktop verification record](goals/rust-rewrite/evidence/phase-8-desktop.md) lists what was tested on each platform and what still needs an interactive session.
+Already have a desktop test package from the maintainer? Follow [Open a desktop package](docs/setup.md#open-a-desktop-package). There is no public installer or production update feed. To use a browser instead, follow [Run the hosted server](docs/setup.md#run-the-hosted-server) from the reviewed source revision. It covers the build, private browser connection, shutdown and reopening the same workspace. To use the same tasks on another device, see [private access over Tailnet](docs/setup.md#use-over-tailnet).
 
 ### Try one task and one backup
 
@@ -38,7 +22,7 @@ Start with a read-only request: **“Show me what's due today, including anythin
 
 ## Build a plugin
 
-Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** To run a plugin from this source checkout, first run `cargo build --locked -p junban-plugin-host` so the matching host sits beside the server. You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
+Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** Build the matching plugin host alongside the server as described in [hosted setup](docs/setup.md#run-the-hosted-server). You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
 
 ## What stays on my computer?
 
@@ -55,6 +39,6 @@ On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](ht
 
 ## Join the project
 
-Junban's own code is [MIT licensed](LICENSE). Third-party code and assets retain their own licenses; the [distribution review](goals/rust-rewrite/evidence/audit-closeout.md#open-before-release-bundled-speech-assets) remains open.
+Junban’s own code is [MIT licensed](LICENSE). Third-party code and assets retain their own licenses; consult the [packaging and release guide](CONTRIBUTING.md#packaging-and-release) before distributing a build.
 
 Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.

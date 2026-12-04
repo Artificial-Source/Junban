@@ -1,6 +1,7 @@
 """Fail-closed inspection of desktop package trees, dependencies and assets."""
 from __future__ import annotations
 
+import base64
 import bz2
 import gzip
 import hashlib
@@ -200,6 +201,10 @@ def external_archive(path, destination, kind="nested"):
     command(seven, "x", "-y", f"-o{destination}", *options, "--", path)
 
 
+DATA_URL = re.compile(rb"data:[\w.+/;:=-]{0,240};base64,", re.I)
+BASE64_END = re.compile(rb"[^A-Za-z0-9+/=]")
+
+
 class Scanner:
     def __init__(self):
         self.files = 0
@@ -226,15 +231,39 @@ class Scanner:
         self.require_clean_voice()
         return {"files": self.files, "nested_archives": self.archives, "native_files": self.native}
 
+    def write_nested(self, destination, block, label):
+        self.decoded += len(block)
+        if self.decoded > 2 * 1024**3:
+            raise ScanError(f"{label}: nested package exceeds inspection limit")
+        destination.write(block)
+
     def nested(self, stream, label, depth):
         with tempfile.SpooledTemporaryFile(max_size=8 * BLOCK) as seekable:
             while block := stream.read(BLOCK):
-                self.decoded += len(block)
-                if self.decoded > 2 * 1024**3:
-                    raise ScanError(f"{label}: nested package exceeds inspection limit")
-                seekable.write(block)
+                self.write_nested(seekable, block, label)
             seekable.seek(0)
             self._inspect(seekable, label, depth)
+
+    def inline(self, stream, offset, label, depth):
+        # BLOCK is a multiple of four. Read straight from the encoded payload,
+        # even when its header or base64 data straddles the outer scan window.
+        stream.seek(offset)
+        child = f"{label}!data-url@{offset}"
+        with tempfile.SpooledTemporaryFile(max_size=8 * BLOCK) as decoded:
+            while encoded := stream.read(BLOCK):
+                stop = BASE64_END.search(encoded)
+                if stop:
+                    encoded = encoded[:stop.start()]
+                if encoded:
+                    self.write_nested(decoded, base64.b64decode(encoded + b"=" * (-len(encoded) % 4),
+                                                                 validate=True), child)
+                offset += len(encoded)
+                if stop:
+                    break
+            if decoded.tell():
+                decoded.seek(0)
+                self._inspect(decoded, child, depth + 1)
+        return offset
 
     def inspect(self, stream, label, depth, path=None):
         self._inspect(stream, label, depth, path)
@@ -328,27 +357,38 @@ class Scanner:
                     info = binary_info(path)
                 check_imports(label, info["imports"])
                 self.native[label] = info
-            self.content(stream, header, label, filename, our_binary)
+            self.content(stream, header, label, filename, our_binary, depth)
         except (OSError, ValueError, UnicodeError, RuntimeError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
             if isinstance(error, ScanError):
                 raise
             raise ScanError(f"{label}: cannot inspect package entry: {error}") from error
 
-    def content(self, stream, header, label, filename, native):
+    def content(self, stream, header, label, filename, native, depth):
         script = filename.endswith((".js", ".cjs", ".mjs", ".html", ".map", ".json")) or header.startswith(b"#!")
         wasm = header.startswith(WASM)
         is_deb_control = label.endswith("DEBIAN/control")
         prose = not (native or wasm or b"\0" in header) and (
             filename.endswith((".md", ".txt", ".rst")) or
             (filename.endswith(".json") and re.search(r"(?:^|[!/])(?:licenses|docs)/", label, re.I)))
+        if filename == "package.json":
+            stream.seek(0)
+            if reason := voice.manifest_reason(stream):
+                self.voice_findings[label] = reason
         size = stream.seek(0, os.SEEK_END)
         digest = voice.candidate_digest(size)
         if reason := voice.header_reason(stream, header, size):
             self.voice_findings[label] = reason
         stream.seek(0)
         overlap = b""
+        next_url = 0
         while block := stream.read(BLOCK):
             data = overlap + block
+            if b"64," in data:
+                end = stream.tell()
+                start = end - len(data)
+                while match := DATA_URL.search(data, max(0, next_url - start)):
+                    next_url = self.inline(stream, start + match.end(), label, depth)
+                    stream.seek(end)
             if digest is not None:
                 digest.update(block)
             if label not in self.voice_findings and (reason := voice.content_reason(data, prose)):

@@ -1,9 +1,11 @@
 """Signatures of prohibited *implementations*, not a ban on words like 'Piper'."""
 import hashlib
+import json
 import re
 
-# Release bytes measured at d5537aa487. Only hash candidate lengths, but inspect
-# symbols and data formats at every length (a rebuild need not hash identically).
+# Release chunk sizes/hashes measured at d5537aa487; unbundled worker/model
+# hashes from its source inventory and pinned model manifest. Hash by candidate
+# length only; inspect symbols and formats at every length (rebuilds can vary).
 HASHES = {
     635212: 'b777cd107a91d2bcc6a1ea46f2c26a662a7407394fe84589198aeaa83dd7a9d6',  # Piper WASM
     18077249: '29f1025eb23a5b5c192cd14a6efbce4509402ff265405072ee6f7d1a09b78f8c',  # data pack
@@ -14,7 +16,10 @@ HASHES = {
     63531379: '6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22',  # Piper weights
     4972: '141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860',  # model config
 }
+PACKAGES = {'@diffusionstudio/piper-wasm', '@mintplex-labs/piper-tts-web', 'espeak-ng', 'phonemizer',
+            'piper-tts', 'piper-phonemize'}
 NAMES = re.compile(r'(?:lib)?espeak(?:[-_]?ng)?(?:[._-].*)?|phonemizer(?:[._@-].*)?|'
+                   r'libpiper(?:_phonemize)?\.(?:so(?:\.\d+)*|dylib|dll)|'
                    r'(?:load-)?piper(?:\.(?:exe|worker[.-].+)|[-_](?:tts|wasm|phonemize|voices)(?:[._-].*)?|'
                    r'(?:-[\w-]{8}){1,2}\.js)?|en_US-ljspeech-medium\.onnx(?:\.json)?|'
                    r'phon(?:tab|index|data)(?:-manifest)?|(?:[a-z]{2,3}|piqd)_dict', re.I)
@@ -63,6 +68,13 @@ def path_reason(label):
     for part in re.split(r'[/!\\]', label):
         if not part.lower().endswith(('.txt', '.md')) and NAMES.fullmatch(part):
             return f'component/data path {part}'
+    return None
+
+
+def manifest_reason(stream):
+    manifest = json.load(stream)
+    if isinstance(manifest, dict) and manifest.get('name') in PACKAGES:
+        return f"package identity {manifest['name']}"
     return None
 
 

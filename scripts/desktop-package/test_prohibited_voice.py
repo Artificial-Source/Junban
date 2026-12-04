@@ -1,3 +1,4 @@
+import base64
 import gzip
 import io
 import tempfile
@@ -34,6 +35,26 @@ class ProhibitedVoiceTests(unittest.TestCase):
             (root / 'settings.js').write_text('export const labels = ["eSpeak", "Piper", "WeSpeakerResNetModel"];')
             (root / 'voice.wasm').write_bytes(b'\0asm\1\0\0\0OrtRun\0')
             Scanner().tree(root)
+
+    def test_embedded_data_url_can_cross_read_boundaries(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            prefix = b' ' * (1024 * 1024 - 20) + b'const asset="data:application/wasm;base64,'
+            path = root / 'bundle.js'
+            path.write_bytes(prefix + base64.b64encode(b'\0asm\1\0\0\0OrtRun') + b'";')
+            Scanner().tree(root)
+            payload = b'\0asm\1\0\0\0' + bytes(1024 * 1024) + b'espeak_SetVoiceByName\0'
+            path.write_bytes(prefix + base64.b64encode(payload) + b'";')
+            with self.assertRaisesRegex(ScanError, r'bundle.js!data-url@\d+: espeak_SetVoiceByName'):
+                Scanner().tree(root)
+
+    def test_rejects_package_identity_in_renamed_archive(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with zipfile.ZipFile(root / 'vendor.dat', 'w') as archive:
+                archive.writestr('package/package.json', '{"name":"phonemizer","version":"1.2.1"}')
+            with self.assertRaisesRegex(ScanError, 'vendor.dat!package/package.json: package identity phonemizer'):
+                Scanner().tree(root)
 
     def test_flags_compiled_dictionary_after_rename_but_not_an_integer_prefix(self):
         with tempfile.TemporaryDirectory() as work:

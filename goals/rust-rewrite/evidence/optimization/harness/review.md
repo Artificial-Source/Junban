@@ -1,6 +1,6 @@
 # Installed desktop and gate collector review
 
-The collector measures an installed release; it does not change Junban or claim a speedup. The persona run uses private Xvfb, not the physical-seat RAM gate. The frozen desktop workload is run separately with `desktop-qa/linux.py`; do not average the two workloads or pool different display backends.
+The collector measures an installed release; it does not change Junban or claim a speedup. The persona idle workload and the `desktop-qa/linux.py` row from `gates.py` both use private Xvfb. Neither is the authoritative desktop RAM gate: that requires five alternating baseline/final launch pairs on the private GPU, verified painted pixels, and final median settled process-tree PSS at or below **250,000,000 bytes**. Do not pool the workloads or display backends.
 
 Collector source: `9823d537afa5aa6ca9bef6a13a85055778c61633` on `opt-harness`. The `d5537aa487` below identifies the measured product, not the observer. Eight focused self-tests and the original hosted/automation protocol self-checks passed; run `python3 -B -m unittest discover -s scripts/optimization -p '*_test.py'` with private scratch in `TMPDIR`.
 
@@ -60,9 +60,9 @@ JUNBAN_HEAVY_MEM=8G "$r/bin/junban-heavy" python3 -B scripts/optimization/deskto
   "${arm[@]}" --arm "$CANDIDATE_SHA" "$CANDIDATE_DEB" "$RECEIPT" \
   --samples 5 --persona "$r/OptLead/personas/heavy" --output "$h/desktop-heavy-ab"
 
-# Verify the six gates on the supplied clean checkout's production dist/
-# and target/release/{junban-server,junban-scale-seed,junban,junban-mcp}.
-# Omit --quick for the unchanged full sample counts and budgets.
+# Run the five hosted/automation gates plus the Xvfb desktop diagnostic.
+# The clean checkout supplies production dist/ and target/release binaries.
+# Omit --quick for full counts. Private-GPU acceptance remains separate.
 "$r/bin/junban-heavy" python3 -B scripts/optimization/gates.py --quick \
   --repo "$h/base" --revision "$rev" --deb "$r/OptDesktop/base.deb" \
   --build-receipt "$r/OptDesktop/base-inputs.json" --output "$h/gates-smoke"

@@ -47,3 +47,7 @@ Raw receipts in `/home/xn3/.cache/junban-overnight/TestUi/`:
 | `small2.log`                      | `61cd94daba3f255cd1cff2687bff79d329616a60dffe82656afeb338f38a03a3` |
 | `red-two-tabs/functional.zip`     | `6b0cbad4d07ba1980f966f0ed57940f624d4539452b10048a2cfc85d1a2b0ecd` |
 | `red-two-tabs/product-webkit.zip` | `5e6d06972474046c1563981e203345026818320ae98ca8cb766ab4f0571581c0` |
+
+**Final standalone reproduction (`f44f3b8ce8`):** with signed Pomodoro on both small and heavy profiles, all four targeted engine/profile combinations were red on the unfixed release. Both small runs and heavy Chromium stalled earlier: the first tab's Start enabled, but the second tab's remained disabled. Heavy WebKitGTK reached the competing edit and never confirmed the writer's save. The unchanged one-tab Pomodoro cold-link/action journey passed with the shared setup helper (1/1 Chromium). The red test remains enabled.
+
+SHA-256 of final traces under `results-{small,heavy}/product-recovery-resolving-29cf3-y-and-the-other-tab-s-title-{functional,product-webkit}/trace.zip`: small Chromium `2b8aebc8beaa771b4716654bd7a7710eb64eb30b35b8156303eb605efe14b7a4`, small WebKitGTK `251c57ec4b2934ce8759dd00e87f4365c63c403eb28c162c0c09dcef8d3aa30d`, heavy Chromium `dca38291d9e53f1360ffa650f92fb118526d35b88be41d3b8a7a61734f61e55c`, heavy WebKitGTK `b00412cff074c4b9636443e35c20c23649f46917c9708ffa22c386370605914a`.

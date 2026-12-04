@@ -1,5 +1,5 @@
 /**
- * Pure Wave 3e AI run SSE envelope reducer.
+ * Pure AI run SSE envelope reducer.
  *
  * Accepts only envelope version 1 and known event types. Binds the first
  * run_id/generation, enforces strictly increasing sequence, and never retains

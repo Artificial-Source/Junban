@@ -1,3 +1,6 @@
+//! Portable plugin contracts shared by the owner, child host and author tools.
+//! Inspecting a package does not execute it or grant its requested permissions.
+
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "artifact-cli")]

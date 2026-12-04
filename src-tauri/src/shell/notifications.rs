@@ -1,3 +1,6 @@
+//! Present reminder notifications through the native OS while bounding the
+//! lifetime and number of pending native deliveries.
+
 use std::io;
 
 #[derive(Default)]

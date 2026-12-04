@@ -1,3 +1,5 @@
+//! Exercise authority changes while requests and event streams are already admitted.
+
 use super::*;
 
 async fn get_with(context: &TestContext, uri: &str, token: &str) -> Response {

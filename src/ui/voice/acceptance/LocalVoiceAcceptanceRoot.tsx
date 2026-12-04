@@ -1,5 +1,5 @@
 /**
- * Opt-in Phase 6 Wave 5 local-voice acceptance surface.
+ * Opt-in local-voice acceptance surface.
  *
  * Mounted only from the authenticated QA entry with explicit acceptance opt-in.
  * Local engines and workers stay lazy until Run.

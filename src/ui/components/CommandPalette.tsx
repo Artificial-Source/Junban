@@ -1,6 +1,6 @@
 /**
  * Command palette with combobox/listbox semantics and keyboard navigation.
- * Preserves the legacy dialog layout. Ships only working Phase 2 commands.
+ * Preserves the legacy dialog layout. Ships only working commands.
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Search } from "lucide-react";

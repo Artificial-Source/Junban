@@ -3,7 +3,7 @@
 //! Catalog entries bind to checked OpenAPI operation IDs. Input schemas are
 //! self-contained JSON Schema objects resolved from the OpenAPI document.
 //! Operator-only recovery/security operations are included for CLI use and
-//! filtered out of routine MCP tool lists by the MCP adapter (Wave 3).
+//! excluded from MCP discovery and execution.
 
 pub mod openapi;
 pub mod wrappers;

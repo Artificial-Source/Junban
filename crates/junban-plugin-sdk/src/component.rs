@@ -1,3 +1,6 @@
+//! Inspect bounded component metadata and compare interfaces to the supported WIT
+//! without compiling or executing guest code.
+
 use std::{
     collections::BTreeSet,
     io::{Read, Seek, SeekFrom},

@@ -1,3 +1,6 @@
+//! Build-time entry point for packaging and verification. Signing keys are
+//! read from private external files, never passed as command-line bytes.
+
 #![forbid(unsafe_code)]
 
 use std::{path::PathBuf, process::ExitCode};

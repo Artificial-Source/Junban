@@ -1,4 +1,4 @@
-//! Focused Phase 6 Wave 1 persistence, secret, restore, and non-undo tests.
+//! Focused persistence, secret, restore, and non-undo tests.
 
 use std::{fs, path::Path};
 

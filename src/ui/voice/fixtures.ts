@@ -1,5 +1,5 @@
 /**
- * Explicit fixture props for immutable Phase 6 visual scenes 10–14.
+ * Explicit fixture props for immutable visual scenes 10–14.
  * Fixtures never touch mic, network, VAD, or audio.
  */
 

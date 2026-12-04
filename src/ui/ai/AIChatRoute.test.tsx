@@ -1,5 +1,5 @@
 /**
- * Wave 4d AI route: config gate, fixture isolation, live regions.
+ * AI route: config gate, fixture isolation, live regions.
  * @vitest-environment jsdom
  */
 import { act, createElement, Suspense, type ReactNode } from "react";

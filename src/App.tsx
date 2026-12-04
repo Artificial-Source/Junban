@@ -1,3 +1,5 @@
+// Establish the browser or desktop session before mounting workspace data consumers.
+
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   bootstrapFragmentToken,

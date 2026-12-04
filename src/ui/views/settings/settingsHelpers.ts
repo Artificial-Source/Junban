@@ -1,5 +1,5 @@
 /**
- * Pure helpers and shared constants for Phase 4 Settings surfaces.
+ * Pure helpers and shared constants for Settings surfaces.
  */
 import type { SettingsTabId } from "../../hooks/useRouting";
 

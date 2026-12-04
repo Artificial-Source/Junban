@@ -1,3 +1,6 @@
+//! Query or change this installation’s login registration; report effective OS
+//! state rather than assuming that writing a preference enabled autostart.
+
 use super::{AppHandle, Desktop, err};
 
 #[cfg(windows)]

@@ -1,3 +1,6 @@
+//! Implement native commands for the owning desktop windows. Keep session and
+//! gesture checks at this boundary; workspace writes use the HTTP API.
+
 use super::*;
 use views::Action;
 

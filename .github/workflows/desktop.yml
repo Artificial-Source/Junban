@@ -87,13 +87,14 @@ jobs:
       - name: Install the separate hosted-browser test peer
         if: runner.os == 'Linux'
         run: pnpm exec playwright install chromium --with-deps
-      - name: Inspect and install the native package
+      - name: Scan expanded package and verify embedded boot assets before install
         id: install
         shell: bash
         env:
           DESKTOP_TARGET: ${{ matrix.target }}
         run: |
           python3 -B scripts/desktop-package/install.py --target "$DESKTOP_TARGET" \
+            --embed-depfile target/release/junban-desktop.d \
             --bundle-dir target/release/bundle --evidence target/desktop-evidence/package.json
       - name: Create and verify the package inventory and unsigned provenance
         shell: bash

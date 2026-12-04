@@ -12,6 +12,11 @@ rmSync(path.join(root, "dist"), { recursive: true, force: true });
 for (const script of ["build", "check:release-graph"]) {
   execFileSync(pnpm, [script], { ...options, shell: process.platform === "win32" });
 }
+execFileSync(
+  process.platform === "win32" ? "python" : "python3",
+  ["-B", "scripts/desktop-package/voice_guard.py", "dist", "--tauri"],
+  options,
+);
 const host = /^host: (.+)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "utf8" }))[1].trim();
 const target = process.env.TAURI_ENV_TARGET_TRIPLE || host;
 if (target !== host) throw new Error("Build desktop packages on the target architecture.");

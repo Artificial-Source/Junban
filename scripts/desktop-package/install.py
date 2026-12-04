@@ -14,6 +14,7 @@ from pathlib import Path
 
 from scan import ScanError, Scanner, asset_manifest, binary_info, command, external_archive, hash_file
 from third_party_sources import verify_distribution
+from voice_guard import frontend, verify_embedded
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {
@@ -173,7 +174,7 @@ def install(artifact, source, kind):
     return destination
 
 
-def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None, revision=None):
+def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None, revision=None, embed_depfile=None):
     platform_name, kind, binary_format = TARGETS[target]
     machine = target.split("-", 1)[0]
     if platform.system() != platform_name:
@@ -206,6 +207,8 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
                             "os_signature": signature(artifact)},
                 "expanded": scan, "binary_info": expected, "assets_sha256": fresh,
             }
+            if embed_depfile is not None:
+                result["tauri_embed"] = verify_embedded(main, embed_depfile, frontend(tauri_dir))
             if not inspect_only:
                 destination = install(artifact, source, kind)
                 relative_to = main.parent if kind == "nsis" else source
@@ -251,6 +254,7 @@ def main():
     inputs.add_argument("--artifact", type=Path)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--inspect-only", action="store_true", help="do not claim installed evidence")
+    parser.add_argument("--embed-depfile", type=Path, help="prove the packaged main embeds this build's checked frontend")
     parser.add_argument("--fresh-dist", type=Path, help="production dist from an explicitly reused build")
     parser.add_argument("--artifact-revision", help="revision of an explicitly reused build")
     opts = parser.parse_args()
@@ -258,7 +262,8 @@ def main():
     if (opts.fresh_dist is None) != (opts.artifact_revision is None):
         parser.error("explicitly reused builds require both --fresh-dist and --artifact-revision")
     result = validate(opts.target, artifact.resolve(strict=True), opts.evidence,
-                      inspect_only=opts.inspect_only, fresh_dist=opts.fresh_dist, revision=opts.artifact_revision)
+                      inspect_only=opts.inspect_only, fresh_dist=opts.fresh_dist, revision=opts.artifact_revision,
+                      embed_depfile=opts.embed_depfile)
     print(f"Verified {result['package']['name']} ({result['package']['sha256']})")
     if installed := result.get("installed"):
         keys = ("main", "host", "webview", "owner_modes_acl", "main_os_signature", "host_os_signature")

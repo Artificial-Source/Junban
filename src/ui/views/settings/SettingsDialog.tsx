@@ -455,7 +455,7 @@ export function SettingsDialog({
           ) : (
             <div
               data-testid="settings-content"
-              className={`min-h-0 flex-1 overflow-y-auto ${isMobile ? "p-4" : "p-6"}`}
+              className={`settings-scrollport min-h-0 flex-1 overflow-y-auto ${isMobile ? "p-4" : "p-6"}`}
             >
               {renderTabContent(selectedTab, openAiSettings)}
             </div>

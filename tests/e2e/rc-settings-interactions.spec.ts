@@ -68,31 +68,48 @@ test("Inbox waits for saved key bindings before dispatching shortcuts", async ({
   await expect(page.locator("[data-task-focus-control]").first()).toBeFocused();
 });
 
-test("tabbing to Restore while the overdue nudge is visible keeps its label clear", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 320, height: 240 });
-  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/data"));
-  const nudge = page.getByRole("alert").filter({ hasText: "3 overdue tasks" });
-  await expect(nudge).toBeInViewport({ ratio: 1 });
-  const restore = page.getByRole("button", { name: "Restore a backup…" });
-  for (let i = 0; i < 20 && !(await restore.evaluate((el) => el.matches(":focus"))); i++) {
-    await page.keyboard.press("Tab");
-  }
-  await expect(restore).toBeFocused();
-  await expect(restore).toBeInViewport({ ratio: 1 });
-  const button = (await restore.boundingBox())!;
-  const toast = (await nudge.boundingBox())!;
-  expect(button.y + button.height <= toast.y || toast.y + toast.height <= button.y).toBe(true);
-  expect(
-    await restore.evaluate((el) => {
-      const { x, y, width, height } = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }),
-  ).toBe(true);
-  await expect(page).toHaveScreenshot("short-settings-nudge.png", { animations: "disabled" });
-});
+for (const order of ["before Tab", "after Tab"] as const) {
+  test(`Restore stays visible when the overdue nudge arrives ${order}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 240 });
+    await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    const release = Promise.withResolvers<void>();
+    if (order === "after Tab") {
+      await page.route("**/api/v1/nudges", async (route) => {
+        await release.promise;
+        await route.continue();
+      });
+    }
+    const nudge = page.getByRole("alert").filter({ hasText: "3 overdue tasks" });
+    const restore = page.getByRole("button", { name: "Restore a backup…" });
+    try {
+      await page.goto(appUrlWithToken(server.baseUrl, server.token, "/settings/data"));
+      if (order === "before Tab") await expect(nudge).toBeInViewport({ ratio: 1 });
+      await restore.waitFor();
+      for (let i = 0; i < 20 && !(await restore.evaluate((el) => el.matches(":focus"))); i++) {
+        await page.keyboard.press("Tab");
+      }
+      await expect(restore).toBeFocused();
+      if (order === "after Tab") await expect(nudge).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+    await expect(nudge).toBeInViewport({ ratio: 1 });
+    await expect(restore).toBeFocused();
+    await expect(restore).toBeInViewport({ ratio: 1 });
+    const button = (await restore.boundingBox())!;
+    const toast = (await nudge.boundingBox())!;
+    expect(button.y + button.height <= toast.y || toast.y + toast.height <= button.y).toBe(true);
+    expect(
+      await restore.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }),
+    ).toBe(true);
+    const image =
+      order === "before Tab" ? "short-settings-nudge.png" : "short-settings-late-nudge.png";
+    await expect(page).toHaveScreenshot(image, { animations: "disabled" });
+  });
+}
 
 test("plugin glyph backgrounds follow the active theme", async ({ page }) => {
   const response = await page.request.get(`${server.baseUrl}/api/v1/settings`, {

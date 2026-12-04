@@ -1,16 +1,18 @@
 #![cfg(windows)]
 
 mod support;
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
 
 use std::{
     fs,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     os::windows::process::CommandExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use junban_server::{RUNTIME_FILE, RuntimeMetadata};
@@ -24,7 +26,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 #[test]
 fn ctrl_break_gracefully_releases_server_resources() {
-    let root = unique_temp_root();
+    let root = temp_dir::unique_temp("windows-ctrl-break");
     let profile = root.join("profile");
     let web = root.join("web");
     fs::create_dir_all(&web).unwrap();
@@ -148,15 +150,4 @@ fn wait_until(mut predicate: impl FnMut() -> bool, failure: &str) {
         thread::sleep(Duration::from_millis(25));
     }
     panic!("{failure}");
-}
-
-fn unique_temp_root() -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "junban-windows-ctrl-break-{}-{nonce}",
-        std::process::id()
-    ))
 }

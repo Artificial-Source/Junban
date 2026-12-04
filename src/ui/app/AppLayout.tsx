@@ -235,6 +235,21 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
+  const settingsWithToasts = isMobile && settingsOpen && toasts.length > 0;
+  useEffect(() => {
+    if (!settingsWithToasts || !window.matchMedia("(max-height: 30rem)").matches) return;
+    // The toast can mount a frame before its reserved space shrinks the Settings pane.
+    const focused = document.activeElement;
+    const pane = focused?.closest<HTMLElement>(".settings-scrollport");
+    if (!pane || !focused?.matches(":focus-visible")) return;
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement !== focused) return;
+      const clipped = focused.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+      if (clipped > 0) pane.scrollTop += clipped + 2; // Include the focus ring.
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [settingsWithToasts]);
   const [detailSelection, setDetailSelection] = useState<{
     id: string;
     origin?: HTMLElement[];
@@ -952,7 +967,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const shell = (
     <div
       ref={rootRef}
-      data-settings-with-toasts={(isMobile && settingsOpen && toasts.length > 0) || undefined}
+      data-settings-with-toasts={settingsWithToasts || undefined}
       className={`flex flex-col bg-surface pb-[--height-bottom-nav] text-on-surface md:pb-0 ${
         native
           ? "relative h-full"

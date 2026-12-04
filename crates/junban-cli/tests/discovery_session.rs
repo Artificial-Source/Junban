@@ -3,12 +3,10 @@
 use std::{
     fs,
     net::{SocketAddr, TcpListener},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::SystemTime,
 };
 
 use junban_cli::{
@@ -22,16 +20,9 @@ use junban_storage::ProfileOwner;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-cli-wave0-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 fn write_token(profile: &std::path::Path, token: &str) {
     junban_storage::ensure_private_dir(profile).unwrap();
@@ -639,7 +630,6 @@ async fn explicit_public_health_get_does_not_reconnect_after_target_exit() {
     let root = unique_temp("explicit-public-no-reconnect");
     let profile = root.join("profile");
     let cred_path = root.join("cred");
-    fs::create_dir_all(&root).unwrap();
     let token = "99".repeat(32);
     fs::write(&cred_path, format!("{token}\n")).unwrap();
     write_token(&profile, &"aa".repeat(32));
@@ -747,9 +737,9 @@ async fn fallback_discovers_a_desktop_owner_that_publishes_after_the_first_probe
 
 #[tokio::test]
 async fn running_one_shot_command_is_not_a_shared_owner() {
-    let profile = unique_temp("running-command");
+    let root = unique_temp("running-command");
     let options = TargetOptions {
-        profile_dir: profile.clone(),
+        profile_dir: root.join("profile"),
         server: None,
         credential_file: None,
     };
@@ -764,7 +754,7 @@ async fn running_one_shot_command_is_not_a_shared_owner() {
     })
     .await
     .unwrap();
-    fs::remove_dir_all(profile).unwrap();
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
@@ -875,7 +865,6 @@ async fn explicit_redirect_target_does_not_forward_authorization() {
     let root = unique_temp("redirect");
     let profile = root.join("profile");
     let cred_path = root.join("cred");
-    fs::create_dir_all(&root).unwrap();
     let token = "44".repeat(32);
     fs::write(&cred_path, format!("{token}\n")).unwrap();
     write_token(&profile, &"55".repeat(32));

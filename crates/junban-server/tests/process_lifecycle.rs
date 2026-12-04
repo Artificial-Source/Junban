@@ -1,15 +1,17 @@
 #![cfg(unix)]
 
 mod support;
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
 
 use std::{
     fs,
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use jiff::Timestamp;
@@ -17,6 +19,7 @@ use junban_app::Repository;
 use junban_domain::{OperationId, TaskDraft, TaskId, TaskTitle, sha256_hex};
 use junban_server::{RUNTIME_FILE, RuntimeMetadata, TOKEN_FILE, TOKEN_ROTATION_RECEIPT_FILE};
 use junban_storage::{OpenError, ProfileOwner, RECOVERY_REQUIRED_FILE, RecoveryOwner};
+use temp_dir::unique_temp as unique_temp_root;
 
 #[test]
 fn sigint_removes_metadata_closes_listener_and_releases_profile() {
@@ -457,17 +460,6 @@ fn open_sse_stream(address: SocketAddr, token: &str, event_epoch: &str) -> TcpSt
 
 fn listener_accepts(address: SocketAddr) -> bool {
     TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok()
-}
-
-fn unique_temp_root(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-process-test-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool, failure_message: &str) {

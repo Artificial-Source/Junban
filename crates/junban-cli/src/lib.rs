@@ -12,6 +12,9 @@ pub mod output;
 pub mod render;
 pub mod session;
 pub mod status;
+#[cfg(test)]
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
 
 pub use catalog::{ToolAccess, ToolCatalog, ToolDefinition, catalog};
 pub use discovery::TargetOptions;

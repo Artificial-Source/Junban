@@ -42,6 +42,9 @@ mod routes_voice;
 mod schedule_preview;
 mod speech_runtime;
 mod sse;
+#[cfg(test)]
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -3301,7 +3304,6 @@ mod allocator_reclaim_tests {
     use junban_storage::ProfileOwner;
     use std::fs;
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     struct Fixture {
         root: PathBuf,
@@ -3311,14 +3313,7 @@ mod allocator_reclaim_tests {
 
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "junban-alloc-reclaim-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-            ));
+            let root = crate::temp_dir::unique_temp("alloc-reclaim");
             let profile = root.join("profile");
             fs::create_dir_all(&profile).unwrap();
             let owner = ProfileOwner::open(&profile).unwrap();

@@ -3,10 +3,10 @@
 use std::{
     fs,
     net::TcpListener as StdTcpListener,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use junban_server::{LocalApiOwner, TOKEN_FILE};
@@ -14,16 +14,9 @@ use junban_storage::ProfileOwner;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-cli-wave2-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 fn write_token(profile: &Path) {
     junban_storage::ensure_private_dir(profile).unwrap();
@@ -363,7 +356,6 @@ fn replan_delete_requires_confirmation_but_move_does_not() {
 #[test]
 fn chunked_catalog_success_and_error_bodies_enforce_exact_limits() {
     let root = unique_temp("chunked-catalog");
-    fs::create_dir(&root).unwrap();
     let credential = root.join("agent.token");
     fs::write(&credential, "previous-bearer\n").unwrap();
     let (listener, server) = fake_listener();
@@ -791,7 +783,6 @@ fn restore_requires_confirm_and_never_prints_binary() {
 #[test]
 fn rotation_existing_target_fails_before_authorized_request() {
     let root = unique_temp("rotation-existing");
-    fs::create_dir_all(&root).unwrap();
     let credential = root.join("operator.token");
     fs::write(&credential, "previous-bearer\n").unwrap();
     let destination = root.join("rotated.token");
@@ -833,7 +824,6 @@ fn rotation_existing_target_fails_before_authorized_request() {
 #[test]
 fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
     let root = unique_temp("rotation-resume");
-    fs::create_dir_all(&root).unwrap();
     let credential = root.join("operator.token");
     fs::write(&credential, "previous-bearer\n").unwrap();
     let destination = root.join("rotated.token");
@@ -935,7 +925,6 @@ fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
 #[test]
 fn restore_body_drop_is_one_request_and_reports_outcome_unknown() {
     let root = unique_temp("restore-unknown");
-    fs::create_dir_all(&root).unwrap();
     let credential = root.join("operator.token");
     fs::write(&credential, "operator-bearer\n").unwrap();
     let backup = root.join("input.junban-backup");

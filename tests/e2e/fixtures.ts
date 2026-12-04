@@ -1,8 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { constants } from "node:fs";
-import { access, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { access, copyFile, cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -55,7 +55,7 @@ async function stopServer(child: ChildProcess | undefined): Promise<void> {
  * Seeds the five documented tasks via the real API before returning.
  */
 export async function startServer(
-  options: { artifact?: "production" | "qa"; seed?: boolean } = {},
+  options: { artifact?: "production" | "qa"; seed?: boolean; heavyPersona?: string } = {},
 ): Promise<ServerContext> {
   const qa = options.artifact === "qa";
   const artifactDir = qa ? "target/qa-web" : "dist";
@@ -133,6 +133,18 @@ export async function startServer(
   let baseUrl: string;
 
   try {
+    if (options.heavyPersona) {
+      // Read only the published workload, never an owner's credentials, lock, or WAL.
+      const root = options.heavyPersona;
+      const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+      if (manifest.persona !== "heavy") throw new Error("Expected a generated heavy persona");
+      const db = "junban.sqlite3";
+      await copyFile(join(root, "profile", db), join(dataDir, db));
+      const hash = createHash("sha256");
+      for await (const bytes of createReadStream(join(dataDir, db))) hash.update(bytes);
+      if (hash.digest("hex") !== manifest.files[db]) throw new Error("Persona database changed");
+      await cp(join(root, "profile", "plugins"), join(dataDir, "plugins"), { recursive: true });
+    }
     await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
     baseUrl = await launch();
     if (options.seed !== false) {

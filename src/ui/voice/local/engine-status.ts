@@ -6,7 +6,7 @@
  */
 
 import { listLocalVoicePackages } from "./manifest.ts";
-import { readVerifiedMarker } from "./opfs-store.ts";
+import { OPFS_ROOT_DIR, readVerifiedMarker } from "./opfs-store.ts";
 import type { LocalVoiceEngine, LocalVoiceLicense, LocalVoicePackage } from "./types.ts";
 import {
   clearVerifiedPackageCache,
@@ -110,7 +110,50 @@ export async function getLocalEngineStatus(engine: LocalVoiceEngine): Promise<Lo
   return statusFromPackage(pkg, files, verified);
 }
 
+let retiredDataCleanup: Promise<void> | undefined;
+
+async function bestEffort(remove: () => Promise<unknown>, allowNonempty = false): Promise<void> {
+  try {
+    await remove();
+  } catch (error) {
+    if (
+      error instanceof DOMException &&
+      (error.name === "NotFoundError" ||
+        (allowNonempty && error.name === "InvalidModificationError"))
+    )
+      return;
+    console.warn("Could not remove retired local voice data.", error);
+  }
+}
+
+async function clearRetiredVoiceData(): Promise<void> {
+  await Promise.all([
+    bestEffort(async () => {
+      if (typeof caches !== "undefined") await caches.delete("kokoro-voices");
+    }),
+    bestEffort(async () => {
+      const root = await navigator.storage?.getDirectory?.();
+      if (!root) return;
+      await bestEffort(async () => {
+        const packages = await root.getDirectoryHandle(OPFS_ROOT_DIR);
+        await packages.removeEntry("piper-en_US-ljspeech-medium", { recursive: true });
+      });
+      const seed = await root.getDirectoryHandle("piper");
+      for (const file of [
+        "en_US-ljspeech-medium.onnx",
+        "en_US-ljspeech-medium.onnx.json",
+        "MODEL_CARD",
+      ]) {
+        await bestEffort(() => seed.removeEntry(file));
+      }
+      // Old loaders shared this directory; leave any other voices alone.
+      await bestEffort(() => root.removeEntry("piper"), true);
+    }),
+  ]);
+}
+
 export async function getAllLocalEngineStatuses(): Promise<LocalEngineStatus[]> {
+  await (retiredDataCleanup ??= clearRetiredVoiceData());
   const statuses: LocalEngineStatus[] = [];
   for (const pkg of listLocalVoicePackages()) {
     statuses.push(await getLocalEngineStatus(pkg.engine));

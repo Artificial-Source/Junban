@@ -142,6 +142,8 @@ The table lists model licenses. English pronunciation uses a bundled CMUdict-der
 
 If a saved local voice is no longer available, speech stays off until you explicitly select Browser speech or load and select Kokoro. Your speech-to-text selection is unchanged.
 
+Opening Voice settings after an upgrade also tries to reclaim the retired Piper download and its seeded files, plus the old Kokoro loader cache. It leaves the current Kokoro and Whisper downloads in place.
+
 Rules:
 
 - Every weight is pinned by Hugging Face repo, **immutable revision**, path, byte length, and SHA-256. Mutable roots such as `resolve/main` are rejected.

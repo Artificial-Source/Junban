@@ -551,7 +551,9 @@ fn advance_date(
 }
 
 fn add_days(base: Date, days: i64) -> Result<Date, ValidationError> {
-    base.checked_add(days.days())
+    jiff::Span::new()
+        .try_days(days)
+        .and_then(|span| base.checked_add(span))
         .map_err(|_| ValidationError::Invalid {
             field: "due_date",
             reason: "recurrence advances outside the supported civil date range",
@@ -559,11 +561,7 @@ fn add_days(base: Date, days: i64) -> Result<Date, ValidationError> {
 }
 
 fn add_weeks(base: Date, weeks: i64) -> Result<Date, ValidationError> {
-    base.checked_add(weeks.weeks())
-        .map_err(|_| ValidationError::Invalid {
-            field: "due_date",
-            reason: "recurrence advances outside the supported civil date range",
-        })
+    add_days(base, weeks * 7)
 }
 
 fn next_weekday(base: Date) -> Result<Date, ValidationError> {

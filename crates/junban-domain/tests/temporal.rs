@@ -334,6 +334,55 @@ fn dst_repeat_daily_across_transition_keeps_wall_clock() {
 }
 
 #[test]
+fn unrepresentable_recurrence_intervals_return_a_date_error() {
+    let start = date(2028, 2, 29);
+    for interval in ["every 4294967295 days", "every 4294967295 weeks"] {
+        assert_eq!(
+            next_occurrence(&req(interval, Some(start), None, None, start))
+                .unwrap_err()
+                .field(),
+            "due_date"
+        );
+    }
+}
+
+#[test]
+fn date_only_reminders_follow_local_midnight_through_half_hour_dst() {
+    let zone = jiff::tz::TimeZone::get("Australia/Lord_Howe").unwrap();
+    // DST ends on April 5 and starts on October 4, both after midnight.
+    // Remind 15 minutes before the due day; deadline is 1 hour after its start.
+    for (start, reminder, deadline, next_reminder, next_deadline) in [
+        (
+            date(2026, 4, 5),
+            "2026-04-04T12:45:00Z",
+            "2026-04-04T14:00:00Z",
+            "2026-04-05T13:15:00Z",
+            "2026-04-05T14:30:00Z",
+        ),
+        (
+            date(2026, 10, 4),
+            "2026-10-03T13:15:00Z",
+            "2026-10-03T14:30:00Z",
+            "2026-10-04T12:45:00Z",
+            "2026-10-04T14:00:00Z",
+        ),
+    ] {
+        let request = req("daily", Some(start), None, None, start);
+        let next = next_occurrence(&request).unwrap();
+        let shifted = junban_domain::shift_occurrence_absolutes(
+            &request.source,
+            &next,
+            Some(reminder.parse().unwrap()),
+            Some(deadline.parse().unwrap()),
+            &zone,
+        )
+        .unwrap();
+        assert_eq!(shifted.remind_at, Some(next_reminder.parse().unwrap()));
+        assert_eq!(shifted.deadline, Some(next_deadline.parse().unwrap()));
+    }
+}
+
+#[test]
 fn invalid_inputs_are_rejected() {
     assert!(MonthlyAnchorDay::new(0).is_err());
     assert!(MonthlyAnchorDay::new(32).is_err());

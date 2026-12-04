@@ -1410,6 +1410,129 @@ async fn http_bounds_static_assets_support_head_ranges_and_revalidation() {
     assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
 }
 
+#[tokio::test]
+async fn static_bundle_encodings_share_a_url_but_not_lengths_or_cached_variants() {
+    let context = TestContext::new();
+    let path = "/assets/entry-ab_CD-Ef.js";
+    let root = context.directory.join("web/assets");
+    fs::write(root.join("entry-ab_CD-Ef.js"), b"console.log(1)").unwrap();
+    let gzip = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 75, 206, 207, 43, 206, 207, 73, 213, 203, 201, 79, 215,
+        48, 212, 4, 0, 104, 254, 1, 67, 14, 0, 0, 0,
+    ];
+    fs::write(root.join("entry-ab_CD-Ef.js.gz"), gzip).unwrap();
+    let original = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("entry-ab_CD-Ef.js"))
+        .unwrap()
+        .set_modified(original)
+        .unwrap();
+    for (accept, compressed) in [
+        ("gzip, deflate, br", true),
+        ("br, GZip;q=0.5", true),
+        ("*;q=1, gzip;q=0", false),
+        ("identity;q=1, gzip;q=0.5", false),
+        ("br", false),
+    ] {
+        let response = context
+            .request(
+                request(Method::GET, path)
+                    .header(header::ACCEPT_ENCODING, accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+        assert_eq!(
+            response.headers()[header::LAST_MODIFIED] == httpdate::fmt_http_date(original),
+            !compressed
+        );
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .ends_with("javascript")
+        );
+        assert!(
+            response.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .map(|v| v.as_bytes()),
+            compressed.then_some(b"gzip".as_slice()),
+        );
+        let expected: &[u8] = if compressed { &gzip } else { b"console.log(1)" };
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            expected.len().to_string()
+        );
+        assert_eq!(response_bytes(response).await, expected);
+    }
+    let negotiate = |method| request(method, path).header(header::ACCEPT_ENCODING, "gzip");
+    let head = context
+        .request(negotiate(Method::HEAD).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(head.headers()[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(
+        head.headers()[header::CONTENT_LENGTH],
+        gzip.len().to_string()
+    );
+    let modified = head.headers()[header::LAST_MODIFIED].clone();
+    assert!(response_bytes(head).await.is_empty());
+    let revalidated = context
+        .request(
+            negotiate(Method::GET)
+                .header(header::IF_MODIFIED_SINCE, modified)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(revalidated.headers()[header::VARY], "Accept-Encoding");
+    let range = context
+        .request(
+            negotiate(Method::GET)
+                .header(header::RANGE, "bytes=2-5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        range.headers()[header::CONTENT_RANGE],
+        format!("bytes 2-5/{}", gzip.len())
+    );
+    assert_eq!(response_bytes(range).await, gzip[2..=5]);
+    let refused = context
+        .request(
+            request(Method::GET, path)
+                .header(header::ACCEPT_ENCODING, "*;q=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
+    // A missing chunk falls back to the shell, which must not inherit its URL's lifetime.
+    for path in ["/assets/missing-12345678.js", "/assets/app.js", "/today"] {
+        let response = context
+            .request(request(Method::GET, path).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "no-cache",
+            "{path}"
+        );
+        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+    }
+}
+
 #[cfg(any(unix, windows))]
 #[tokio::test]
 async fn http_bounds_static_links_are_not_served_by_normal_or_recovery_router() {

@@ -158,13 +158,65 @@ fn open_static_file(root: &Dir, path: &str) -> io::Result<(fs::File, fs::Metadat
     Ok((file, metadata))
 }
 
+// Vite's generated filenames end in "-" followed by eight base64url bytes.
+// Do not give stable public filenames or a missing chunk's SPA fallback this lifetime.
+fn fingerprinted_asset(path: &str) -> bool {
+    path.strip_prefix("assets/")
+        .filter(|name| !name.contains('/'))
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.as_bytes().last_chunk::<9>())
+        .is_some_and(|suffix| {
+            suffix[0] == b'-'
+                && suffix[1..]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+
+// No runtime encoder: these are the only two representations the build supplies.
+fn static_encodings(headers: &HeaderMap) -> (bool, bool) {
+    let (mut gzip, mut wildcard, mut identity) = (None, None, None);
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(value) = value.to_str() else { continue };
+        for item in value.split(',') {
+            let (name, params) = item.trim().split_once(';').unwrap_or((item, ""));
+            let quality = if params.is_empty() {
+                1.0
+            } else {
+                params
+                    .trim()
+                    .split_once('=')
+                    .filter(|(key, _)| key.trim().eq_ignore_ascii_case("q"))
+                    .and_then(|(_, q)| q.trim().parse::<f32>().ok())
+                    .filter(|q| (0.0..=1.0).contains(q))
+                    .unwrap_or(0.0)
+            };
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("gzip") {
+                gzip = Some(quality);
+            } else if name == "*" {
+                wildcard = Some(quality);
+            } else if name.eq_ignore_ascii_case("identity") {
+                identity = Some(quality);
+            }
+        }
+    }
+    let quality = gzip.or(wildcard).unwrap_or(0.0);
+    let identity_allowed = identity.map_or(wildcard != Some(0.0), |q| q > 0.0);
+    (
+        quality > 0.0 && identity.is_none_or(|q| quality >= q),
+        identity_allowed,
+    )
+}
+
 async fn serve_static_asset(
     root: Arc<Dir>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> io::Result<Response> {
-    let (file, metadata, content_type) = tokio::task::spawn_blocking(move || {
+    let (wants_gzip, identity_allowed) = static_encodings(&headers);
+    let (file, metadata, content_type, immutable, gzip) = tokio::task::spawn_blocking(move || {
         let path = percent_decode_str(uri.path().trim_start_matches('/'))
             .decode_utf8()
             .map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -180,17 +232,35 @@ async fn serve_static_asset(
                     let content_type = mime_guess::from_path(path)
                         .first_raw()
                         .unwrap_or("application/octet-stream");
-                    return Ok((file, metadata, content_type));
+                    let immutable = fingerprinted_asset(path);
+                    if immutable && wants_gzip && (path.ends_with(".js") || path.ends_with(".css"))
+                    {
+                        match open_static_file(&root, &format!("{path}.gz")) {
+                            Ok((file, metadata)) => {
+                                return Ok((file, metadata, content_type, true, true));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    return Ok((file, metadata, content_type, immutable, false));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
         }
         let (file, metadata) = open_static_file(&root, SPA_INDEX)?;
-        Ok((file, metadata, "text/html"))
+        Ok((file, metadata, "text/html", false, false))
     })
     .await
     .map_err(io::Error::other)??;
+    if !gzip && !identity_allowed {
+        return Ok((
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "Accept-Encoding")],
+        )
+            .into_response());
+    }
 
     let modified = metadata.modified().ok().and_then(|mtime| {
         // HTTP-date can only represent years 1970 through 9999.
@@ -201,6 +271,16 @@ async fn serve_static_asset(
     let mut response = axum::http::Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, content_type);
+    if immutable {
+        response = response
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .header(header::VARY, "Accept-Encoding");
+    } else {
+        response = response.header(header::CACHE_CONTROL, "no-cache");
+    }
+    if gzip {
+        response = response.header(header::CONTENT_ENCODING, "gzip");
+    }
     if let Some(modified) = modified {
         response = response.header(header::LAST_MODIFIED, modified.to_string());
         if date_header(header::IF_UNMODIFIED_SINCE).is_some_and(|since| modified > since) {

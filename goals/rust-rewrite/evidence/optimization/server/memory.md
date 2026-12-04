@@ -23,3 +23,5 @@ Raw JSON under `$S` (SHA-256):
 | `scale-head.json` | `451efcde1216ab67b9874dde840bd02b8df33d1c98fe716438d37acea1fbdb4e` |
 | `temporal-head.json` | `cd5bde7c45793abf765860f7c2bea947c3257166874186a227bf6dcd630964bd` |
 | `phase4-head.json` | `13856670870e417c784a6fd83c7244892b670eab2ef66471300127b91fabddc5` |
+
+The unchanged parent also ran the identical full temporal protocol (`temporal-base.json`, SHA-256 `61b415bede895c7b2238fb6643a5981575468fa26b78e799a2952718cf460cc5`). Its Nudge p95 24.89 ms and bulk complete/uncomplete p95 464.30/615.44 ms passed, but its 39.41 MiB warm and 40.86 MiB peak maxima did not. The first parent process already had 23.37 MiB idle versus 5.98–6.39 MiB in the next four. Neither this run nor the first candidate temporal run was an all-gates pass. The integrated release must pass the complete protocol; no thresholds or sample exclusions changed.

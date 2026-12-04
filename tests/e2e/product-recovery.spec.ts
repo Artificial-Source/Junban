@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base } from "@playwright/test";
-import { randomUUID } from "node:crypto";
-import type { MutationResponse, TaskListResponse } from "../../src/ui/api/types";
+import type { MutationResponse, TaskDto, TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
+import { enableReferencePomodoro, ownerJson } from "./owner-api";
 
 const test = base.extend<{ primary: string }>({
   // Desktop Safari emulates macOS even on Linux; ControlOrMeta follows the runner OS.
@@ -19,18 +19,7 @@ test.afterEach(async () => {
 });
 
 async function create(path: string, body: object) {
-  const response = await fetch(`${owner.baseUrl}/api/v1/${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      Origin: owner.baseUrl,
-      "Idempotency-Key": randomUUID(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-  expect(response.status).toBe(201);
-  const receipt: MutationResponse = await response.json();
+  const receipt = await ownerJson<MutationResponse>(owner, `/${path}`, "POST", body);
   return receipt.event.snapshot;
 }
 
@@ -38,19 +27,34 @@ test("resolving a competing title edit keeps my unrelated priority and the other
   page,
   context,
 }) => {
+  if (!process.env.JUNBAN_HEAVY_PERSONA) await enableReferencePomodoro(owner);
   const task = await create("tasks", { title: "Book the meeting room", priority: 4 });
   if (task?.resource_type !== "task") throw new Error("Expected a created task");
   const url = appUrlWithToken(owner.baseUrl, owner.token, `/tasks/${task.task.id}`);
+  await page.goto(url);
+  await expect(
+    page.getByTestId("plugin-status-bar").getByRole("button", { name: "Start", exact: true }),
+  ).toBeEnabled();
   const second = await context.newPage();
-  await Promise.all([page.goto(url), second.goto(url)]);
+  await second.goto(url);
   const title = page.getByRole("textbox", { name: "Task title" });
   const remoteTitle = second.getByRole("textbox", { name: "Task title" });
   await expect(title).toHaveValue("Book the meeting room");
   await expect(remoteTitle).toHaveValue("Book the meeting room");
+  // Prove live convergence without prescribing how many connections the two tabs share.
+  const path = `/tasks/${task.task.id}`;
+  await ownerJson(owner, path, "PATCH", { title: "Reserve a meeting room" });
+  await expect(title).toHaveValue("Reserve a meeting room");
+  await expect(remoteTitle).toHaveValue("Reserve a meeting room");
   await title.fill("Book the east room");
   await page.getByRole("button", { name: "Priority P1" }).click();
   await remoteTitle.fill("Book the west room");
   await second.getByRole("button", { name: "Save changes" }).click();
+  await expect(second.getByText("Task updated", { exact: true })).toBeVisible();
+  expect(await ownerJson<TaskDto>(owner, path)).toMatchObject({
+    title: "Book the west room",
+    priority: 4,
+  });
 
   const save = page.getByRole("button", { name: "Save changes" });
   const latest = page.getByRole("button", { name: "Use latest values" });
@@ -83,14 +87,10 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
     throw new Error("Expected project, tag and task receipts");
 
   async function matchingTasks() {
-    const response = await fetch(
-      `${owner.baseUrl}/api/v1/tasks?${new URLSearchParams({ search: title })}`,
-      {
-        headers: { Authorization: `Bearer ${owner.token}` },
-      },
+    const list = await ownerJson<TaskListResponse>(
+      owner,
+      `/tasks?${new URLSearchParams({ search: title })}`,
     );
-    expect(response.ok).toBe(true);
-    const list: TaskListResponse = await response.json();
     return list.tasks;
   }
 

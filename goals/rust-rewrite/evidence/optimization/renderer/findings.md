@@ -1,14 +1,14 @@
 # Renderer findings
 
-Source baseline `d5537aa48752b25c89774869b9fbe8e07ff9fa73`. A fresh headed Chromium 159 process and context navigated to the hosted heavy persona on loopback, using the real release server, pinned production assets and a copied workspace. Usable means the Quick Capture input *and* first completable task are enabled, sampled on the following animation frame; this is renderer-cold, not a cold OS/disk or server process. The first page contained 100 task rows. One baseline observation (420.6 ms) is diagnostic, not a median or evidence of a speedup.
+Source baseline `d5537aa48752b25c89774869b9fbe8e07ff9fa73`. A fresh headed Chromium 159 process and context navigated to the hosted heavy persona on loopback, using the real release server, pinned production assets and a copied workspace. Usable means the Quick Capture input _and_ first completable task are enabled, sampled on the following animation frame; this is renderer-cold, not a cold OS/disk or server process. The first page contained 100 task rows. One baseline observation (420.6 ms) is diagnostic, not a median or evidence of a speedup.
 
 | Initial Today resource | Encoded bytes |
-|---|---:|
-| Application JS | 598,731 |
-| Shared JS | 253,835 |
-| Module runtime JS | 1,116 |
-| Stylesheet | 112,175 |
-| Fonts | 0 |
+| ---------------------- | ------------: |
+| Application JS         |       598,731 |
+| Shared JS              |       253,835 |
+| Module runtime JS      |         1,116 |
+| Stylesheet             |       112,175 |
+| Fonts                  |             0 |
 
 A second bootstrap catalog request is real (79,087 bytes twice in the heavy trace). The initial read supports offline/startup usability; the post-`sync-state` read is fenced by the sampled epoch/revision. Dropping either or reusing an unversioned response could miss committed changes. In OptServer's independent 50-completion heavy trace there were 54 catalog reads (4,270,698 bytes) and 51 nudge reads (490,008 bytes). The view's project progress is authoritative, including unseen tasks and descendants. These are opportunities for a smaller versioned projection, not evidence that the reads can be suppressed.
 
@@ -17,6 +17,7 @@ The current list is paginated. Removing off-screen rows would also remove keyboa
 Correctness results (independently exercised by TestUi, no performance claims): SearchModal had 3 failing cases on baseline and 4/4 passing on its fix; board cancellation had 1 failure on baseline and 4/4 passing on its fix. See `review.md` for reviewer disposition.
 
 Raw evidence relative to `~/.cache/junban-overnight/`:
+
 - `OptRenderer/baseline-discovery.jsonl` SHA-256 `433be18a0b2194c6ee02a60a84d50a15c62c67443f5322bcdf704c23a69be0f7`.
 - `OptRenderer/base/.vite/manifest.json` SHA-256 `a8a798cdef65348e598ed00ac269082e8fe67acd4983aaf907af352a6c4b03ca`.
 - `OptRenderer/environment.txt` SHA-256 `5572af4c475d9bb27617eca51b41a2dde57aad11b7b61da73e7b259761ac70a3` (runtime, lockfile and binary identities).
@@ -27,11 +28,11 @@ Raw evidence relative to `~/.cache/junban-overnight/`:
 
 Five alternating before/after pairs per engine and persona, fresh release browser and database copy per arm, same server and fixtures. Control: `557f268034`, without the separately accepted board correctness fix. Durations below include a second animation frame after the verified UI result: they are interaction proxies, not native INP. Brackets give the range of **paired** differences; negative is faster. Each cell is median control → candidate ms, then paired median Δ [min, max].
 
-| Real journey / candidate | Heavy Chromium | Heavy WebKitGTK | Extreme Chromium | Extreme WebKitGTK |
-|---|---|---|---|---|
-| First Planner navigation / lazy Planner | 161→838; +677 [669,696] | 290→529; +244 [227,255] | 155→847; +685 [666,704] | 299→545; +248 [242,320] |
-| Load more / default short-date formatting | 103→94; +3 [−26,23] | 196→188; −9 [−47,−8] | 124→103; −21 [−39,−12] | 208→200; −8 [−15,−2] |
-| Verified card move / ref + memoized cards | 191→195; +4 [−30,49] | 590→562; −27 [−42,16] | 374→401; +27 [−115,41] | 735→737; −31 [−46,59] |
+| Real journey / candidate                  | Heavy Chromium          | Heavy WebKitGTK         | Extreme Chromium        | Extreme WebKitGTK       |
+| ----------------------------------------- | ----------------------- | ----------------------- | ----------------------- | ----------------------- |
+| First Planner navigation / lazy Planner   | 161→838; +677 [669,696] | 290→529; +244 [227,255] | 155→847; +685 [666,704] | 299→545; +248 [242,320] |
+| Load more / default short-date formatting | 103→94; +3 [−26,23]     | 196→188; −9 [−47,−8]    | 124→103; −21 [−39,−12]  | 208→200; −8 [−15,−2]    |
+| Verified card move / ref + memoized cards | 191→195; +4 [−30,49]    | 590→562; −27 [−42,16]   | 374→401; +27 [−115,41]  | 735→737; −31 [−46,59]   |
 
 - **Lazy Planner:** saves exactly 62,039 initial JS bytes (853,733→791,694), but does not reliably improve first usable Today and penalizes first Planner use in every pair. Extreme GTK cold direct Planner also regressed by 437 ms paired median [404,477]; warm revisit did not compensate. Reverted.
 - **Short dates:** baseline Chrome profiling recorded 3,073 date labels / 142.2 ms cumulative in the journey. All 300 formatted dates matched across five locales/time zones in each engine; default options let engines avoid repeated formatter setup. The page-load improvement at scale was real, but heavy Chromium drag got worse in every pair (191→214 ms; paired +23 [1,56]). Real completion/typing results also varied. Not accepted under the no-regression rule.

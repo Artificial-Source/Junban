@@ -50,3 +50,47 @@ In the two-tab test both Start controls became enabled, both editors received an
 | `target/release/junban-server`                         | `64965e6a595973f31012fe88cb0c2f24d2b64e002de37643b592f79ce9efa8f1` |
 
 The candidate release web manifest (`dist/.vite/manifest.json`) SHA-256 was `3f3af195cd42cd2f0f04a822977c8af86f22464a2d57c6411869a294d92ac58e`. The client Vitest run passed 56/56. AdvisorPerf signed off on the reproduced HTTP/1 fix and functional evidence; this is not a CPU, wakeup, latency, memory or all-browser claim.
+
+## Authority and frozen hosted memory
+
+The corrected `tests::stream_authority::` filter executed **11/11** release tests, including credential revocation with buffered frames, reminder delivery without a workspace commit, scoped plugin control delivery, and contiguous multi-page replay. `authority-tests.log` SHA-256: `100cd669e71b6775a1298b9400139865b233e53467ad2eb0bd139d138e874fc0`. An earlier misnamed filter executed zero tests and is not evidence.
+
+The unchanged hosted Phase 1 workload was run five times per arm with alternating order. **The base passed; the candidate failed the 24 MiB warm gate on its first launch.** The peak ceiling is 32 MiB. All launches count; neither medians nor the four later passing launches override the maximum.
+
+| Build     | Warm cgroup median [min, max] (MiB) | Peak cgroup max (MiB) | Result          |
+| --------- | ----------------------------------: | --------------------: | --------------- |
+| `99fd840` |            9.7461 [9.4844, 10.4258] |               10.7617 | Pass            |
+| `20bc1b2` |            9.9883 [9.5938, 27.2773] |               27.6094 | **Fail (warm)** |
+
+On the first candidate launch the owner PSS was 18.4639 MiB. Post-checkpoint cgroup accounting reported 20,717,568 file bytes, 4,816,896 anonymous bytes and 1,142,784 kernel bytes. These counters do not establish why the first launch differed. The other four candidate warm values were 9.9883, 9.6719, 10.4102 and 9.5938 MiB. The isolated hosted cap is distinct from the browser idle comparison.
+
+Raw Phase 1 reports under `~/.cache/junban-overnight/EventStream/`: `phase1-base.json` SHA-256 `dc2b07f06288eb82a4f96f2b1314b1bfa0b77b1f22cdc10defd2f499ad65a671`; `phase1-candidate.json` SHA-256 `d5e7e1a18c21f2e96e4fa3de9db4d9c8e352b60a6bb1c64bfde2159dbc7a066a`.
+
+## Ten-minute idle accounting
+
+This comparison answers “what does one old tab cost versus six corrected tabs?” It is **not** a same-tab-count speedup, a whole-browser power measurement, or the frozen hosted cgroup gate. Six old tabs cannot serve as a functional steady-state control on the shipped HTTP/1 transport.
+
+The paired collector uses the exact release owner and UI for `99fd840` and `20bc1b2`, headed Chromium on private X11, one worker, and a fresh disposable copy of the same heavy SQLite seed (`21bd7ebf1032bff25d6a3f6ee5ef6fd16509f805bf79ebc2d471eb24771141b0`). The single base tab must have three different live feeds; the candidate must have exactly one elected live reader and five independently authenticated finite readers. All six must have enabled Pomodoro controls. The collector brings the first tab forward, lets each arm settle for 30 seconds, and then leaves it untouched for 600 seconds. Order is base/candidate, candidate/base, base/candidate under one protected heavy lock.
+
+CPU is the owner thread group's user and system time from `/proc/PID/stat`; 100% is one core. Runtime metadata, the executable and the process start ticks identify that exact owner. Per-thread voluntary and involuntary context switches are reported separately for matching TID/start-time pairs; threads created and destroyed between the two reads cannot be observed. Linux `sched_schedstats` was disabled: **actual wakeups are unavailable**, not inferred from requests or switches. The collector records started same-origin browser requests per tab, each continuing reader's lifetime, and owner RSS, PSS and private memory at 0, 1, …, 10 minutes. Browser and plugin-host processes are excluded.
+
+**All six observations passed** in Chromium 159.0.8154.6. No live response ended or restarted during any window. No same-origin request failed. Each candidate run delivered 2,993–2,995 finite snapshot responses while the leader did not poll. Although the harness brought the lock holder forward, Chromium reported `document.visibilityState === "visible"` on every page in every arm. This measures idle users with unsuppressed readers, not browser-suspended tabs or the effect of a hidden-tab backoff.
+
+| Owner or browser metric (median [min, max] across three runs) |           Base: one tab | Candidate: one leader + five followers |
+| ------------------------------------------------------------- | ----------------------: | -------------------------------------: |
+| Owner user + system CPU seconds over 600 s                    |       0.05 [0.05, 0.06] |                      0.92 [0.85, 1.02] |
+| Owner CPU as % of one core                                    | 0.0083 [0.0083, 0.0100] |                0.1533 [0.1417, 0.1700] |
+| Same-origin requests/min                                      |       2.20 [2.20, 2.30] |                302.68 [302.48, 302.68] |
+| Of those, snapshot requests/min                               |                       0 |                299.48 [299.28, 299.48] |
+| Voluntary thread switches over 600 s                          |          578 [571, 599] |                13,031 [13,030, 13,040] |
+| Involuntary thread switches over 600 s                        |             15 [12, 19] |                         317 [226, 346] |
+| Owner PSS at 10 min, MiB                                      | 29.813 [29.279, 29.857] |                30.457 [30.285, 31.436] |
+| Owner PSS change over 10 min, MiB                             | +1.927 [+1.004, +2.082] |                +0.090 [+0.062, +0.117] |
+
+The paired scenario differences were +0.1450 percentage points of one core [0.1317, 0.1617] and +300.48 requests/min [300.18, 300.48]. The request cost is real. Candidate private memory ended 64, 92 and 120 KiB above its starting values; minute-sampled private ranges (KiB) were 30,868–31,000, 31,084–31,176 and 32,056–32,228 respectively. From minute 5 to 10, candidate PSS changed by −0.051 to +0.066 MiB. No sustained minute-by-minute memory growth was detected over these windows; they cannot establish the absence of a long-term leak.
+
+**Decision:** retain the existing cadence. Owner CPU stayed below 0.17% of one core, but an idle visible follower generated about one request per second. We discussed bounded exponential backoff after unchanged pages in genuinely hidden tabs with AdvisorPerf. It would need immediate resync on foreground, and a bound on hidden reminder and leader-failover delays. These runs did not measure that workload. As the advisor noted, comparing unequal tab counts measures two deployment scenarios, not isolated per-follower CPU, a one-tab regression, browser energy use, or a reason to change hidden polling.
+
+Receipts: `~/.cache/junban-overnight/EventStream/paired-idle-results.JGInT1/`. `receipts.sha256` SHA-256 `ac7b739c8a12b432e29adea439ada3a14af90e6c41d10ab01b3ae5667e4ccf5b` covers all six before/after scheduler snapshots, per-tab counters, minute memory series, host conditions, runner logs and input identities. `summary.txt` SHA-256 `427c64fc0f0bb2c191534edd7ae995f67a266452acb603ce2e48e3c85e86161d`. Reproduce with `junban-heavy env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET GDK_BACKEND=x11 ~/.cache/junban-overnight/EventStream/paired-idle/run.sh`; it verifies the two release binary and web manifest hashes before launching either arm.
+
+AdvisorPerf independently checked all six 600-second receipts and signed off on this scenario comparison for `20bc1b2`. No product change resulted. The sign-off is not a verdict on the separate frozen memory gate.

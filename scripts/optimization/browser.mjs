@@ -77,7 +77,24 @@ try {
   async function measure(name, fn) {
     journey = name;
     const start = performance.now();
-    await fn();
+    try {
+      await fn();
+    } catch (error) {
+      // Diagnose the real UI state, not secrets, form values, tokens or response bodies.
+      const shell = await page.evaluate(() => ({
+        path: location.pathname,
+        viewport: [innerWidth, innerHeight],
+        headings: [...document.querySelectorAll("h1")].map((el) => el.textContent),
+        dialogs: [...document.querySelectorAll('[role="dialog"]')].map((el) =>
+          el.getAttribute("aria-label"),
+        ),
+        navVisible: [...document.querySelectorAll("aside")].some(
+          (el) => el.getBoundingClientRect().width > 0,
+        ),
+      }));
+      console.error(JSON.stringify({ journey, shell, recent: requests.slice(-8) }));
+      throw error;
+    }
     readings[name] = performance.now() - start;
   }
   checkpoint("ready");

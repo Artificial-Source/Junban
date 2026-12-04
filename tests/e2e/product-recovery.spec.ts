@@ -37,6 +37,9 @@ test("resolving a competing title edit keeps my unrelated priority and the other
   ).toBeEnabled();
   const second = await context.newPage();
   await second.goto(url);
+  await expect(
+    second.getByTestId("plugin-status-bar").getByRole("button", { name: "Start", exact: true }),
+  ).toBeEnabled();
   const title = page.getByRole("textbox", { name: "Task title" });
   const remoteTitle = second.getByRole("textbox", { name: "Task title" });
   await expect(title).toHaveValue("Book the meeting room");

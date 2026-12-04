@@ -636,6 +636,18 @@ def run_sample(
         )
         warm = memory_snapshot(unit_name, server, "warm")
         db_sizes = sqlite_size_bytes(profile_dir)
+        # Only on a budget miss, after all frozen Phase 1 measurements. These
+        # cgroup charges are not heap/PSS and never enter the budget decision.
+        if (warm["cgroup_current_bytes"] > WARM_MEMORY_CEILING_MIB * 1024**2
+                or warm["cgroup_peak_bytes"] > PEAK_MEMORY_CEILING_MIB * 1024**2):
+            try:
+                stat = (cgroup_path(f"{unit_name}.service") / "memory.stat").read_text()
+                warm["post_checkpoint_memory_stat_bytes"] = {
+                    key: int(value) for key, value in (line.split() for line in stat.splitlines())
+                    if key in {"anon", "file", "kernel"}
+                }
+            except (BenchError, OSError, ValueError) as error:
+                warm["post_checkpoint_memory_stat_unavailable"] = str(error)
         stop_server(unit_name, profile_dir)
         started = False
         shutil.rmtree(profile_dir)
@@ -2746,8 +2758,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Validate protocol constants/argument defaults and exit",
     )
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--repo-root", type=Path, help="Checkout owning the optimized artifacts (default: this checkout)")
     args = parser.parse_args(argv)
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = args.repo_root.resolve() if args.repo_root else Path(__file__).resolve().parent.parent
 
     if args.self_check:
         try:
@@ -2790,7 +2803,7 @@ def main(argv: list[str] | None = None) -> int:
             "temporal": "junban-temporal-",
             "phase4": "junban-phase4-",
         }.get(args.mode, "junban-bench-")
-        work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir="/tmp"))
+        work_root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id}-", dir=os.environ.get("TMPDIR", "/tmp")))
         os.chmod(work_root, 0o700)
         samples: list[dict[str, Any]] = []
         try:

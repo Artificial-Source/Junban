@@ -3153,7 +3153,7 @@ def run_idle_host_owner_controls(
     return controls
 
 
-_EVIDENCE_PATH_FLAGS = frozenset({"--server", "--cli", "--mcp", "--web-dir", "--output"})
+_EVIDENCE_PATH_FLAGS = frozenset({"--server", "--cli", "--mcp", "--web-dir", "--output", "--repo-root"})
 
 
 def sanitize_evidence_argv(argv: list[str]) -> list[str]:
@@ -3840,9 +3840,12 @@ def main(argv: list[str] | None = None) -> int:
             "Non-authoritative (--quick/--skip-memory) runs cannot accept."
         ),
     )
+    parser.add_argument("--repo-root", type=Path, help="Checkout owning the optimized artifacts (default: this checkout)")
     args = parser.parse_args(argv)
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = args.repo_root.resolve() if args.repo_root else Path(__file__).resolve().parent.parent
 
+    if args.build and args.repo_root and Path.cwd() != repo_root:
+        parser.error("--build with --repo-root must be invoked from the artifact checkout")
     if args.self_check:
         try:
             self_check()
@@ -3889,7 +3892,7 @@ def main(argv: list[str] | None = None) -> int:
             raise BenchError("--quick requires an explicit --output path (never default evidence)")
 
         run_id = uuid.uuid4().hex[:12]
-        work_root = Path(tempfile.mkdtemp(prefix=f"junban-p5-auto-{run_id}-", dir="/tmp"))
+        work_root = Path(tempfile.mkdtemp(prefix=f"junban-p5-auto-{run_id}-", dir=os.environ.get("TMPDIR", "/tmp")))
         os.chmod(work_root, 0o700)
         sections: dict[str, Any] = {}
         try:

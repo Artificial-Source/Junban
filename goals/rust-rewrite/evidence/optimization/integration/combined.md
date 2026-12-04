@@ -36,3 +36,26 @@ Five alternating pairs of real deb installations, each with a fresh copy of the 
 | Quick Capture action (ms) | 652.1 [631.3, 660.1] | 630.0 [592.9, 651.9] | −18.2 [−67.2, −0.18] |
 
 Neither first usable time, CPU use nor whole-tree PSS showed a consistent improvement. All pairs had fewer voluntary switches and slightly quicker tray/capture actions, but switches are not scheduler wakeups or energy. Wakeup counts are unavailable because the measured thread inventory changed. The 6.52 s final launch is retained. These installed heavy-workspace values are not the frozen private-GPU, two-task, main-only acceptance gate. Raw `~/.cache/junban-overnight/OptLead/jfinal-installed-heavy/desktop.json` SHA-256 `b5d2089478fdcd7e361e4ce4eee8f71d99182c562199ff1e387df89f0355038f`.
+
+## Browser behavior, appearance and accessibility
+
+The unchanged signed-Pomodoro regression passed on the frozen combined server, plugin host and production renderer: both Chromium and WebKitGTK saved and resolved competing edits with two tabs. Small workspace 2/2 (17.5 s); heavy workspace 2/2 (14.6 s). `OptLead/combined-browser/summary.json` SHA-256 `364d11274aeaf5e3bc76951ec45f5f31a2bbeff9ecd6959332e3be6e2de9bab3`, binding both logs to the package's build receipt.
+
+Fourteen pairs compared Search and Board on both production releases. All eight equivalent states (Search dialog, narrow Search page, wide and narrow Board in each engine) were byte-for-byte identical. Six post-interaction states changed where the previously incorrect behavior was fixed; **four exceed the unchanged 1% pixel tolerance**. No existing baseline was updated.
+
+| Corrected state | Chromium changed pixels (%) | WebKitGTK changed pixels (%) |
+|---|---:|---:|
+| Clear Search via keyboard: cleared value, focus on textbox instead of stale query and lost focus | 19,081 (1.472%) | 19,120 (1.475%) |
+| Wide Board: cancelled drag then unrelated drop, card remains in its persisted lane | 8,117 (1.014%) | 8,402 (1.036%) |
+| Narrow Board: same cancelled/drop case | 243 (0.102%) | 243 (0.097%) |
+
+These are functional corrections that exceed the 1% tolerance, **not pixel parity**. No visual exception or baseline update is needed for the eight unchanged states. The original lossless captures and all six original pixel-difference images are retained in [visual/](visual/).
+
+| Surface | Before | After | Difference |
+|---|---|---|---|
+| Chromium: Clear | [Before](visual/chromium-1440-clear-base.png) | [After](visual/chromium-1440-clear-final.png) | [Pixels](visual/chromium-1440-clear-final-diff.png) |
+| WebKitGTK: Clear | [Before](visual/webkit-1440-clear-base.png) | [After](visual/webkit-1440-clear-final.png) | [Pixels](visual/webkit-1440-clear-final-diff.png) |
+| Chromium: cancelled drop | [Before](visual/chromium-1440-cancelled-drop-base.png) | [After](visual/chromium-1440-cancelled-drop-final.png) | [Pixels](visual/chromium-1440-cancelled-drop-final-diff.png) |
+| WebKitGTK: cancelled drop | [Before](visual/webkit-1440-cancelled-drop-base.png) | [After](visual/webkit-1440-cancelled-drop-final.png) | [Pixels](visual/webkit-1440-cancelled-drop-final-diff.png) |
+
+The Board test dispatches the browser drag events, then checks the owner's stored lane; it does not establish an OS drag gesture. Scoped axe reported a critical `aria-required-children` finding after Clear on the baseline in each engine (one repeated finding, not two distinct bugs). No violations were observed in the final 14 captures; six incomplete-rule observations remain. This is not whole-app accessibility certification or evidence the renderer is leak-free. AdvisorTests verified 28 PNG digests and both regression logs. Under `~/.cache/junban-overnight/TestUi/final-surfaces/`: `comparison.json` SHA-256 `28f466079e7cb422a636aef61a33296c60df6e5972fb5fda8bfbe43d2a7a46ad`, `inputs.json` `ab68429cfbc90b97f5bca62522b2cd56cad92427766ae3479f152498ae144259`, `observations.json` `c32891b362c37a7e256f9b9287ae2c3aba4583dfae2acd51f6c9077ff9eb8df5`.

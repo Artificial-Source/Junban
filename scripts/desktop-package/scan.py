@@ -311,7 +311,7 @@ class Scanner:
                                                (b"\xfd7zXZ\0", ".xz", lzma.LZMAFile)):
                 if header.startswith(magic) or filename.endswith(extension):
                     self.archives += 1
-                    with (decoder(fileobj=stream) if decoder is gzip.GzipFile else decoder(stream)) as source:
+                    with (decoder(fileobj=stream, mode="rb") if decoder is gzip.GzipFile else decoder(stream, mode="rb")) as source:
                         child = filename.removesuffix(extension) if filename.endswith(extension) else "decoded"
                         self.nested(source, f"{label}!{child}", depth + 1)
                     return

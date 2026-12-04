@@ -4,23 +4,21 @@ import { randomUUID } from "node:crypto";
 import type { MutationResponse, TaskListResponse } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
-const test = base.extend<{ owner: ServerContext; primary: string }>({
+const test = base.extend<{ primary: string }>({
   // Desktop Safari emulates macOS even on Linux; ControlOrMeta follows the runner OS.
-  primary: async ({ browserName }, use) => use(browserName === "webkit" ? "Meta" : "ControlOrMeta"),
-  owner: async ({}, use) => {
-    const owner = await startServer({
-      seed: false,
-      heavyPersona: process.env.JUNBAN_HEAVY_PERSONA,
-    });
-    try {
-      await use(owner);
-    } finally {
-      await owner.cleanup();
-    }
-  },
+  primary: async ({ browserName }, runTest) =>
+    runTest(browserName === "webkit" ? "Meta" : "ControlOrMeta"),
 });
 
-async function create(owner: ServerContext, path: string, body: object) {
+let owner: ServerContext;
+test.beforeEach(async () => {
+  owner = await startServer({ seed: false, heavyPersona: process.env.JUNBAN_HEAVY_PERSONA });
+});
+test.afterEach(async () => {
+  await owner?.cleanup();
+});
+
+async function create(path: string, body: object) {
   const response = await fetch(`${owner.baseUrl}/api/v1/${path}`, {
     method: "POST",
     headers: {
@@ -37,11 +35,10 @@ async function create(owner: ServerContext, path: string, body: object) {
 }
 
 test("resolving a competing title edit keeps my unrelated priority and the other tab's title", async ({
-  owner,
   page,
   context,
 }) => {
-  const task = await create(owner, "tasks", { title: "Book the meeting room", priority: 4 });
+  const task = await create("tasks", { title: "Book the meeting room", priority: 4 });
   if (task?.resource_type !== "task") throw new Error("Expected a created task");
   const url = appUrlWithToken(owner.baseUrl, owner.token, `/tasks/${task.task.id}`);
   const second = await context.newPage();
@@ -71,14 +68,13 @@ test("resolving a competing title edit keeps my unrelated priority and the other
 });
 
 test("keyboard capture, Undo and Redo preserve the reviewed fields without changing its namesake", async ({
-  owner,
   page,
   primary,
 }) => {
   const title = "Approve binder proofs";
-  const project = await create(owner, "projects", { name: "Printshop", color: "#305581" });
-  const tag = await create(owner, "tags", { name: "presscheck", color: "#305581" });
-  const other = await create(owner, "tasks", { title, priority: 4 });
+  const project = await create("projects", { name: "Printshop", color: "#305581" });
+  const tag = await create("tags", { name: "presscheck", color: "#305581" });
+  const other = await create("tasks", { title, priority: 4 });
   if (
     project?.resource_type !== "project" ||
     tag?.resource_type !== "tag" ||
@@ -152,13 +148,12 @@ test("keyboard capture, Undo and Redo preserve the reviewed fields without chang
 });
 
 test("dragging from a named board column can be undone without moving the destination card", async ({
-  owner,
   page,
   primary,
 }) => {
   if (!process.env.JUNBAN_HEAVY_PERSONA) {
     // Small CI counterpart to the generated persona's populated Launch board.
-    const board = await create(owner, "projects", {
+    const board = await create("projects", {
       name: "Launch board",
       view: "board",
       color: "#305581",
@@ -168,9 +163,9 @@ test("dragging from a named board column can be undone without moving the destin
       ["Planned", "Prepare launch brief"],
       ["In progress", "Check launch dependencies"],
     ]) {
-      const section = await create(owner, "sections", { project_id: board.project.id, name });
+      const section = await create("sections", { project_id: board.project.id, name });
       if (section?.resource_type !== "section") throw new Error("Expected board column");
-      await create(owner, "tasks", {
+      await create("tasks", {
         project_id: board.project.id,
         section_id: section.section.id,
         title,
@@ -208,4 +203,36 @@ test("dragging from a named board column can be undone without moving the destin
   await expect(grip(planned, moved)).toBeVisible();
   await expect(grip(inProgress, neighbor)).toBeVisible();
   await expect(grip(inProgress, moved)).toHaveCount(0);
+});
+
+test("a search interrupted offline recovers the current query, not its previous result", async ({
+  page,
+  context,
+}) => {
+  const previous = "Order paper samples";
+  const current = "Ship the color proof";
+  await create("tasks", { title: previous });
+  await create("tasks", { title: current });
+  await page.goto(appUrlWithToken(owner.baseUrl, owner.token, "/search"));
+  const query = page.getByRole("combobox", { name: "Search tasks" });
+  await query.fill(previous);
+  await expect(page.getByRole("option", { name: previous })).toBeVisible();
+
+  await context.setOffline(true);
+  try {
+    await query.fill(current);
+    await expect(page.getByText("Could not search tasks.", { exact: true })).toBeVisible();
+    await expect(query).toHaveValue(current);
+    await query.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("option")).toHaveCount(0);
+  } finally {
+    await context.setOffline(false);
+  }
+  await page.getByRole("button", { name: "Retry", exact: true }).press("Space");
+  await expect(page.getByRole("option", { name: current })).toBeVisible();
+  await query.press("Enter");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Task title" })).toHaveValue(
+    current,
+  );
 });

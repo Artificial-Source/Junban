@@ -11,7 +11,7 @@ def spread(xs):
     return f'{median(xs):.2f} [{min(xs):.2f}, {max(xs):.2f}]'
 
 
-def summarize(root):
+def summarize(root, *, persona_filter=None, surface_filter=None):
     env = json.loads((root/'environment.json').read_text())
     revisions = [b['revision'] for b in env['builds']]
     if len(revisions) != len(set(revisions)) or len(revisions) not in (1, 2):
@@ -29,8 +29,13 @@ def summarize(root):
     print('| Persona | Surface | Metric | ' + ' | '.join(r[:10] for r in revisions)
           + (' | Paired change' if len(revisions)==2 else '') + ' |')
     print('|---' * (3+len(revisions)+int(len(revisions)==2)) + '|')
-    for persona in env['args']['persona']:
-        for surface in env['args']['surface']:
+    personas = env['args']['persona']
+    surfaces = env['args']['surface']
+    for requested, available in ((persona_filter, personas), (surface_filter, surfaces)):
+        if requested is not None and requested not in available:
+            raise ValueError(f'{requested} was not requested by the collector')
+    for persona in ([persona_filter] if persona_filter else personas):
+        for surface in ([surface_filter] if surface_filter else surfaces):
             groups = [seen[persona,surface,rev] for rev in revisions]
             if any(set(group) != set(range(1,count+1)) for group in groups):
                 raise ValueError(f'Incomplete {persona}/{surface}; refusing a partial table')
@@ -59,4 +64,7 @@ def summarize(root):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('campaign', type=Path)
-    summarize(p.parse_args().campaign)
+    p.add_argument('--persona', help='report only this complete persona cohort')
+    p.add_argument('--surface', help='report only this complete surface cohort')
+    args = p.parse_args()
+    summarize(args.campaign, persona_filter=args.persona, surface_filter=args.surface)

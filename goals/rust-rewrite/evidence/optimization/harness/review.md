@@ -23,6 +23,8 @@ The private Xvfb test used the same optimized `d5537aa48752b25c89774869b9fbe8e07
 
 \* Surviving endpoint TIDs only; the native scheduler wakeup counts were unavailable, **not zero**. Two seconds is only a wiring check for the full 600-second idle. The installed owner, WebKit network and content processes were all present. Final capture submission/readback and private-session teardown succeeded. Raw: `~/.cache/junban-overnight/OptHarness/desktop-smoke/desktop.json`, SHA-256 `89191d01c3a87a52c1515ec2fab413e611764a2a2ce986be918751b481f39a21`. Different values for the identical package are not a speedup.
 
+One additional quick launch loaded the **heavy persona** (5,000 pending, 20,000 completed). Its installed plugin host stayed present in the measured tree across the two-second idle. The Today/input and capture save/readback observations completed: 3,882.79 ms to observed Today, 414,216,192 B settled tree PSS, 170.85 ms tray restore and 807.01 ms capture open. This single launch is not a comparison. Raw: `~/.cache/junban-overnight/OptHarness/desktop-heavy-smoke/desktop.json`, SHA-256 `08e2e2e279189f097c32eedda903ae100119fd04b9cead3ee4025bbb749e9072`. All four private install prefixes from the two persona smokes and the gate invocation were removed.
+
 All six frozen quick drivers completed on the same revision and produced raw reports. The orchestrator returned **1**, correctly rejecting two observed budget misses even though all six individual quick drivers exited zero. These are not authoritative samples:
 
 | Gate | Quick result | Observation |

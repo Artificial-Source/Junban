@@ -1,3 +1,5 @@
+//! Exercise planning with saved preferences and reservations in distinct timezones.
+
 use super::*;
 
 async fn patch(context: &TestContext, payload: Value) -> Response {

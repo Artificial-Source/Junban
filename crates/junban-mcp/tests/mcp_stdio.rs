@@ -1,4 +1,4 @@
-//! Real stdio MCP protocol tests for Wave 3 tools/resources/prompts lifecycle.
+//! Real stdio MCP protocol tests for tools/resources/prompts lifecycle.
 
 use std::{
     fs,

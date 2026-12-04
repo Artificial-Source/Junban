@@ -1,4 +1,4 @@
-//! Storage integration coverage for Phase 2 repository behavior.
+//! Storage integration coverage for repository behavior.
 
 use std::{fs, path::PathBuf};
 

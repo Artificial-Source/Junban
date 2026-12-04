@@ -1,4 +1,4 @@
-//! Wave 4c cloud speech route, CSP, OpenAPI, and lifecycle API regressions.
+//! Cloud speech route, CSP, OpenAPI, and lifecycle API regressions.
 
 use super::*;
 

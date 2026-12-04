@@ -1,3 +1,6 @@
+//! Hash exact canonical permission scopes and check that grants are a subset
+//! of the package request; never widen a grant by normalization.
+
 use sha2::{Digest, Sha256};
 
 use crate::{

@@ -1,4 +1,4 @@
-//! Phase 3 pure temporal domain coverage: recurrence matrix, reminders, blocks, planning.
+//! Pure temporal domain coverage: recurrence matrix, reminders, blocks, planning.
 
 use jiff::civil::{Date, Time, date};
 use junban_domain::{

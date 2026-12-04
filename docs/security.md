@@ -1,6 +1,6 @@
 # Security
 
-Security implementation lands with the phases that introduce each surface. This document states the standing posture so later work stays aligned.
+These are the trust boundaries for the hosted server, desktop and optional subsystems.
 
 ## Standing rules
 
@@ -72,7 +72,7 @@ Before compilation, the child revalidates actual imports against the exact runti
 
 Each plugin has a limited retained Store/instance. Calls reset finite profile-specific fuel and an epoch deadline. Watchdogs own the frozen 1-second command/lifecycle/UI deadline or 250-millisecond event/render/validation/resync deadline; the parent owns the exact 30-second synchronous compile/load deadline and kills/reaps the whole child on expiry. Trap, fuel, interruption, limit failure, invalid/oversized output, cancellation, and abort destroy the failed Store before terminal acknowledgement and permit only a clean re-instantiation. Memory, tables/instances, stack, host resources, IPC/callback copies, output, stderr, and guest logs are bounded. Stable errors never return Wasmtime trap strings, guest stderr, callback bodies, package bytes, credentials, or private paths.
 
-Server callback adapters, not the guest or child, are the product capability authority. They recheck current lifecycle fences and grants before bounded task/project/tag queries, validated AppService effects, isolated KV/settings, logs, pinned public-IPv4 HTTPS, clock, and service calls. Plugins never receive SQLite, profile paths, bearer tokens, signing material, or arbitrary application mutation bytes. The server exposes only operator-authorized package/trust/policy/grant/setting/lifecycle/registry/contribution routes; automation bearers are rejected even with every scope. The bundled registry and references are verified from public keys and exact content-addressed bytes. The browser renders bounded declarative trees and never executes plugin React, HTML, or JavaScript.
+Server callback adapters, not the guest or child, are the product capability authority. They recheck current lifecycle fences and grants before bounded task/project/tag queries, validated application-service effects, isolated KV/settings, logs, pinned public-IPv4 HTTPS, clock, and service calls. Plugins never receive SQLite, profile paths, bearer tokens, signing material, or arbitrary application mutation bytes. The server exposes only operator-authorized package/trust/policy/grant/setting/lifecycle/registry/contribution routes; automation bearers are rejected even with every scope. The bundled registry and references are verified from public keys and exact content-addressed bytes. The browser renders bounded declarative trees and never executes plugin React, HTML, or JavaScript.
 
 Restore drains and reaps the runtime, disables restored plugins, advances activation fences, requires package re-verification and event resync, and never replays pre-restore hooks. Uninstall commits authority deletion before removing only unreferenced package/cache objects. Complete backups exclude package/cache files and signing material. Operational and author guidance: [`plugins.md`](plugins.md).
 

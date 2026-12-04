@@ -1,3 +1,6 @@
+//! Expose a reproducible fingerprint of the SDK linked into the product without
+//! constructing a guest engine or initializing optional services.
+
 use std::marker::PhantomData;
 
 use ed25519_dalek::SigningKey;

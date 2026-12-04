@@ -1,4 +1,4 @@
-//! Load and write helpers for Phase 2 entities.
+//! Map persistent task and catalog rows to validated domain values and back.
 
 use jiff::{Timestamp, civil::Date, civil::Time};
 use junban_app::RepositoryError;

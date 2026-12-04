@@ -1,3 +1,6 @@
+//! Handle-based Windows file publication for private exports; preserve exclusive
+//! staging and destination identity across rename and cleanup.
+
 use std::{
     fs::{File, OpenOptions},
     io,

@@ -1,5 +1,5 @@
 /**
- * Explicit Phase 6 visual fixture gate.
+ * Explicit visual fixture gate.
  * Activated only by `visual-fixture=phase-6` + allowlisted `scene` id.
  * Outside this query, every helper returns null and must not change behavior.
  */

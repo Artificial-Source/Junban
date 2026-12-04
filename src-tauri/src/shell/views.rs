@@ -1,3 +1,6 @@
+//! Create and navigate webviews within their assigned document and loopback
+//! origin. A window label alone is not authority for native actions.
+
 use super::{Desktop, Launch, Session};
 use std::{
     io,

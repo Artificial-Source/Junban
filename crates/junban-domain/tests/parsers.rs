@@ -1,4 +1,4 @@
-//! Golden and small property-style coverage for Phase 2 pure parsers.
+//! Golden and small property-style coverage for pure parsers.
 
 use jiff::civil::{Date, Weekday, date};
 use junban_domain::{

@@ -1,4 +1,4 @@
-//! Frozen provider transport bounds from the Phase 6 contract.
+//! Shared request and response limits keep provider adapters within the same resource budget.
 
 use std::time::Duration;
 

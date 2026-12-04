@@ -1,3 +1,5 @@
+//! Run the plugin child on its private pipes; keep diagnostics off protocol stdout.
+
 use std::io;
 
 fn main() {

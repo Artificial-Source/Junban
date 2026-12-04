@@ -1,5 +1,5 @@
 /**
- * Query-scoped Phase 7 visual scene harness.
+ * Query-scoped visual scene harness.
  * Activated solely by visual-fixture=phase-7&scene=<id>. Offline, fixed clock.
  */
 

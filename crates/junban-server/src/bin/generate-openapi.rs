@@ -1,3 +1,5 @@
+//! Emit the server’s OpenAPI contract for frontend generation and drift checks.
+
 use std::{env, fs, io, path::PathBuf};
 
 fn main() -> io::Result<()> {

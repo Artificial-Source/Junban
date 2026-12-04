@@ -1,5 +1,5 @@
 /**
- * Phase 2 TaskList with multiselect support and optional drag-and-drop reorder.
+ * TaskList with multiselect support and optional drag-and-drop reorder.
  */
 import { useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { ClipboardList } from "lucide-react";

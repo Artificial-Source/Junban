@@ -1,5 +1,5 @@
 /**
- * Browser/cloud voice surface (Wave 4f).
+ * Browser/cloud voice surface.
  *
  * Does not statically import local engine packages. VAD loads only through the
  * lazy `./local` boundary after an explicit Start Call gesture.

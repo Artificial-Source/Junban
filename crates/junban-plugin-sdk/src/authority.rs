@@ -1,3 +1,6 @@
+//! Map WIT imports, declarations and returned effects to the permission each requires.
+//! Declaring an import does not confer the operator’s grant.
+
 use crate::manifest::{Capability, SurfaceKind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

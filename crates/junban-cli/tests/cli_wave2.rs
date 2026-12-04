@@ -1,4 +1,4 @@
-//! Process-level Wave 2 CLI catalog and ergonomic command tests.
+//! Process-level CLI catalog and ergonomic command tests.
 
 use std::{
     fs,

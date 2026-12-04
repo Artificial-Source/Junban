@@ -1,5 +1,5 @@
 /**
- * Phase 6 Wave 5 real local-voice acceptance runner.
+ * Real local-voice acceptance runner.
  *
  * Dynamically imported only by the allowlisted acceptance root. Uses the same
  * download/verify/worker clients as production Settings and AI voice paths.

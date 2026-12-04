@@ -1,3 +1,6 @@
+//! Generate matching owner and child Rust message bodies from pinned WIT so
+//! the two sides cannot silently drift to different wire shapes.
+
 use std::{
     env, fmt,
     fmt::Write as _,

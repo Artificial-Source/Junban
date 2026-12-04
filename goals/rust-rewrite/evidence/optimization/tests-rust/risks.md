@@ -10,8 +10,25 @@ These are priorities, not a ranking by line count. A line covered by a successfu
 | 4        | **Server and plugin authority.** `tests_api/stream_authority.rs` covers operator rotation, host removal, scoped revocation and in-flight stream buffers. The plugin SDK, process-host and containment tests already exercise grants, revocation boundaries, timeout and isolation. | Keep those lifecycle checks rather than adding assertion-only permission tables. Coverage is not a security audit or a test of a real Tailnet identity provider. OS-specific confinement needs native runners.                                                                                                                                                                                                                                                       |
 | 5        | **Other CLI/MCP, AI and shell behavior.** Existing stdio coverage includes scope filtering, cancellation, output confinement and EOF; CLI covers bounded input and ambiguous writes. Native shell coverage includes failed downloads and already-occupied backup names.            | Count Rust code separately from UI, external provider, package-install and locked-seat testing. The candidate cases above exercise user-visible state rather than number of registered commands.                                                                                                                                                                                                                                                                     |
 
+**Two temporal regressions reproduced on the original source:** a large accepted recurrence rule panicked in Jiff while constructing the span, before Junban's checked date addition could report validation; shifting a deadline past the supported instant range reported `remind_at`, even when the task had no reminder. The fixes use fallible span construction and associate the error with the actual absolute field. The new regression tests failed for those reasons against the unmodified domain code: `recurrence-red.log` (SHA-256 `4cf44541063972b200d177fb73a5dc42dc5b6ed30f1502ab5c09e13d4024050b`).
+
 ## Real-data check
 
 A private copy of the stopped light persona (seed 739; 200 pending, 40 completed) was opened by the release CLI. Export JSON, save a complete backup, add a Unicode-titled task, restore, then export JSON again in a fresh process. All 240 portable task entries returned; both exports were byte-identical (`1f08c314d06235a78aeb5850d7baeea3e753d775acdad045a57445146f4a09d7`), the old head revision returned, and the event epoch changed. This checks the copy/restore workflow, not performance or complete equality of every database table.
 
 Raw files are under `~/.cache/junban-overnight/TestRust/`. The input DB SHA-256 was `07434454be51e41d4176634617f1a5bc89ff804d3d9cad8189b391a839532334` per the persona manifest. The CLI used for the reproduction/rehearsal had SHA-256 `2fca016508ef718afa8b28b47396657a3866a8413575908fcea2a96cffe5edd3`. The failing native JSON preview in `red-preview.json` changed a note from `"    let x = 1;\n\n"` to `"let x = 1;"` and removed both surrounding spaces from the exported title in `roundtrip.json`.
+
+## Candidate verification
+
+**Pass: 29 focused tests, zero failures and no ignored cases among those selected.** These ran against the changed worktree with `junban-heavy cargo test --locked` and a fresh, private `CARGO_TARGET_DIR`, separate from the baseline coverage build. An earlier attempt to share a target directory across the base archive and the changed checkout reused the base test executable without recompilation; that attempt is not a candidate check.
+
+| `cargo test --locked` selection                                                                        |    Result |
+| ------------------------------------------------------------------------------------------------------ | --------: |
+| `-p junban-domain --test temporal`                                                                     | 24 passed |
+| `-p junban-domain --lib unmarked_json_task_lists_keep_their_existing_whitespace_normalization`         |  1 passed |
+| `-p junban-storage --lib transfer_paged_native_exports_reimport_lossless_text_and_tags`                |  1 passed |
+| `-p junban-storage --lib restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts`           |  1 passed |
+| `-p junban-cli --test cli_wave2 two_scripts_editing_the_same_revision_commit_only_the_winners_title`   |  1 passed |
+| `-p junban-mcp --test mcp_stdio desktop_owner_and_discovered_mcp_share_mutations_at_the_same_revision` |  1 passed |
+
+Raw `~/.cache/junban-overnight/TestRust/green-slice.log` SHA-256 `1129d6ef7f004ba1c15822220141d1863ba38356ffb686a56ba01d1d39402a59`; command script `green-slice.sh` SHA-256 `dad2a0f532557b2e8e14e808a80036ae05b47bf8878b06133b7b37cac2408faa`. The 1,496-test coverage run was on the base only; cross-platform candidate CI is a separate gate.

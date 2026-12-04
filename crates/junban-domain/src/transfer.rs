@@ -1879,6 +1879,15 @@ mod tests {
     }
 
     #[test]
+    fn unmarked_json_task_lists_keep_their_existing_whitespace_normalization() {
+        let preview =
+            parse_json_transfer(r#"[{"title":"  Weekly review ","description":"  notes\n"}]"#)
+                .unwrap();
+        assert_eq!(preview.drafts[0].title, "Weekly review");
+        assert_eq!(preview.drafts[0].description.as_deref(), Some("notes"));
+    }
+
+    #[test]
     fn csv_requires_exact_header_and_quotes() {
         let input = "title,description,priority,due_date,project,tags\n\"Hello, world\",,2,2026-01-02,Inbox,\"x,y\"\n";
         let preview = parse_csv_transfer(input).unwrap();

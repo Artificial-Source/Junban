@@ -1,3 +1,6 @@
+//! Verify package, manifest and component inspection against real encoded
+//! artifacts without executing a guest.
+
 use std::io::Cursor;
 
 use super::*;

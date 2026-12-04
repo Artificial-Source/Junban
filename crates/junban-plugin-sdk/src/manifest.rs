@@ -1,3 +1,6 @@
+//! The signed runtime manifest describes an exact component and bounded declarations.
+//! Validate it before using declarations as inputs to permission checks.
+
 use std::{collections::BTreeSet, net::IpAddr, str::FromStr};
 
 use semver::{Version, VersionReq};

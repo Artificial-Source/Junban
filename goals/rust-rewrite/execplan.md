@@ -4,6 +4,8 @@ This ExecPlan is the live authority for rebuilding Junban around a Rust applicat
 
 **Status:** approved by the user on 2026-07-28 and expanded with an evidence-driven Phase 10 on 2026-07-29. Phases 0 through 7 are complete. Phase 7 delivers signed capability-limited portable plugins, the isolated on-demand host, operator contracts, preserved Extensions UI, three offline references, and accepted cross-platform/dogfood/performance evidence. All named Phase 7 findings are closed or explicitly disposed; the single-squash exact-head CI publication gate passed. Phases 8–10 remain open.
 
+**Active measurement campaign (December 2026):** compare the same private, API-generated light, heavy, and extreme profiles across release hosted, desktop, CLI, and MCP surfaces. Retain only measured improvements that preserve visible behavior and the frozen gates. The offline Piper removal is separately approved. [Workload definitions and commands](../../docs/performance.md#comparing-everyday-workflows) describe the synthetic data and the limits of the evidence.
+
 ## Purpose and user-visible outcome
 
 Junban will remain the same local-first task manager visually and functionally, but its shipped runtime will no longer depend on Node.js. The primary result is a small, fast native Rust server for Tailnet/web use. The same Rust domain and storage authority will also power the Tauri desktop app, native CLI, MCP server, AI orchestration, reminders, backup/restore, and portable plugin host.

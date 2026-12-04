@@ -1,3 +1,6 @@
+//! Stream a staged artifact while retaining its file, cleanup and admission
+//! permit for the response body’s lifetime.
+
 use std::{
     io,
     pin::Pin,

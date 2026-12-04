@@ -1,5 +1,5 @@
 /**
- * Display helpers for Phase 3 planning / weekly-review / nudge facts.
+ * Display helpers for planning / weekly-review / nudge facts.
  * Pure formatting only — server responses remain authoritative.
  */
 

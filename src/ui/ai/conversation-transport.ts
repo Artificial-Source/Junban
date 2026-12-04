@@ -1,6 +1,6 @@
 /**
  * Narrow transport surface for useAiConversation.
- * Defaults to Wave 4b modules; tests inject deterministic fakes.
+ * Live conversations use HTTP; tests can supply deterministic responses.
  */
 
 import {

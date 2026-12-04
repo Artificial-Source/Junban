@@ -1,5 +1,5 @@
 /**
- * Phase 6 Voice Settings visual fixture — legacy presentation shape.
+ * Voice Settings visual fixture — legacy presentation shape.
  * No microphone, network, model, or credential side effects.
  */
 

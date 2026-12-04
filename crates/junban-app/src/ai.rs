@@ -1,4 +1,4 @@
-//! App-owned AI request, cursor, and secret-input types for Wave 3 service wiring.
+//! Application-owned AI requests, cursors and secret inputs.
 //!
 //! Raw provider/speech secret bytes stay in [`AiSecretBytes`] only. They never enter
 //! domain settings, event payloads, receipts, Debug output, or error strings.

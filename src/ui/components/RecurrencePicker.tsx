@@ -1,6 +1,6 @@
 /**
  * Compact recurrence picker matching the legacy control.
- * Values use the Phase 2/3 canonical grammar only.
+ * Values use the canonical grammar only.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { everyNRule, formatRecurrenceLabel, RECURRENCE_PRESETS } from "../lib/recurrence";

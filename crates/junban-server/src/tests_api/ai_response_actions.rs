@@ -1,4 +1,4 @@
-//! Wave 3g daily briefing and response-action API regressions.
+//! Daily briefing and response-action API regressions.
 
 use super::*;
 

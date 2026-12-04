@@ -3,15 +3,16 @@
 //! Catalog entries bind to checked OpenAPI operation IDs. Input schemas are
 //! self-contained JSON Schema objects resolved from the OpenAPI document.
 //! Operator-only recovery/security operations are included for CLI use and
-//! filtered out of routine MCP tool lists by the MCP adapter (Wave 3).
+//! excluded from MCP discovery and execution.
 
 pub mod openapi;
+mod operations;
 pub mod wrappers;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use std::sync::{Arc, LazyLock};
 
 use junban_server::{AutomationScope, RouteAccess, classified_routes};
@@ -21,6 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::error::CliError;
 
 pub use openapi::OPENAPI_JSON;
+use operations::EXCLUDED_OPERATION_IDS;
 pub use wrappers::{
     WRAPPER_OUTPUT_PATH, WRAPPER_WRITE_TOKEN, confirm_field_name, validate_wrapper_input,
 };
@@ -30,94 +32,6 @@ pub const CATALOG_VERSION: u32 = 1;
 
 /// Maximum JSON input bytes accepted by generic tool calls and ergonomic assemblers.
 pub const MAX_TOOL_INPUT_BYTES: usize = 8 * 1024 * 1024;
-
-/// Operations intentionally absent from the automation catalog.
-const EXCLUDED_OPERATION_IDS: &[&str] = &[
-    "health",
-    "events",
-    "reminder_events",
-    // Task row action, not an automation tool.
-    "duplicate_task",
-    // Renderer-only backup, task extraction and recurrence previews.
-    "validate_backup",
-    "preview_task_recurrence",
-    "preview_extracted_tasks",
-    "preview_schedule",
-    // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
-    "get_principal",
-    // Reminder delivery control plane (operator process ownership, not user automation).
-    "acquire_reminder_lease",
-    "renew_reminder_lease",
-    "release_reminder_lease",
-    "claim_due_reminders",
-    "settle_reminder_delivered",
-    "settle_reminder_failed",
-    "mark_owner_lost_reminders",
-    // Phase 6 operator-only AI and voice APIs remain outside the frozen 87-tool catalog.
-    "list_ai_providers",
-    "get_ai_config",
-    "put_ai_config",
-    "delete_ai_config",
-    "put_ai_credential",
-    "delete_ai_credential",
-    "discover_ai_provider_models",
-    "lm_studio_model_action",
-    "list_ai_sessions",
-    "create_ai_session",
-    "get_ai_session",
-    "patch_ai_session",
-    "delete_ai_session",
-    "list_ai_messages",
-    "create_ai_response",
-    "create_ai_daily_briefing",
-    "edit_ai_response",
-    "retry_ai_response",
-    "regenerate_ai_response",
-    "cancel_ai_run",
-    "get_ai_approval",
-    "approve_ai_approval",
-    "reject_ai_approval",
-    "clear_ai_session",
-    "list_ai_memories",
-    "create_ai_memory",
-    "get_ai_memory",
-    "patch_ai_memory",
-    "delete_ai_memory",
-    "create_voice_transcription",
-    "create_voice_speech",
-    // Phase 7 plugin administration and invocation are operator-only surfaces,
-    // not generic CLI/MCP automation tools.
-    "list_plugins",
-    "list_plugin_registry",
-    "get_plugin_registry_entry",
-    "install_plugin_registry_entry",
-    "get_plugin",
-    "inspect_plugin_package",
-    "install_plugin_package",
-    "enable_plugin",
-    "disable_plugin",
-    "retry_plugin",
-    "uninstall_plugin",
-    "list_plugin_publishers",
-    "trust_plugin_publisher",
-    "revoke_plugin_publisher",
-    "get_plugin_community_policy",
-    "set_plugin_community_policy",
-    "list_plugin_grants",
-    "replace_plugin_grants",
-    "revoke_plugin_grants",
-    "list_plugin_settings",
-    "set_plugin_setting",
-    "delete_plugin_setting",
-    "list_plugin_contributions",
-    "plugin_contribution_events",
-    "render_plugin_surface",
-    "invoke_plugin_command",
-    "invoke_plugin_surface_action",
-    // Raw automation secrets are accepted only by the reviewed `auth create
-    // --write-token` ambiguity protocol, never by generic tool input.
-    "create_automation_credential",
-];
 
 /// HTTP timeout class for a catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -247,6 +161,8 @@ pub struct ExecutionMapping {
     pub body_mode: BodyMode,
     pub response_mode: ResponseMode,
     pub wrapper: Option<WrapperKind>,
+    pub timeout_class: TimeoutClass,
+    pub confirm_value: Option<&'static str>,
     /// Never automatically retry this mutation (restore).
     pub never_retry: bool,
 }
@@ -323,20 +239,8 @@ pub fn catalog() -> &'static ToolCatalog {
 /// Fallible builder used by tests and the lazy catalog initializer.
 pub fn build_catalog() -> Result<ToolCatalog, String> {
     let doc = openapi::parse_openapi()?;
-    let mut tools = Vec::new();
-    let mut seen_names = BTreeSet::new();
-    let mut seen_operation_ids = BTreeSet::new();
-    let mut openapi_ops: BTreeMap<String, openapi::OpenApiOperation> = BTreeMap::new();
-
-    for operation in openapi::iter_operations(&doc, EXCLUDED_OPERATION_IDS)? {
-        if !seen_operation_ids.insert(operation.operation_id.clone()) {
-            return Err(format!(
-                "duplicate OpenAPI operationId '{}'",
-                operation.operation_id
-            ));
-        }
-        openapi_ops.insert(operation.operation_id.clone(), operation);
-    }
+    let operations = openapi::iter_operations(&doc, EXCLUDED_OPERATION_IDS)?;
+    let mut tools = Vec::with_capacity(operations.len());
 
     // Build route access index from the server classification table.
     let mut route_access: BTreeMap<(&'static str, &'static str), RouteAccess> = BTreeMap::new();
@@ -347,7 +251,8 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
     // Many mutations have the same OpenAPI response. Expand it once per wire
     // shape; wrapper-specific results (notably token rotation) must stay distinct.
     let mut output_schemas = HashMap::new();
-    for (operation_id, operation) in &openapi_ops {
+    for operation in &operations {
+        let operation_id = &operation.operation_id;
         let access = route_access
             .get(&(operation.method.as_str(), operation.path.as_str()))
             .copied()
@@ -398,19 +303,6 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
             }
         };
 
-        if !seen_names.insert(operation_id.clone()) {
-            return Err(format!("duplicate catalog tool name '{operation_id}'"));
-        }
-
-        let path_params = openapi::path_param_names(operation);
-        let query_params = openapi::query_param_names(operation);
-        // Leak static slices once per process for ExecutionMapping &'static fields.
-        let path_params_static = leak_str_slice(path_params);
-        let query_params_static = leak_str_slice(query_params);
-        let operation_id_static: &'static str = Box::leak(operation_id.clone().into_boxed_str());
-        let method_static: &'static str = Box::leak(operation.method.clone().into_boxed_str());
-        let path_static: &'static str = Box::leak(operation.path.clone().into_boxed_str());
-
         tools.push(ToolDefinition {
             name: operation_id.clone(),
             description: meta.description.to_owned(),
@@ -424,43 +316,9 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
                 destructive: meta.destructive,
                 idempotent: meta.idempotent,
             },
-            execution: ExecutionMapping {
-                operation_id: operation_id_static,
-                method: method_static,
-                path_template: path_static,
-                path_params: path_params_static,
-                query_params: query_params_static,
-                header_idempotency: operation.requires_idempotency,
-                body_mode: meta.body_mode,
-                response_mode: meta.response_mode,
-                wrapper: meta.wrapper,
-                never_retry: meta.never_retry,
-            },
+            execution: execution_mapping(operation_id, &meta)
+                .ok_or_else(|| format!("missing compiled route for '{operation_id}'"))?,
         });
-    }
-
-    tools.sort_by(|left, right| left.name.cmp(&right.name));
-
-    // Every non-excluded OpenAPI operation must be classified and present.
-    let catalog_ids: BTreeSet<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-    for operation_id in openapi_ops.keys() {
-        if !catalog_ids.contains(operation_id.as_str()) {
-            return Err(format!(
-                "approved OpenAPI operation '{operation_id}' missing from catalog"
-            ));
-        }
-    }
-
-    // Fail if classification table references an unknown non-excluded operation path
-    // that still appears in OpenAPI under a different id — covered by route match above.
-
-    // Fail closed on excluded leakage.
-    for excluded in EXCLUDED_OPERATION_IDS {
-        if catalog_ids.contains(excluded) {
-            return Err(format!(
-                "excluded operation '{excluded}' must not appear in the catalog"
-            ));
-        }
     }
 
     Ok(ToolCatalog {
@@ -469,12 +327,32 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
     })
 }
 
-fn leak_str_slice(values: Vec<String>) -> &'static [&'static str] {
-    let leaked: Vec<&'static str> = values
-        .into_iter()
-        .map(|value| Box::leak(value.into_boxed_str()) as &'static str)
-        .collect();
-    Box::leak(leaked.into_boxed_slice())
+/// One-shot commands need the wire mapping, not the discovery schemas for all tools.
+pub(crate) fn named_execution(name: &str) -> Result<ExecutionMapping, CliError> {
+    inventory_meta(name)
+        .and_then(|meta| execution_mapping(name, &meta))
+        .ok_or_else(|| CliError::usage("unknown_tool", format!("unknown tool '{name}'")))
+}
+
+fn execution_mapping(name: &str, meta: &InventoryMeta) -> Option<ExecutionMapping> {
+    let route =
+        |operation_id, method, path_template, path_params, query_params, header_idempotency| {
+            Some(ExecutionMapping {
+                operation_id,
+                method,
+                path_template,
+                path_params,
+                query_params,
+                header_idempotency,
+                body_mode: meta.body_mode,
+                response_mode: meta.response_mode,
+                wrapper: meta.wrapper,
+                timeout_class: meta.timeout_class,
+                confirm_value: meta.confirm_value,
+                never_retry: meta.never_retry,
+            })
+        };
+    include!(concat!(env!("OUT_DIR"), "/dispatch.rs"))
 }
 
 /// Examples use the flattened automation inputs, not HTTP paths or request bodies alone.

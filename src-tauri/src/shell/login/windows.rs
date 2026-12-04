@@ -1,3 +1,6 @@
+//! Match the per-user Run entry to this executable and respect Windows startup
+//! approval; leave registrations belonging to another installation alone.
+
 use super::{AppHandle, Desktop, err};
 use std::{ffi::OsString, io, path::Path};
 use winreg::{

@@ -1,5 +1,5 @@
 /**
- * Conversation lifecycle owners (Wave 4d).
+ * Conversation lifecycle owners.
  *
  * Public React entry remains `../useAiConversation`.
  */

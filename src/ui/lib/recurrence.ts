@@ -1,5 +1,5 @@
 /**
- * Phase 3 recurrence labels and presets.
+ * Recurrence labels and presets.
  * Canonical grammar: daily | weekly | monthly | yearly | weekdays | every N day(s)|week(s).
  */
 

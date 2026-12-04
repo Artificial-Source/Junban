@@ -1,3 +1,6 @@
+//! Resolve a verified signer against the caller’s trust snapshot. A valid
+//! signature alone does not make a publisher trusted.
+
 use crate::{error::SdkError, package::VerifiedPackage, util::decode_hex_32};
 
 pub const SIGNER_TRUST_RECORDS_MAX: usize = 4_096;

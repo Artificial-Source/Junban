@@ -5,7 +5,7 @@ use crate::event_validation::{
     validate_task_value, validate_time_block_value, validate_time_slot_value,
 };
 use crate::migration::CURRENT_SCHEMA_VERSION;
-use crate::rows::storage_error;
+use crate::rows::{TASK_COLUMNS, storage_error, task_from_row};
 use crate::{advise_dont_need_pages, ensure_private_dir, migration};
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
@@ -22,9 +22,9 @@ use junban_domain::{
     AiMessageRole, AiMessageStatus, AiRunId, AiRunPhase, AiSession, AiSessionId, AiSessionStatus,
     AiTurnId, AppSettings, BACKUP_HEADER_LEN, BACKUP_VERSION, BackupError, BackupHeader,
     BackupManifest, CommentBody, CommentId, EntityName, HexColor, MAX_BACKUP_MANIFEST_BYTES,
-    MAX_BACKUP_PAYLOAD_BYTES, MarkdownText, OperationId, ProjectId, RecurrenceRule,
-    ReminderFenceTerm, ReminderOccurrence, ReminderOccurrenceState, SavedFilterId, SectionId,
-    TagId, TagName, Task, TaskId, TaskTitle, TemplateId, TimeBlockId, TimeSlotId,
+    MAX_BACKUP_PAYLOAD_BYTES, MAX_TAGS_PER_TASK, MarkdownText, OperationId, ProjectId,
+    RecurrenceRule, ReminderFenceTerm, ReminderOccurrence, ReminderOccurrenceState, SavedFilterId,
+    SectionId, TagId, TagName, Task, TaskId, TaskTitle, TemplateId, TimeBlockId, TimeSlotId,
     ai_approval_action_hash, decode_sha256_hex, read_backup_header, sha256_bytes,
     validate_backup_header, write_backup_header,
 };
@@ -1211,16 +1211,7 @@ fn embedded_json_is_canonical(raw: Option<&str>) -> bool {
 }
 
 fn validate_loaded_entities(tx: &Transaction<'_>, head: u64) -> Result<(), RepositoryError> {
-    scan_text_ids(tx, "tasks", |tx, raw| {
-        let task = crate::rows::load_task(tx, TaskId::parse(raw).map_err(storage_error)?)?;
-        validate_task_value(&task)?;
-        if task.revision > head {
-            return Err(RepositoryError::Storage(
-                "task revision exceeds event head".to_owned(),
-            ));
-        }
-        Ok(())
-    })?;
+    validate_stored_tasks(tx, head)?;
     scan_text_ids(tx, "projects", |tx, raw| {
         let project = crate::rows::load_project(tx, ProjectId::parse(raw).map_err(storage_error)?)?;
         EntityName::new(project.name.as_str()).map_err(storage_error)?;
@@ -1293,6 +1284,48 @@ fn validate_loaded_entities(tx: &Transaction<'_>, head: u64) -> Result<(), Repos
     Ok(())
 }
 
+fn validate_stored_tasks(tx: &Connection, head: u64) -> Result<(), RepositoryError> {
+    // Merge the two indexed streams. Validation never holds more than one task and its
+    // bounded tag set, even when the uploaded database is malformed.
+    let mut statement = tx
+        .prepare(&format!("SELECT {TASK_COLUMNS} FROM tasks t ORDER BY t.id"))
+        .map_err(storage_error)?;
+    let mut links = tx
+        .prepare("SELECT task_id, tag_id FROM task_tags ORDER BY task_id, tag_id")
+        .map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    let mut links = links.query([]).map_err(storage_error)?;
+    let mut next_link = links.next().map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let raw_id = row_text(row, 0)?;
+        let mut task = task_from_row(row).map_err(storage_error)?;
+        if task.id.to_string() != raw_id {
+            return Err(RepositoryError::Storage("task ID is not canonical".into()));
+        }
+        while let Some(link) = next_link {
+            if row_text(link, 0)? != raw_id {
+                break;
+            }
+            if task.tag_ids.len() == MAX_TAGS_PER_TASK {
+                return Err(RepositoryError::Storage("too many task tags".into()));
+            }
+            task.tag_ids
+                .push(TagId::parse(row_text(link, 1)?).map_err(storage_error)?);
+            next_link = links.next().map_err(storage_error)?;
+        }
+        validate_task_value(&task)?;
+        if task.revision > head {
+            return Err(RepositoryError::Storage(
+                "task revision exceeds event head".to_owned(),
+            ));
+        }
+    }
+    if next_link.is_some() {
+        return Err(RepositoryError::Storage("task tag has no task".into()));
+    }
+    Ok(())
+}
+
 fn scan_text_ids(
     tx: &Transaction<'_>,
     table: &str,
@@ -1307,30 +1340,12 @@ fn scan_text_keys(
     column: &str,
     mut validate: impl FnMut(&Transaction<'_>, &str) -> Result<(), RepositoryError>,
 ) -> Result<(), RepositoryError> {
-    let mut after: Option<String> = None;
-    loop {
-        let sql = format!(
-            "SELECT {column} FROM {table} WHERE (?1 IS NULL OR {column} > ?1) \
-             ORDER BY {column} LIMIT ?2"
-        );
-        let mut statement = tx.prepare(&sql).map_err(storage_error)?;
-        let ids = statement
-            .query_map(params![after.as_deref(), VALIDATION_PAGE_ROWS], |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?;
-        if ids.is_empty() {
-            break;
-        }
-        for id in &ids {
-            validate(tx, id)?;
-        }
-        after = ids.last().cloned();
-        if ids.len() < VALIDATION_PAGE_ROWS as usize {
-            break;
-        }
+    let mut statement = tx
+        .prepare(&format!("SELECT {column} FROM {table} ORDER BY {column}"))
+        .map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        validate(tx, row_text(row, 0)?)?;
     }
     Ok(())
 }
@@ -1370,25 +1385,15 @@ fn validate_relation_and_control_rows(
             }
         }
     }
-    for (table, left, right) in [
-        ("task_tags", "task_id", "tag_id"),
-        ("template_tags", "template_id", "tag_id"),
-    ] {
+    {
         let mut statement = tx
-            .prepare(&format!("SELECT {left}, {right} FROM {table}"))
+            .prepare("SELECT template_id, tag_id FROM template_tags")
             .map_err(storage_error)?;
         let mut rows = statement.query([]).map_err(storage_error)?;
         while let Some(row) = rows.next().map_err(storage_error)? {
             let left: String = row.get(0).map_err(storage_error)?;
             let right: String = row.get(1).map_err(storage_error)?;
-            match table {
-                "task_tags" => {
-                    TaskId::parse(&left).map_err(storage_error)?;
-                }
-                _ => {
-                    TemplateId::parse(&left).map_err(storage_error)?;
-                }
-            }
+            TemplateId::parse(&left).map_err(storage_error)?;
             TagId::parse(&right).map_err(storage_error)?;
         }
     }
@@ -1905,13 +1910,6 @@ fn validate_graph_invariants(tx: &Transaction<'_>) -> Result<(), RepositoryError
             |row| row.get(0),
         )
         .map_err(storage_error)?;
-    let too_many_tags: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM task_tags GROUP BY task_id HAVING COUNT(*) > 100)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
     let invalid_slot_positions: bool = tx
         .query_row(
             "SELECT EXISTS(
@@ -1923,7 +1921,7 @@ fn validate_graph_invariants(tx: &Transaction<'_>) -> Result<(), RepositoryError
             |row| row.get(0),
         )
         .map_err(storage_error)?;
-    if invalid_section || too_many_tags || invalid_slot_positions {
+    if invalid_section || invalid_slot_positions {
         return Err(RepositoryError::Storage(
             "persisted relationship invariant is invalid".to_owned(),
         ));
@@ -2983,6 +2981,43 @@ mod tests {
             ));
         }
         assert_eq!(repo.get_sync_state().await.unwrap(), before);
+    }
+
+    #[test]
+    fn stored_task_validation_keeps_tag_groups_separate_and_rejects_uuid_aliases() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migration::migrate(&mut db, Path::new(".")).unwrap();
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let ids = [TaskId::new(), TaskId::new()];
+        for id in ids {
+            let task = Task::new(id, TaskTitle::new("Tagged task").unwrap(), None, now, 1);
+            crate::rows::insert_task(&db, &task).unwrap();
+        }
+        // SQLite's text keys are distinct, but both links decode to the same domain UUID.
+        let tag = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        for (id, name, raw) in [
+            (ids[0], "one", tag.to_owned()),
+            (ids[1], "two", tag.to_uppercase()),
+        ] {
+            db.execute(
+                "INSERT INTO tags(id, name, name_normalized, color, created_at, updated_at)
+                 VALUES (?1, ?2, ?2, '#123456', ?3, ?3)",
+                params![raw, name, now.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO task_tags VALUES (?1, ?2)",
+                params![id.to_string(), raw],
+            )
+            .unwrap();
+        }
+        validate_stored_tasks(&db, 1).unwrap();
+        db.execute(
+            "INSERT INTO task_tags VALUES (?1, ?2)",
+            params![ids[1].to_string(), tag],
+        )
+        .unwrap();
+        assert!(validate_stored_tasks(&db, 1).is_err());
     }
 
     #[tokio::test]

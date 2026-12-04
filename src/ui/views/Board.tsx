@@ -52,24 +52,21 @@ export function Board({
   selectedTaskId,
   tagMap,
 }: BoardProps) {
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const dragOverColumnRef = useRef<string | null>(null);
+  const draggingId = useRef<string | null>(null);
   const today = calendarDayKey(new Date().toISOString())!;
   const columns = boardColumnOptions(sections);
 
   const handleDragStart = useCallback((id: string) => {
-    setDraggingId(id);
+    draggingId.current = id;
   }, []);
 
   const handleDrop = useCallback(
     (columnId: string | null) => {
-      const draggingIdCopy = draggingId;
-      setDraggingId(null);
-      dragOverColumnRef.current = null;
-      if (!draggingIdCopy) return;
-      void onMoveTask(draggingIdCopy, columnId);
+      const id = draggingId.current;
+      draggingId.current = null;
+      if (id) void onMoveTask(id, columnId);
     },
-    [draggingId, onMoveTask],
+    [onMoveTask],
   );
 
   const unsectioned = showSections ? tasks.filter((t) => !t.section_id) : tasks;
@@ -80,6 +77,9 @@ export function Board({
     <div
       className={`flex min-w-0 gap-4 overflow-x-auto overscroll-x-contain pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${hasMoreColumns ? "snap-x snap-mandatory md:snap-none" : ""}`}
       onDragOver={(e) => e.preventDefault()}
+      onDragEnd={() => {
+        draggingId.current = null;
+      }}
       role="region"
       aria-label={`${_project.name} board`}
       aria-describedby={hasMoreColumns ? hintId : undefined}

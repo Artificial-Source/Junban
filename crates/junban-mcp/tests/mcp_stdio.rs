@@ -1,4 +1,4 @@
-//! Real stdio MCP protocol tests for Wave 3 tools/resources/prompts lifecycle.
+//! Real stdio MCP protocol tests for tools/resources/prompts lifecycle.
 
 use std::{
     fs,
@@ -409,6 +409,10 @@ fn desktop_owner_and_discovered_mcp_share_mutations_at_the_same_revision() {
         json!({"name":"create_task", "arguments":{"title":"from MCP"}}),
     );
     assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let id = extract_task_id(&mcp);
+    let revision = mcp["result"]["structuredContent"]["event"]["revision"]
+        .as_u64()
+        .unwrap();
     let from_desktop = rt.block_on(async {
         let client = reqwest::Client::new();
         let head: Value = client
@@ -428,7 +432,7 @@ fn desktop_owner_and_discovered_mcp_share_mutations_at_the_same_revision() {
             mcp["result"]["structuredContent"]["event"]["revision"]
         );
         client
-            .post(format!("{origin}/api/v1/tasks"))
+            .patch(format!("{origin}/api/v1/tasks/{id}"))
             .bearer_auth(bearer)
             .header("Idempotency-Key", Uuid::new_v4().to_string())
             .json(&json!({"title":"from desktop"}))
@@ -441,6 +445,17 @@ fn desktop_owner_and_discovered_mcp_share_mutations_at_the_same_revision() {
             .await
             .unwrap()
     });
+    let stale = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        5,
+        "tools/call",
+        json!({"name":"patch_task", "arguments":{
+            "task_id":id, "expected_revision":revision, "title":"stale assistant draft"
+        }}),
+    );
+    assert_eq!(tool_error(&stale)["error"]["code"], "conflict");
     let sync = rpc(
         &mut stdin,
         &mut reader,

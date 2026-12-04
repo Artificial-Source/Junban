@@ -1,3 +1,6 @@
+//! Parse and verify signed JBP1 packages, binding manifest and component bytes
+//! to one identity. Signature verification is separate from trusting the signer.
+
 use std::io::{Read, Seek, SeekFrom};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};

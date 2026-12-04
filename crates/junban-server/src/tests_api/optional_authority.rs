@@ -1,3 +1,5 @@
+//! Verify optional-feature writes through the router and their durable approvals and receipts.
+
 use super::*;
 use crate::ai_identity::{AiApprovalDecisionIdentity, AiHttpDecisionIdentity, AiResponseIdentity};
 use junban_app::{

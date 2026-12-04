@@ -1,5 +1,5 @@
 /**
- * Phase 2 committed-event helpers shared by the SSE client and live-query hooks.
+ * Committed-event helpers shared by the SSE client and live-query hooks.
  */
 
 import type { CommittedEventDto, ResourceSnapshotDto, TaskDto } from "./types";

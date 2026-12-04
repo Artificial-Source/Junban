@@ -9,7 +9,6 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { chromium, expect } from "@playwright/test";
 
 const SAMPLES = 3;
 const LISTS = 11;
@@ -257,6 +256,7 @@ async function measurePage(browser, owner, run) {
 }
 
 async function frontend(browser, owner, { projectId, asOfDate }) {
+  const { expect } = await import("@playwright/test");
   const connection = await measurePage(browser, owner, async (page, checkpoint) => {
     await page.goto(owner.origin);
     await expect(page.getByRole("heading", { name: "Junban", exact: true })).toBeVisible();
@@ -508,6 +508,13 @@ function summary(base, candidate) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "--graph") {
+    assert.equal(args.length, 3, "Usage: --graph <production-dist> <output.json>");
+    await writeFile(args[2], `${JSON.stringify(await graph(resolve(args[1])), null, 2)}\n`, {
+      flag: "wx",
+    });
+    return;
+  }
   const smoke = args[0] === "--smoke";
   const [baseRoot, candidateRoot, output] = smoke ? args.slice(1) : args;
   assert(
@@ -527,6 +534,7 @@ async function main() {
   assert.equal(base.provenance.rustc, candidate.provenance.rustc, "Use the same Rust toolchain");
   const id = randomUUID();
   const credential = { id, token: `jba_${id}_${randomBytes(32).toString("hex")}` };
+  const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch();
   try {
     const samples = smoke ? 1 : SAMPLES;

@@ -436,6 +436,42 @@ Do not compare this cgroup figure to MCP PID RSS, browser RSS, or Linux desktop 
 Run builds and measurements one at a time on an otherwise idle host; concurrent builds or
 benchmark runs would make the memory and timing samples incomparable.
 
+## Comparing everyday workflows
+
+The synthetic personas exercise the shipped product; they are not user telemetry or a replacement for the frozen gates. Generate them once with the optimized server, its adjacent plugin host, and production web assets. Set `scratch` to a new private directory outside the checkout.
+
+```bash
+python3 scripts/optimization/personas.py --bin-dir "$base/target/release" \
+  --dist "$base/dist" --output "$scratch/personas" --as-of "$(date -u +%F)" light heavy extreme
+```
+
+| Persona |  Open | Completed | Projects | Tags | Tasks on the measured board |
+| ------- | ----: | --------: | -------: | ---: | --------------------------: |
+| Light   |   200 |        40 |       10 |   15 |                          20 |
+| Heavy   |  5000 |     20000 |       80 |  300 |                         250 |
+| Extreme | 80000 |     20000 |      160 |  300 |                         800 |
+
+The generator previews and applies seeded imports, records real completion receipts, and creates sections, notes, a recurring task and a reminder. Heavy and extreme enable the bundled Pomodoro plugin. Attachment references are metadata in Markdown notes, not binary uploads. Completion dates cluster around seed time: these fixtures test the cost of accumulated records, **not** the distribution of years of activity. The seed and anchor date reproduce the input; Junban assigns IDs and timestamps, so use the **same stopped profile** for both sides, not two independent generations. Each `manifest.json` identifies the published profile by content hashes. Its sibling `profile/` contains the SQLite data and installed packages, not the operator token.
+
+Run the collector on Linux with Xvfb and the pinned Playwright Chromium and WebKit installed. Use a clean production build at each recorded revision. An existing results directory is rejected. No display belonging to the operator is used.
+
+```bash
+python3 scripts/optimization/journeys.py \
+  --build "$(git -C "$base" rev-parse HEAD)" "$base/target/release" "$base/dist" \
+  --build "$(git -C "$candidate" rev-parse HEAD)" "$candidate/target/release" "$candidate/dist" \
+  --personas "$scratch/personas" --package-root "$candidate" --output "$scratch/paired"
+python3 scripts/optimization/summarize.py "$scratch/paired"
+# Byte counts are deterministic; collect the same manifest closure once per release.
+node scripts/measure-product-costs.mjs --graph "$base/dist" "$scratch/before-graph.json"
+node scripts/measure-product-costs.mjs --graph "$candidate/dist" "$scratch/after-graph.json"
+```
+
+Five pairs per persona and surface alternate build order. Each launch uses a disposable copy, fresh browser storage and a new owner; OS file pages are not evicted. For a preliminary baseline, supply only the first `--build`. The browser is ready before the server starts: the first usable view requires authenticated task data and a working focus target. Navigation, capture, search, board drag and 50 completions use real controls. Report these as driver-observed wall time (including actionability waits), not render CPU time. Linux WebKit runs headed on private Xvfb so Playwright uses **GTK**, not its headless WPE port.
+
+If the Playwright GTK binary needs libraries not installed on the workstation, extract the matching verified distribution packages into a private prefix and set `JUNBAN_BENCH_WEBKIT_LIBS` to its library directory. This affects only the GTK child, not the product server or the system installation. Use identical library bytes for both arms.
+
+The automation journey records wall latency for authenticated HTTP, one-shot CLI reads, and persistent MCP list/search plus a verified 25-task update. Recovery streams an export and a complete backup, creates a witness task, restores, restarts and checks the restored export and absence of the witness. These persona measurements use owner PID PSS, not the frozen default-server cgroup ceiling. The summary checks stopped-profile hashes, the owner's civil day and result identity, reduces repeated operations to one median per launch, and reports medians and ranges of both the observations and within-pair changes. Keep raw data private and report failed or incomplete runs separately.
+
 ## Measurement rules
 
 - Optimized release binaries are authoritative. Development servers are not.

@@ -1,3 +1,6 @@
+//! Inspection errors cross into operator-visible responses. Keep them bounded and
+//! do not forward arbitrary component bytes or parser diagnostics.
+
 use thiserror::Error;
 use wasmparser::names::{ComponentName, ComponentNameKind, KebabStr};
 

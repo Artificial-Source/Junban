@@ -1,3 +1,6 @@
+//! Native menu and tray entry points let a hidden workspace window be reopened
+//! or the owner be stopped explicitly.
+
 use super::*;
 use tauri::{
     menu::MenuBuilder,

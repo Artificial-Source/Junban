@@ -1,5 +1,5 @@
 /**
- * Presentation-only Phase 6 fixture view-models.
+ * Presentation-only fixture view-models.
  * Never touches network, credentials, mic, models, or workers.
  */
 

@@ -157,4 +157,4 @@ A **new registry** needs a separate ceremony: generate a new publisher public ke
 
 Windows public verification, component builds, product runtime, and the reference matrix are supported. Private signing intentionally fails closed on Windows because no reviewed owner-only DACL verifier exists in this tool. Perform a signing ceremony on a supported Unix host; this custody restriction does not reduce Windows runtime support.
 
-The complete ceremony and clean-candidate evidence protocol is [`phase-7-wave-5-protocol.md`](../goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md). Never commit, copy into a profile, upload, log, or retain a release ceremony's private seeds.
+See the [signing and package verification protocol](../goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md). Never commit, copy into a profile, upload, log, or retain a release ceremony’s private seeds.

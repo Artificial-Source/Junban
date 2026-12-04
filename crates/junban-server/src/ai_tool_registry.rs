@@ -1,7 +1,7 @@
 //! Authoritative Rust-owned AI tool registry, validation, and result envelope.
 //!
-//! Wave 3f freezes the advertised tool names, strict JSON argument validation,
-//! effect classification, and the trusted structured result model. Provider
+//! Keep advertised tool names, strict argument validation, effect classification
+//! and structured results in one registry. Provider
 //! orchestration, approvals, routes, and UI are intentionally layered elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};

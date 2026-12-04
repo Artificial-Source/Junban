@@ -1,6 +1,6 @@
 # Accessibility
 
-Junban preserves the approved interface, including its accessibility behavior. This document is the standing accessibility contract for rewrite phases that touch the UI.
+Junban preserves the approved interface, including its accessibility behavior. Apply these requirements to changes that affect the UI.
 
 ## Requirements
 

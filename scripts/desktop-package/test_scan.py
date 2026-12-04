@@ -53,6 +53,23 @@ class ScanTests(unittest.TestCase):
         with self.assertRaisesRegex(ScanError, "data.bin.*Node.Exe"):
             self.fixture("data/no-extension", gzip.compress(output.getvalue()))
 
+    def test_scans_gzip_assets_inside_a_tar_update(self):
+        def package(script):
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode="w:gz") as archive:
+                data = gzip.compress(script)
+                member = tarfile.TarInfo("Junban.app/Contents/Resources/dist/assets/main-ab12.js.gz")
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+            return output.getvalue()
+
+        with self.subTest("clean JavaScript"):
+            self.fixture("Junban.app.tar.gz", package(b"console.log('hello')"))
+        with self.subTest("prohibited decoded JavaScript"), self.assertRaisesRegex(
+            ScanError, r"main-ab12\.js\.gz!main-ab12\.js: prohibited"
+        ):
+            self.fixture("Junban.app.tar.gz", package(b'const x = require("node:sqlite");'))
+
     def test_rejects_encrypted_or_malformed_archive_instead_of_skipping(self):
         with self.assertRaisesRegex(ScanError, "cannot inspect"):
             self.fixture("data.zip", b"PK\x03\x04truncated")

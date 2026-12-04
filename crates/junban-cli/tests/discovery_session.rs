@@ -1,4 +1,4 @@
-//! Wave 0 discovery, identity matching, and temporary-owner session tests.
+//! Discovery, identity matching, and temporary-owner session tests.
 
 use std::{
     fs,

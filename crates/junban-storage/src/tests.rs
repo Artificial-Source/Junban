@@ -1,4 +1,4 @@
-//! Storage integration coverage for Phase 2 repository behavior.
+//! Storage integration coverage for repository behavior.
 
 use std::{fs, path::PathBuf};
 
@@ -575,6 +575,42 @@ async fn mutations_write_effect_receipt_activity_revision_and_event_atomically()
         }
         EventCatchUp::ResyncRequired { .. } => panic!("expected page"),
     }
+}
+
+#[tokio::test]
+async fn restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts() {
+    let directory = TestDir::new();
+    let op = operation();
+    let removed = TaskId::new();
+    let before_restore = {
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let backup = repo.create_backup().await.unwrap();
+        repo.create_task(op, removed, draft("Only after backup"), now())
+            .await
+            .unwrap();
+        let before_restore = repo.get_sync_state().await.unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
+        repo.restore_backup(candidate).await.unwrap();
+        before_restore
+    };
+
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let restored = repo.get_sync_state().await.unwrap();
+    assert_ne!(restored.event_epoch, before_restore.event_epoch);
+    assert_eq!(restored.revision, 0);
+    assert_eq!(repo.get_task(removed).await, Err(RepositoryError::NotFound));
+
+    // A receipt from the discarded timeline must not acknowledge a nonexistent task.
+    let replacement = TaskId::new();
+    let result = repo
+        .create_task(op, replacement, draft("Only after backup"), now())
+        .await
+        .unwrap();
+    assert_eq!(result.task().unwrap().id, replacement);
+    assert_eq!(repo.get_task(replacement).await.unwrap().revision, 1);
 }
 
 #[tokio::test]
@@ -1346,6 +1382,61 @@ async fn query_and_combines_two_tags_with_status_list_and_project() {
         titles,
         vec!["both-completed".to_owned(), "both-tags-pending".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn query_pages_keep_tag_order_and_break_due_date_ties_by_id() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let mut tags = [TagId::new(), TagId::new()];
+    tags.sort_unstable_by(|a, b| b.cmp(a));
+    for (id, name) in tags.into_iter().zip(["alpha", "beta"]) {
+        repo.create_tag(
+            operation(),
+            id,
+            TagDraft {
+                name: TagName::new(name).unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    let ids = [1, 2, 3, 4].map(|n| TaskId::parse(&Uuid::from_u128(n).to_string()).unwrap());
+    for (index, due) in [
+        (3, None),
+        (2, Some("2026-07-30")),
+        (1, Some("2026-07-30")),
+        (0, Some("2026-07-28")),
+    ] {
+        let mut task = draft("tied task");
+        task.due_date = due.map(|raw| raw.parse().unwrap());
+        task.tag_ids = tags.to_vec();
+        repo.create_task(operation(), ids[index], task, now())
+            .await
+            .unwrap();
+    }
+    for (sort, order) in [
+        (TaskSort::DueAsc, [0, 1, 2, 3]),
+        (TaskSort::DueDesc, [1, 2, 0, 3]),
+    ] {
+        let mut query = TaskQuery::new().with_limit(1).unwrap();
+        query.sort = sort;
+        query.filter.tag_ids = tags.to_vec();
+        for (i, index) in order.into_iter().enumerate() {
+            let page = repo
+                .list_tasks(query.clone(), list_as_of_str("2026-07-28"))
+                .await
+                .unwrap();
+            assert_eq!(page.tasks.len(), 1);
+            assert_eq!(page.tasks[0].id, ids[index]);
+            assert_eq!(page.tasks[0].tag_ids, tags);
+            assert_eq!(page.next_cursor.is_some(), i + 1 < order.len());
+            query.cursor = page.next_cursor;
+        }
+    }
 }
 
 #[tokio::test]
@@ -3890,6 +3981,60 @@ async fn p3_rec_500_bound_counts_generated_children() {
         .await
         .unwrap();
     assert_eq!(ok.event.affected.task_ids.len(), 500);
+}
+
+#[tokio::test]
+async fn reversing_parentless_recurrence_rejects_inconsistent_section_atomically() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    for (id, name) in [(project, "A"), (other, "B")] {
+        repo.create_project(operation(), id, project_draft(name), now())
+            .await
+            .unwrap();
+    }
+    let section = junban_domain::SectionId::new();
+    repo.create_section(
+        operation(),
+        section,
+        SectionDraft {
+            project_id: other,
+            name: EntityName::new("Section of B").unwrap(),
+            collapsed: false,
+            sort_order: SortOrder::default(),
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    let (completion, source, generated) = completed_recurrence(&repo, "Root").await;
+    // Both foreign keys exist, but the saved scope is invalid. A shortcut
+    // before reference validation would accept it and delete the successor.
+    repo.execute_batch(format!(
+        "UPDATE operation_undo SET inverse_json = json_set(inverse_json,
+         '$.sources[0].project_id', '{project}', '$.sources[0].section_id', '{section}')
+         WHERE source_operation_id = '{completion}'"
+    ))
+    .await
+    .unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    let before = repo.get_task(source).await.unwrap();
+    let child = repo.get_task(generated).await.unwrap();
+    assert!(matches!(
+        repo.uncomplete_task(operation(), source, now(), temporal())
+            .await,
+        Err(RepositoryError::Validation(
+            junban_domain::ValidationError::Invalid {
+                field: "section_id",
+                ..
+            }
+        ))
+    ));
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(repo.get_task(source).await.unwrap(), before);
+    assert_eq!(repo.get_task(generated).await.unwrap(), child);
 }
 
 #[tokio::test]

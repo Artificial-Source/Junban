@@ -12,6 +12,7 @@ import type {
   TimeBlockListResponse,
 } from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
+import { enableReferencePomodoro, ownerJson } from "./owner-api";
 
 let server: ServerContext;
 test.beforeAll(async () => {
@@ -25,19 +26,8 @@ function open(page: Page, path: string, token = server.token) {
   return page.goto(appUrlWithToken(server.baseUrl, token, path));
 }
 
-async function api<T>(path: string, method = "GET", data?: unknown): Promise<T> {
-  const response = await fetch(`${server.baseUrl}/api/v1${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${server.token}`,
-      Origin: server.baseUrl,
-      ...(data === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(method === "GET" ? {} : { "Idempotency-Key": randomUUID() }),
-    },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  expect(response.ok, `${method} ${path}: ${response.status}`).toBe(true);
-  return response.json() as Promise<T>;
+function api<T>(path: string, method = "GET", data?: unknown): Promise<T> {
+  return ownerJson<T>(server, path, method, data);
 }
 
 async function seedTask(body: CreateTaskRequest): Promise<TaskDto> {
@@ -162,25 +152,7 @@ test("a signed Pomodoro cold link and its status update through four fenced acti
 }) => {
   test.setTimeout(60_000);
   const pluginId = "pomodoro";
-  const registry = await api<{
-    entries: Array<{ plugin_id: string; version: string; package_sha256: string }>;
-  }>("/plugins/registry");
-  const entry = registry.entries.find((candidate) => candidate.plugin_id === pluginId);
-  if (!entry) throw new Error("Signed Pomodoro is absent from the verified registry");
-  await api(`/plugins/registry/${pluginId}/install`, "POST", {
-    version: entry.version,
-    expected_package_sha256: entry.package_sha256,
-    replace_existing: false,
-    allow_downgrade: false,
-  });
-  const installed = await api<{ package_generation: number; requested_permissions: unknown[] }>(
-    `/plugins/${pluginId}`,
-  );
-  await api(`/plugins/${pluginId}/grants`, "PUT", {
-    package_generation: installed.package_generation,
-    permissions: installed.requested_permissions,
-  });
-  await api(`/plugins/${pluginId}/enable`, "POST");
+  await enableReferencePomodoro(server);
   const incompatible: string[] = [];
   page.on("response", (response) => {
     if (response.status() === 409 && response.url().includes("/plugins/pomodoro/surfaces/"))

@@ -265,7 +265,7 @@ pub fn open_reminder_sse_stream(
     )
 }
 
-async fn forward_reminder_wakes(
+pub(crate) async fn forward_reminder_wakes(
     hub: Arc<ReminderWakeHub>,
     mut live: broadcast::Receiver<ReminderWakeEventDto>,
     sender: mpsc::Sender<Result<SseEvent, Infallible>>,
@@ -305,7 +305,7 @@ fn coalesce_ready_wakes(
     }
 }
 
-async fn send_reminder_wake(
+pub(crate) async fn send_reminder_wake(
     sender: &mpsc::Sender<Result<SseEvent, Infallible>>,
     wake: &ReminderWakeEventDto,
 ) -> bool {

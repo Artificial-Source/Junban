@@ -14,7 +14,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -546,6 +546,11 @@ enum ActorLifecycle {
     Stopping(watch::Receiver<Option<Result<(), PluginRuntimeError>>>),
 }
 
+struct ContributionChanges {
+    sender: broadcast::Sender<PluginId>,
+    sequence: AtomicU64,
+}
+
 /// Lazy owner. Construction does not inspect the executable, allocate a host
 /// session, open a package source, spawn a process, or start an actor task.
 pub struct PluginRuntimeSupervisor {
@@ -555,7 +560,7 @@ pub struct PluginRuntimeSupervisor {
     callback_adapter: Arc<PluginCallbackAdapter>,
     actor: Arc<Mutex<Option<ActorLifecycle>>>,
     fenced: Arc<AtomicBool>,
-    contribution_changes: broadcast::Sender<PluginId>,
+    contribution_changes: Arc<ContributionChanges>,
 }
 
 impl PluginRuntimeSupervisor {
@@ -589,12 +594,19 @@ impl PluginRuntimeSupervisor {
             callback_adapter,
             actor: Arc::new(Mutex::new(None)),
             fenced: Arc::new(AtomicBool::new(false)),
-            contribution_changes: broadcast::Sender::new(16),
+            contribution_changes: Arc::new(ContributionChanges {
+                sender: broadcast::Sender::new(16),
+                sequence: AtomicU64::new(0),
+            }),
         }
     }
 
     pub(crate) fn subscribe_contribution_changes(&self) -> broadcast::Receiver<PluginId> {
-        self.contribution_changes.subscribe()
+        self.contribution_changes.sender.subscribe()
+    }
+
+    pub(crate) fn contribution_sequence(&self) -> u64 {
+        self.contribution_changes.sequence.load(Ordering::Acquire)
     }
 
     pub async fn reconcile(&self) -> Result<PluginRuntimeSnapshot, PluginRuntimeError> {
@@ -1358,7 +1370,7 @@ struct RuntimeActor {
     launch_policy: PluginHostLaunchPolicy,
     callback_adapter: Arc<PluginCallbackAdapter>,
     fenced: Arc<AtomicBool>,
-    contribution_changes: broadcast::Sender<PluginId>,
+    contribution_changes: Arc<ContributionChanges>,
     commands: mpsc::Receiver<ActorCommand>,
     internal_sender: mpsc::Sender<InternalEvent>,
     internal: mpsc::Receiver<InternalEvent>,
@@ -1382,7 +1394,7 @@ impl RuntimeActor {
         launch_policy: PluginHostLaunchPolicy,
         callback_adapter: Arc<PluginCallbackAdapter>,
         fenced: Arc<AtomicBool>,
-        contribution_changes: broadcast::Sender<PluginId>,
+        contribution_changes: Arc<ContributionChanges>,
         commands: mpsc::Receiver<ActorCommand>,
     ) -> Self {
         let (internal_sender, internal) = mpsc::channel(INTERNAL_EVENT_CAPACITY);
@@ -4699,7 +4711,8 @@ impl RuntimeActor {
                         && receipt.outcome == PluginInvocationPublicOutcome::Completed
                 })
             {
-                let _ = updates.send(plugin_id);
+                updates.sequence.fetch_add(1, Ordering::Release);
+                let _ = updates.sender.send(plugin_id);
             }
             let event = if cancellation {
                 InternalEvent::CancellationCompletion {

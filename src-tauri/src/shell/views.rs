@@ -237,8 +237,16 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     #[cfg(target_os = "linux")]
     if label == "main" {
         window.with_webview(|platform| {
-            use webkit2gtk::{SettingsExt, WebViewExt};
-            if let Some(s) = platform.inner().settings() {
+            use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
+            let view = platform.inner();
+            if let Some(context) = view.context() {
+                let initial = context.cache_model();
+                if std::env::var_os("JUNBAN_DIAG_DOCUMENT_VIEWER").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                    context.set_cache_model(CacheModel::DocumentViewer);
+                }
+                eprintln!("Junban diagnostic main cache model: {initial:?} -> {:?}", context.cache_model());
+            }
+            if let Some(s) = view.settings() {
                 s.set_enable_media_stream(true);
             }
         })?;

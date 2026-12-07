@@ -27,7 +27,9 @@ printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$XDG_CONFIG_HOME/user-dirs.dirs
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE NO_AT_BRIDGE GTK_MODULES
 export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=OPENBOX GDK_BACKEND=x11 GDK_SCALE=1 GDK_DPI_SCALE=1 GTK_A11Y=atspi LC_ALL=C.UTF-8
 export JUNBAN_QA_HOME="$HOME" PYTHONDONTWRITEBYTECODE=1
-/usr/bin/python3 "$here/supervise.py" --session xvfb-run -a -s '-screen 0 1440x1000x24 -dpi 96 -nolisten tcp' dbus-run-session -- bash -eu -c '
+screen=${JUNBAN_QA_SCREEN:-1440x1000}
+[[ $screen =~ ^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$ ]] || { echo 'Invalid private screen size' >&2; exit 2; }
+/usr/bin/python3 "$here/supervise.py" --session xvfb-run -a -s "-screen 0 ${screen}x24 -dpi 96 -nolisten tcp" dbus-run-session -- bash -eu -c '
     here=$1; shift
     # The outer subreaper owns these clients and any activated bus daemons.
     # They are drained after Xvfb and the bus exit, before removing private HOME.

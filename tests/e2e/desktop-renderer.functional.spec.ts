@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import type {
   AppSettingsResponse,
   CatalogResponse,
-  CreateTaskRequest,
   TaskListResponse,
   TemporalSettingsResponse,
 } from "../../src/ui/api/types";
@@ -184,7 +183,7 @@ async function commands(page: Page, name: string) {
 
 const auth = () => ({ Authorization: `Bearer ${server.token}` });
 
-test("capture before main replays lost tag and task receipts exactly once and keeps its draft and focus", async ({
+test("capture before main replays a lost receipt exactly once and keeps its draft and focus", async ({
   page,
   request,
   browser,
@@ -207,34 +206,17 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(project).toBeOK();
   await page.setViewportSize({ width: 680, height: 140 });
   await wireNativeBoundary(page);
-  let parseCount = 0;
-  let firstDueDate: string | null = null;
-  const tagAttempts: { operation: string; body: string }[] = [];
   const taskAttempts: { operation: string; body: string }[] = [];
-  await page.route("**/api/v1/parse/quick-entry", async (route) => {
-    parseCount++;
+  let firstDueDate: string | undefined;
+  await page.route("**/api/v1/tasks/capture", async (route) => {
+    const req = route.request();
+    taskAttempts.push({ operation: req.headers()["idempotency-key"], body: req.postData() ?? "" });
     const response = await route.fetch();
-    const parsed = await response.json();
-    firstDueDate ??= parsed.due_date;
-    await route.fulfill({
-      response,
-      json: parseCount === 1 ? parsed : { ...parsed, due_date: "2040-01-01" },
-    });
+    expect(response.ok()).toBe(true);
+    firstDueDate ??= (await response.json()).event.snapshot.task.due_date;
+    if (taskAttempts.length === 1) await route.abort("failed");
+    else await route.fulfill({ response });
   });
-  for (const [path, attempts] of [
-    ["tags", tagAttempts],
-    ["tasks", taskAttempts],
-  ] as const) {
-    await page.route(`**/api/v1/${path}`, async (route) => {
-      const req = route.request();
-      if (req.method() !== "POST") return route.continue();
-      attempts.push({ operation: req.headers()["idempotency-key"], body: req.postData() ?? "" });
-      const response = await route.fetch();
-      expect(response.ok()).toBe(true);
-      if (attempts.length === 1) await route.abort("failed");
-      else await route.fulfill({ response });
-    });
-  }
   const dependencies: string[] = [];
   page.on("request", (req) => dependencies.push(new URL(req.url()).pathname));
 
@@ -252,8 +234,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(input).toHaveValue(draft);
   await expect(input).not.toBeEditable();
-  expect(tagAttempts).toHaveLength(1);
-  expect(taskAttempts).toHaveLength(0);
+  expect(taskAttempts).toHaveLength(1);
   await input.press("Escape");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(1);
   await setTheme("light");
@@ -261,15 +242,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(input).toBeFocused();
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   await expect(input).toHaveValue(draft);
-  expect(tagAttempts).toHaveLength(1);
-  expect(taskAttempts).toHaveLength(0);
-  await input.press("Enter");
-  await expect.poll(() => taskAttempts.length).toBe(1);
-  await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
-  await expect(input).toHaveValue(draft);
-  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
   expect(taskAttempts).toHaveLength(1);
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(input).toHaveValue("");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(2);
@@ -281,11 +255,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await close.press("Enter");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(4);
 
-  expect(parseCount).toBe(1);
   expect(firstDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
   expect(taskAttempts).toEqual([taskAttempts[0], taskAttempts[0]]);
-  expect(tagAttempts[0].operation).not.toEqual(taskAttempts[0].operation);
   const catalog = (await (
     await request.get(`${server.baseUrl}/api/v1/catalog`, { headers: auth() })
   ).json()) as CatalogResponse;
@@ -298,14 +269,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   });
   await expect(temporal).toBeOK();
   const { time_zone }: TemporalSettingsResponse = await temporal.json();
-  const body = JSON.parse(taskAttempts[0].body) as CreateTaskRequest;
-  expect(body).toMatchObject({
-    due_date: firstDueDate,
-    due_time: { time: "15:00:00", time_zone },
-    recurrence_rule: "every 2 weeks",
-    project_id: projectId,
-    tag_ids: [tags[0].id],
-  });
+  expect(JSON.parse(taskAttempts[0].body)).toEqual({ input: draft });
   const list = (await (
     await request.get(`${server.baseUrl}/api/v1/tasks`, { headers: auth() })
   ).json()) as TaskListResponse;
@@ -337,7 +301,7 @@ test("recovered capture text is not replayed and is cleared only after the user 
   await wireNativeBoundary(page, { recoveredDraft: title });
   const taskWrites: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/tasks") {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/tasks/capture") {
       taskWrites.push(req.headers()["idempotency-key"]);
     }
   });

@@ -195,6 +195,24 @@ where
         Self { repository, events }
     }
 
+    /// Resolve a quick entry in the same transaction that records its task receipt.
+    pub async fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+    ) -> Result<CommittedMutation, AppError> {
+        self.repository
+            .capture_task(
+                operation_id,
+                input,
+                today_default,
+                jiff::ZonedDateTime::now(),
+            )
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn create_task(
         &self,
         operation_id: OperationId,
@@ -2861,6 +2879,15 @@ mod tests {
             *self.commit_sink.lock().unwrap() = Some(sink);
         }
 
+        fn capture_task(
+            &self,
+            _: OperationId,
+            _: String,
+            _: bool,
+            _: jiff::ZonedDateTime,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("capture")
+        }
         fn create_task(
             &self,
             _: OperationId,

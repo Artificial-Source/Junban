@@ -69,6 +69,36 @@ pub struct QuickEntry {
     pub recurrence_rule: Option<RecurrenceRule>,
 }
 
+impl QuickEntry {
+    /// Interpret both wall-clock fields in the same owner zone for preview and submission.
+    pub fn resolved_times(
+        &self,
+        zone: &jiff::tz::TimeZone,
+    ) -> Result<(Option<crate::LocalDueTime>, Option<Timestamp>), ValidationError> {
+        let local_time = |time| {
+            let name = zone.iana_name().ok_or(ValidationError::Invalid {
+                field: "time_zone",
+                reason: "timed capture requires an owner IANA timezone",
+            })?;
+            let name = crate::TimeZoneName::new(name).or_else(|error| {
+                zone.primary_iana_name()
+                    .ok_or(error)
+                    .and_then(crate::TimeZoneName::new)
+            })?;
+            Ok(crate::LocalDueTime::new(time, name))
+        };
+        let due = self.due_time.map(local_time).transpose()?;
+        let deadline = match self.deadline_local {
+            Some(civil) => Some(crate::resolve_due_instant(
+                civil.date(),
+                &local_time(civil.time())?,
+            )?),
+            None => self.deadline,
+        };
+        Ok((due, deadline))
+    }
+}
+
 /// Parsed fields that can be corrected by selecting or keeping their source words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

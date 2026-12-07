@@ -9,6 +9,8 @@ pub(crate) const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "reminder_events",
     // Task row action, not an automation tool.
     "duplicate_task",
+    // Interactive quick entry uses the owner clock and resolves names; automation uses exact IDs.
+    "capture_task",
     // Renderer-only backup, task extraction and recurrence previews.
     "validate_backup",
     "preview_task_recurrence",

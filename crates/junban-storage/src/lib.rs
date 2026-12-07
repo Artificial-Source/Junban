@@ -1794,6 +1794,24 @@ impl Repository for SqliteRepository {
         self.worker.commit_subscribers.subscribe(sink);
     }
 
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock
+            }
+        )
+    }
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -3351,6 +3369,13 @@ enum Command {
     PluginQuery {
         job: PluginQueryJob,
     },
+    CaptureTask {
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     CreateTask {
         operation_id: OperationId,
         task_id: TaskId,
@@ -4068,6 +4093,21 @@ fn run_worker(
             Command::Plugin { job } => job(connection, package_store.as_ref()),
             Command::PluginQuery { job } => {
                 job(connection, &profile_dir, plugin_query_keys.as_mut());
+            }
+            Command::CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::capture_task(
+                    connection,
+                    operation_id,
+                    &input,
+                    today_default,
+                    &clock,
+                ));
             }
             Command::CreateTask {
                 operation_id,

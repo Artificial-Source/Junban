@@ -359,6 +359,45 @@ impl Session {
             .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
     }
 
+    /// Submit a frozen capture. Only a verified receipt can release an uncertain draft.
+    pub async fn capture_task(
+        &mut self,
+        input: &str,
+        today_default: bool,
+        operation_id: uuid::Uuid,
+    ) -> Result<(), CliError> {
+        let key = operation_id.to_string();
+        let body =
+            serde_json::to_vec(&serde_json::json!({"input":input, "today_default":today_default}))
+                .expect("serializable text");
+        let reply = self
+            .post_json_authenticated_exact::<serde_json::Value>(
+                "/api/v1/tasks/capture",
+                &body,
+                &key,
+            )
+            .await;
+        match reply {
+            Ok(v)
+                if v.pointer("/event/operation_id").and_then(|x| x.as_str())
+                    == Some(key.as_str())
+                    && v.pointer("/event/snapshot/resource_type")
+                        .and_then(|x| x.as_str())
+                        == Some("task")
+                    && v.pointer("/event/snapshot/task/id")
+                        .and_then(|x| x.as_str())
+                        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) =>
+            {
+                Ok(())
+            }
+            Err(ExactPostFailure::Local(error) | ExactPostFailure::Rejected(error)) => Err(error),
+            _ => Err(CliError::runtime(
+                "capture_unconfirmed",
+                "Save not confirmed. Retry this same task.",
+            )),
+        }
+    }
+
     /// Authenticated JSON POST whose serialized bytes and operation id are caller-owned.
     ///
     /// Credential creation uses this to replay one exact request after an ambiguous

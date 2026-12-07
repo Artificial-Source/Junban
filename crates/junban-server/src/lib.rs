@@ -1580,6 +1580,7 @@ fn api_route_table() -> Router<ServerState> {
         .route("/api/v1/profile", get(get_profile))
         .route("/api/v1/sync-state", get(get_sync_state))
         .route("/api/v1/tasks", get(list_tasks).post(create_task))
+        .route("/api/v1/tasks/capture", post(routes::capture_task))
         .route(
             "/api/v1/tasks/extract-preview",
             post(routes_ai::preview_extracted_tasks)
@@ -2647,6 +2648,7 @@ impl Modify for SecurityAddon {
         routes::get_sync_state,
         routes::list_tasks,
         routes::create_task,
+        routes::capture_task,
         routes::duplicate_task,
         routes::get_task,
         routes::patch_task,
@@ -2807,6 +2809,7 @@ impl Modify for SecurityAddon {
         dto::CreateTaskRequest,
         dto::DuplicateTaskRequest,
         dto::PatchTaskRequest,
+        routes::CaptureTaskRequest,
         dto::TaskListResponse,
         dto::OrderAnchorDto,
         dto::MoveTaskRequest,

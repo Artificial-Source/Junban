@@ -1,0 +1,92 @@
+import { Colors, Theme } from "theme.slint";
+
+// One activation path for the pointer, keyboard and accessibility bridge.
+export component Pressable inherits FocusScope {
+    in property <Colors> colors;
+    callback activated();
+    out property <bool> hovered: pointer.has-hover;
+    accessible-role: button;
+    accessible-enabled: self.enabled;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == Key.Space {
+            root.activated();
+            return accept;
+        }
+        return reject;
+    }
+    @children
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.focus(); root.activated(); }
+    }
+    if root.has-focus: Rectangle {
+        x: -Theme.ring-offset; y: -Theme.ring-offset;
+        width: root.width + 2 * Theme.ring-offset; height: root.height + 2 * Theme.ring-offset;
+        border-width: Theme.ring; border-radius: Theme.field-radius; border-color: root.colors.focus;
+    }
+}
+
+export component Action inherits Pressable {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> outlined;
+    in property <bool> leading;
+    accessible-label: text;
+    min-width: label.preferred-width + 32px; height: 38px;
+    Rectangle {
+        border-width: root.outlined ? 1px : 0px; border-color: root.colors.border;
+        border-radius: Theme.field-radius;
+        background: root.primary ? (root.hovered && root.enabled ? root.colors.action-hover : root.colors.action) :
+                    root.hovered && root.enabled ? root.colors.tertiary : transparent;
+        opacity: root.enabled ? 1 : 0.5;
+        label := Text {
+            x: 16px; width: parent.width - 32px; text: root.text;
+            font-size: Theme.body; font-weight: 500; vertical-alignment: center;
+            horizontal-alignment: root.leading ? left : center;
+            color: root.primary ? root.colors.on-action : root.colors.ink;
+            accessible-role: none;
+        }
+    }
+}
+
+// Keep the actual TextInput accessible. It owns composition, selection, bidi
+// navigation and clipboard shortcuts. Scroll only enough to expose its caret.
+export component Entry inherits Rectangle {
+    in property <Colors> colors;
+    in property <string> name;
+    in property <string> placeholder;
+    in property <bool> read-only;
+    in-out property <string> text <=> input.text;
+    out property <bool> composing: !input.preedit-text.is-empty;
+    callback accepted();
+    public function select-all() { input.select-all(); }
+    forward-focus: input;
+    min-width: 48px; height: 38px;
+    background: colors.surface; border-radius: Theme.field-radius;
+    border-width: input.has-focus ? Theme.ring : 1px;
+    border-color: input.has-focus ? colors.focus : colors.border;
+    Text {
+        x: 12px; width: parent.width - 24px; vertical-alignment: center;
+        text: input.text == "" && !root.composing ? root.placeholder : "";
+        overflow: elide; font-size: Theme.body; color: root.colors.muted; accessible-role: none;
+    }
+    Rectangle {
+        x: 12px; width: parent.width - 24px; clip: true;
+        input := TextInput {
+            property <length> scroll-x;
+            x: clamp(self.scroll-x, parent.width - self.width, 0px);
+            width: max(parent.width, self.preferred-width + self.text-cursor-width);
+            vertical-alignment: center; font-size: Theme.body;
+            color: root.colors.ink; selection-background-color: root.colors.action;
+            selection-foreground-color: root.colors.on-action;
+            read-only: root.read-only;
+            accessible-label: root.name; accessible-placeholder-text: root.placeholder;
+            cursor-position-changed(caret) => {
+                self.scroll-x = clamp(self.scroll-x, -caret.x, parent.width - self.text-cursor-width - caret.x);
+            }
+            accepted => { if !root.read-only && !root.composing { root.accepted(); } }
+        }
+    }
+}

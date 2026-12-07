@@ -3,7 +3,7 @@ use std::{collections::HashMap, rc::Rc};
 use junban_cli::{CliError, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Model, VecModel, Weak};
+use slint::{Model, VecModel, Weak};
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 

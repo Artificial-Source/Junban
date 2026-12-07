@@ -87,25 +87,27 @@ def calibrate(w, out, arm):
         check=True,
     ).stdout.decode()
     words = list(csv.DictReader(io.StringIO(tsv), delimiter="\t"))
-    labels = [x.casefold().strip(".,;:") for x in task.split() if len(x) >= 3]
-    # Two words on the same text line exclude common sidebar labels and dates.
+    labels = {x.casefold().strip(".,;:") for x in task.split() if len(x) >= 3}
+    lines = {}
     for word in words:
-        x, y, width, height = (int(word[k]) for k in ("left", "top", "width", "height"))
-        line = {
-            other["text"].casefold().strip(".,;:")
-            for other in words
-            if abs(int(other["top"]) - y) < 5
-        }
-        if (
-            x > 230
-            and y > 85
-            and word["text"].casefold().strip(".,;:") in labels
-            and len(set(labels) & line) >= min(2, len(labels))
-        ):
-            patch = image.crop((x, y, x + width, y + height))
-            if patch.convert("L").getextrema()[1] - patch.convert("L").getextrema()[0] > 50:
-                patch.save(out / f"{arm}-glyph.png")
-                return {"title": task, "glyph": word["text"], "relative": [x, y, width, height]}
+        if int(word["left"]) <= 230 or int(word["top"]) <= 85:
+            continue
+        if word["text"].casefold().strip(".,;:") not in labels:
+            continue
+        key = tuple(word[k] for k in ("block_num", "par_num", "line_num"))
+        lines.setdefault(key, []).append(word)
+    for line in lines.values():
+        if len({w["text"] for w in line}) < min(2, len(labels)):
+            continue
+        # Same OCR line, not same word-top: capitals and ascenders have different bounds.
+        x, y = min(int(w["left"]) for w in line), min(int(w["top"]) for w in line)
+        right = max(int(w["left"]) + int(w["width"]) for w in line)
+        bottom = max(int(w["top"]) + int(w["height"]) for w in line)
+        patch = image.crop((x, y, right, bottom))
+        low, high = patch.convert("L").getextrema()
+        if high - low > 50:
+            patch.save(out / f"{arm}-glyph.png")
+            return {"title": task, "glyph": " ".join(w["text"] for w in line), "relative": [x, y, right - x, bottom - y]}
     raise RuntimeError(f"No independently legible task glyph for {task!r}")
 
 

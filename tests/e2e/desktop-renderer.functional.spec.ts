@@ -317,8 +317,7 @@ test("a delayed save receipt cannot dismiss a newly reopened capture", async ({ 
   await wireNativeBoundary(page);
   const committed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route("**/api/v1/tasks", async (route) => {
-    if (route.request().method() !== "POST") return route.continue();
+  await page.route("**/api/v1/tasks/capture", async (route) => {
     const response = await route.fetch();
     committed.resolve();
     await release.promise;

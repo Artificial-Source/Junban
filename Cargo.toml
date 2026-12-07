@@ -38,8 +38,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 utoipa = { version = "6.0.0", default-features = false, features = ["jiff_0_2", "macros", "uuid"] }
 uuid = { version = "1.29.3", default-features = false, features = ["rng-getrandom", "serde", "std", "v4", "v7"] }
 wasmparser = { version = "=0.263.0", default-features = false, features = ["std", "features", "component-model", "validate"] }
-wasmtime = { version = "=36.0.23", default-features = false, features = ["runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
-wasmtime-wasi = { version = "=36.0.23", default-features = false }
+wasmtime = { version = "=36.0.24", default-features = false, features = ["runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
+wasmtime-wasi = { version = "=36.0.24", default-features = false }
 wit-parser = { version = "=0.263.0", default-features = false, features = ["decoding"] }
 windows-sys = { version = "=0.61.2", default-features = false }
 

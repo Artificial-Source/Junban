@@ -833,7 +833,7 @@ fn calibration_campaign() {
             sha256: file_sha256(executable),
         },
         engine: EngineRecord {
-            wasmtime: "36.0.23",
+            wasmtime: "36.0.24",
             memory_reservation_bytes: WASMTIME_MEMORY_RESERVATION_BYTES,
             memory_guard_bytes: WASMTIME_MEMORY_GUARD_BYTES,
             memory_reservation_for_growth_bytes: WASMTIME_MEMORY_RESERVATION_FOR_GROWTH_BYTES,

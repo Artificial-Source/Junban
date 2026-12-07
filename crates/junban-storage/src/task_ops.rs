@@ -38,6 +38,10 @@ use crate::undo_ops::{apply_inverse, validate_inverse_post_image};
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Req<'a> {
+    Capture {
+        input: &'a str,
+        today_default: bool,
+    },
     CreateTask {
         draft: &'a TaskDraft,
     },
@@ -119,22 +123,147 @@ pub(crate) fn create_task(
         operation_id,
         request,
         now,
-        move |tx, revision| {
-            let settings = crate::settings_ops::load_settings_tx(tx)?;
-            let mut draft = draft;
-            if draft.priority.is_none() {
-                draft.priority = settings.task_defaults.default_priority;
-            }
-            if draft.estimated_minutes.is_none() {
-                draft.estimated_minutes = settings.task_defaults.default_estimated_minutes;
-            }
-            let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
-            if let Some(due_time) = &task.due_time {
-                due_time.time_zone.resolve().map_err(validation)?;
-            }
-            commit_new_task(tx, operation_id, task, now)
-        },
+        move |tx, revision| create_draft_effect(tx, operation_id, task_id, draft, now, revision),
     )
+}
+
+fn create_draft_effect(
+    tx: &Connection,
+    operation_id: OperationId,
+    task_id: TaskId,
+    mut draft: TaskDraft,
+    now: Timestamp,
+    revision: u64,
+) -> Result<MutationEffect, RepositoryError> {
+    let settings = crate::settings_ops::load_settings_tx(tx)?;
+    if draft.priority.is_none() {
+        draft.priority = settings.task_defaults.default_priority;
+    }
+    if draft.estimated_minutes.is_none() {
+        draft.estimated_minutes = settings.task_defaults.default_estimated_minutes;
+    }
+    let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+    if let Some(due_time) = &task.due_time {
+        due_time.time_zone.resolve().map_err(validation)?;
+    }
+    commit_new_task(tx, operation_id, task, now)
+}
+
+pub(super) fn capture_task(
+    c: &mut Connection,
+    op: OperationId,
+    input: &str,
+    today_default: bool,
+    clock: &jiff::ZonedDateTime,
+) -> Result<CommittedMutation, RepositoryError> {
+    use crate::tx::{
+        after_mutation_commit, cleanup_expired_receipts, mutate_in_transaction,
+        read_receipt_response,
+    };
+    use junban_domain::{HexColor, ProjectId, TagId, parse_quick_entry};
+    let now = clock.timestamp();
+    let request = canonical_json(&Req::Capture {
+        input,
+        today_default,
+    })?;
+    cleanup_expired_receipts(c, now)?;
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(storage_error)?;
+    // Never re-evaluate relative dates or catalog names after the receipt was committed.
+    if let Some(receipt) = read_receipt_response(&tx, op, &request)? {
+        return serde_json::from_str(&receipt).map_err(storage_error);
+    }
+    let entry = parse_quick_entry(input, clock).map_err(validation)?;
+    let (due_time, deadline) = entry
+        .resolved_times(clock.time_zone())
+        .map_err(validation)?;
+    let mut draft = TaskDraft::new(entry.title);
+    draft.priority = entry.priority;
+    draft.due_date = entry
+        .due_date
+        .or_else(|| (today_default && !entry.someday).then(|| clock.date()));
+    draft.due_time = due_time;
+    draft.deadline = deadline;
+    draft.someday = entry.someday;
+    draft.dread = entry.dread;
+    draft.estimated_minutes = entry.estimated_minutes;
+    draft.recurrence_rule = entry.recurrence_rule;
+    if let Some(project) = entry.project_name {
+        let key = project.as_str().to_lowercase();
+        let mut query = tx
+            .prepare("SELECT id, name FROM projects")
+            .map_err(storage_error)?;
+        let mut rows = query.query([]).map_err(storage_error)?;
+        while let Some(row) = rows.next().map_err(storage_error)? {
+            if row
+                .get::<_, String>(1)
+                .map_err(storage_error)?
+                .trim()
+                .to_lowercase()
+                == key
+            {
+                if draft.project_id.is_some() {
+                    return Err(validation(ValidationError::Invalid {
+                        field: "project",
+                        reason: "ambiguous project name",
+                    }));
+                }
+                draft.project_id = Some(
+                    ProjectId::parse(&row.get::<_, String>(0).map_err(storage_error)?)
+                        .map_err(validation)?,
+                );
+            }
+        }
+        if draft.project_id.is_none() {
+            return Err(validation(ValidationError::Invalid {
+                field: "project",
+                reason: "unknown project",
+            }));
+        }
+    }
+    let mut tag_events = Vec::new();
+    for name in entry.tag_names {
+        let found: Option<String> = tx
+            .query_row(
+                "SELECT id FROM tags WHERE name_normalized = ?1",
+                [crate::rows::normalize_tag_name(name.as_str())],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage_error)?;
+        let id = match found {
+            Some(id) => TagId::parse(&id).map_err(validation)?,
+            None => {
+                let id = TagId::new();
+                let draft = junban_app::TagDraft {
+                    name,
+                    color: HexColor::new("#8a2be2").map_err(validation)?,
+                };
+                let child = OperationId::new();
+                tag_events.push(mutate_in_transaction(
+                    &tx,
+                    child,
+                    canonical_json(&("capture_tag", op, id))?,
+                    now,
+                    |tx, _| crate::catalog_ops::insert_tag_effect(tx, id, draft, now),
+                )?);
+                id
+            }
+        };
+        if !draft.tag_ids.contains(&id) {
+            draft.tag_ids.push(id);
+        }
+    }
+    let task = mutate_in_transaction(&tx, op, request, now, |tx, rev| {
+        create_draft_effect(tx, op, TaskId::new(), draft, now, rev)
+    })?;
+    tx.commit().map_err(storage_error)?;
+    for event in &tag_events {
+        after_mutation_commit(c, event);
+    }
+    after_mutation_commit(c, &task);
+    Ok(task)
 }
 
 pub(crate) fn duplicate_task(

@@ -93,6 +93,85 @@ async fn view_titles(
 }
 
 #[tokio::test]
+async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let op = operation();
+    let before = now().to_zoned_datetime(TimeZone::UTC);
+    let after = "2026-07-29T10:00:00Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC);
+    let input = "Review proposal #followup today";
+    let first = repo
+        .capture_task(op, input.into(), false, before)
+        .await
+        .unwrap();
+    let tag = first.task().unwrap().tag_ids[0];
+    repo.patch_tag(
+        operation(),
+        tag,
+        junban_app::TagPatch {
+            name: Some(TagName::new("renamed").unwrap()),
+            ..Default::default()
+        },
+        after.timestamp(),
+    )
+    .await
+    .unwrap();
+    let replay = repo
+        .capture_task(op, input.into(), false, after.clone())
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    let task = replay.task().unwrap();
+    assert_eq!(task.due_date.unwrap().to_string(), "2026-07-28");
+    assert_eq!(repo.list_catalog().await.unwrap().tags.len(), 1);
+    assert_eq!(
+        repo.capture_task(op, "Different".into(), false, after.clone())
+            .await
+            .unwrap_err(),
+        RepositoryError::IdempotencyMismatch
+    );
+    repo.undo(op, operation(), after.timestamp()).await.unwrap();
+    assert!(matches!(
+        repo.get_task(task.id).await,
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(
+        view_titles(&repo, TaskViewPreset::Today, after.date())
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn rejected_capture_does_not_leave_a_tag_or_poison_the_receipt() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let db = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'injected task failure'); END").unwrap();
+    let op = operation();
+    let input = "Add indexes #storage";
+    assert!(
+        repo.capture_task(op, input.into(), true, clock.clone())
+            .await
+            .is_err()
+    );
+    assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+    db.execute_batch("DROP TRIGGER reject_task").unwrap();
+    let saved = repo
+        .capture_task(op, input.into(), true, clock.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved.task().unwrap().due_date, Some(clock.date()));
+    assert_eq!(saved.task().unwrap().tag_ids.len(), 1);
+}
+
+#[tokio::test]
 async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

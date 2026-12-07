@@ -1,0 +1,142 @@
+{
+  "reference": {
+    "deb_sha256": "beaf5145b3a3c288e0840bace8b238e6ac99cfcaa6f84b4ff70c20cf001e23bb",
+    "binary_sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+    "binary": "installed/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 77,
+    "revision": "184e57d40509bb5a85507be59aacf91a703d542a"
+  },
+  "binary_sha256": {
+    "native": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+    "desktop": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6"
+  },
+  "profile_sha256": "397dd7ec7d970a213d7716d89215e96082484c22e385cbdddea0a5cc31e1b006",
+  "calibration": {},
+  "samples": [
+    {
+      "arm": "desktop",
+      "launch": 91,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1621764,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "ticks": [334, 375],
+      "hz": 100,
+      "elapsed_s": 600.00003991,
+      "cpu_s": 0.41
+    },
+    {
+      "arm": "native",
+      "launch": 91,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1664378,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "ticks": [12, 30],
+      "hz": 100,
+      "elapsed_s": 600.000110283,
+      "cpu_s": 0.18
+    },
+    {
+      "arm": "desktop",
+      "launch": 92,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1707179,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "ticks": [331, 372],
+      "hz": 100,
+      "elapsed_s": 600.000053896,
+      "cpu_s": 0.41
+    },
+    {
+      "arm": "native",
+      "launch": 92,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1750004,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "ticks": [11, 29],
+      "hz": 100,
+      "elapsed_s": 600.000096682,
+      "cpu_s": 0.18
+    },
+    {
+      "arm": "desktop",
+      "launch": 93,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1797661,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "ticks": [348, 392],
+      "hz": 100,
+      "elapsed_s": 600.000094312,
+      "cpu_s": 0.44
+    },
+    {
+      "arm": "native",
+      "launch": 93,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1841722,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "ticks": [12, 31],
+      "hz": 100,
+      "elapsed_s": 600.000095244,
+      "cpu_s": 0.19
+    },
+    {
+      "arm": "desktop",
+      "launch": 94,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1886309,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "ticks": [355, 401],
+      "hz": 100,
+      "elapsed_s": 600.000060392,
+      "cpu_s": 0.46
+    },
+    {
+      "arm": "native",
+      "launch": 94,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1930398,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "ticks": [12, 29],
+      "hz": 100,
+      "elapsed_s": 600.000061167,
+      "cpu_s": 0.17
+    },
+    {
+      "arm": "desktop",
+      "launch": 95,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1974867,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "ticks": [333, 381],
+      "hz": 100,
+      "elapsed_s": 600.000092598,
+      "cpu_s": 0.48
+    },
+    {
+      "arm": "native",
+      "launch": 95,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 2018874,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "ticks": [11, 30],
+      "hz": 100,
+      "elapsed_s": 600.000065614,
+      "cpu_s": 0.19
+    }
+  ],
+  "mode": "idle",
+  "original_receipt_sha256": "bb0182202e754f098f4cea035218cd917ebb719d3b980888d88092fd4a85b2ae",
+  "native_source": "6ce719935068a14ac77d2976ba6e740b20791247"
+}

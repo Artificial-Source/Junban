@@ -1,0 +1,145 @@
+import { AboutSlint, ListView, Palette } from "std-widgets.slint";
+import { Action, Entry, Pressable } from "controls.slint";
+import { AppMenu } from "app-menu.slint";
+import { Colors, Theme } from "theme.slint";
+import { TaskLine, TaskRow } from "task-row.slint";
+export { TaskRow }
+export { CaptureWindow } from "capture.slint";
+
+export component MainWindow inherits Window {
+    title: "Junban"; preferred-width: 1200px; preferred-height: 800px;
+    min-width: 500px; min-height: 420px;
+    in property <[TaskRow]> tasks;
+    in property <string> today-heading;
+    in property <string> status;
+    in property <bool> can-undo;
+    in property <bool> busy;
+    in property <bool> dark;
+    in property <bool> has-more;
+    callback open-capture(); callback complete(string); callback edit(string, string, string);
+    callback undo(); callback load-more();
+    private property <Colors> colors: Theme.colors(dark);
+    private property <bool> about;
+    private property <string> editing-id;
+    private property <string> editing-revision;
+    public function edit-saved() {
+        root.editing-id = "";
+        if rail.visible { add.focus(); } else { compact-add.focus(); }
+    }
+    function begin-edit(task: TaskRow) {
+        root.editing-id = task.id;
+        root.editing-revision = task.revision;
+        editor.text = task.title;
+        editor.focus();
+        editor.select-all();
+    }
+    background: colors.surface; default-font-family: Theme.sans; default-font-size: Theme.body;
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    function show-about() { root.about = true; back.focus(); }
+    HorizontalLayout {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        rail := Rectangle {
+            visible: root.width >= 800px; width: self.visible ? Theme.sidebar-width : 0px;
+            accessible-role: navigation; accessible-label: "Main navigation";
+            background: root.colors.secondary;
+            Rectangle { x: parent.width - 1px; width: 1px; background: root.colors.border; }
+            VerticalLayout {
+                padding: 16px; spacing: 12px; alignment: start;
+                wide-menu := AppMenu { colors: root.colors; show-about => { root.show-about(); } }
+                add := Action {
+                    colors: root.colors; primary: true; leading: true; text: "Add task";
+                    enabled: !root.busy; activated => { root.open-capture(); }
+                    Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+                        commands: "M12 4V20 M4 12H20"; stroke: root.colors.on-action; stroke-width: 2px; }
+                }
+                Action {
+                    colors: root.colors; leading: true; text: "Today";
+                    activated => { root.about = false; list.content-y = 0px; }
+                    Rectangle { background: root.colors.action.with-alpha(0.08); border-radius: Theme.chip-radius; }
+                    Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+                        commands: "M3 6H21V21H3Z M7 3V8 M17 3V8 M3 11H21 M7 15H10"; fill: transparent; stroke: root.colors.focus; stroke-width: 2px; }
+                }
+            }
+        }
+        panel := Rectangle {
+            width: root.width - rail.width; height: root.height;
+            accessible-role: main; accessible-label: root.about ? "About Junban" : "Today";
+            VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                visible: !root.about;
+                padding: root.width < 650px ? 12px : Theme.page-padding; spacing: Theme.gap;
+                compact-menu := AppMenu { visible: !rail.visible; colors: root.colors; show-about => { root.show-about(); } }
+                HorizontalLayout {
+                    spacing: Theme.gap; height: 44px;
+                    Text { text: "Today"; font-size: Theme.page-heading; color: root.colors.ink; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                    compact-add := Action { visible: !rail.visible; colors: root.colors; text: "Add task"; primary: true; enabled: !root.busy; activated => { root.open-capture(); } }
+                    Text { text: root.tasks.length + (root.tasks.length == 1 ? " task" : " tasks"); color: root.colors.muted; vertical-alignment: center; }
+                }
+                if root.has-more: Text {
+                    text: "Counts reflect loaded tasks."; font-size: Theme.caption; color: root.colors.muted;
+                }
+                if root.editing-id != "": Text {
+                    text: "Task title"; font-size: Theme.caption; color: root.colors.subdued;
+                }
+                HorizontalLayout {
+                    visible: root.editing-id != ""; height: self.visible ? 38px : 0px; spacing: Theme.gap;
+                    editor := Entry {
+                        name: "Task title"; colors: root.colors; read-only: root.busy; horizontal-stretch: 1;
+                        accepted => { if save.enabled { root.edit(root.editing-id, root.editing-revision, self.text); } }
+                    }
+                    save := Action {
+                        text: "Save"; colors: root.colors; primary: true; enabled: !root.busy && editor.text != "";
+                        activated => { root.edit(root.editing-id, root.editing-revision, editor.text); }
+                    }
+                    Action { text: "Cancel"; colors: root.colors; outlined: true; enabled: !root.busy; activated => { root.edit-saved(); } }
+                }
+                if root.busy || root.status != "" || root.can-undo: HorizontalLayout {
+                    spacing: Theme.gap; height: 38px;
+                    Text { text: root.status != "" ? root.status : root.busy ? "Working…" : ""; color: root.colors.subdued;
+                        vertical-alignment: center; wrap: word-wrap; accessible-live-region: polite; horizontal-stretch: 1; }
+                    if root.can-undo: Action { text: "Undo"; colors: root.colors; outlined: true; enabled: !root.busy && root.editing-id == ""; activated => { root.undo(); } }
+                }
+                if root.tasks.length == 0 && !root.busy && root.status == "": VerticalLayout {
+                    spacing: 4px; alignment: start;
+                    Text { text: root.today-heading; color: root.colors.ink; font-weight: 700; }
+                    Text { text: "Nothing due today."; color: root.colors.subdued; }
+                    Text { text: "Tasks dated today show up here."; color: root.colors.muted; font-size: Theme.caption; }
+                }
+                list := ListView {
+                    accessible-role: AccessibleRole.list; accessible-label: "Tasks"; horizontal-stretch: 1; vertical-stretch: 1;
+                    for task[i] in root.tasks: VerticalLayout {
+                        if i == 0 || (i > 0 && root.tasks[i - 1].overdue != task.overdue): VerticalLayout {
+                            padding-top: 12px; padding-bottom: 10px; spacing: 4px;
+                            Text { text: task.overdue ? "Overdue" : root.today-heading;
+                                color: task.overdue ? root.colors.error-text : root.colors.ink;
+                                font-size: task.overdue ? Theme.body : Theme.section-heading; font-weight: 700; }
+                            if !task.overdue: Rectangle { height: 2px; background: root.colors.action; border-radius: 1px; }
+                        }
+                        TaskLine {
+                            task: task; colors: root.colors; busy: root.busy || root.editing-id != "";
+                            focused => { list.ensure-row-visible(i, instant); }
+                            complete => { root.complete(task.id); }
+                            edit => { root.begin-edit(task); }
+                        }
+                    }
+                }
+                if root.has-more: Action { colors: root.colors; text: "Load more tasks"; enabled: !root.busy; outlined: true; activated => { root.load-more(); } }
+            }
+            VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                visible: root.about;
+                padding: Theme.page-padding; spacing: 12px; alignment: start;
+                Text { text: "About Junban"; color: root.colors.ink; font-size: Theme.page-heading; font-weight: 700; }
+                Pressable { width: 300px; height: 120px; colors: root.colors; accessible-label: "Visit the Slint website";
+                    activated => { Platform.open-url("https://slint.dev"); }
+                    AboutSlint {}
+                }
+                back := Action {
+                    text: "Back to Today"; colors: root.colors; outlined: true;
+                    activated => { root.about = false; if rail.visible { wide-menu.focus(); } else { compact-menu.focus(); } }
+                }
+            }
+        }
+    }
+}

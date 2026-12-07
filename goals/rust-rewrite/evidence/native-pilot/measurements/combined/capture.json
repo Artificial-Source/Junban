@@ -1,0 +1,1028 @@
+{
+  "reference": {
+    "deb_sha256": "beaf5145b3a3c288e0840bace8b238e6ac99cfcaa6f84b4ff70c20cf001e23bb",
+    "binary_sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+    "binary": "installed/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 77,
+    "revision": "184e57d40509bb5a85507be59aacf91a703d542a"
+  },
+  "binary_sha256": {
+    "native": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+    "desktop": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6"
+  },
+  "profile_sha256": "397dd7ec7d970a213d7716d89215e96082484c22e385cbdddea0a5cc31e1b006",
+  "calibration": {
+    "desktop": {
+      "title": "Verify support coverage \u00b7 work 000086",
+      "glyph": "Verify support coverage work 000086",
+      "relative": [328, 257, 264, 29]
+    },
+    "native": {
+      "title": "Verify support coverage \u00b7 work 000086",
+      "glyph": "Verify support coverage work 000086",
+      "relative": [328, 172, 260, 14]
+    }
+  },
+  "samples": [
+    {
+      "arm": "desktop",
+      "launch": 92,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1570440,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "task_paint_ms": 2653.398017,
+      "max_pixel_poll_gap_ms": 4.59636,
+      "main": {
+        "bytes": {
+          "Pss": 337596416,
+          "Pss_Anon": 161513472,
+          "Pss_File": 170831872,
+          "Pss_Shmem": 5251072
+        },
+        "processes": [
+          {
+            "pid": 1570440,
+            "ppid": 1570439,
+            "start": 6731797,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 131514368,
+              "Pss_Anon": 45719552,
+              "Pss_File": 80545792,
+              "Pss_Shmem": 5249024
+            }
+          },
+          {
+            "pid": 1570525,
+            "ppid": 1570440,
+            "start": 6731817,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 37361664,
+              "Pss_Anon": 19050496,
+              "Pss_File": 18311168,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1570579,
+            "ppid": 1570440,
+            "start": 6731834,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 168720384,
+              "Pss_Anon": 96743424,
+              "Pss_File": 71974912,
+              "Pss_Shmem": 2048
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "failed": "capture accepted first key"
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.063263,
+      "capture": {
+        "bytes": {
+          "Pss": 396280832,
+          "Pss_Anon": 207126528,
+          "Pss_File": 183899136,
+          "Pss_Shmem": 5255168
+        },
+        "processes": [
+          {
+            "pid": 1570440,
+            "ppid": 1570439,
+            "start": 6731797,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 125038592,
+              "Pss_Anon": 49807360,
+              "Pss_File": 69978112,
+              "Pss_Shmem": 5253120
+            }
+          },
+          {
+            "pid": 1570525,
+            "ppid": 1570440,
+            "start": 6731817,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 31169536,
+              "Pss_Anon": 19075072,
+              "Pss_File": 12094464,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1570579,
+            "ppid": 1570440,
+            "start": 6731834,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 132364288,
+              "Pss_Anon": 83456000,
+              "Pss_File": 48906240,
+              "Pss_Shmem": 2048
+            }
+          },
+          {
+            "pid": 1571572,
+            "ppid": 1570440,
+            "start": 6733083,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 30825472,
+              "Pss_Anon": 18681856,
+              "Pss_File": 12143616,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1571581,
+            "ppid": 1570440,
+            "start": 6733084,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 76882944,
+              "Pss_Anon": 36106240,
+              "Pss_File": 40776704,
+              "Pss_Shmem": 0
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10051.697652
+    },
+    {
+      "arm": "native",
+      "launch": 92,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1572297,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "task_paint_ms": 110.242452,
+      "max_pixel_poll_gap_ms": 0.647838,
+      "main": {
+        "bytes": {
+          "Pss": 47431680,
+          "Pss_Anon": 9412608,
+          "Pss_File": 36098048,
+          "Pss_Shmem": 1921024
+        },
+        "processes": [
+          {
+            "pid": 1572297,
+            "ppid": 1572296,
+            "start": 6734118,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47431680,
+              "Pss_Anon": 9412608,
+              "Pss_File": 36098048,
+              "Pss_Shmem": 1921024
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "key_sent_ms": 54.592812,
+          "accepted_ms": 58.664277,
+          "capture_xid": "6291459",
+          "owner_pid": 1572297
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.061819,
+      "capture": {
+        "bytes": {
+          "Pss": 47663104,
+          "Pss_Anon": 9441280,
+          "Pss_File": 36110336,
+          "Pss_Shmem": 2111488
+        },
+        "processes": [
+          {
+            "pid": 1572297,
+            "ppid": 1572296,
+            "start": 6734118,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47663104,
+              "Pss_Anon": 9441280,
+              "Pss_File": 36110336,
+              "Pss_Shmem": 2111488
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10038.382648
+    },
+    {
+      "arm": "desktop",
+      "launch": 93,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1573812,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "task_paint_ms": 2641.656682,
+      "max_pixel_poll_gap_ms": 4.918187,
+      "main": {
+        "bytes": {
+          "Pss": 337083392,
+          "Pss_Anon": 161214464,
+          "Pss_File": 170617856,
+          "Pss_Shmem": 5251072
+        },
+        "processes": [
+          {
+            "pid": 1573812,
+            "ppid": 1573811,
+            "start": 6736166,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 130960384,
+              "Pss_Anon": 45383680,
+              "Pss_File": 80327680,
+              "Pss_Shmem": 5249024
+            }
+          },
+          {
+            "pid": 1573896,
+            "ppid": 1573812,
+            "start": 6736186,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 37359616,
+              "Pss_Anon": 19009536,
+              "Pss_File": 18350080,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1573949,
+            "ppid": 1573812,
+            "start": 6736202,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 168763392,
+              "Pss_Anon": 96821248,
+              "Pss_File": 71940096,
+              "Pss_Shmem": 2048
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "failed": "capture accepted first key"
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.064596,
+      "capture": {
+        "bytes": {
+          "Pss": 396242944,
+          "Pss_Anon": 207405056,
+          "Pss_File": 183582720,
+          "Pss_Shmem": 5255168
+        },
+        "processes": [
+          {
+            "pid": 1573812,
+            "ppid": 1573811,
+            "start": 6736166,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 124520448,
+              "Pss_Anon": 49504256,
+              "Pss_File": 69763072,
+              "Pss_Shmem": 5253120
+            }
+          },
+          {
+            "pid": 1573896,
+            "ppid": 1573812,
+            "start": 6736186,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 31137792,
+              "Pss_Anon": 19034112,
+              "Pss_File": 12103680,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1573949,
+            "ppid": 1573812,
+            "start": 6736202,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 132850688,
+              "Pss_Anon": 83984384,
+              "Pss_File": 48864256,
+              "Pss_Shmem": 2048
+            }
+          },
+          {
+            "pid": 1574871,
+            "ppid": 1573812,
+            "start": 6737447,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 30756864,
+              "Pss_Anon": 18685952,
+              "Pss_File": 12070912,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1574874,
+            "ppid": 1573812,
+            "start": 6737447,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 76977152,
+              "Pss_Anon": 36196352,
+              "Pss_File": 40780800,
+              "Pss_Shmem": 0
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10053.111559
+    },
+    {
+      "arm": "native",
+      "launch": 93,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1575726,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "task_paint_ms": 111.32921,
+      "max_pixel_poll_gap_ms": 0.625265,
+      "main": {
+        "bytes": {
+          "Pss": 47952896,
+          "Pss_Anon": 9400320,
+          "Pss_File": 36631552,
+          "Pss_Shmem": 1921024
+        },
+        "processes": [
+          {
+            "pid": 1575726,
+            "ppid": 1575725,
+            "start": 6738482,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47952896,
+              "Pss_Anon": 9400320,
+              "Pss_File": 36631552,
+              "Pss_Shmem": 1921024
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "key_sent_ms": 44.286151,
+          "accepted_ms": 48.284213,
+          "capture_xid": "6291459",
+          "owner_pid": 1575726
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.062347,
+      "capture": {
+        "bytes": {
+          "Pss": 48201728,
+          "Pss_Anon": 9433088,
+          "Pss_File": 36657152,
+          "Pss_Shmem": 2111488
+        },
+        "processes": [
+          {
+            "pid": 1575726,
+            "ppid": 1575725,
+            "start": 6738482,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 48201728,
+              "Pss_Anon": 9433088,
+              "Pss_File": 36657152,
+              "Pss_Shmem": 2111488
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10038.603412
+    },
+    {
+      "arm": "desktop",
+      "launch": 94,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1577169,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "task_paint_ms": 2649.418832,
+      "max_pixel_poll_gap_ms": 4.647544,
+      "main": {
+        "bytes": {
+          "Pss": 339514368,
+          "Pss_Anon": 162865152,
+          "Pss_File": 170882048,
+          "Pss_Shmem": 5767168
+        },
+        "processes": [
+          {
+            "pid": 1577169,
+            "ppid": 1577168,
+            "start": 6740529,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 132378624,
+              "Pss_Anon": 46014464,
+              "Pss_File": 80599040,
+              "Pss_Shmem": 5765120
+            }
+          },
+          {
+            "pid": 1577273,
+            "ppid": 1577169,
+            "start": 6740549,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 37382144,
+              "Pss_Anon": 19058688,
+              "Pss_File": 18323456,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1577328,
+            "ppid": 1577169,
+            "start": 6740566,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 169753600,
+              "Pss_Anon": 97792000,
+              "Pss_File": 71959552,
+              "Pss_Shmem": 2048
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "failed": "capture accepted first key"
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.062804,
+      "capture": {
+        "bytes": {
+          "Pss": 397379584,
+          "Pss_Anon": 207675392,
+          "Pss_File": 183932928,
+          "Pss_Shmem": 5771264
+        },
+        "processes": [
+          {
+            "pid": 1577169,
+            "ppid": 1577168,
+            "start": 6740529,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 125524992,
+              "Pss_Anon": 49717248,
+              "Pss_File": 70038528,
+              "Pss_Shmem": 5769216
+            }
+          },
+          {
+            "pid": 1577273,
+            "ppid": 1577169,
+            "start": 6740549,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 31159296,
+              "Pss_Anon": 19079168,
+              "Pss_File": 12080128,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1577328,
+            "ppid": 1577169,
+            "start": 6740566,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 133064704,
+              "Pss_Anon": 84135936,
+              "Pss_File": 48926720,
+              "Pss_Shmem": 2048
+            }
+          },
+          {
+            "pid": 1578209,
+            "ppid": 1577169,
+            "start": 6741815,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 30806016,
+              "Pss_Anon": 18698240,
+              "Pss_File": 12107776,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1578212,
+            "ppid": 1577169,
+            "start": 6741815,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 76824576,
+              "Pss_Anon": 36044800,
+              "Pss_File": 40779776,
+              "Pss_Shmem": 0
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10052.594682
+    },
+    {
+      "arm": "native",
+      "launch": 94,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1578978,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "task_paint_ms": 110.370696,
+      "max_pixel_poll_gap_ms": 0.688353,
+      "main": {
+        "bytes": {
+          "Pss": 47480832,
+          "Pss_Anon": 9400320,
+          "Pss_File": 36159488,
+          "Pss_Shmem": 1921024
+        },
+        "processes": [
+          {
+            "pid": 1578978,
+            "ppid": 1578977,
+            "start": 6742850,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47480832,
+              "Pss_Anon": 9400320,
+              "Pss_File": 36159488,
+              "Pss_Shmem": 1921024
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "key_sent_ms": 46.154032,
+          "accepted_ms": 50.098151,
+          "capture_xid": "6291459",
+          "owner_pid": 1578978
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.092799,
+      "capture": {
+        "bytes": {
+          "Pss": 47745024,
+          "Pss_Anon": 9433088,
+          "Pss_File": 36200448,
+          "Pss_Shmem": 2111488
+        },
+        "processes": [
+          {
+            "pid": 1578978,
+            "ppid": 1578977,
+            "start": 6742850,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47745024,
+              "Pss_Anon": 9433088,
+              "Pss_File": 36200448,
+              "Pss_Shmem": 2111488
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10040.941171
+    },
+    {
+      "arm": "desktop",
+      "launch": 95,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1580466,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "task_paint_ms": 2648.550689,
+      "max_pixel_poll_gap_ms": 4.917098,
+      "main": {
+        "bytes": {
+          "Pss": 338739200,
+          "Pss_Anon": 162889728,
+          "Pss_File": 170598400,
+          "Pss_Shmem": 5251072
+        },
+        "processes": [
+          {
+            "pid": 1580466,
+            "ppid": 1580465,
+            "start": 6744898,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 131604480,
+              "Pss_Anon": 46100480,
+              "Pss_File": 80254976,
+              "Pss_Shmem": 5249024
+            }
+          },
+          {
+            "pid": 1580547,
+            "ppid": 1580466,
+            "start": 6744918,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 37339136,
+              "Pss_Anon": 19017728,
+              "Pss_File": 18321408,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1580601,
+            "ppid": 1580466,
+            "start": 6744934,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 169795584,
+              "Pss_Anon": 97771520,
+              "Pss_File": 72022016,
+              "Pss_Shmem": 2048
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "failed": "capture accepted first key"
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.061005,
+      "capture": {
+        "bytes": {
+          "Pss": 396611584,
+          "Pss_Anon": 207826944,
+          "Pss_File": 183529472,
+          "Pss_Shmem": 5255168
+        },
+        "processes": [
+          {
+            "pid": 1580466,
+            "ppid": 1580465,
+            "start": 6744898,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 124880896,
+              "Pss_Anon": 49922048,
+              "Pss_File": 69705728,
+              "Pss_Shmem": 5253120
+            }
+          },
+          {
+            "pid": 1580547,
+            "ppid": 1580466,
+            "start": 6744918,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 31105024,
+              "Pss_Anon": 19038208,
+              "Pss_File": 12066816,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1580601,
+            "ppid": 1580466,
+            "start": 6744934,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 133098496,
+              "Pss_Anon": 84180992,
+              "Pss_File": 48915456,
+              "Pss_Shmem": 2048
+            }
+          },
+          {
+            "pid": 1581476,
+            "ppid": 1580466,
+            "start": 6746179,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 30816256,
+              "Pss_Anon": 18694144,
+              "Pss_File": 12122112,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1581479,
+            "ppid": 1580466,
+            "start": 6746179,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 76710912,
+              "Pss_Anon": 35991552,
+              "Pss_File": 40719360,
+              "Pss_Shmem": 0
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10052.864713
+    },
+    {
+      "arm": "native",
+      "launch": 95,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1582278,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "task_paint_ms": 110.792439,
+      "max_pixel_poll_gap_ms": 0.623854,
+      "main": {
+        "bytes": {
+          "Pss": 47074304,
+          "Pss_Anon": 9408512,
+          "Pss_File": 35744768,
+          "Pss_Shmem": 1921024
+        },
+        "processes": [
+          {
+            "pid": 1582278,
+            "ppid": 1582277,
+            "start": 6747213,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47074304,
+              "Pss_Anon": 9408512,
+              "Pss_File": 35744768,
+              "Pss_Shmem": 1921024
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "key_sent_ms": 53.852211,
+          "accepted_ms": 57.759504,
+          "capture_xid": "6291459",
+          "owner_pid": 1582278
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.102169,
+      "capture": {
+        "bytes": {
+          "Pss": 47344640,
+          "Pss_Anon": 9441280,
+          "Pss_File": 35791872,
+          "Pss_Shmem": 2111488
+        },
+        "processes": [
+          {
+            "pid": 1582278,
+            "ppid": 1582277,
+            "start": 6747213,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47344640,
+              "Pss_Anon": 9441280,
+              "Pss_File": 35791872,
+              "Pss_Shmem": 2111488
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10038.748068
+    },
+    {
+      "arm": "desktop",
+      "launch": 96,
+      "sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+      "pid": 1583683,
+      "display": ":99",
+      "bounds": [120, 100, 1200, 800],
+      "task_paint_ms": 2675.01408,
+      "max_pixel_poll_gap_ms": 4.880528,
+      "main": {
+        "bytes": {
+          "Pss": 335968256,
+          "Pss_Anon": 159993856,
+          "Pss_File": 170723328,
+          "Pss_Shmem": 5251072
+        },
+        "processes": [
+          {
+            "pid": 1583683,
+            "ppid": 1583680,
+            "start": 6749261,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 131085312,
+              "Pss_Anon": 45547520,
+              "Pss_File": 80288768,
+              "Pss_Shmem": 5249024
+            }
+          },
+          {
+            "pid": 1583837,
+            "ppid": 1583683,
+            "start": 6749281,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 37364736,
+              "Pss_Anon": 19050496,
+              "Pss_File": 18314240,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1583894,
+            "ppid": 1583683,
+            "start": 6749299,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 167518208,
+              "Pss_Anon": 95395840,
+              "Pss_File": 72120320,
+              "Pss_Shmem": 2048
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "failed": "capture accepted first key"
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.096583,
+      "capture": {
+        "bytes": {
+          "Pss": 395963392,
+          "Pss_Anon": 207056896,
+          "Pss_File": 183651328,
+          "Pss_Shmem": 5255168
+        },
+        "processes": [
+          {
+            "pid": 1583683,
+            "ppid": 1583680,
+            "start": 6749261,
+            "exe": "junban-desktop",
+            "bytes": {
+              "Pss": 124745728,
+              "Pss_Anon": 49635328,
+              "Pss_File": 69857280,
+              "Pss_Shmem": 5253120
+            }
+          },
+          {
+            "pid": 1583837,
+            "ppid": 1583683,
+            "start": 6749281,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 31222784,
+              "Pss_Anon": 19070976,
+              "Pss_File": 12151808,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1583894,
+            "ppid": 1583683,
+            "start": 6749299,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 132711424,
+              "Pss_Anon": 83636224,
+              "Pss_File": 49073152,
+              "Pss_Shmem": 2048
+            }
+          },
+          {
+            "pid": 1584813,
+            "ppid": 1583683,
+            "start": 6750547,
+            "exe": "WebKitNetworkProcess",
+            "bytes": {
+              "Pss": 30670848,
+              "Pss_Anon": 18706432,
+              "Pss_File": 11964416,
+              "Pss_Shmem": 0
+            }
+          },
+          {
+            "pid": 1584816,
+            "ppid": 1583683,
+            "start": 6750548,
+            "exe": "WebKitWebProcess",
+            "bytes": {
+              "Pss": 76612608,
+              "Pss_Anon": 36007936,
+              "Pss_File": 40604672,
+              "Pss_Shmem": 0
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10054.53276
+    },
+    {
+      "arm": "native",
+      "launch": 96,
+      "sha256": "da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92",
+      "pid": 1585580,
+      "display": ":99",
+      "bounds": [120, 108, 1200, 800],
+      "task_paint_ms": 109.787747,
+      "max_pixel_poll_gap_ms": 0.64749,
+      "main": {
+        "bytes": {
+          "Pss": 47105024,
+          "Pss_Anon": 9404416,
+          "Pss_File": 35779584,
+          "Pss_Shmem": 1921024
+        },
+        "processes": [
+          {
+            "pid": 1585580,
+            "ppid": 1585579,
+            "start": 6751582,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47105024,
+              "Pss_Anon": 9404416,
+              "Pss_File": 35779584,
+              "Pss_Shmem": 1921024
+            }
+          }
+        ]
+      },
+      "activations": [
+        {
+          "index": 0,
+          "key_sent_ms": 44.587119,
+          "accepted_ms": 48.573107,
+          "capture_xid": "6291459",
+          "owner_pid": 1585580
+        }
+      ],
+      "capture_snapshot_start_ms": 10000.094451,
+      "capture": {
+        "bytes": {
+          "Pss": 47371264,
+          "Pss_Anon": 9437184,
+          "Pss_File": 35822592,
+          "Pss_Shmem": 2111488
+        },
+        "processes": [
+          {
+            "pid": 1585580,
+            "ppid": 1585579,
+            "start": 6751582,
+            "exe": "junban-native",
+            "bytes": {
+              "Pss": 47371264,
+              "Pss_Anon": 9437184,
+              "Pss_File": 35822592,
+              "Pss_Shmem": 2111488
+            }
+          }
+        ]
+      },
+      "capture_snapshot_end_ms": 10037.937763
+    }
+  ],
+  "mode": "capture",
+  "original_receipt_sha256": "8ac007a51e9f33616526799bd03cb41bd4a1806368b5a206b3298e99d13ac609",
+  "native_source": "6ce719935068a14ac77d2976ba6e740b20791247"
+}

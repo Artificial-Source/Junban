@@ -18,6 +18,7 @@ GUESTS = ("plugins/reference/automation-rust", "plugins/reference/pomodoro-rust"
 LOCKS = ("Cargo.lock", "pnpm-lock.yaml", *(f"{guest}/Cargo.lock" for guest in GUESTS))
 BINS = ("junban-server", "junban-cli", "junban-mcp", "junban-desktop", "junban-plugin-host")
 OUTPUT = "THIRD-PARTY.txt"
+SLINT_LICENSE = "LicenseRef-Slint-Royalty-free-2.0"
 DOC = re.compile(r"^(?:licen[cs]es?|copying|notices?|copyrights?|authors|patents|unlicense|"
                  r"third[-_ ]?party[-_ ]?(?:notices?|licenses?)(?:text)?)(?:[._ -]|$)", re.I)
 
@@ -54,6 +55,14 @@ def named_texts(directory, explicit=()):
 # Published workspace members sometimes omit their repository-level license files.
 # Resolve ONLY reviewed names at the exact revision in the crate's .cargo_vcs_info.json.
 REPO_TEXTS = {
+    "AccessKit/accesskit": "AUTHORS LICENSE-APACHE LICENSE-MIT LICENSE.chromium",
+    "aclysma/profiling": "LICENSE-APACHE LICENSE-MIT",
+    "brendanzab/gl-rs": "LICENSE",
+    "DioxusLabs/taffy": "LICENSE",
+    "gfx-rs/rspirv": "LICENSE",
+    "mondeja/rspolib": "LICENSE",
+    "nical/lyon": "LICENSE-APACHE LICENSE-MIT",
+    "rust-skia/rust-skia": "LICENSE",
     "dropbox/rust-alloc-no-stdlib": "LICENSE",
     "DoumanAsh/clipboard-win": "LICENSE",
     "madsmtm/objc2": "LICENSE.md",
@@ -93,6 +102,13 @@ def cargo_texts(pkg):
     directory = Path(pkg["manifest_path"]).parent
     declared = [pkg["license_file"]] if pkg["license_file"] else []
     texts = named_texts(directory, declared)
+    if SLINT_LICENSE in (pkg["license"] or "").split(" OR "):
+        # Preserve third-party credits while omitting the unselected alternative Slint terms.
+        selected = f"LICENSES/{SLINT_LICENSE}.md"
+        if selected not in texts:
+            raise ValueError(f"Missing selected Slint license: {name}@{pkg['version']}")
+        for alternative in ("LICENSES/GPL-3.0-only.txt", "LICENSES/LicenseRef-Slint-Software-3.0.md"):
+            texts.pop(alternative, None)
     if name == "jiff-tzdb":
         # The crate's own license does not describe its embedded IANA TZif data.
         with (directory / "tzname.rs").open(encoding="utf-8") as names:
@@ -107,6 +123,11 @@ def cargo_texts(pkg):
     if name == "selectors" and pkg["license"] == "MPL-2.0":
         texts["lib.rs (source notice)"] = (directory / "lib.rs").read_text(encoding="utf-8").split("*/", 1)[0] + "*/"
         texts["MPL-2.0.txt"] = (ROOT / "public/licenses/MPL-2.0.txt").read_text(encoding="utf-8")
+        return texts
+    if (name, pkg["version"]) in {("dispatch", "0.2.0"), ("drm-fourcc", "2.2.0"), ("libseat", "0.2.4"), ("libseat-sys", "0.2.0")}:
+        # These archives and their exact upstream revisions declare MIT but contain no license file.
+        assert pkg["license"] == "MIT"
+        texts["MIT permission text (declared in Cargo.toml)"] = permission("MIT")
         return texts
     repo_url = pkg["repository"]
     if not repo_url:
@@ -126,10 +147,18 @@ def cargo_texts(pkg):
         revision = json.loads((directory / ".cargo_vcs_info.json").read_bytes())["git"]["sha1"]
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError(f"Missing source revision for {name}")
-    for file in REPO_TEXTS[repo].split():
+    files = REPO_TEXTS[repo]
+    if repo == "madsmtm/objc2" and revision in {
+        # The older Apple bindings ship the full MIT grant as LICENSE.txt, not the later SPDX summary.
+        "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+        "5237cbf081d04ef75a1f6a207b4018e7c1ae7438",
+        "e282618be4c3a3b9542957e0c8540e9588472ce8",
+    }:
+        files = "LICENSE.txt"
+    for file in files.split():
         url = f"https://raw.githubusercontent.com/{repo}/{revision}/{file}"
         texts[url] = upstream(url)
-    if repo == "madsmtm/objc2":
+    if repo == "madsmtm/objc2" and files == "LICENSE.md":
         texts["MIT permission text (referenced by upstream LICENSE.md)"] = permission("MIT")
     return texts
 
@@ -219,6 +248,8 @@ def render(records, stamp):
     body = ["Junban third-party attribution", stamp, "", "Generate: python3 scripts/desktop-package/third_party_notices.py",
             "Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop",
             "(custom-protocol) on the supported Linux x64, Windows x64/ARM64 and macOS x64/ARM64 targets.",
+            "The separate, unshipped native desktop pilot uses Slint under LicenseRef-Slint-Royalty-free-2.0.",
+            "Its dependencies are recorded as other locked, not as components of the shipped desktop.",
             "Also included: the rest of the workspace lock (not necessarily shipped), normal dependencies",
             "of the two embedded Rust reference guests, and the pnpm browser production graph, including",
             "transitive/prebundled inputs. Graph membership is not proof every byte was linked. Node-only",

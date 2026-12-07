@@ -1,0 +1,38 @@
+import { Action, Pressable } from "controls.slint";
+import { Colors, Theme } from "theme.slint";
+
+export component AppMenu inherits FocusScope {
+    in property <Colors> colors;
+    callback show-about();
+    private property <bool> opened;
+    height: !self.visible ? 0px : opened ? 74px : 28px;
+    forward-focus: trigger;
+    focus-on-tab-navigation: false;
+    key-pressed(e) => {
+        if root.opened && e.text == Key.Escape {
+            root.opened = false; trigger.focus(); return accept;
+        }
+        return reject;
+    }
+    VerticalLayout {
+        spacing: 8px;
+        trigger := Pressable {
+            height: 28px; colors: root.colors; accessible-label: "Junban menu";
+            accessible-expandable: true; accessible-expanded: root.opened;
+            accessible-action-expand => { root.opened = true; item.focus(); }
+            activated => { root.opened = !root.opened; if root.opened { item.focus(); } }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { width: 28px; height: 28px; background: white;
+                    border-radius: Theme.chip-radius; border-color: root.colors.border; border-width: 1px;
+                    Image { width: 20px; height: 20px; source: @image-url("../../../public/images/logo.svg"); accessible-role: none; }
+                }
+                Text { text: "Junban"; font-size: Theme.section-heading; font-weight: 700; color: root.colors.ink; vertical-alignment: center; accessible-role: none; }
+                Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24; fill: transparent;
+                    commands: "M6 9L12 15 18 9"; stroke: root.colors.muted; stroke-width: 2px; }
+            }
+        }
+        item := Action { visible: root.opened; text: "About Junban"; outlined: true; colors: root.colors;
+            activated => { root.opened = false; root.show-about(); } }
+    }
+}

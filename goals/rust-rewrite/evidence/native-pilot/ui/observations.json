@@ -1,0 +1,1080 @@
+{
+  "native_sha256": "363f2a9814b1641da7d51e49afa965f1395b29c8caaad1337dc7ddcc10e5e51e",
+  "cli_sha256": "b2411b4b57b59968c39516fd8b8571d9ff50ece332b5001a7cf7810da1ebd37f",
+  "seed_database_sha256": "397dd7ec7d970a213d7716d89215e96082484c22e385cbdddea0a5cc31e1b006",
+  "states": {
+    "dark-Today": {
+      "role_counts": {
+        "frame": 2,
+        "button": 13,
+        "list item": 9,
+        "check box": 9
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "frame",
+          "name": "Junban",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review support coverage · work 000117",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish meeting agenda · work 000132",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "dark-Capture": {
+      "role_counts": {
+        "button": 15,
+        "entry": 1,
+        "frame": 1,
+        "list item": 9,
+        "check box": 9
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "button",
+          "name": "Close",
+          "actions": ["click"]
+        },
+        {
+          "role": "entry",
+          "name": "Task",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "frame",
+          "name": "Junban",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review support coverage · work 000117",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish meeting agenda · work 000132",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-Today": {
+      "role_counts": {
+        "frame": 2,
+        "button": 13,
+        "list item": 9,
+        "check box": 9
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "frame",
+          "name": "Junban",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review support coverage · work 000117",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish meeting agenda · work 000132",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-Capture": {
+      "role_counts": {
+        "button": 15,
+        "entry": 1,
+        "frame": 1,
+        "list item": 9,
+        "check box": 9
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "button",
+          "name": "Close",
+          "actions": ["click"]
+        },
+        {
+          "role": "entry",
+          "name": "Task",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "frame",
+          "name": "Junban",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review support coverage · work 000117",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish meeting agenda · work 000132",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-1200-menu": {
+      "role_counts": {
+        "frame": 1,
+        "button": 13,
+        "list item": 8,
+        "check box": 8
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "About Junban",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review support coverage · work 000117",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-1200-About": {
+      "role_counts": {
+        "frame": 1,
+        "button": 5
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Visit the Slint website",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Back to Today",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": null
+    },
+    "light-1200-edit": {
+      "role_counts": {
+        "frame": 1,
+        "button": 13,
+        "entry": 1,
+        "list item": 7,
+        "check box": 7
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Today",
+          "actions": ["click"]
+        },
+        {
+          "role": "entry",
+          "name": "Task title",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Save",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Cancel",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-620-menu": {
+      "role_counts": {
+        "frame": 1,
+        "button": 11,
+        "list item": 7,
+        "check box": 7
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "About Junban",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    },
+    "light-620-About": {
+      "role_counts": {
+        "frame": 1,
+        "button": 2
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Visit the Slint website",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Back to Today",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": null
+    },
+    "light-620-edit": {
+      "role_counts": {
+        "frame": 1,
+        "button": 12,
+        "entry": 1,
+        "list item": 7,
+        "check box": 7
+      },
+      "unnamed_actionable": 0,
+      "controls_except_repeated_rows": [
+        {
+          "role": "frame",
+          "name": "Quick Capture",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Junban menu",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Add task",
+          "actions": ["click"]
+        },
+        {
+          "role": "entry",
+          "name": "Task title",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Save",
+          "actions": ["click"]
+        },
+        {
+          "role": "button",
+          "name": "Cancel",
+          "actions": ["click"]
+        },
+        {
+          "role": "list item",
+          "name": "Verify support coverage · work 000086",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Verify inventory report · work 000081",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile migration guide · work 000082",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Review inventory report · work 000088",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Draft support coverage · work 000114",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Publish handoff notes · work 000123",
+          "actions": []
+        },
+        {
+          "role": "list item",
+          "name": "Reconcile inventory report · work 000091",
+          "actions": []
+        },
+        {
+          "role": "button",
+          "name": "Load more tasks",
+          "actions": ["click"]
+        }
+      ],
+      "first_checkbox": "Complete task: Verify support coverage · work 000086"
+    }
+  },
+  "actions": [
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Capture geometry",
+      "X": 380,
+      "Y": 430,
+      "WIDTH": 680,
+      "HEIGHT": 140
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Capture geometry",
+      "X": 380,
+      "Y": 430,
+      "WIDTH": 680,
+      "HEIGHT": 140
+    },
+    {
+      "kind": "Hidden accessibility",
+      "escape": "no editable or close action",
+      "wm_close": "no editable or close action",
+      "reopen": "Retain this draft"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task",
+      "value": "Accessible capture today +PilotProof #actions"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted capture readback",
+      "title": "Accessible capture",
+      "id": "01a24f93-dc43-7734-967a-3a799e0179a4",
+      "project": "PilotProof",
+      "tag": "actions",
+      "due": "2026-12-07"
+    },
+    {
+      "kind": "CLI/hosted equality",
+      "id": "01a24f93-dc43-7734-967a-3a799e0179a4",
+      "all_fields_equal": true,
+      "fields": [
+        "created_at",
+        "description",
+        "due_date",
+        "id",
+        "project_id",
+        "revision",
+        "someday",
+        "sort_order",
+        "status",
+        "tag_ids",
+        "title",
+        "updated_at"
+      ]
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Edit title: Verify support coverage · work 000086",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task title",
+      "value": "Accessible edit"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Save",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Accessible edit"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Undo",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Verify support coverage · work 000086"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Complete task: Verify support coverage · work 000086",
+      "role": "check box",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "completed"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Undo",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "pending"
+    },
+    {
+      "kind": "IBus/XIM composition",
+      "engine": "table:cangjie5",
+      "preedit_atspi": "",
+      "committed_atspi": "日",
+      "keys": ["a", "Space"],
+      "still_open": true
+    },
+    {
+      "kind": "Hosted capture readback",
+      "title": "日 field",
+      "id": "01a24f93-e1a1-77e0-8bf6-02196d91f527",
+      "project": "PilotProof",
+      "tag": "keys",
+      "due": "2026-12-07"
+    },
+    {
+      "kind": "CLI/hosted equality",
+      "id": "01a24f93-e1a1-77e0-8bf6-02196d91f527",
+      "all_fields_equal": true,
+      "fields": [
+        "created_at",
+        "description",
+        "due_date",
+        "id",
+        "project_id",
+        "revision",
+        "someday",
+        "sort_order",
+        "status",
+        "tag_ids",
+        "title",
+        "updated_at"
+      ]
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Edit title: Verify support coverage · work 000086",
+      "tabs": 4,
+      "first_eight": [
+        "Add task",
+        "Today",
+        "Undo",
+        "Complete task: Verify support coverage · work 000086"
+      ]
+    },
+    {
+      "kind": "Mixed RTL edit",
+      "before": "Proof שלום",
+      "visual_arrow_offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      "after": "Proof שלם"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Proof שלם"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Undo",
+      "tabs": 2,
+      "first_eight": ["Add task", "Today"]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Verify support coverage · work 000086"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Complete task: Verify support coverage · work 000086",
+      "tabs": 4,
+      "first_eight": ["Junban", "Junban menu", "Add task", "Today"]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "completed"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Undo",
+      "tabs": 4,
+      "first_eight": ["", "Junban menu", "Add task", "Today"]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "pending"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Edit title: Verify support coverage · work 000086",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task title",
+      "value": "Unsaved native title"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Save",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Concurrent title"
+    },
+    {
+      "kind": "Conflict recovery",
+      "draft": "Unsaved native title",
+      "stored": "Concurrent title"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Cancel",
+      "role": "button",
+      "method": "click"
+    }
+  ],
+  "responsive_menu_and_edit": {
+    "1200": {
+      "menu": "click About Junban -> Slint website + Back to Today; back returned focus to Junban menu",
+      "draft": "Keep this draft",
+      "other_edit_enabled": false,
+      "after_cancel": "Add task"
+    },
+    "620": {
+      "menu": "click About Junban -> Slint website + Back to Today; back returned focus to Junban menu",
+      "draft": "Keep this draft",
+      "other_edit_enabled": false,
+      "after_cancel": "Add task"
+    }
+  },
+  "list_bounds_before": {
+    "build": "before",
+    "window": [1200, 800],
+    "list": [280, 143, 300, 587],
+    "first_title_width": 240
+  },
+  "list_bounds_after": {
+    "build": "after",
+    "window": [1200, 800],
+    "list": [280, 115, 896, 615],
+    "first_title_width": 836
+  },
+  "scale": [
+    {
+      "scale_factor": 1,
+      "today_physical_px": [1200, 800],
+      "first": "Complete task: Verify support coverage · work 000086",
+      "capture_physical_px": [680, 140],
+      "capture_origin": [380, 430],
+      "keyboard_entry": "Scale proof",
+      "escape": "hidden"
+    },
+    {
+      "scale_factor": 2,
+      "today_physical_px": [2400, 1600],
+      "first": "Complete task: Verify support coverage · work 000086",
+      "capture_physical_px": [1360, 280],
+      "capture_origin": [760, 860],
+      "keyboard_entry": "Scale proof",
+      "escape": "hidden"
+    }
+  ],
+  "comparison_sha256": {
+    "capture-dark.png": "f1e3d7ffc7e932e9aff1abeaca28eb51a9e2fcbab218cd07f9775ef33d54706d",
+    "capture-light.png": "e40ed91bfd78f02411674a3eb5cd7f4ffcfcafaf8749435bd5e61fd653bf44ac",
+    "combined-dark.png": "6aa0d5cae9df0e4f2824928b935348dd97a3b65ef99bdc7b9b00b2a3c7046303",
+    "combined-light.png": "ee04dbe99790d223f2f15b7e6a08aa4f423ff7930e03e168194f89517c5df9ae",
+    "today-dark.png": "63f25da9e9872f5379c96914c06b66760ebd0dd27287dde71ac325e0da75a81d",
+    "today-light.png": "1c2c2c4eef1bdca8b8eb805d5ea9db03c1cef13eb556b787e8f2e0f79c0b376c"
+  }
+}

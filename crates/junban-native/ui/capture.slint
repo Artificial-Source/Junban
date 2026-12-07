@@ -1,0 +1,64 @@
+import { Colors, Theme } from "theme.slint";
+import { Action, Entry, Pressable } from "controls.slint";
+
+export component CaptureWindow inherits Window {
+    title: "Quick Capture"; no-frame: true;
+    // Match the desktop's fixed logical size; a hidden window's preferred size is not a constraint.
+    width: 680px; height: 140px;
+    in-out property <string> draft;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> locked;
+    in property <bool> presented;
+    in property <bool> dark;
+    private property <Colors> colors: Theme.colors(dark);
+    callback submit(string); callback dismiss();
+    public function focus-input() { input.focus(); }
+    background: colors.surface; default-font-family: Theme.sans;
+    forward-focus: input;
+    FocusScope {
+        visible: root.presented;
+        focus-on-tab-navigation: false;
+        forward-focus: input;
+        key-pressed(e) => {
+            if e.text == Key.Escape && !input.composing && !root.busy && !root.locked {
+                root.dismiss(); return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: Theme.capture-padding; spacing: 6px; alignment: start;
+            HorizontalLayout {
+                height: 26px;
+                Text { text: "Quick Capture"; color: root.colors.ink; font-size: Theme.body; font-weight: 600; vertical-alignment: center; }
+                Pressable {
+                    width: 24px; height: 24px; colors: root.colors; accessible-label: "Close";
+                    enabled: !root.busy && !root.locked; activated => { root.dismiss(); }
+                    Rectangle { border-radius: Theme.chip-radius; background: parent.hovered ? root.colors.tertiary : transparent; }
+                    Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
+                        commands: "M6 6 L18 18 M18 6 L6 18"; stroke: root.colors.subdued; stroke-width: 2px; }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.gap;
+                input := Entry {
+                    horizontal-stretch: 1; colors: root.colors; name: "Task";
+                    placeholder: "Quick capture... (e.g., \"buy milk tomorrow p1 #groceries\")";
+                    read-only: root.busy || root.locked; text <=> root.draft;
+                    accepted => { if add.enabled { root.submit(root.draft); } }
+                }
+                add := Action {
+                    width: self.min-width;
+                    colors: root.colors; primary: true; text: root.busy ? "Saving…" : root.locked ? "Retry" : "Add task";
+                    enabled: !root.busy && !root.draft.is-empty;
+                    activated => { root.submit(root.draft); }
+                }
+            }
+            Text {
+                text: root.status != "" ? root.status : "Enter to add · Esc to hide";
+                color: root.status != "" ? root.colors.error-text : root.colors.muted;
+                wrap: word-wrap; font-size: Theme.caption; accessible-live-region: polite;
+            }
+        }
+    }
+}

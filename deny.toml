@@ -15,6 +15,10 @@ ignore = [
   "RUSTSEC-2026-0371",
   # zvariant_derive: remove when tauri-apps/plugins-workspace#3759 ships a stable singleton with zbus 6.
   "RUSTSEC-2026-0372",
+  # pin-utils: remove when Slint releases https://github.com/slint-ui/slint/pull/15078 without spin_on.
+  "RUSTSEC-2026-0441",
+  # ttf-parser: remove when Slint's winit uses fixed Wayland decorations: https://github.com/PolyMeilex/sctk-adwaita/issues/99
+  "RUSTSEC-2026-0192",
 ]
 
 [licenses]
@@ -31,6 +35,20 @@ allow = [
   "Zlib",
 ]
 exceptions = [
+  # Unshipped native pilot: select only Slint's royalty-free application license.
+  { crate = "slint@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "slint-build@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "slint-macros@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-backend-selector@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-backend-winit@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-common@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-compiler@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-core@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-core-macros@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-renderer-skia@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  { crate = "i-slint-renderer-software@1.19.1", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+  # Array-reference utility used by the native renderer's image toolchain.
+  { crate = "arrayref@0.3.9", allow = ["BSD-2-Clause"] },
   # reqwest's platform verifier distributes Mozilla CA certificate data under CDLA.
   { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
   # arboard's Windows clipboard backend and its Win32 error wrapper.

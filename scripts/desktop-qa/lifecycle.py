@@ -185,6 +185,17 @@ def enable_autostart(args):
     return command, shot
 
 
+def type_on_capture_focus(text):
+    title = 'Junban Quick Capture'
+    window = ui.until('global shortcut opens capture', lambda: ui.windows(title))[0]
+    ui.until('capture foreground', lambda: ui.out('xdotool', 'getactivewindow', check=False) == window)
+    # Deliver real keys to the foreground, not to a located or clicked DOM input.
+    ui.type_text(text)
+    frame = ui.observe(title, role='frame')
+    field = ui.observe('Task', role='entry', root=frame)
+    ui.until('all first-focus keys arrived', lambda: ui.Atspi.Text.get_text(field.get_text_iface(), 0, -1) == text)
+
+
 def hidden_capture(args, evidence, command):
     with launch(Path(command[0]), command[1:]) as (guard, receipt):
         owner = ui.until('hidden owner', lambda: runtime(DATA(), receipt['pid']))
@@ -193,10 +204,20 @@ def hidden_capture(args, evidence, command):
         evidence['hidden_login_launch'] = dict(classification='stand-in', command=command,
                                                detail='executed registered OS entry; no actual login or first-frame flash observation')
         ui.key('ctrl+shift+space')
-        ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))
-        ui.observe('Task', role='entry')
+        # Known cold-load failure: opt in to assert the first keys without waiting
+        # for the DOM. Keep the ordinary capture/save journey independently gated.
+        first_focus = os.environ.get('JUNBAN_QA_FIRST_FOCUS') == '1'
+        if first_focus:
+            type_on_capture_focus('Capture citron today')
+            evidence['type_on_capture_focus'] = dict(classification='real', verified='exact draft received at first foreground')
+        else:
+            evidence['type_on_capture_focus'] = dict(classification='skipped',
+                reason='Known cold-load loss before capture.html commits; set JUNBAN_QA_FIRST_FOCUS=1 to reproduce.')
+            ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))
+            ui.observe('Task', role='entry')
         shot = picture(args, 'capture-at-login', 'Junban Quick Capture')
-        ui.type_text('Capture citron today')  # Do not focus the input: witness autofocus.
+        if not first_focus:
+            ui.type_text('Capture citron today')  # Witness autofocus without clicking the input.
         ui.key('Return')
         ui.until('successful capture hides', lambda: not ui.windows('Junban Quick Capture'))
         require(not ui.windows('Junban'), 'capture opened the main workspace')

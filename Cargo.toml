@@ -1,7 +1,12 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "src-tauri"]
-default-members = ["crates/*"]
+# Keep both desktop toolkits opt-in for normal development builds.
+default-members = [
+    "crates/junban-ai", "crates/junban-app", "crates/junban-cli", "crates/junban-domain",
+    "crates/junban-mcp", "crates/junban-plugin-host", "crates/junban-plugin-sdk",
+    "crates/junban-server", "crates/junban-storage",
+]
 
 [workspace.package]
 version = "0.1.0"

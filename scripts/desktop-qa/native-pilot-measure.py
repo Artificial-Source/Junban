@@ -3,6 +3,7 @@
 Run via junban-heavy and x11-session.sh. Calibrate an OCR'd task-glyph patch before timing;
 never treat a mapped window, an API reply or accessibility registration as a painted task.
 """
+
 import argparse
 import csv
 import io
@@ -16,7 +17,8 @@ import tempfile
 import time
 
 import gi
-gi.require_version('Gdk', '3.0')
+
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 from PIL import Image, ImageChops, ImageStat
 
@@ -25,11 +27,13 @@ import accounting
 import linux
 
 NS = time.monotonic_ns
-PSS = ('Pss', 'Pss_Anon', 'Pss_File', 'Pss_Shmem')
+PSS = ("Pss", "Pss_Anon", "Pss_File", "Pss_Shmem")
 
 
 def command(*args, check=True):
-    return sp.run(args, check=check, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=10).stdout.strip()
+    return sp.run(
+        args, check=check, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=10
+    ).stdout.strip()
 
 
 def until(label, fn, timeout=20):
@@ -37,7 +41,7 @@ def until(label, fn, timeout=20):
     while time.monotonic() < end:
         if value := fn():
             return value
-        time.sleep(.003)
+        time.sleep(0.003)
     raise TimeoutError(label)
 
 
@@ -46,49 +50,81 @@ def window(title):
 
 
 def bounds(w):
-    text = command('xwininfo', '-id', w)
-    return tuple(int(re.search(r'(?m)^\s*'+field+r':\s*(-?\d+)', text)[1]) for field in ('Absolute upper-left X','Absolute upper-left Y','Width','Height'))
+    text = command("xwininfo", "-id", w)
+    return tuple(
+        int(re.search(r"(?m)^\s*" + field + r":\s*(-?\d+)", text)[1])
+        for field in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")
+    )
 
 
 def shot(box):
     pixels = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), *box)
     if not pixels:
-        raise ValueError('region not on private display: ' + str(box))
-    return Image.frombytes('RGB', (box[2],box[3]), pixels.get_pixels(), 'raw', 'RGB', pixels.get_rowstride())
+        raise ValueError("region not on private display: " + str(box))
+    return Image.frombytes(
+        "RGB", (box[2], box[3]), pixels.get_pixels(), "raw", "RGB", pixels.get_rowstride()
+    )
 
 
 def calibrate(w, out, arm):
     box = bounds(w)
     # Scope OCR to the client, then match the word to the first real visible task from AT-SPI.
-    task = access.observe('Complete task: ', prefix=True, onscreen=False).get_name().removeprefix('Complete task: ')
+    task = (
+        access.observe("Complete task: ", prefix=True, onscreen=False)
+        .get_name()
+        .removeprefix("Complete task: ")
+    )
     image = shot(box)
-    image.save(out / f'{arm}-reference.png')
-    data = io.BytesIO(); image.save(data, format='PNG')
-    tsv = sp.run(['tesseract','stdin','stdout','--psm','6','tsv'], input=data.getvalue(), stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=20, check=True).stdout.decode()
-    words=list(csv.DictReader(io.StringIO(tsv), delimiter='\t'))
-    labels=[x.casefold().strip('.,;:') for x in task.split() if len(x)>=3]
+    image.save(out / f"{arm}-reference.png")
+    data = io.BytesIO()
+    image.save(data, format="PNG")
+    tsv = sp.run(
+        ["tesseract", "stdin", "stdout", "--psm", "6", "tsv"],
+        input=data.getvalue(),
+        stdout=sp.PIPE,
+        stderr=sp.DEVNULL,
+        timeout=20,
+        check=True,
+    ).stdout.decode()
+    words = list(csv.DictReader(io.StringIO(tsv), delimiter="\t"))
+    labels = [x.casefold().strip(".,;:") for x in task.split() if len(x) >= 3]
     # Two words on the same text line exclude common sidebar labels and dates.
     for word in words:
-        x,y,width,height = (int(word[k]) for k in ('left','top','width','height'))
-        line={other['text'].casefold().strip('.,;:') for other in words if abs(int(other['top'])-y)<5}
-        if x>230 and y>85 and word['text'].casefold().strip('.,;:') in labels and len(set(labels)&line)>=min(2,len(labels)):
-            patch = image.crop((x,y,x+width,y+height))
-            if patch.convert('L').getextrema()[1] - patch.convert('L').getextrema()[0] > 50:
-                patch.save(out / f'{arm}-glyph.png')
-                return {'title':task,'glyph':word['text'],'relative':[x,y,width,height]}
-    raise RuntimeError(f'No independently legible task glyph for {task!r}')
+        x, y, width, height = (int(word[k]) for k in ("left", "top", "width", "height"))
+        line = {
+            other["text"].casefold().strip(".,;:")
+            for other in words
+            if abs(int(other["top"]) - y) < 5
+        }
+        if (
+            x > 230
+            and y > 85
+            and word["text"].casefold().strip(".,;:") in labels
+            and len(set(labels) & line) >= min(2, len(labels))
+        ):
+            patch = image.crop((x, y, x + width, y + height))
+            if patch.convert("L").getextrema()[1] - patch.convert("L").getextrema()[0] > 50:
+                patch.save(out / f"{arm}-glyph.png")
+                return {"title": task, "glyph": word["text"], "relative": [x, y, width, height]}
+    raise RuntimeError(f"No independently legible task glyph for {task!r}")
 
 
 def painted(w, calibration, reference):
-    x,y,_,_ = bounds(w)
-    dx,dy,width,height = calibration['relative']
-    box = (x+dx,y+dy,width,height)
-    largest_gap = 0; previous = NS()
+    x, y, _, _ = bounds(w)
+    dx, dy, width, height = calibration["relative"]
+    box = (x + dx, y + dy, width, height)
+    largest_gap = 0
+    previous = NS()
+
     def observed():
         nonlocal previous, largest_gap
-        im = shot(box); now = NS(); largest_gap = max(largest_gap,now-previous); previous = now
-        return now if max(ImageStat.Stat(ImageChops.difference(im,reference)).mean) < 1 else None
-    return until('calibrated task paint', observed, 60), largest_gap / 1e6
+        im = shot(box)
+        now = NS()
+        largest_gap = max(largest_gap, now - previous)
+        previous = now
+        return now if max(ImageStat.Stat(ImageChops.difference(im, reference)).mean) < 1 else None
+
+    return until("calibrated task paint", observed, 60), largest_gap / 1e6
 
 
 def memory(root, owner, arm):
@@ -96,18 +132,33 @@ def memory(root, owner, arm):
         inv = accounting.inventory(root)
         try:
             procs = []
-            for pid,(ppid,start,_) in inv.items():
-                proc = Path('/proc')/str(pid)
-                text = (proc/'smaps_rollup').read_text()
-                procs.append({'pid':pid,'ppid':ppid,'start':start,'exe':(proc/'exe').readlink().name,
-                    'bytes':{k:int(re.search(r'(?m)^'+k+r':\s+(\d+) kB$',text)[1])*1024 for k in PSS}})
+            for pid, (ppid, start, _) in inv.items():
+                proc = Path("/proc") / str(pid)
+                text = (proc / "smaps_rollup").read_text()
+                procs.append(
+                    {
+                        "pid": pid,
+                        "ppid": ppid,
+                        "start": start,
+                        "exe": (proc / "exe").readlink().name,
+                        "bytes": {
+                            k: int(re.search(r"(?m)^" + k + r":\s+(\d+) kB$", text)[1]) * 1024
+                            for k in PSS
+                        },
+                    }
+                )
         except (FileNotFoundError, ProcessLookupError):
             continue
         if inv == accounting.inventory(root) and owner in inv:
-            if arm == 'desktop' and not {'WebKitWebProcess','WebKitNetworkProcess'} <= {p['exe'] for p in procs}:
-                raise RuntimeError('incomplete WebKit product tree')
-            return {'bytes':{k:sum(p['bytes'][k] for p in procs) for k in PSS},'processes':procs}
-    raise RuntimeError('unstable product PSS inventory')
+            if arm == "desktop" and not {"WebKitWebProcess", "WebKitNetworkProcess"} <= {
+                p["exe"] for p in procs
+            }:
+                raise RuntimeError("incomplete WebKit product tree")
+            return {
+                "bytes": {k: sum(p["bytes"][k] for p in procs) for k in PSS},
+                "processes": procs,
+            }
+    raise RuntimeError("unstable product PSS inventory")
 
 
 def ticks(root):
@@ -115,121 +166,243 @@ def ticks(root):
     # subreaper itself is instrumentation; only its waited-for child time belongs to the arm.
     def snap():
         table = {}
-        for path in Path('/proc').glob('[0-9]*/stat'):
-            try: f = path.read_text().rsplit(')',1)[1].split()
-            except (FileNotFoundError,ProcessLookupError): continue
-            table[int(path.parent.name)] = (int(f[1]),int(f[19]),[int(n) for n in f[11:15]])
-        procs = accounting.descendants(root,{k:v[0] for k,v in table.items()})
-        return ({pid:table[pid][0:2] for pid in procs}, sum(sum(table[pid][2]) for pid in procs) + sum(table[root][2][2:]))
+        for path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                f = path.read_text().rsplit(")", 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            table[int(path.parent.name)] = (int(f[1]), int(f[19]), [int(n) for n in f[11:15]])
+        procs = accounting.descendants(root, {k: v[0] for k, v in table.items()})
+        return (
+            {pid: table[pid][0:2] for pid in procs},
+            sum(sum(table[pid][2]) for pid in procs) + sum(table[root][2][2:]),
+        )
+
     for _ in range(5):
-        a,_ = snap(); b,t = snap()
-        if a == b: return t
-    raise RuntimeError('unstable CPU inventory')
+        a, _ = snap()
+        b, t = snap()
+        if a == b:
+            return t
+    raise RuntimeError("unstable CPU inventory")
 
 
 def editor_text(title):
     # Search only the capture frame, not every row in the background Today window.
     from gi.repository import Atspi, GLib
-    while GLib.MainContext.default().pending(): GLib.MainContext.default().iteration(False)
+
+    while GLib.MainContext.default().pending():
+        GLib.MainContext.default().iteration(False)
+
     def children(node):
-        return [node.get_child_at_index(i) for i in range(node.get_child_count())]
+        return [
+            child
+            for i in range(node.get_child_count())
+            if (child := node.get_child_at_index(i)) is not None
+        ]
+
     try:
         for app in children(Atspi.get_desktop(0)):
             for frame in children(app):
-                if frame.get_name() != title: continue
+                if frame.get_name() != title:
+                    continue
                 todo = [frame]
                 while todo:
                     node = todo.pop()
-                    if node.get_name() == 'Task' and node.get_text_iface():
-                        return Atspi.Text.get_text(node,0,-1)
+                    if node.get_name() == "Task" and node.get_text_iface():
+                        return Atspi.Text.get_text(node, 0, -1)
                     todo.extend(children(node))
     except GLib.Error:  # A defunct window from the last activation.
         return None
 
 
-def typeable(arm, index, hold):
+def typeable(arm, index, owner, hold):
     # A different foreground window proves this is the OS shortcut, not a key in Junban.
-    with sp.Popen(['xmessage','-title','Shortcut origin','-geometry','200x70+10+10','Other application'],stdout=sp.DEVNULL,stderr=sp.DEVNULL) as other:
+    with sp.Popen(
+        ["xmessage", "-title", "Shortcut origin", "-geometry", "200x70+10+10", "Other application"],
+        stdout=sp.DEVNULL,
+        stderr=sp.DEVNULL,
+    ) as other:
         try:
-            origin=window('Shortcut origin'); command('xdotool','windowactivate','--sync',origin)
-            assert command('xdotool','getactivewindow') == origin
-            start=NS(); command('xdotool','key','--delay','0','ctrl+shift+space')
-            title='Junban Quick Capture' if arm=='desktop' else 'Quick Capture'
-            capture=window(title)
-            until('capture foreground', lambda: command('xdotool','getactivewindow') == capture)
-            sent=NS(); command('xdotool','key','--delay','0','a')
-            acknowledged=until('capture accepted first key',lambda: NS() if editor_text(title)=='a' else None,4)
-            result={'index':index,'key_sent_ms':(sent-start)/1e6,'accepted_ms':(acknowledged-start)/1e6}
-            if hold: hold()
-            command('xdotool','key','--delay','0','ctrl+a','BackSpace','Escape')
-            until('capture withdrawn',lambda: not access.windows('Junban Quick Capture' if arm=='desktop' else 'Quick Capture'))
+            origin = window("Shortcut origin")
+            command("xdotool", "windowactivate", "--sync", origin)
+            assert command("xdotool", "getactivewindow") == origin
+            start = NS()
+            command("xdotool", "key", "--delay", "0", "ctrl+shift+space")
+            title = "Junban Quick Capture" if arm == "desktop" else "Quick Capture"
+            capture = window(title)
+            until("capture foreground", lambda: command("xdotool", "getactivewindow") == capture)
+            sent = NS()
+            command("xdotool", "key", "--delay", "0", "a")
+            try:
+                acknowledged = until(
+                    "capture accepted first key",
+                    lambda: NS() if editor_text(title) == "a" else None,
+                    4,
+                )
+            finally:
+                if hold:
+                    hold()
+            assert int(command("xdotool", "getwindowpid", capture)) == owner, (
+                "capture belongs to a different application process"
+            )
+            result = {
+                "index": index,
+                "key_sent_ms": (sent - start) / 1e6,
+                "accepted_ms": (acknowledged - start) / 1e6,
+                "capture_xid": capture,
+                "owner_pid": owner,
+            }
+            command("xdotool", "key", "--delay", "0", "ctrl+a", "BackSpace", "Escape")
+            until(
+                "capture withdrawn",
+                lambda: (
+                    not access.windows(
+                        "Junban Quick Capture" if arm == "desktop" else "Quick Capture"
+                    )
+                ),
+            )
             return result
         finally:
             other.terminate()
 
 
 def measure(a):
-    assert os.environ.get('JUNBAN_QA_HOME') == str(Path.home()) and os.environ.get('GDK_BACKEND')=='x11' and not os.environ.get('WAYLAND_DISPLAY') and not os.environ.get('WAYLAND_SOCKET')
-    assert Path.home().joinpath('tray-ready').is_file() and os.environ['DISPLAY'].startswith(':')
-    assert not any(os.environ.get(k) for k in ('JUNBAN_DATA_DIR','JUNBAN_CREDENTIAL_FILE','JUNBAN_SERVER'))
-    a.output.mkdir(parents=True,exist_ok=True)
-    product=linux.installed(argparse.Namespace(binary=a.desktop,artifact=a.deb,revision=a.baseline_revision))
-    hashes={'native':linux.digest(a.native),'desktop':product['binary_sha256']}
-    seed=a.profile/'junban.sqlite3'; seed_hash=linux.digest(seed)
-    if seed_hash != a.profile_hash: raise ValueError('seed hash changed')
-    report={'reference':product,'binary_sha256':hashes,'profile_sha256':seed_hash,'calibration':{},'samples':[], 'mode':a.mode}
-    save=lambda: (a.output / f'{a.mode}.json').write_text(json.dumps(report,indent=2)+'\n')
+    assert (
+        os.environ.get("JUNBAN_QA_HOME") == str(Path.home())
+        and os.environ.get("GDK_BACKEND") == "x11"
+        and not os.environ.get("WAYLAND_DISPLAY")
+        and not os.environ.get("WAYLAND_SOCKET")
+    )
+    assert Path.home().joinpath("tray-ready").is_file() and os.environ["DISPLAY"].startswith(":")
+    assert not any(
+        os.environ.get(k) for k in ("JUNBAN_DATA_DIR", "JUNBAN_CREDENTIAL_FILE", "JUNBAN_SERVER")
+    )
+    a.output.mkdir(parents=True, exist_ok=True)
+    product = linux.installed(
+        argparse.Namespace(binary=a.desktop, artifact=a.deb, revision=a.baseline_revision)
+    )
+    hashes = {"native": linux.digest(a.native), "desktop": product["binary_sha256"]}
+    seed = a.profile / "junban.sqlite3"
+    seed_hash = linux.digest(seed)
+    if seed_hash != a.profile_hash:
+        raise ValueError("seed hash changed")
+    report = {
+        "reference": product,
+        "binary_sha256": hashes,
+        "profile_sha256": seed_hash,
+        "calibration": {},
+        "samples": [],
+        "mode": a.mode,
+    }
+    save = lambda: (a.output / f"{a.mode}.json").write_text(json.dumps(report, indent=2) + "\n")
     # No previous window or persistent XDG application cache is carried into a launch.
-    calibration={}; reference={}
-    for i in range(a.start,a.start+a.pairs+int(a.mode=='launch')):
-        for arm,binary in [('desktop',a.desktop),('native',a.native)]:
-            assert linux.digest(binary)==hashes[arm]
-            with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
-                profile=Path(directory)/'profile'; shutil.copytree(a.profile,profile/'data/junban')
-                assert linux.digest(profile/'data/junban/junban.sqlite3')==seed_hash
+    calibration = {}
+    reference = {}
+    for i in range(a.start, a.start + a.pairs + int(a.mode == "launch")):
+        for arm, binary in [("desktop", a.desktop), ("native", a.native)]:
+            assert linux.digest(binary) == hashes[arm]
+            with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+                profile = Path(directory) / "profile"
+                shutil.copytree(a.profile, profile / "data/junban")
+                assert linux.digest(profile / "data/junban/junban.sqlite3") == seed_hash
                 # Shell preferences use XDG_CONFIG_HOME as well as the profile.
-                old_config=os.environ['XDG_CONFIG_HOME']; os.environ['XDG_CONFIG_HOME']=str(profile/'config')
+                old_config = os.environ["XDG_CONFIG_HOME"]
+                os.environ["XDG_CONFIG_HOME"] = str(profile / "config")
                 try:
-                    with linux.launch(binary, profile=profile) as (guard,receipt):
-                        w=window('Junban'); pid=receipt['pid']; start=receipt['spawn_ns']
-                        if a.mode=='launch' and arm not in calibration:
-                            time.sleep(2); calibration[arm]=calibrate(w,a.output,arm); reference[arm]=Image.open(a.output/f'{arm}-glyph.png').convert('RGB')
-                            report['calibration'][arm]=calibration[arm]; save(); continue
-                        sample={'arm':arm,'launch':i,'sha256':hashes[arm],'pid':pid,'display':os.environ['DISPLAY'],'bounds':bounds(w)}
-                        if a.mode=='launch':
-                            seen,gap=painted(w,calibration[arm],reference[arm]); sample.update(task_paint_ms=(seen-start)/1e6, max_pixel_poll_gap_ms=gap)
-                            access.observe('Complete task: '+calibration[arm]['title'],onscreen=False); assert linux.runtime(profile/'data',pid)
-                            time.sleep(max(0,10-(NS()-seen)/1e9)); sample['main']=memory(guard.pid,pid,arm)
+                    with linux.launch(binary, profile=profile) as (guard, receipt):
+                        w = window("Junban")
+                        pid = receipt["pid"]
+                        start = receipt["spawn_ns"]
+                        if a.mode == "launch" and arm not in calibration:
+                            time.sleep(2)
+                            calibration[arm] = calibrate(w, a.output, arm)
+                            reference[arm] = Image.open(a.output / f"{arm}-glyph.png").convert(
+                                "RGB"
+                            )
+                            report["calibration"][arm] = calibration[arm]
+                            save()
+                            continue
+                        sample = {
+                            "arm": arm,
+                            "launch": i,
+                            "sha256": hashes[arm],
+                            "pid": pid,
+                            "display": os.environ["DISPLAY"],
+                            "bounds": bounds(w),
+                        }
+                        if a.mode == "launch":
+                            seen, gap = painted(w, calibration[arm], reference[arm])
+                            sample.update(
+                                task_paint_ms=(seen - start) / 1e6, max_pixel_poll_gap_ms=gap
+                            )
+                            access.observe(
+                                "Complete task: " + calibration[arm]["title"], onscreen=False
+                            )
+                            assert linux.runtime(profile / "data", pid)
+                            time.sleep(max(0, 10 - (NS() - seen) / 1e9))
+                            sample["main"] = memory(guard.pid, pid, arm)
+
                             def both():
-                                time.sleep(10); sample['capture']=memory(guard.pid,pid,arm)
-                            sample['activations']=[]
+                                time.sleep(10)
+                                sample["capture"] = memory(guard.pid, pid, arm)
+
+                            sample["activations"] = []
                             for j in range(4):
                                 try:
-                                    attempt=typeable(arm,j,both if j==0 else None)
+                                    attempt = typeable(arm, j, pid, both if j == 0 else None)
                                 except TimeoutError as error:
-                                    attempt={'index':j,'failed':str(error)}
+                                    attempt = {"index": j, "failed": str(error)}
                                     # Do not drop the trial or score a lost key as successful.
-                                    if access.windows('Junban Quick Capture' if arm=='desktop' else 'Quick Capture'):
-                                        command('xdotool','key','--delay','0','ctrl+a','BackSpace','Escape')
-                                sample['activations'].append(attempt)
+                                    if access.windows(
+                                        "Junban Quick Capture"
+                                        if arm == "desktop"
+                                        else "Quick Capture"
+                                    ):
+                                        command(
+                                            "xdotool",
+                                            "key",
+                                            "--delay",
+                                            "0",
+                                            "ctrl+a",
+                                            "BackSpace",
+                                            "Escape",
+                                        )
+                                sample["activations"].append(attempt)
                         else:
-                            access.observe('Complete task: ',prefix=True,onscreen=False); assert linux.runtime(profile/'data',pid)
-                            if a.mode=='idle':
-                                time.sleep(10); before=ticks(guard.pid); t0=NS(); time.sleep(600); t1=NS(); after=ticks(guard.pid)
-                                sample.update(ticks=[before,after],hz=os.sysconf('SC_CLK_TCK'),elapsed_s=(t1-t0)/1e9,cpu_s=(after-before)/os.sysconf('SC_CLK_TCK'))
+                            access.observe("Complete task: ", prefix=True, onscreen=False)
+                            assert linux.runtime(profile / "data", pid)
+                            if a.mode == "idle":
+                                time.sleep(10)
+                                before = ticks(guard.pid)
+                                t0 = NS()
+                                time.sleep(600)
+                                t1 = NS()
+                                after = ticks(guard.pid)
+                                sample.update(
+                                    ticks=[before, after],
+                                    hz=os.sysconf("SC_CLK_TCK"),
+                                    elapsed_s=(t1 - t0) / 1e9,
+                                    cpu_s=(after - before) / os.sysconf("SC_CLK_TCK"),
+                                )
                             else:
                                 from native_pilot_scroll import scroll
-                                sample['scroll']=scroll(w,guard.pid,ticks)
-                        report['samples'].append(sample); save(); print(arm,i,a.mode,'ok',flush=True)
+
+                                sample["scroll"] = scroll(w, guard.pid, ticks)
+                        report["samples"].append(sample)
+                        save()
+                        print(arm, i, a.mode, "ok", flush=True)
                 finally:
-                    os.environ['XDG_CONFIG_HOME']=old_config
+                    os.environ["XDG_CONFIG_HOME"] = old_config
     return report
 
 
-if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    for name in ('desktop','native','deb','profile','output'): parser.add_argument('--'+name,type=Path,required=True)
-    parser.add_argument('--profile-hash',required=True); parser.add_argument('--baseline-revision',required=True)
-    parser.add_argument('--mode',choices=('launch','idle','scroll'),required=True)
-    parser.add_argument('--pairs',type=int,default=5); parser.add_argument('--start',type=int,default=0)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("desktop", "native", "deb", "profile", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--profile-hash", required=True)
+    parser.add_argument("--baseline-revision", required=True)
+    parser.add_argument("--mode", choices=("launch", "idle", "scroll"), required=True)
+    parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--start", type=int, default=0)
     measure(parser.parse_args())

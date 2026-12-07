@@ -25,23 +25,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -91,9 +85,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -111,9 +103,7 @@
         {
           "role": "button",
           "name": "Close",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "entry",
@@ -123,9 +113,7 @@
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "frame",
@@ -135,23 +123,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -201,9 +183,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -230,23 +210,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -296,9 +270,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -316,9 +288,7 @@
         {
           "role": "button",
           "name": "Close",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "entry",
@@ -328,9 +298,7 @@
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "frame",
@@ -340,23 +308,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -406,9 +368,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -430,30 +390,22 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "About Junban",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -498,9 +450,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -520,37 +470,27 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Visit the Slint website",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Back to Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": null
@@ -573,23 +513,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "entry",
@@ -599,16 +533,12 @@
         {
           "role": "button",
           "name": "Save",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Cancel",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -648,9 +578,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -672,23 +600,17 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "About Junban",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -728,9 +650,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -750,16 +670,12 @@
         {
           "role": "button",
           "name": "Visit the Slint website",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Back to Today",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": null
@@ -782,16 +698,12 @@
         {
           "role": "button",
           "name": "Junban menu",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Add task",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "entry",
@@ -801,16 +713,12 @@
         {
           "role": "button",
           "name": "Save",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "button",
           "name": "Cancel",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         },
         {
           "role": "list item",
@@ -850,9 +758,7 @@
         {
           "role": "button",
           "name": "Load more tasks",
-          "actions": [
-            "click"
-          ]
+          "actions": ["click"]
         }
       ],
       "first_checkbox": "Complete task: Verify support coverage · work 000086"
@@ -993,10 +899,7 @@
       "engine": "table:cangjie5",
       "preedit_atspi": "",
       "committed_atspi": "日",
-      "keys": [
-        "a",
-        "Space"
-      ],
+      "keys": ["a", "Space"],
       "still_open": true
     },
     {
@@ -1040,18 +943,7 @@
     {
       "kind": "Mixed RTL edit",
       "before": "Proof שלום",
-      "visual_arrow_offsets": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9
-      ],
+      "visual_arrow_offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
       "after": "Proof שלם"
     },
     {
@@ -1064,10 +956,7 @@
       "kind": "Keyboard focus",
       "to": "Undo",
       "tabs": 2,
-      "first_eight": [
-        "Add task",
-        "Today"
-      ]
+      "first_eight": ["Add task", "Today"]
     },
     {
       "kind": "Hosted readback",
@@ -1079,12 +968,7 @@
       "kind": "Keyboard focus",
       "to": "Complete task: Verify support coverage · work 000086",
       "tabs": 4,
-      "first_eight": [
-        "Junban",
-        "Junban menu",
-        "Add task",
-        "Today"
-      ]
+      "first_eight": ["Junban", "Junban menu", "Add task", "Today"]
     },
     {
       "kind": "Hosted readback",
@@ -1096,12 +980,7 @@
       "kind": "Keyboard focus",
       "to": "Undo",
       "tabs": 4,
-      "first_eight": [
-        "",
-        "Junban menu",
-        "Add task",
-        "Today"
-      ]
+      "first_eight": ["", "Junban menu", "Add task", "Today"]
     },
     {
       "kind": "Hosted readback",
@@ -1160,66 +1039,32 @@
   },
   "list_bounds_before": {
     "build": "before",
-    "window": [
-      1200,
-      800
-    ],
-    "list": [
-      280,
-      143,
-      300,
-      587
-    ],
+    "window": [1200, 800],
+    "list": [280, 143, 300, 587],
     "first_title_width": 240
   },
   "list_bounds_after": {
     "build": "after",
-    "window": [
-      1200,
-      800
-    ],
-    "list": [
-      280,
-      115,
-      896,
-      615
-    ],
+    "window": [1200, 800],
+    "list": [280, 115, 896, 615],
     "first_title_width": 836
   },
   "scale": [
     {
       "scale_factor": 1,
-      "today_physical_px": [
-        1200,
-        800
-      ],
+      "today_physical_px": [1200, 800],
       "first": "Complete task: Verify support coverage · work 000086",
-      "capture_physical_px": [
-        680,
-        140
-      ],
-      "capture_origin": [
-        380,
-        430
-      ],
+      "capture_physical_px": [680, 140],
+      "capture_origin": [380, 430],
       "keyboard_entry": "Scale proof",
       "escape": "hidden"
     },
     {
       "scale_factor": 2,
-      "today_physical_px": [
-        2400,
-        1600
-      ],
+      "today_physical_px": [2400, 1600],
       "first": "Complete task: Verify support coverage · work 000086",
-      "capture_physical_px": [
-        1360,
-        280
-      ],
-      "capture_origin": [
-        760,
-        860
-      ],
+      "capture_physical_px": [1360, 280],
+      "capture_origin": [760, 860],
       "keyboard_entry": "Scale proof",
       "escape": "hidden"
     }

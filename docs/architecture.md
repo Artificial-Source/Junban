@@ -49,4 +49,6 @@ The [storage owner](../crates/junban-storage/src/lib.rs) takes `profile.lock` be
 
 Standalone Quick Capture in the desktop apps sends the submitted text and one operation ID to `POST /api/v1/tasks/capture`. The owner resolves relative dates, project names and tags in the same transaction as ordinary task creation. A retry returns the original task and original tag IDs, even if the day or the catalog changed after the first commit. Undo uses the normal task receipt; newly created catalog tags remain available. The pilot's Add task defaults an otherwise unscheduled task to Today; the system shortcut does not.
 
+This changes the save path in **the existing Tauri Quick Capture window**, not just the pilot. Use the matching owner build: a running older owner without the endpoint rejects the submission. The pilot keeps the draft; it does not silently submit it as a different operation or open another copy of the database.
+
 Continue with [the data model and change recipes](changing-junban.md), [testing and debugging](../CONTRIBUTING.md), or the [glossary](glossary.md).

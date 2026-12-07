@@ -53,6 +53,17 @@ impl Drop for Stage {
     }
 }
 impl Downloads {
+    #[cfg(target_os = "linux")]
+    pub fn in_use(&self) -> bool {
+        self.prepared.is_some()
+            || self.bound.is_some()
+            || self.receipt.is_some()
+            || self
+                .publishing
+                .as_ref()
+                .is_some_and(|job| !job.inner().is_finished())
+    }
+
     pub fn prepare(&mut self, filename: String) -> Result<(), String> {
         if !matches!(
             filename.as_str(),
@@ -319,10 +330,14 @@ mod tests {
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
         d.prepare(NAME.into()).unwrap();
+        #[cfg(target_os = "linux")]
+        assert!(d.in_use(), "a prepared download blocks capture retirement");
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
         let path = dirs.request(&mut d, &blob).unwrap();
         fs::write(path, b"backup").unwrap();
         let mut receipt = d.receipt(&blob).unwrap();
+        #[cfg(target_os = "linux")]
+        assert!(d.in_use(), "a bound transfer blocks capture retirement");
         let (release, wait) = std::sync::mpsc::channel();
         d.finish_using(&blob, true, move |stage, name| {
             wait.recv().unwrap();
@@ -333,11 +348,18 @@ mod tests {
             Err(oneshot::error::TryRecvError::Empty)
         ));
         d.cancel_pending();
+        #[cfg(target_os = "linux")]
+        assert!(
+            d.in_use(),
+            "publication outlives the renderer's download receipt"
+        );
         assert!(d.prepare(NAME.into()).is_err());
         let joining = d.drain().unwrap();
         assert!(!joining.inner().is_finished());
         release.send(()).unwrap();
         joining.await.unwrap();
+        #[cfg(target_os = "linux")]
+        assert!(!d.in_use());
         assert_eq!(receipt.await.unwrap().unwrap(), NAME);
         assert_eq!(
             fs::read(dirs.downloads.path().join(NAME)).unwrap(),

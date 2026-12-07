@@ -29,13 +29,30 @@
       input.value = "";
     };
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") void invoke("desktop_hide_capture");
+      if (e.key === "Escape") {
+        void invoke("desktop_hide_capture", {
+          presentation: window.__JUNBAN_CAPTURE_PRESENTATION__,
+          confirmed: false,
+        });
+      }
     });
     try {
       await invoke("desktop_window_action", { action: "state" });
       throw Error("capture inherited window controls");
     } catch (e) {
       if (e instanceof Error && e.message === "capture inherited window controls") throw e;
+    }
+    // The only surface eligible for retirement must never own a voice session
+    // or an export, or revoke an ongoing microphone grant from the workspace.
+    for (const [command, args] of [
+      ["desktop_voice_session", { active: false }],
+      ["desktop_prepare_download", { filename: "junban.junban-backup" }],
+    ]) {
+      const admitted = await invoke(command, args).then(
+        () => true,
+        () => false,
+      );
+      if (admitted) throw Error("capture inherited workspace command: " + command);
     }
     try {
       await invoke("desktop_status");

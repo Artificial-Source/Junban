@@ -1,5 +1,7 @@
 # Installed Linux desktop
 
+For the separate post-close workload, see [what stays in memory after Junban is hidden](tray-memory.md).
+
 **Opening Quick Capture saved 87.1 MB of process-tree PSS** at the median paired difference, with main still open. Use WebKitGTK's existing low-memory main-window compositing policy for this text-entry window too, before loading its first document. Do not merge its separate web context with main: GTK download policy is context-wide. The change did **not** meet the 250 MB main-only target or establish a latency improvement.
 
 | Installed checkpoint                               |   Base median [min–max] | Candidate median [min–max] | Paired change median [min–max] |

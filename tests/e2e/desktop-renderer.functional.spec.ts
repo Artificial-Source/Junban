@@ -79,6 +79,7 @@ async function wireNativeBoundary(
         },
       };
       Object.defineProperties(window, {
+        __JUNBAN_CAPTURE_PRESENTATION__: { value: 1, writable: true },
         __desktopTest: { value: state },
         __TAURI_EVENT_PLUGIN_INTERNALS__: { value: { unregisterListener() {} } },
         __TAURI_INTERNALS__: {
@@ -248,6 +249,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
 
   const draft = "Bring lunch tomorrow at 3pm +Events #Fieldwork every 2 weeks";
   await input.fill(draft);
+  expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1))).toBe(false);
   await input.press("Enter");
   await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(input).toHaveValue(draft);
@@ -255,7 +257,10 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   expect(tagAttempts).toHaveLength(1);
   expect(taskAttempts).toHaveLength(0);
   await input.press("Escape");
-  await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(1);
+  await expect
+    .poll(() => commands(page, "desktop_hide_capture"))
+    .toEqual([{ presentation: 1, confirmed: false }]);
+  expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1))).toBe(false);
   await setTheme("light");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(input).toBeFocused();
@@ -272,7 +277,22 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   expect(taskAttempts).toHaveLength(1);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(input).toHaveValue("");
-  await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(2);
+  await expect
+    .poll(() => commands(page, "desktop_hide_capture"))
+    .toEqual([
+      { presentation: 1, confirmed: false },
+      { presentation: 1, confirmed: true },
+    ]);
+  await expect
+    .poll(() => page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1)))
+    .toBe(true);
+  await expect(input).not.toBeEditable();
+  await page.evaluate(() => {
+    window.__JUNBAN_CAPTURE_PRESENTATION__ = 2;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(input).toBeEditable();
+  expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1))).toBe(false);
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(3);
   const close = page.getByRole("button", { name: "Close", exact: true });
@@ -329,6 +349,38 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   }
 });
 
+test("a delayed save receipt cannot dismiss a newly reopened capture", async ({ page }) => {
+  await wireNativeBoundary(page);
+  const committed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    committed.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await page.goto(`${server.baseUrl}/capture.html`);
+  const input = page.getByRole("textbox", { name: "Task" });
+  await input.fill("Save before shortcut");
+  await input.press("Enter");
+  await committed.promise;
+  try {
+    expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1))).toBe(false);
+    await page.evaluate(() => {
+      window.__JUNBAN_CAPTURE_PRESENTATION__ = 2;
+      window.dispatchEvent(new Event("focus"));
+    });
+  } finally {
+    release.resolve();
+  }
+  await expect(input).toBeEditable();
+  await input.fill("Keep this next draft");
+  expect(await commands(page, "desktop_hide_capture")).toEqual([]);
+  expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(2))).toBe(false);
+  await expect(input).toHaveValue("Keep this next draft");
+});
+
 test("recovered capture text is not replayed and is cleared only after the user submits", async ({
   page,
   request,
@@ -350,6 +402,7 @@ test("recovered capture text is not replayed and is cleared only after the user 
   ).toBeVisible();
   await draft.press("Escape");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(1);
+  expect(await page.evaluate(() => window.__JUNBAN_CLAIM_EMPTY_CAPTURE__?.(1))).toBe(false);
   expect(taskWrites).toHaveLength(0);
   expect(await commands(page, "desktop_clear_recovered_capture_draft")).toHaveLength(0);
   await expect(draft).toHaveValue(title);

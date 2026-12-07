@@ -1,4 +1,6 @@
 //! The Tauri process owns one hosted workspace; windows never own a server.
+#[cfg(target_os = "linux")]
+mod capture_idle;
 mod clipboard;
 mod controls;
 mod downloads;
@@ -49,9 +51,15 @@ struct Desktop {
     gestures: views::Gestures,
     voice: StdMutex<Option<Instant>>,
     downloads: StdMutex<downloads::Downloads>,
+    #[cfg(target_os = "linux")]
+    capture_idle: StdMutex<capture_idle::CaptureIdle>,
     update_configured: bool,
     offer: Mutex<Option<Update>>,
-    destruction: StdMutex<Option<oneshot::Sender<()>>>,
+    destruction: StdMutex<Option<Destruction>>,
+}
+struct Destruction {
+    labels: &'static [&'static str],
+    done: oneshot::Sender<()>,
 }
 impl Desktop {
     fn running(&self) -> bool {
@@ -142,7 +150,7 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     if let Err(e) = views::grant(app, session)
         .and_then(|()| views::open(app, session, desktop.reachable(launch)))
     {
-        destroy_privileged(app).await?;
+        destroy_windows(app, &["main", "capture"]).await?;
         slot.take()
             .expect("started owner")
             .owner
@@ -240,22 +248,22 @@ fn show_main_if_unreachable(app: &AppHandle) {
         activate(app, Launch::Main);
     }
 }
-async fn destroy_privileged(app: &AppHandle) -> Result<(), String> {
+async fn destroy_windows(app: &AppHandle, labels: &'static [&'static str]) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
-    let views = ["main", "capture"]
-        .into_iter()
+    let views = labels
+        .iter()
         .filter_map(|label| app.get_webview_window(label))
         .collect::<Vec<_>>();
     if views.is_empty() {
         return Ok(());
     }
     let (tx, rx) = oneshot::channel();
-    *desktop.destruction.lock().expect("destruction lock") = Some(tx);
+    *desktop.destruction.lock().expect("destruction lock") = Some(Destruction { labels, done: tx });
     for w in views {
         w.destroy().map_err(err)?;
     }
-    // Destroy queues work. Wait until the event loop has processed Destroyed
-    // and the manager has removed BOTH webviews before giving up their port.
+    // Destroy queues work. Don't reopen a label or release its owner until
+    // the event loop has removed the retired window from Tauri's manager.
     tokio::time::timeout(Duration::from_secs(10), rx)
         .await
         .map_err(|_| "Could not close Junban's windows; the owner is still running")?
@@ -305,7 +313,7 @@ async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
             // Restart/Quit can win the session lock ahead of the restore watcher.
             draft::preserve(app, s).await?;
         }
-        destroy_privileged(app).await
+        destroy_windows(app, &["main", "capture"]).await
     };
     if let Err(e) = close.await {
         desktop.phase.store(previous, Ordering::Release);
@@ -453,6 +461,8 @@ pub fn run() {
                 gestures: Default::default(),
                 voice: Default::default(),
                 downloads: Default::default(),
+                #[cfg(target_os = "linux")]
+                capture_idle: Default::default(),
                 update_configured: configured,
                 offer: Mutex::new(None),
                 destruction: Default::default(),
@@ -530,12 +540,13 @@ pub fn run() {
         RunEvent::MainEventsCleared => {
             if let Some(s) = app.try_state::<Desktop>() {
                 let mut barrier = s.destruction.lock().expect("destruction lock");
-                if barrier.is_some()
-                    && app.get_webview_window("main").is_none()
-                    && app.get_webview_window("capture").is_none()
-                    && let Some(tx) = barrier.take()
+                if barrier.as_ref().is_some_and(|d| {
+                    d.labels
+                        .iter()
+                        .all(|label| app.get_webview_window(label).is_none())
+                }) && let Some(finished) = barrier.take()
                 {
-                    let _ = tx.send(());
+                    let _ = finished.done.send(());
                 }
             }
         }

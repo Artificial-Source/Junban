@@ -13,6 +13,13 @@ struct SavedDraft {
 
 const FILE: &str = "recovered-capture-draft.json";
 
+#[cfg(target_os = "linux")]
+pub(super) fn absent(profile: &Path) -> bool {
+    // Eviction needs absence, not the saved text. A malformed file, dangling
+    // link or permission failure is not proof that recovery is finished.
+    matches!(std::fs::symlink_metadata(profile.join(FILE)), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
 pub(super) fn read(profile: &Path) -> io::Result<Option<String>> {
     let path = profile.join(FILE);
     let file = match std::fs::symlink_metadata(&path) {

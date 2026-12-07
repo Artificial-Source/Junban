@@ -215,9 +215,26 @@ pub(super) async fn desktop_open_capture(
 pub(super) async fn desktop_hide_capture(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
+    presentation: Option<u32>,
+    confirmed: bool,
 ) -> Result<(), String> {
     let _s = desktop.admit(&window, "capture").await?;
+    #[cfg(target_os = "linux")]
+    if presentation.is_some()
+        && !desktop
+            .capture_idle
+            .lock()
+            .expect("capture lock")
+            .current(presentation)
+    {
+        // A newer shortcut already brought this window forward.
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (presentation, confirmed);
     window.hide().map_err(err)?;
+    #[cfg(target_os = "linux")]
+    capture_idle::after_hide(window.app_handle(), presentation, confirmed);
     show_main_if_unreachable(window.app_handle());
     Ok(())
 }

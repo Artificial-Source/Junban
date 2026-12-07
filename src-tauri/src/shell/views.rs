@@ -209,7 +209,21 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
         }
         Launch::Capture => ("capture", "/capture.html"),
     };
+    #[cfg(target_os = "linux")]
+    let presentation = {
+        let state = app.state::<Desktop>();
+        let id = state
+            .capture_idle
+            .lock()
+            .expect("capture lock")
+            .present(label == "main");
+        (label == "capture").then(|| format!("window.__JUNBAN_CAPTURE_PRESENTATION__ = {id};"))
+    };
     if let Some(window) = app.get_webview_window(label) {
+        #[cfg(target_os = "linux")]
+        if let Some(script) = presentation {
+            window.eval(script)?;
+        }
         return show(&window);
     }
     let origin = &session.origin;
@@ -322,6 +336,10 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
                 }
             });
     } else {
+        #[cfg(target_os = "linux")]
+        if let Some(script) = presentation {
+            builder = builder.initialization_script(script);
+        }
         builder = builder
             .title("Junban Quick Capture")
             .inner_size(f64::from(CAPTURE_WIDTH), f64::from(CAPTURE_HEIGHT))

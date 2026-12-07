@@ -65,7 +65,8 @@ export const desktop = {
   copyToken: () => invoke<void>("desktop_copy_token"),
   rotateToken: () => invoke<void>("desktop_rotate_token"),
   openCapture: () => invoke<void>("desktop_open_capture"),
-  hideCapture: () => invoke<void>("desktop_hide_capture"),
+  hideCapture: (presentation: number | undefined, confirmed: boolean) =>
+    invoke<void>("desktop_hide_capture", { presentation, confirmed }),
   readRecoveredCaptureDraft: () => invoke<string | null>("desktop_recovered_capture_draft"),
   clearRecoveredCaptureDraft: () => invoke<void>("desktop_clear_recovered_capture_draft"),
   voiceSession: (active: boolean) => invoke<void>("desktop_voice_session", { active }),

@@ -18,6 +18,8 @@ These builds are unsigned: no Windows publisher signature or Apple notarization.
 
 Closing the window usually leaves Junban in the tray. Choose **Show Junban** to reopen it. **Quit Junban** or **Ctrl+Q** (**Cmd+Q** on Mac) stops Junban, including hosted access. On Linux without a working tray, Close quits. If a plugin reports unsafe installation permissions, quit and reinstall the intact package somewhere only you or the administrator can change. Don't loosen folder permissions.
 
+On Linux, if you've only used Quick Capture, Junban releases its window after a confirmed save and three minutes in the tray. Your next shortcut recreates it. Reopening sooner stays fast, and hiding an unsaved capture keeps its draft. Once you've opened the main window, both windows stay available as before.
+
 ## Install a managed browser workspace on Linux
 
 Use this if you want a `junban-web` start/stop command and a `junban` terminal command. It needs Linux with `/usr/bin/python3` (3.9+) and a working systemd user session (254+). Run as **your normal login user**, not with `sudo`. Quit the desktop app first: both use the same default profile.

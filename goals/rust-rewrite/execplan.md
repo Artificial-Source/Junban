@@ -8,6 +8,8 @@ This ExecPlan is the live authority for rebuilding Junban around a Rust applicat
 
 Two review corrections sit above the measured candidate: [slow-link followers](evidence/optimization/event-stream/review.md#verified-browser-outcomes) retry an interrupted read without discarding a successful reset, and [Voice settings](../../docs/ai-and-voice.md#local-speech-models-browser) reclaim retired offline downloads. Neither changes a release gate or the measured candidate's identity.
 
+The [installed desktop tray measurements](evidence/optimization/desktop/tray-memory.md) distinguish never-opened, main-to-tray and confirmed capture-only sessions. Main-window retention remains intentional until its in-memory work can be accounted for safely.
+
 ## Purpose and user-visible outcome
 
 Junban will remain the same local-first task manager visually and functionally, but its shipped runtime will no longer depend on Node.js. The primary result is a small, fast native Rust server for Tailnet/web use. The same Rust domain and storage authority will also power the Tauri desktop app, native CLI, MCP server, AI orchestration, reminders, backup/restore, and portable plugin host.

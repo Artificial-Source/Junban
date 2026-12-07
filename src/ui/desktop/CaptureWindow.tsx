@@ -8,6 +8,13 @@ import { captureSubmission, type CaptureSubmission } from "./captureSubmission";
 
 type RecoveredDraft = { text: string; state: "available" | "editing" | "saved" };
 
+declare global {
+  interface Window {
+    __JUNBAN_CAPTURE_PRESENTATION__?: number;
+    __JUNBAN_CLAIM_EMPTY_CAPTURE__?: (presentation: number) => boolean;
+  }
+}
+
 export function CaptureWindow() {
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
@@ -15,6 +22,9 @@ export function CaptureWindow() {
   const attempt = useRef<CaptureSubmission | null>(null);
   const opening = useRef<Promise<void> | null>(null);
   const edited = useRef(false);
+  const recoveryClear = useRef(false);
+  const claimed = useRef(false);
+  const confirmedPresentation = useRef<number | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [recovery, setRecovery] = useState<RecoveredDraft | null>(null);
@@ -34,25 +44,69 @@ export function CaptureWindow() {
     await opening.current;
   }, []);
 
-  const hide = useCallback(async () => {
-    if (hiding.current) return;
-    hiding.current = true;
-    try {
-      await desktop.hideCapture();
-    } catch {
-      setError(
-        (current) =>
-          current ?? { message: "Could not hide Quick Capture. Try again.", locked: false },
-      );
-    } finally {
-      hiding.current = false;
+  const hide = useCallback(
+    async (presentation = window.__JUNBAN_CAPTURE_PRESENTATION__, confirmed = false) => {
+      if (hiding.current) return;
+      hiding.current = true;
+      try {
+        await desktop.hideCapture(presentation, confirmed);
+      } catch {
+        setError(
+          (current) =>
+            current ?? { message: "Could not hide Quick Capture. Try again.", locked: false },
+        );
+      } finally {
+        hiding.current = false;
+      }
+    },
+    [],
+  );
+
+  async function hideAfterConfirmedReceipt(presentation: number | undefined) {
+    attempt.current = null;
+    setDraft("");
+    if (recovery?.state === "editing") {
+      setRecovery({ ...recovery, state: "saved" });
+      try {
+        await desktop.clearRecoveredCaptureDraft();
+        recoveryClear.current = true;
+        setRecovery(null);
+        setRecoveryError(null);
+      } catch {
+        setRecoveryError("Task saved, but the recovered draft could not be cleared.");
+        return;
+      }
     }
-  }, []);
+    if (presentation !== window.__JUNBAN_CAPTURE_PRESENTATION__) return;
+    if (recoveryClear.current) confirmedPresentation.current = presentation;
+    await hide(presentation, recoveryClear.current);
+  }
 
   useEffect(() => {
     if (!native) return;
     let appearanceRead = 0;
+    window.__JUNBAN_CLAIM_EMPTY_CAPTURE__ = (presentation) => {
+      const field = input.current;
+      if (
+        presentation !== confirmedPresentation.current ||
+        presentation !== window.__JUNBAN_CAPTURE_PRESENTATION__ ||
+        !field ||
+        field.value !== "" ||
+        busy.current ||
+        hiding.current ||
+        attempt.current ||
+        !recoveryClear.current
+      )
+        return false;
+      field.readOnly = true;
+      claimed.current = true;
+      return true;
+    };
     const focus = () => {
+      // A cancelled retirement must leave the original input editable.
+      confirmedPresentation.current = undefined;
+      if (claimed.current && input.current) input.current.readOnly = false;
+      claimed.current = false;
       input.current?.focus();
       const read = ++appearanceRead;
       void ensureSession()
@@ -77,6 +131,7 @@ export function CaptureWindow() {
     void desktop
       .readRecoveredCaptureDraft()
       .then((text) => {
+        if (!disposed) recoveryClear.current = !text;
         if (disposed || !text) return;
         if (edited.current) {
           setRecovery({ text, state: "available" });
@@ -92,6 +147,7 @@ export function CaptureWindow() {
     window.addEventListener("blur", hideOnBlur);
     window.addEventListener("keydown", hideOnEscape);
     return () => {
+      delete window.__JUNBAN_CLAIM_EMPTY_CAPTURE__;
       disposed = true;
       appearanceRead++;
       window.removeEventListener("focus", focus);
@@ -104,26 +160,14 @@ export function CaptureWindow() {
     event.preventDefault();
     if (busy.current || !draft.trim()) return;
     busy.current = true;
+    const presentation = window.__JUNBAN_CAPTURE_PRESENTATION__;
     setSaving(true);
     setError(null);
     try {
       await ensureSession();
       attempt.current ??= captureSubmission(draft.trim());
       await attempt.current.save();
-      attempt.current = null;
-      setDraft("");
-      if (recovery?.state === "editing") {
-        setRecovery({ ...recovery, state: "saved" });
-        try {
-          await desktop.clearRecoveredCaptureDraft();
-          setRecovery(null);
-          setRecoveryError(null);
-        } catch {
-          setRecoveryError("Task saved, but the recovered draft could not be cleared.");
-          return;
-        }
-      }
-      await hide();
+      await hideAfterConfirmedReceipt(presentation);
     } catch (err) {
       const message = err instanceof Error ? err.message : "The task could not be saved.";
       const locked = Boolean(attempt.current?.mustRetry(err));
@@ -143,6 +187,7 @@ export function CaptureWindow() {
     setDiscarding(true);
     try {
       await desktop.clearRecoveredCaptureDraft();
+      recoveryClear.current = true;
       if (recovery?.state === "editing") {
         attempt.current = null;
         setDraft("");

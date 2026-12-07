@@ -52,3 +52,15 @@ Every scored client was fullscreen at 3840×2160. The existing desktop’s Overd
 Native showed more changes and shorter optical gaps under this driver. The observer itself sampled at different rates (per-trial p95 sampling gaps 17.62–18.59 ms desktop and 9.23–10.20 ms native). These are not physical screen presentation timestamps. See the [raw scroll traces, CPU, input timings and list bounds](measurements/scroll.json); real 4K smoothness still needs an owner check.
 
 An independent reviewer recalculated the launch, memory, idle and 4K results from the receipts and upheld the 4K gate failure. That review covers the named Linux candidate and observed interactions, not deployment, physical frame timing, spoken screen-reader output or visual acceptance.
+
+### Is the software renderer repainting the entire display?
+
+No. We profiled one additional, **unscored** 4K scroll on the same release binary with Slint's console metrics (`SLINT_DEBUG_PERFORMANCE=refresh_lazy,console`) and an XDamage raw-rectangle observer on the client window. After the observer's initial 3840×2160 notification, all 1,547 damage rectangles fell inside the scrolling list, from (280, 115) to (3816, 2090), excluding the right and bottom edges. None repainted the whole window; 315 individual rectangles nevertheless covered at least 75% of it. The largest covered 83.64%. Slint reported 55–56 rendered frames/sec during sustained scrolling. The [diagnostic receipt](measurements/render-profile.json) and [raw XDamage rectangles](measurements/render-damage.tsv) are separate from the scored trials.
+
+Slint selects partial rendering for a reused buffer and submits damage rectangles to `softbuffer`. Its console “dirty: []” is the **previous-frame** bookkeeping field, not the presented region on this X11 reused-buffer path. No application callback refreshes task data on scroll. We did not measure how CPU time splits between layout, rasterization and copies. There is no disabled partial-rendering switch to turn on, and this evidence does not justify narrowing the list or switching to a GPU. The 50.38% trial stands.
+
+If the pilot continues, test Slint's GPU renderer (FemtoVG or Skia) against the same 4K, memory and launch gates. A GPU has not been shown to be required or to pass those gates.
+
+### Correctness on the measured candidate
+
+Real-owner regressions passed for a replay across midnight after a tag rename, subsequent undo, and transaction rollback on a late insert failure. A separately discovered owner returned identical native-captured task data through the CLI and hosted API; stale title edits retained their original revision. The production React renderer also passed lost-reply replay and recovered-draft tests. These checks do not substitute for the combined tray-eviction regression or five-platform CI.

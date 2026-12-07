@@ -70,28 +70,36 @@ def backup_request_diagnostic():
     if button is None:
         return 'diagnostic tab unavailable'
     ui.click_node(button)
-    entries = ui.until('backup diagnostic snapshot', lambda: ui.find('Diagnostic entries', role='list', onscreen=False)
-                       or ui.find('No diagnostic entries.', onscreen=False), timeout=3)
+
+    def loaded():
+        refresh = ui.find('Refresh', role='push button', onscreen=False)
+        return refresh and refresh.get_state_set().contains(ui.Atspi.StateType.ENABLED)
+
+    ui.until('backup diagnostic snapshot', loaded, timeout=3)
+    if ui.find('Server diagnostics are unavailable.', prefix=True, onscreen=False):
+        return 'server diagnostic snapshot unavailable'
+    heading = ui.find('Server events', role='heading', onscreen=False)
+    return backup_progress(heading.get_parent()) if heading else 'server events unavailable'
+
+
+def backup_progress(entries):
     requests = {}
-    for row in ui.walk(entries):
-        if row.get_role() != ui.Atspi.Role.LIST_ITEM:
+    for node in ui.walk(entries):
+        if node.get_role() != ui.Atspi.Role.PARAGRAPH:
             continue
-        request = phase = None
-        for node in ui.walk(row):
-            if node.get_role() not in (ui.Atspi.Role.PARAGRAPH, ui.Atspi.Role.STATIC, ui.Atspi.Role.TEXT):
-                continue
-            value = static_text(node)
-            identity = re.search(r'\breq ([0-9a-f-]{36})\b', value)
-            if identity:
-                request = identity[1]
-            if value == 'Backup request started.' or re.fullmatch(r'Backup response headers ready: HTTP \d{3}\.', value):
-                phase = value
-        if phase:
-            if not request:
-                return f'{phase} Request identity unavailable; correlation unknown.'
-            requests.setdefault(request, []).append(phase)
+        phase = static_text(node)
+        if phase != 'Backup request started.' and not re.fullmatch(r'Backup response headers ready: HTTP \d{3}\.', phase):
+            continue
+        # WebKit may drop list semantics for unstyled markers, and flatten
+        # the metadata spans. Only release a whitelisted phase, not row text.
+        row = node.get_parent()
+        pattern = r'\breq ([0-9a-f-]{36})[\s\ufffc]+' + re.escape(phase)
+        identity = re.search(pattern, row.get_name() or '') or re.search(pattern, static_text(row))
+        requests.setdefault(identity[1] if identity else None, []).append(phase)
     if not requests:
         return 'no admitted backup request observed'
+    if None in requests:
+        return 'Observed without request correlation: ' + ' '.join(requests[None])
     if len(requests) != 1:
         return 'multiple backup request IDs; outcome ambiguous'
     phases = next(iter(requests.values()))

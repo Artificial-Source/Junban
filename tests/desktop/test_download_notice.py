@@ -11,6 +11,11 @@ import lifecycle
 class Node:
     def __init__(self, role, name='', children=()):
         self.role, self.name, self.children = role, name, children
+        for child in children:
+            child.parent = self
+
+    def get_parent(self):
+        return self.parent
 
     def get_role(self):
         return self.role
@@ -53,3 +58,13 @@ class DownloadNoticeTest(unittest.TestCase):
                 with patch.object(ui, 'observe', observe), patch.object(ui, 'key', activate), patch.object(ui, 'until', poll):
                     with self.assertRaisesRegex(RuntimeError, 'no-replace exported JSON: Export failed'):
                         lifecycle.download_from_button('Export', 'no-replace exported JSON', lambda: None)
+
+    def test_webkit_flattens_request_identity_into_list_item_name(self):
+        role = lifecycle.ui.Atspi.Role
+        identity = '1a2b3c4d-0000-7000-8000-000000000001'
+        phases = ['Backup request started.', 'Backup response headers ready: HTTP 409.']
+        rows = [Node(role.LIST_ITEM, f'info req {identity} {phase}', [Node(role.PARAGRAPH, phase)])
+                for phase in phases]
+        self.assertEqual(lifecycle.backup_progress(Node(role.LIST, children=rows)), ' '.join(phases))
+        rows[1].name = rows[1].name.replace(identity, identity[:-1] + '2')
+        self.assertIn('ambiguous', lifecycle.backup_progress(Node(role.LIST, children=rows)))

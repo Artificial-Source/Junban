@@ -36,12 +36,12 @@ describe("BottomNavBar AI action", () => {
       );
     });
 
-    const aiButton = container.querySelector('button[aria-label="AI Assistant"]');
-    expect(aiButton).toBeTruthy();
-    expect(aiButton?.getAttribute("aria-current")).toBeNull();
+    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
+    expect(aiLink?.getAttribute("href")).toBe("/ai-chat");
+    expect(aiLink?.getAttribute("aria-current")).toBeNull();
 
     act(() => {
-      aiButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      aiLink?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
     expect(onNavigate).toHaveBeenCalledWith("ai-chat");
   });
@@ -57,8 +57,8 @@ describe("BottomNavBar AI action", () => {
       );
     });
 
-    const aiButton = container.querySelector('button[aria-label="AI Assistant"]');
-    expect(aiButton?.getAttribute("aria-current")).toBe("page");
+    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
+    expect(aiLink?.getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps a minimum 44px touch target on the AI control", () => {
@@ -72,8 +72,8 @@ describe("BottomNavBar AI action", () => {
       );
     });
 
-    const aiButton = container.querySelector('button[aria-label="AI Assistant"]');
-    expect(aiButton?.className).toMatch(/w-12/);
-    expect(aiButton?.className).toMatch(/h-12/);
+    const aiLink = container.querySelector('a[aria-label="AI Assistant"]');
+    expect(aiLink?.className).toMatch(/w-12/);
+    expect(aiLink?.className).toMatch(/h-12/);
   });
 });

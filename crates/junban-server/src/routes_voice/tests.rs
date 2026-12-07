@@ -82,3 +82,64 @@ fn synthesis_json_is_strict() {
         serde_json::from_str::<SpeechSynthesisRequest>(r#"{"text":"hello","model":"x"}"#).is_err()
     );
 }
+
+#[tokio::test]
+async fn transcription_admits_before_poll_and_releases_on_error_or_abort() {
+    use axum::body::Body;
+    use junban_domain::{AiCredentialId, AiModelId, SpeechProviderPreset, VoiceSettings};
+    use std::{
+        convert::Infallible,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    struct PendingUpload {
+        may_poll: bool,
+    }
+    impl futures_core::Stream for PendingUpload {
+        type Item = Result<Bytes, Infallible>;
+        fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            assert!(self.may_poll, "rejected upload body must not be polled");
+            Poll::Pending
+        }
+    }
+    let runtime = crate::SpeechActivitySupervisor::new();
+    let id = RequestId("upload-admission".into());
+    let (headers, bytes) = multipart("audio/wav", b"audio");
+    let never_poll = || Body::from_stream(PendingUpload { may_poll: false });
+    let mut voice = VoiceSettings::default();
+    let denied = handlers::ingest_transcription(&runtime, &voice, &headers, never_poll(), &id)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.status, StatusCode::CONFLICT);
+    voice.cloud_speech_enabled = true;
+    voice.stt_provider = SpeechProviderPreset::OpenAi;
+    voice.stt_model = Some(AiModelId::new("whisper-1").unwrap());
+    voice.stt_credential_id = Some(AiCredentialId::new());
+    {
+        let body = Body::from_stream(PendingUpload { may_poll: true });
+        let mut first = Box::pin(handlers::ingest_transcription(
+            &runtime, &voice, &headers, body, &id,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("first upload should be waiting for bytes"),
+            () = async {} => {},
+        }
+        let busy = handlers::ingest_transcription(&runtime, &voice, &headers, never_poll(), &id)
+            .await
+            .unwrap_err();
+        assert_eq!(busy.status, StatusCode::CONFLICT);
+    }
+    assert!(
+        handlers::ingest_transcription(&runtime, &voice, &headers, Body::empty(), &id)
+            .await
+            .is_err()
+    );
+    let (_permit, format, audio) =
+        handlers::ingest_transcription(&runtime, &voice, &headers, Body::from(bytes), &id)
+            .await
+            .unwrap();
+    assert_eq!(format, SpeechAudioFormat::Wav);
+    assert_eq!(audio, &b"audio"[..]);
+}

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use junban_app::{MoveTarget, OrderAnchor, RepositoryError};
+use junban_app::RepositoryError;
 use junban_domain::{
     Comment, CommentId, Project, ReminderOccurrence, SortOrder, Tag, Task, TaskActivity, TaskId,
     TaskRelation, TimeBlockId, TimeSlotId,
@@ -206,6 +206,3 @@ pub(crate) fn status_name(status: junban_domain::TaskStatus) -> &'static str {
         junban_domain::TaskStatus::Cancelled => "cancelled",
     }
 }
-
-#[allow(dead_code)]
-pub(crate) fn _keep_order_anchor(_: &OrderAnchor, _: &MoveTarget) {}

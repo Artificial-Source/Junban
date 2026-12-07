@@ -33,6 +33,7 @@ import { useCatalog } from "../hooks/useCatalog";
 import { useMutations, isOutcomeUnknown, type MutationPhase } from "../hooks/useMutations";
 import { useToasts, type ShowToastOptions, type ToastEntry } from "../components/Toast";
 import { useSseSubscription } from "../hooks/useSseSubscription";
+import { RefreshCoalescer } from "../hooks/liveQuery";
 import { setConfirmedDateTimePreferences } from "../lib/dateTimePreferences";
 import { applyAppearance } from "../themes/manager";
 
@@ -44,6 +45,9 @@ interface HistoryEntry {
   operationId: string;
   label: string;
 }
+
+type TaskEventHandler = (event: CommittedEventDto, provisional?: boolean) => void | Promise<void>;
+type TaskResyncHandler = (resetEpoch?: boolean) => void | Promise<void>;
 
 export interface WorkspaceContextValue {
   // Catalog
@@ -76,6 +80,7 @@ export interface WorkspaceContextValue {
 
   // SSE
   sseError: string | null;
+  retrySync: () => void;
   /**
    * After authoritative restore cutover (`restart_required: true`), suppress
    * realtime terminal errors and disconnect the subscription until reload.
@@ -84,8 +89,8 @@ export interface WorkspaceContextValue {
   enterRestartRequired: () => void;
 
   // Task event fan-out registration
-  registerTaskEventHandler: (handler: (event: CommittedEventDto) => void) => () => void;
-  registerTaskResyncHandler: (handler: () => void | Promise<void>) => () => void;
+  registerTaskEventHandler: (handler: TaskEventHandler) => () => void;
+  registerTaskResyncHandler: (handler: TaskResyncHandler) => () => void;
 
   // Run a mutation with full tracking
   runMutation: (
@@ -125,6 +130,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
 
   const [sseError, setSseError] = useState<string | null>(null);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const streamEpoch = useRef<string | null>(null);
+  const settingsEpoch = useRef(0);
+  const settingsRefresh = useRef(new RefreshCoalescer());
   // Ref is the race-safe gate: terminal SSE callbacks can fire before React re-renders.
   const restartRequiredRef = useRef(false);
   const [restartRequired, setRestartRequired] = useState(false);
@@ -141,14 +150,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   redoStackRef.current = redoStack;
 
   // Task event handler registry — views register/unregister as they mount.
-  const taskEventHandlersRef = useRef(new Set<(event: CommittedEventDto) => void>());
-  const taskResyncHandlersRef = useRef(new Set<() => void | Promise<void>>());
+  const taskEventHandlersRef = useRef(new Set<TaskEventHandler>());
+  const taskResyncHandlersRef = useRef(new Set<TaskResyncHandler>());
 
   const applySettingsPayload = useCallback((next: AppSettingsResponse) => {
     setSettings(next);
     // Immutable visual fixtures own their explicit theme/appearance presentation.
     // Normal runtime still applies only the server-confirmed payload.
-    if (!new URLSearchParams(window.location.search).has("visual-fixture")) {
+    if (!__JUNBAN_QA__ || !new URLSearchParams(window.location.search).has("visual-fixture")) {
       applyAppearance(next.appearance);
     }
     setConfirmedDateTimePreferences({
@@ -157,20 +166,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshSettingsStrict = useCallback(async () => {
-    if (!hasStoredToken()) return;
-    setSettingsLoading(true);
-    setSettingsError(null);
-    try {
-      const next = await getSettings();
-      applySettingsPayload(next);
-    } catch (error) {
-      setSettingsError(error instanceof Error ? error.message : "Could not load settings");
-      throw error;
-    } finally {
-      setSettingsLoading(false);
-    }
-  }, [applySettingsPayload]);
+  const refreshSettingsStrict = useCallback(
+    async (resetEpoch = false) => {
+      if (!hasStoredToken()) return;
+      if (resetEpoch) {
+        settingsEpoch.current += 1;
+        settingsRefresh.current = new RefreshCoalescer();
+      }
+      const epoch = settingsEpoch.current;
+      await settingsRefresh.current.run(async () => {
+        setSettingsLoading(true);
+        setSettingsError(null);
+        try {
+          const next = await getSettings();
+          if (epoch === settingsEpoch.current) applySettingsPayload(next);
+        } catch (error) {
+          if (epoch !== settingsEpoch.current) return;
+          setSettingsError(error instanceof Error ? error.message : "Could not load settings");
+          throw error;
+        } finally {
+          if (epoch === settingsEpoch.current) setSettingsLoading(false);
+        }
+      });
+    },
+    [applySettingsPayload],
+  );
 
   const refreshSettings = useCallback(async () => {
     try {
@@ -184,60 +204,57 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void refreshSettings();
   }, [refreshSettings]);
 
-  const registerTaskEventHandler = useCallback((handler: (event: CommittedEventDto) => void) => {
+  const registerTaskEventHandler = useCallback((handler: TaskEventHandler) => {
     taskEventHandlersRef.current.add(handler);
     return () => {
       taskEventHandlersRef.current.delete(handler);
     };
   }, []);
 
-  const registerTaskResyncHandler = useCallback((handler: () => void | Promise<void>) => {
+  const registerTaskResyncHandler = useCallback((handler: TaskResyncHandler) => {
     taskResyncHandlersRef.current.add(handler);
     return () => {
       taskResyncHandlersRef.current.delete(handler);
     };
   }, []);
 
-  const onTaskEvent = useCallback((event: CommittedEventDto) => {
-    setRevision((prev) => Math.max(prev, event.revision));
-    for (const handler of taskEventHandlersRef.current) {
-      handler(event);
-    }
+  const onTaskEvent = useCallback(async (event: CommittedEventDto) => {
+    await Promise.all([...taskEventHandlersRef.current].map((handler) => handler(event)));
   }, []);
 
-  const onCatalogEvent = useCallback(
-    (event: CommittedEventDto) => {
-      setRevision((prev) => Math.max(prev, event.revision));
-      applyCatalogEventFn(event);
-    },
-    [applyCatalogEventFn],
-  );
-
-  const onTaskResync = useCallback(async () => {
-    await Promise.all([...taskResyncHandlersRef.current].map((handler) => handler()));
+  const onTaskResync = useCallback(async (resetEpoch = false) => {
+    await Promise.all([...taskResyncHandlersRef.current].map((handler) => handler(resetEpoch)));
   }, []);
-
-  const onCatalogResync = useCallback(() => requestCatalogResync(), [requestCatalogResync]);
 
   const onSettingsEvent = useCallback(
     (event: CommittedEventDto) => {
-      setRevision((prev) => Math.max(prev, event.revision));
       if (event.event_type === "settings.updated" || event.resync.settings) {
-        void refreshSettings();
+        return refreshSettingsStrict();
       }
     },
-    [refreshSettings],
+    [refreshSettingsStrict],
   );
 
-  const onSettingsResync = useCallback(() => refreshSettingsStrict(), [refreshSettingsStrict]);
-
   const onReconnect = useCallback(() => {
-    // On reconnect, SSE client sends Last-Event-ID for catch-up.
-    // If catch-up fails, the server sends sync.resync_required which triggers onTaskResync/onCatalogResync.
-    // Also force a catalog refresh as a safety net.
-    requestCatalogResync();
-    void refreshSettings();
-  }, [requestCatalogResync, refreshSettings]);
+    if (!restartRequiredRef.current) setSseError("Live updates interrupted. Reconnecting…");
+  }, []);
+
+  const onConnected = useCallback(() => setSseError(null), []);
+
+  const onCheckpoint = useCallback((epoch: string, nextRevision: number) => {
+    if (streamEpoch.current && streamEpoch.current !== epoch) {
+      setUndoStack([]);
+      setRedoStack([]);
+    }
+    streamEpoch.current = epoch;
+    setRevision(nextRevision);
+  }, []);
+
+  const retrySync = useCallback(() => {
+    if (restartRequiredRef.current) return;
+    setSseError(null);
+    setSyncAttempt((attempt) => attempt + 1);
+  }, []);
 
   const onTerminalError = useCallback((message: string) => {
     // Ignore post-restore 503/terminal noise once cutover authoritatively confirmed restart.
@@ -258,44 +275,48 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useSseSubscription(
     {
       onTaskEvent,
-      onCatalogEvent,
+      onCatalogEvent: applyCatalogEventFn,
       onSettingsEvent,
       onTaskResync,
-      onCatalogResync,
-      onSettingsResync,
+      onCatalogResync: requestCatalogResync,
+      onSettingsResync: refreshSettingsStrict,
       onReconnect,
+      onConnected,
+      onCheckpoint,
       onTerminalError,
     },
-    revision,
+    syncAttempt,
     sseEnabled,
   );
 
-  /** Fan a committed event through task handlers, then catalog — same path as SSE. */
+  /** Receipts may refresh visible resources, but only the stream advances its checkpoint. */
   const applyOwnCommittedEvent = useCallback(
     (event: CommittedEventDto) => {
-      setRevision((prev) => Math.max(prev, event.revision));
       for (const handler of taskEventHandlersRef.current) {
-        handler(event);
+        void Promise.resolve(handler(event, true)).catch(() => undefined);
       }
-      if (event.resync.catalog) {
-        requestCatalogResync();
-      } else {
-        applyCatalogEventFn(event);
+      if (
+        event.resync.catalog ||
+        event.affected.project_ids?.length ||
+        event.affected.section_ids?.length ||
+        event.affected.tag_ids?.length ||
+        event.affected.template_ids?.length ||
+        event.affected.saved_filter_ids?.length
+      ) {
+        void requestCatalogResync().catch(() => undefined);
       }
       if (event.event_type === "settings.updated" || event.resync.settings) {
         void refreshSettings();
       }
     },
-    [applyCatalogEventFn, requestCatalogResync, refreshSettings],
+    [requestCatalogResync, refreshSettings],
   );
 
   /** One coalesced task + catalog resync after ambiguous network failure. */
   const resyncAfterOutcomeUnknown = useCallback(() => {
-    for (const handler of taskResyncHandlersRef.current) {
-      handler();
-    }
-    requestCatalogResync();
-  }, [requestCatalogResync]);
+    void onTaskResync().catch(() => undefined);
+    void requestCatalogResync().catch(() => undefined);
+  }, [onTaskResync, requestCatalogResync]);
 
   const saveSettings = useCallback(
     async (patch: PatchSettingsRequest): Promise<MutationResponse> => {
@@ -447,6 +468,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       showToast,
       dismissToast,
       sseError,
+      retrySync,
       enterRestartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,
@@ -473,6 +495,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       showToast,
       dismissToast,
       sseError,
+      retrySync,
       enterRestartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,

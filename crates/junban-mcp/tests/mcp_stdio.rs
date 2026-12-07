@@ -26,8 +26,12 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_operator_token(profile: &Path) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{}\n", "77".repeat(32))).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(
+        &profile.join(TOKEN_FILE),
+        format!("{}\n", "77".repeat(32)).as_bytes(),
+    )
+    .unwrap();
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -46,8 +50,31 @@ fn operator_token(profile: &Path) -> String {
 }
 
 fn spawn_mcp_local(profile: &Path) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
-        .args(["--data-dir", profile.to_str().unwrap()])
+    spawn_mcp_local_with_exports(profile, None)
+}
+
+fn private_export_dir(root: &Path) -> PathBuf {
+    let path = root.join("exports");
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.recursive(false).create(&path).unwrap();
+    path
+}
+
+fn spawn_mcp_local_with_exports(
+    profile: &Path,
+    export_dir: Option<&Path>,
+) -> (Child, ChildStdin, BufReader<ChildStdout>) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_junban-mcp"));
+    command.arg("--data-dir").arg(profile);
+    if let Some(directory) = export_dir {
+        command.arg("--export-dir").arg(directory);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -62,16 +89,21 @@ fn spawn_mcp_explicit(
     profile: &Path,
     base_url: &str,
     credential_file: &Path,
+    export_dir: Option<&Path>,
 ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
-        .args([
-            "--data-dir",
-            profile.to_str().unwrap(),
-            "--server",
-            base_url,
-            "--credential-file",
-            credential_file.to_str().unwrap(),
-        ])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_junban-mcp"));
+    command.args([
+        "--data-dir",
+        profile.to_str().unwrap(),
+        "--server",
+        base_url,
+        "--credential-file",
+        credential_file.to_str().unwrap(),
+    ]);
+    if let Some(directory) = export_dir {
+        command.arg("--export-dir").arg(directory);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -126,6 +158,7 @@ fn write_rpc(stdin: &mut impl Write, value: &Value) {
 }
 
 fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Instant) -> Value {
+    const VERSION: &str = "2025-11-25";
     write_rpc(
         stdin,
         &json!({
@@ -133,7 +166,7 @@ fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Insta
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2025-11-25",
+                "protocolVersion": VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "junban-wave3-test", "version": "0.0.0"}
             }
@@ -141,7 +174,7 @@ fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Insta
     );
     let init = read_rpc_line(reader, deadline);
     assert_eq!(init["id"], 1);
-    assert_eq!(init["result"]["protocolVersion"], "2025-11-25", "{init}");
+    assert_eq!(init["result"]["protocolVersion"], VERSION, "{init}");
     write_rpc(
         stdin,
         &json!({
@@ -172,6 +205,13 @@ fn rpc(
     let response = read_rpc_line(reader, deadline);
     assert_eq!(response["id"], id, "{response}");
     response
+}
+
+fn tool_error(response: &Value) -> Value {
+    let result = &response["result"];
+    assert_eq!(result["isError"], true, "{response}");
+    assert!(result.get("structuredContent").is_none(), "{response}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
 fn create_scoped_credential(profile: &Path, scopes: &[&str], token_path: &Path) -> String {
@@ -343,6 +383,35 @@ fn extract_task_id(call: &Value) -> String {
 }
 
 #[test]
+fn read_only_credential_without_server_never_starts_an_operator_session() {
+    let root = unique_temp("read-only-without-server");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let credential = root.join("read-only.token");
+    create_scoped_credential(&profile, &["read"], &credential);
+
+    for use_flag in [true, false] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_junban-mcp"));
+        command
+            .arg("--data-dir")
+            .arg(&profile)
+            .env_remove("JUNBAN_CREDENTIAL_FILE");
+        if use_flag {
+            command.arg("--credential-file").arg(&credential);
+        } else {
+            command.env("JUNBAN_CREDENTIAL_FILE", &credential);
+        }
+        let output = command.output().expect("run junban-mcp");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("require --server"), "{stderr}");
+        assert!(output.stdout.is_empty(), "MCP served protocol frames");
+        assert!(!profile.join("runtime.json").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
     let root = unique_temp("full");
     let profile = root.join("profile");
@@ -367,7 +436,7 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
     let names = tool_names(&tools);
     assert!(names.contains(&"list_tasks".to_owned()), "{names:?}");
     assert!(names.contains(&"create_task".to_owned()), "{names:?}");
-    assert!(names.contains(&"create_backup".to_owned()), "{names:?}");
+    assert!(!names.contains(&"create_backup".to_owned()), "{names:?}");
     assert_no_operator_tools(&names);
 
     let create_task = tools["result"]["tools"]
@@ -380,6 +449,29 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
     assert!(create_task.get("outputSchema").is_some());
     assert_eq!(create_task["annotations"]["openWorldHint"], false);
     assert_eq!(create_task["annotations"]["readOnlyHint"], false);
+    let replan = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "replan_time_blocks")
+        .unwrap();
+    assert_eq!(replan["annotations"]["destructiveHint"], true);
+    assert_eq!(
+        replan["inputSchema"]["properties"]["confirm"]["const"],
+        "delete"
+    );
+    assert_eq!(
+        replan["inputSchema"]["allOf"][0]["if"]["properties"]["action"]["const"],
+        "delete"
+    );
+    let reminder = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "reschedule_reminder")
+        .unwrap();
+    let description = reminder["description"].as_str().unwrap();
+    assert!(description.contains("Set a reminder") && description.contains("due date"));
 
     let call = rpc(
         &mut stdin,
@@ -583,19 +675,20 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
         "weekly-review context must include planning week bounds: {weekly_text}"
     );
 
-    let tool_error = rpc(
+    let invalid = rpc(
         &mut stdin,
         &mut reader,
         deadline,
         15,
         "tools/call",
-        json!({
-            "name": "create_task",
-            "arguments": {}
-        }),
+        json!({"name": "create_task", "arguments": {
+            "title": "Impossible date", "due_date": "2030-02-30"
+        }}),
     );
-    assert_eq!(tool_error["result"]["isError"], true, "{tool_error}");
-    assert!(tool_error["result"]["structuredContent"]["error"].is_object());
+    let error = tool_error(&invalid);
+    assert_eq!(error["error"]["code"], "invalid_json");
+    assert_eq!(error["error"]["retryable"], false);
+    assert!(Uuid::parse_str(error["error"]["request_id"].as_str().unwrap()).is_ok());
 
     drop(stdin);
     let status = child.wait().expect("wait");
@@ -637,7 +730,7 @@ fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
     let base_url = wait_for_runtime(&profile);
 
     let (mut read_child, mut read_stdin, mut read_reader) =
-        spawn_mcp_explicit(&profile, &base_url, &read_token_path);
+        spawn_mcp_explicit(&profile, &base_url, &read_token_path, None);
     let _ = initialize(&mut read_stdin, &mut read_reader, deadline);
     let read_tools = rpc(
         &mut read_stdin,
@@ -680,7 +773,7 @@ fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
     assert!(read_prompt_names.contains(&"weekly-review".to_owned()));
 
     let (mut write_child, mut write_stdin, mut write_reader) =
-        spawn_mcp_explicit(&profile, &base_url, &write_token_path);
+        spawn_mcp_explicit(&profile, &base_url, &write_token_path, None);
     let _ = initialize(&mut write_stdin, &mut write_reader, deadline);
     let write_tools = rpc(
         &mut write_stdin,
@@ -736,8 +829,9 @@ fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
     let data_token_path = root.join("data.token");
     let _data_id =
         create_scoped_credential_on_url(&base_url, &profile, &["data"], &data_token_path);
+    let export_dir = private_export_dir(&root);
     let (mut data_child, mut data_stdin, mut data_reader) =
-        spawn_mcp_explicit(&profile, &base_url, &data_token_path);
+        spawn_mcp_explicit(&profile, &base_url, &data_token_path, Some(&export_dir));
     let _ = initialize(&mut data_stdin, &mut data_reader, deadline);
     let data_tools = rpc(
         &mut data_stdin,
@@ -810,9 +904,10 @@ fn staged_backup_emits_start_and_completion_progress() {
     let root = unique_temp("progress");
     let profile = root.join("profile");
     write_operator_token(&profile);
-    let backup_path = root.join("profile.junban-backup");
-
-    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let export_dir = private_export_dir(&root);
+    let backup_path = export_dir.join("profile.junban-backup");
+    let (mut child, mut stdin, mut reader) =
+        spawn_mcp_local_with_exports(&profile, Some(&export_dir));
     let deadline = Instant::now() + Duration::from_secs(45);
     let _ = initialize(&mut stdin, &mut reader, deadline);
 
@@ -825,7 +920,7 @@ fn staged_backup_emits_start_and_completion_progress() {
             "params": {
                 "name": "create_backup",
                 "arguments": {
-                    "output_path": backup_path.to_str().unwrap()
+                    "output_path": "profile.junban-backup"
                 },
                 "_meta": {"progressToken": "backup-progress"}
             }
@@ -873,7 +968,9 @@ fn invalid_staged_tools_emit_zero_progress_frames() {
     let profile = root.join("profile");
     write_operator_token(&profile);
 
-    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let export_dir = private_export_dir(&root);
+    let (mut child, mut stdin, mut reader) =
+        spawn_mcp_local_with_exports(&profile, Some(&export_dir));
     let deadline = Instant::now() + Duration::from_secs(45);
     let _ = initialize(&mut stdin, &mut reader, deadline);
 
@@ -914,20 +1011,12 @@ fn invalid_staged_tools_emit_zero_progress_frames() {
             continue;
         }
         if frame.get("id") == Some(&json!(41)) {
-            assert_eq!(frame["result"]["isError"], true, "{frame}");
-            assert_eq!(
-                frame["result"]["structuredContent"]["error"]["code"], "missing_input_field",
-                "{frame}"
-            );
+            assert_eq!(tool_error(&frame)["error"]["code"], "missing_input_field");
             saw_backup = true;
             continue;
         }
         if frame.get("id") == Some(&json!(42)) {
-            assert_eq!(frame["result"]["isError"], true, "{frame}");
-            assert_eq!(
-                frame["result"]["structuredContent"]["error"]["code"], "missing_input_field",
-                "{frame}"
-            );
+            assert_eq!(tool_error(&frame)["error"]["code"], "missing_input_field");
             saw_export = true;
         }
     }
@@ -958,7 +1047,8 @@ fn revocation_fail_closes_live_session() {
     drain_stdout(holder_reader);
     let base_url = wait_for_runtime(&profile);
 
-    let (mut child, mut stdin, mut reader) = spawn_mcp_explicit(&profile, &base_url, &token_path);
+    let (mut child, mut stdin, mut reader) =
+        spawn_mcp_explicit(&profile, &base_url, &token_path, None);
     let _ = initialize(&mut stdin, &mut reader, deadline);
     let listed = rpc(
         &mut stdin,
@@ -995,19 +1085,291 @@ fn revocation_fail_closes_live_session() {
         "tools/call",
         json!({"name": "list_tasks", "arguments": {}}),
     );
-    let call_failed = call.get("error").is_some()
-        || call["result"]["isError"] == true
-        || call["result"]["structuredContent"]["error"].is_object();
-    assert!(
-        call_failed,
-        "expected fail-closed call after revoke: {call}"
+    let error = tool_error(&call);
+    assert_eq!(error["error"]["code"], "authentication_required");
+    assert_eq!(error["error"]["retryable"], false);
+    assert!(Uuid::parse_str(error["error"]["request_id"].as_str().unwrap()).is_ok());
+    let guessed = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        5,
+        "tools/call",
+        json!({"name": "rotate_token", "arguments": {}}),
     );
+    let nonexistent = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        6,
+        "tools/call",
+        json!({"name": "not_a_junban_tool", "arguments": {}}),
+    );
+    assert_eq!(guessed["error"], nonexistent["error"]);
+    assert_eq!(guessed["error"]["code"], -32602);
 
     drop(stdin);
     drop(holder_stdin);
     let _ = child.wait();
     let _ = holder_child.kill();
     let _ = holder_child.wait();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn host_export_directory_confines_staged_outputs() {
+    let root = unique_temp("export-root");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let outside = root.join("untouched.json");
+    fs::write(&outside, b"outside").unwrap();
+
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize(&mut stdin, &mut reader, deadline);
+    let disabled = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/call",
+        json!({"name": "export_tasks", "arguments": {"format": "json", "output_path": "tasks.json"}}),
+    );
+    assert_eq!(disabled["error"]["code"], -32602);
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    let directory = private_export_dir(&root);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, directory.join("linked.json")).unwrap();
+    let (mut child, mut stdin, mut reader) =
+        spawn_mcp_local_with_exports(&profile, Some(&directory));
+    initialize(&mut stdin, &mut reader, deadline);
+    for (id, arguments, code) in [
+        (
+            2,
+            json!({"format":"json","output_path": outside, "overwrite":true}),
+            "invalid_output_filename",
+        ),
+        (
+            3,
+            json!({"format":"json","output_path":"../untouched.json","overwrite":true}),
+            "invalid_output_filename",
+        ),
+        (
+            4,
+            json!({"format":"json","output_path":"tasks.json","export_dir":root}),
+            "unexpected_input_field",
+        ),
+        #[cfg(unix)]
+        (
+            5,
+            json!({"format":"json","output_path":"linked.json","overwrite":true}),
+            "output_not_regular",
+        ),
+    ] {
+        let response = rpc(
+            &mut stdin,
+            &mut reader,
+            deadline,
+            id,
+            "tools/call",
+            json!({"name":"export_tasks","arguments":arguments}),
+        );
+        assert_eq!(tool_error(&response)["error"]["code"], code);
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            fs::read_link(directory.join("linked.json")).unwrap(),
+            outside
+        );
+        fs::remove_file(directory.join("linked.json")).unwrap();
+    }
+    assert!(
+        fs::read_dir(&directory).unwrap().next().is_none(),
+        "failed outputs left residue"
+    );
+    assert_eq!(fs::read(&outside).unwrap(), b"outside");
+
+    fs::write(directory.join("tasks.json"), b"old export").unwrap();
+    let success = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        6,
+        "tools/call",
+        json!({"name":"export_tasks","arguments":{"format":"json","output_path":"tasks.json","overwrite":true}}),
+    );
+    assert_eq!(success["result"]["isError"], false, "{success}");
+    assert_eq!(
+        success["result"]["structuredContent"]["output_path"],
+        "tasks.json"
+    );
+    let bytes = fs::read(directory.join("tasks.json")).unwrap();
+    assert!(serde_json::from_slice::<Value>(&bytes).is_ok());
+    assert_eq!(
+        success["result"]["structuredContent"]["bytes_written"],
+        bytes.len()
+    );
+    assert_eq!(
+        fs::read_dir(&directory).unwrap().count(),
+        1,
+        "temporary download remained"
+    );
+
+    #[cfg(unix)]
+    {
+        // A host rename must not retarget subsequent writes to the reused path.
+        let held = root.join("held-exports");
+        fs::rename(&directory, &held).unwrap();
+        fs::create_dir(&directory).unwrap();
+        let published = rpc(
+            &mut stdin,
+            &mut reader,
+            deadline,
+            7,
+            "tools/call",
+            json!({"name": "create_backup", "arguments": {"output_path": "held.junban-backup"}}),
+        );
+        assert_eq!(published["result"]["isError"], false, "{published}");
+        assert!(held.join("held.junban-backup").is_file());
+        assert!(fs::read_dir(&directory).unwrap().next().is_none());
+        assert_eq!(fs::read_dir(&held).unwrap().count(), 2);
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn modern_discovery_and_first_reminder_preserve_due_date() {
+    let root = unique_temp("modern-reminder");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut request = |id, method, mut params: Value| {
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "junban-test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        rpc(&mut stdin, &mut reader, deadline, id, method, params)
+    };
+    let discover = request(1, "server/discover", json!({}));
+    let result = &discover["result"];
+    assert!(
+        result["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("2026-07-28"))
+    );
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "junban-mcp"
+    );
+    for (index, (method, field)) in [
+        ("tools/list", "tools"),
+        ("resources/list", "resources"),
+        ("resources/templates/list", "resourceTemplates"),
+        ("prompts/list", "prompts"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = request(index as u64 + 2, method, json!({}));
+        let result = &response["result"];
+        assert!(result[field].is_array(), "{response}");
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(result["cacheScope"], "private");
+        assert_eq!(result["ttlMs"], 0);
+    }
+    let due_date = "2031-02-04";
+    let remind_at = "2031-02-03T10:00:00Z";
+    let created = request(
+        6,
+        "tools/call",
+        json!({"name":"create_task","arguments":{"title":"First reminder","due_date":due_date}}),
+    );
+    let id = extract_task_id(&created);
+    let first = request(
+        7,
+        "tools/call",
+        json!({"name":"list_task_reminders","arguments":{"task_id":id}}),
+    );
+    assert_eq!(first["result"]["structuredContent"]["reminders"], json!([]));
+    let set = request(
+        8,
+        "tools/call",
+        json!({"name":"reschedule_reminder","arguments":{"task_id":id,"remind_at":remind_at}}),
+    );
+    assert_eq!(set["result"]["isError"], false, "{set}");
+    let scheduled = request(
+        9,
+        "tools/call",
+        json!({"name":"list_task_reminders","arguments":{"task_id":id}}),
+    );
+    let reminders = &scheduled["result"]["structuredContent"]["reminders"];
+    assert_eq!(reminders.as_array().unwrap().len(), 1);
+    assert_eq!(reminders[0]["remind_at"], remind_at);
+    assert_eq!(reminders[0]["state"], "pending");
+    let task = request(
+        10,
+        "resources/read",
+        json!({"uri":format!("junban://tasks/{id}")}),
+    );
+    let body: Value =
+        serde_json::from_str(task["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["due_date"], due_date);
+    let invalid = request(
+        11,
+        "tools/call",
+        json!({"name":"create_task","arguments":{"title":"Bad date","due_date":"2030-02-30"}}),
+    );
+    assert_eq!(tool_error(&invalid)["error"]["code"], "invalid_json");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn blank_title_and_self_relation_report_validation_fields() {
+    let root = unique_temp("validation-fields");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    initialize(&mut stdin, &mut reader, deadline);
+    let mut call = |n, name: &str, arguments| {
+        rpc(
+            &mut stdin,
+            &mut reader,
+            deadline,
+            n,
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        )
+    };
+    let blank = tool_error(&call(2, "create_task", json!({"title":"   "})));
+    assert_eq!(blank["error"]["code"], "validation_error");
+    assert_eq!(
+        blank["error"]["details"],
+        json!({"title":"must not be empty"})
+    );
+    let task = extract_task_id(&call(3, "create_task", json!({"title":"Task"})));
+    let relation = tool_error(&call(
+        4,
+        "add_relation",
+        json!({"task_id":task,"to_task_id":task,"kind":"blocks"}),
+    ));
+    assert_eq!(relation["error"]["code"], "validation_error");
+    assert_eq!(
+        relation["error"]["details"],
+        json!({"task_relation":"a task cannot block itself"})
+    );
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -61,7 +61,7 @@ type RegisterTaskEventHandler = (handler: (event: CommittedEventDto) => void) =>
  * so visual harnesses and snapshot tests do not subscribe or refresh over transport.
  */
 export function PluginsTab(props: PluginsTabProps = {}) {
-  if (props.fixture) {
+  if (__JUNBAN_QA__ && props.fixture) {
     return <PluginsTabBody {...props} registerTaskEventHandler={undefined} />;
   }
   return <PluginsTabConnected {...props} />;
@@ -73,11 +73,12 @@ function PluginsTabConnected(props: PluginsTabProps) {
 }
 
 function PluginsTabBody({
-  fixture,
+  fixture: qaFixture,
   registerTaskEventHandler,
 }: PluginsTabProps & {
   registerTaskEventHandler?: RegisterTaskEventHandler;
 }) {
+  const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(fixture?.plugins ?? []);
   const [policy, setPolicy] = useState<CommunityPolicy | null>(
     fixture
@@ -99,6 +100,7 @@ function PluginsTabBody({
     return fixture.plugins?.find((p) => p.pluginId === fixture.openPermissionPluginId) ?? null;
   });
   const [approvalPending, setApprovalPending] = useState(false);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [pluginPendingUninstall, setPluginPendingUninstall] = useState<InstalledPlugin | null>(
     null,
   );
@@ -200,17 +202,17 @@ function PluginsTabBody({
     };
   }, [expandedPlugin, isFixture]);
 
-  const builtinPlugins = useMemo(() => {
-    const builtin = plugins.filter((p) => p.builtin);
-    if (!searchQuery.trim()) return builtin;
+  const bundledPlugins = useMemo(() => {
+    const bundled = plugins.filter((p) => p.provenance === "bundled");
+    if (!searchQuery.trim()) return bundled;
     const q = searchQuery.toLowerCase();
-    return builtin.filter(
+    return bundled.filter(
       (p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q),
     );
   }, [plugins, searchQuery]);
 
   const communityPlugins = useMemo(() => {
-    const community = plugins.filter((p) => !p.builtin);
+    const community = plugins.filter((p) => p.provenance !== "bundled");
     if (!searchQuery.trim()) return community;
     const q = searchQuery.toLowerCase();
     return community.filter(
@@ -218,26 +220,38 @@ function PluginsTabBody({
     );
   }, [plugins, searchQuery]);
 
+  const closePermissionDialog = useCallback(() => {
+    setPermissionPlugin(null);
+    setPermissionError(null);
+  }, []);
+
   const handleApprove = async (permissions: PluginPermission[]) => {
     if (!permissionPlugin || approvalPending) return;
     if (isFixture) {
-      setPermissionPlugin(null);
+      closePermissionDialog();
       return;
     }
     const pluginId = permissionPlugin.pluginId;
     setApprovalPending(true);
+    setPermissionError(null);
+    let enabling = false;
     try {
       setActionError(null);
       await transport.replaceGrants(pluginId, permissionPlugin.packageGeneration, permissions, {
         operationId: createPluginOperationId(),
       });
       if (!permissionPlugin.desiredEnabled) {
+        enabling = true;
         await transport.enablePlugin(pluginId, { operationId: createPluginOperationId() });
       }
-      setPermissionPlugin(null);
+      closePermissionDialog();
       await refresh();
     } catch (error) {
-      setActionError(pluginActionError(error, "Failed to approve plugin permissions"));
+      const message = enabling
+        ? "Permissions saved, but the plugin could not be enabled."
+        : "Plugin permissions could not be saved.";
+      const detail = pluginActionError(error, "");
+      setPermissionError(detail ? `${message} ${detail}` : message);
     } finally {
       setApprovalPending(false);
     }
@@ -431,11 +445,11 @@ function PluginsTabBody({
         />
       </div>
 
-      {builtinPlugins.length > 0 && (
+      {bundledPlugins.length > 0 && (
         <section className="mb-8">
           <h2 className="mb-3 text-lg font-semibold text-on-surface">Built-in Extensions</h2>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {builtinPlugins.map((plugin) => (
+            {bundledPlugins.map((plugin) => (
               <PluginCard
                 key={plugin.pluginId}
                 plugin={plugin}
@@ -534,12 +548,12 @@ function PluginsTabBody({
 
       {loadState === "ready" &&
         searchQuery.trim() &&
-        builtinPlugins.length === 0 &&
+        bundledPlugins.length === 0 &&
         communityPlugins.length === 0 && (
           <p className="py-4 text-sm text-on-surface-muted">No plugins match your search.</p>
         )}
 
-      {loadState === "ready" && !searchQuery.trim() && builtinPlugins.length === 0 && (
+      {loadState === "ready" && !searchQuery.trim() && bundledPlugins.length === 0 && (
         <section className="mb-8">
           <h2 className="mb-3 text-lg font-semibold text-on-surface">Built-in Extensions</h2>
           <p className="text-sm text-on-surface-muted">No built-in extensions available.</p>
@@ -587,8 +601,9 @@ function PluginsTabBody({
           permissions={permissionPlugin.requestedPermissions}
           publisherKeyId={permissionPlugin.publisherKeyId}
           onApprove={(permissions) => void handleApprove(permissions)}
-          onCancel={() => setPermissionPlugin(null)}
+          onCancel={closePermissionDialog}
           pending={approvalPending}
+          error={permissionError}
         />
       )}
 

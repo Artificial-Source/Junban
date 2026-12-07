@@ -13,7 +13,7 @@ export type StepAIProps = {
 
 export function StepAI({ onSetWantsAI, onNext }: StepAIProps) {
   // Immutable capture froze a compact, left-aligned chrome without solid accent fills.
-  const phase6 = isPhase6VisualFixture();
+  const phase6 = __JUNBAN_QA__ && isPhase6VisualFixture();
 
   return (
     <div>

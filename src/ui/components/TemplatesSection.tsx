@@ -1,6 +1,5 @@
 /**
- * Bounded template management surface (Phase 2).
- * Lives under Filters & Labels until full Settings arrives in Phase 4.
+ * Template management surface used in Settings.
  * Recurrence controls stay hidden even though the schema stores a field.
  */
 import { useMemo, useState } from "react";

@@ -16,10 +16,10 @@ use junban_domain::{
 
 use crate::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSecretBytes, AiSessionCursor, AiSessionListPage, BulkAction, CatalogSnapshot, CommentPatch,
-    CommittedMutation, EventCatchUp, ExportFormat, MoveTarget, PluginQueryRepository,
-    PluginRepository, PreparedAiResponse, ProjectDraft, ProjectListPage, ProjectPatch,
-    ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, RepositoryError,
+    AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, BulkAction,
+    CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat, MoveTarget,
+    PluginQueryRepository, PluginRepository, PreparedAiResponse, ProjectDraft, ProjectListPage,
+    ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, RepositoryError,
     ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch,
     SectionDraft, SectionPatch, StagedFile, TagDraft, TagListPage, TagPatch, TaskListAsOf,
     TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
@@ -39,6 +39,9 @@ pub struct SyncState {
 
 /// Single profile store. Implemented by the SQLite worker owner only.
 pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + 'static {
+    /// Subscribe to newly durable commits. A sink is live only while its owner holds a strong reference.
+    fn subscribe_to_commits(&self, sink: std::sync::Weak<dyn crate::EventSink>);
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -107,6 +110,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         operation_id: OperationId,
         scope: ReorderScope,
         ordered_ids: Vec<TaskId>,
+        expected_order: Option<Vec<TaskId>>,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
@@ -125,8 +129,12 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         as_of: TaskListAsOf,
     ) -> RepositoryFuture<'_, TaskListPage>;
 
-    /// One bounded, consistent task snapshot for server-side temporal analysis.
-    fn list_analysis_tasks(&self, as_of: TaskListAsOf) -> RepositoryFuture<'_, TaskListPage>;
+    /// One consistent snapshot, rejecting overflow after applying the candidate scope.
+    fn list_analysis_tasks(
+        &self,
+        as_of: TaskListAsOf,
+        scope: AnalysisTaskScope,
+    ) -> RepositoryFuture<'_, TaskListPage>;
 
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot>;
 

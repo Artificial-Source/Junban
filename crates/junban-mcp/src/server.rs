@@ -1,17 +1,21 @@
 //! Persistent stdio MCP adapter over the shared CLI session and catalog.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as SyncMutex};
 
+use junban_cli::executor::ExportDirectory;
 use junban_cli::{CliError, PrincipalCapabilities, Session, TargetOptions, catalog};
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse,
-        GetPromptResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
-        ListToolsResult, PaginatedRequestParams, ProgressNotificationParam,
-        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-        ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig,
+        CacheScope, CallToolRequestParams, CallToolResponse, GetPromptRequestParams,
+        GetPromptResponse, GetPromptResult, Implementation, ListPromptsResult,
+        ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+        ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, Resource, ResourceContents, ResourceTemplate, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
     transport::stdio,
@@ -56,13 +60,14 @@ impl PrincipalDiscoveryHold {
     /// Wait until a handler has entered the hold point.
     pub async fn wait_entered(&self) {
         loop {
+            let entered = self.entered.notified();
             {
                 let state = self.state.lock().await;
                 if matches!(*state, HoldState::Waiting | HoldState::Released) {
                     return;
                 }
             }
-            self.entered.notified().await;
+            entered.await;
         }
     }
 
@@ -78,10 +83,14 @@ impl PrincipalDiscoveryHold {
     async fn hold_until_released(&self, cancel: &CancellationToken) -> Result<(), CallOutcome> {
         {
             let mut state = self.state.lock().await;
+            if *state == HoldState::Released {
+                return Ok(());
+            }
             *state = HoldState::Waiting;
         }
         self.entered.notify_waiters();
         loop {
+            let released = self.release.notified();
             {
                 let state = self.state.lock().await;
                 if matches!(*state, HoldState::Released) {
@@ -91,7 +100,7 @@ impl PrincipalDiscoveryHold {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(CallOutcome::Cancelled),
-                () = self.release.notified() => {}
+                () = released => {}
             }
         }
     }
@@ -101,6 +110,10 @@ impl PrincipalDiscoveryHold {
 #[derive(Clone)]
 pub struct JunbanMcpServer {
     session: Arc<Mutex<Option<Session>>>,
+    export_directory: Option<Arc<ExportDirectory>>,
+    // Used only to choose the error representation when live authority is unavailable.
+    // Never consulted to authorize or list a tool.
+    disclosed_tools: Arc<SyncMutex<HashSet<Cow<'static, str>>>>,
     /// Profile directory retained for diagnostics only; never logged with secrets.
     #[allow(dead_code)]
     profile_dir: PathBuf,
@@ -112,9 +125,17 @@ impl JunbanMcpServer {
     pub fn new(session: Session, profile_dir: PathBuf) -> Self {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
+            export_directory: None,
+            disclosed_tools: Arc::default(),
             profile_dir,
             principal_hold: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_export_directory(mut self, directory: ExportDirectory) -> Self {
+        self.export_directory = Some(Arc::new(directory));
+        self
     }
 
     /// Install a principal-discovery hold used only by focused cancellation tests.
@@ -193,6 +214,7 @@ impl ServerHandler for JunbanMcpServer {
                 .enable_prompts()
                 .build(),
         )
+        .with_server_info(Implementation::new("junban-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
             "Junban MCP server. Tools, resources, and prompts are filtered by the live principal scopes from the server. Prefer resources for reads, exact UUIDs for mutations, and never request or echo bearer tokens.",
         )
@@ -210,10 +232,17 @@ impl ServerHandler for JunbanMcpServer {
             }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
-        // Live principal scopes only; tool bodies/schemas come from the static cache.
-        Ok(ListToolsResult::with_all_items(list_authorized_mcp_tools(
-            &capabilities,
-        )))
+        let mut tools = list_authorized_mcp_tools(&capabilities);
+        if self.export_directory.is_none() {
+            tools.retain(|tool| !is_staged_data_tool(tool.name.as_ref()));
+        }
+        self.disclosed_tools
+            .lock()
+            .expect("disclosed tool names")
+            .extend(tools.iter().map(|tool| tool.name.clone()));
+        Ok(ListToolsResult::with_all_items(tools)
+            .with_cache_scope(CacheScope::Private)
+            .with_ttl_ms(0))
     }
 
     async fn call_tool(
@@ -222,34 +251,52 @@ impl ServerHandler for JunbanMcpServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.as_ref();
-        let tool = catalog()
-            .get(name)
-            .ok_or_else(|| McpError::invalid_params(format!("unknown tool '{name}'"), None))?;
+        let unknown = || McpError::invalid_params("unknown tool", None);
+        let tool = catalog().get(name).ok_or_else(unknown)?;
+        if is_staged_data_tool(name) && self.export_directory.is_none() {
+            return Err(unknown());
+        }
 
         let capabilities = match self.current_capabilities(&context.ct).await {
             Ok(capabilities) => capabilities,
             Err(SessionAccess::Cancelled) => {
                 return Err(McpError::internal_error("request cancelled", None));
             }
+            Err(SessionAccess::Cli(error)) => {
+                if self
+                    .disclosed_tools
+                    .lock()
+                    .expect("disclosed tool names")
+                    .contains(name)
+                {
+                    return Ok(cli_error_to_tool_result(&error).into());
+                }
+                return Err(unknown());
+            }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
         if !tool_is_authorized(tool, &capabilities) {
-            // Do not distinguish operator-only / out-of-scope / unknown names.
-            return Err(McpError::invalid_params(
-                format!("unknown tool '{name}'"),
-                None,
-            ));
+            return Err(unknown());
         }
 
-        let input = decode_arguments(request.arguments.as_ref())
-            .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
+        self.disclosed_tools
+            .lock()
+            .expect("disclosed tool names")
+            .insert(Cow::Borrowed(tool.name.as_str()));
+        let input = match decode_arguments(request.arguments) {
+            Ok(input) => input,
+            Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
+        };
 
         // Local planning/wrapper/path validation must complete before staged progress.
         // One plan owns the mutation operation id; execute it once without re-planning.
-        let plan = match plan_authorized_tool(name, input) {
+        let mut plan = match plan_authorized_tool(name, input) {
             Ok(plan) => plan,
             Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
         };
+        if let Err(error) = plan.confine_download(self.export_directory.as_ref()) {
+            return Ok(cli_error_to_tool_result(&error).into());
+        }
 
         let progress_token = context.meta.get_progress_token();
         if is_staged_data_tool(name)
@@ -309,7 +356,9 @@ impl ServerHandler for JunbanMcpServer {
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
         if !capabilities.has_read() {
-            return Ok(ListResourcesResult::with_all_items(vec![]));
+            return Ok(ListResourcesResult::default()
+                .with_cache_scope(CacheScope::Private)
+                .with_ttl_ms(0));
         }
         let resources = resources::STATIC_RESOURCES
             .iter()
@@ -319,7 +368,9 @@ impl ServerHandler for JunbanMcpServer {
                     .with_mime_type("application/json")
             })
             .collect();
-        Ok(ListResourcesResult::with_all_items(resources))
+        Ok(ListResourcesResult::with_all_items(resources)
+            .with_cache_scope(CacheScope::Private)
+            .with_ttl_ms(0))
     }
 
     async fn list_resource_templates(
@@ -335,7 +386,9 @@ impl ServerHandler for JunbanMcpServer {
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
         if !capabilities.has_read() {
-            return Ok(ListResourceTemplatesResult::with_all_items(vec![]));
+            return Ok(ListResourceTemplatesResult::default()
+                .with_cache_scope(CacheScope::Private)
+                .with_ttl_ms(0));
         }
         let templates = resources::RESOURCE_TEMPLATES
             .iter()
@@ -345,7 +398,9 @@ impl ServerHandler for JunbanMcpServer {
                     .with_mime_type("application/json")
             })
             .collect();
-        Ok(ListResourceTemplatesResult::with_all_items(templates))
+        Ok(ListResourceTemplatesResult::with_all_items(templates)
+            .with_cache_scope(CacheScope::Private)
+            .with_ttl_ms(0))
     }
 
     async fn read_resource(
@@ -406,6 +461,8 @@ impl ServerHandler for JunbanMcpServer {
         Ok(ReadResourceResult::new(vec![
             ResourceContents::text(body, uri).with_mime_type("application/json"),
         ])
+        .with_cache_scope(CacheScope::Private)
+        .with_ttl_ms(0)
         .into())
     }
 
@@ -421,9 +478,11 @@ impl ServerHandler for JunbanMcpServer {
             }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
-        Ok(ListPromptsResult::with_all_items(
-            prompts::list_prompt_defs(&capabilities),
-        ))
+        Ok(
+            ListPromptsResult::with_all_items(prompts::list_prompt_defs(&capabilities))
+                .with_cache_scope(CacheScope::Private)
+                .with_ttl_ms(0),
+        )
     }
 
     async fn get_prompt(
@@ -499,10 +558,16 @@ fn cli_error_to_mcp_error(error: CliError) -> McpError {
 }
 
 /// Connect a session and serve MCP on stdio until EOF or signal cancellation.
-pub async fn serve_stdio(options: TargetOptions) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn serve_stdio(
+    options: TargetOptions,
+    directory: Option<ExportDirectory>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let profile_dir = options.profile_dir.clone();
     let session = Session::connect(options).await?;
-    let server = JunbanMcpServer::new(session, profile_dir);
+    let mut server = JunbanMcpServer::new(session, profile_dir);
+    if let Some(directory) = directory {
+        server = server.with_export_directory(directory);
+    }
     let ct = CancellationToken::new();
     spawn_signal_handler(ct.clone());
     let running = server.clone().serve_with_ct(stdio(), ct).await?;
@@ -561,16 +626,18 @@ mod tests {
     }
 
     #[test]
-    fn structured_tool_errors_use_cli_json() {
+    fn tool_errors_use_cli_json_text_without_structured_success_data() {
         let error = CliError::auth(
             "authentication_required",
             "a valid bearer token is required",
         );
         let result = cli_error_to_tool_result(&error);
         assert_eq!(result.is_error, Some(true));
-        let structured = result.structured_content.unwrap();
-        assert_eq!(structured["error"]["code"], "authentication_required");
-        assert!(!structured.to_string().contains("Bearer"));
+        assert!(result.structured_content.is_none());
+        let text = &result.content[0].as_text().unwrap().text;
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["error"]["code"], "authentication_required");
+        assert!(!text.contains("Bearer"));
     }
 
     #[test]
@@ -655,25 +722,10 @@ mod tests {
             .expect("held task join");
         assert!(matches!(held_result, Err(SessionAccess::Cancelled)));
 
-        // Following request after cancel must not wait for the never-released hold.
-        let follow = timeout(
-            Duration::from_millis(500),
-            server.current_capabilities(&CancellationToken::new()),
-        )
-        .await;
-        // The hold is still armed; install a fresh server path without hold for follow-up.
-        drop(follow);
-        let session = Session::connect(TargetOptions {
-            profile_dir: profile.clone(),
-            server: Some(owner.base_url()),
-            credential_file: Some(profile.join(TOKEN_FILE)),
-        })
-        .await
-        .expect("reconnect");
-        let follow_server = JunbanMcpServer::new(session, profile.clone());
+        hold.release().await;
         let follow_caps = timeout(
             Duration::from_secs(2),
-            follow_server.current_capabilities(&CancellationToken::new()),
+            server.current_capabilities(&CancellationToken::new()),
         )
         .await
         .expect("follow-up principal must complete without delayed hold")
@@ -684,9 +736,6 @@ mod tests {
         timeout(Duration::from_secs(2), server.shutdown())
             .await
             .expect("shutdown must not wait on delayed principal");
-        timeout(Duration::from_secs(2), follow_server.shutdown())
-            .await
-            .expect("follow-up shutdown");
         assert!(
             shutdown_started.elapsed() < Duration::from_secs(2),
             "shutdown took {:?}",
@@ -695,5 +744,60 @@ mod tests {
 
         owner.shutdown().await;
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn cancelled_rediscovery_resumes_on_the_same_mcp_instance() {
+        use junban_server::{RUNTIME_FILE, RuntimeMetadata};
+
+        let profile =
+            std::env::temp_dir().join(format!("junban-mcp-reattach-{}", uuid::Uuid::new_v4()));
+        let owner = LocalApiOwner::start(&profile).await.unwrap();
+        let session = Session::connect(TargetOptions {
+            profile_dir: profile.clone(),
+            server: None,
+            credential_file: None,
+        })
+        .await
+        .unwrap();
+        let server = JunbanMcpServer::new(session, profile.clone());
+        let path = profile.join(RUNTIME_FILE);
+        let mut hint = RuntimeMetadata::parse(&std::fs::read(&path).unwrap()).unwrap();
+        // Reserve a different address while the original owner still has its socket.
+        let pause = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        hint.address = pause.local_addr().unwrap();
+        owner.shutdown().await;
+        junban_storage::write_private_file(&path, &serde_json::to_vec(&hint).unwrap()).unwrap();
+
+        let cancel = CancellationToken::new();
+        let request = tokio::spawn({
+            let server = server.clone();
+            let cancel = cancel.clone();
+            async move { server.current_capabilities(&cancel).await }
+        });
+        // The first socket was closed. Reaching this different socket means
+        // rediscovery has started but cannot complete its TLS handshake yet.
+        let (pending, _) = timeout(Duration::from_secs(2), pause.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        cancel.cancel();
+        assert!(matches!(
+            request.await.unwrap(),
+            Err(SessionAccess::Cancelled)
+        ));
+        drop((pending, pause));
+        std::fs::remove_file(&path).unwrap();
+        let capabilities = timeout(
+            Duration::from_secs(5),
+            server.current_capabilities(&CancellationToken::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(capabilities.is_operator());
+        server.shutdown().await;
+        assert!(!path.exists());
+        std::fs::remove_dir_all(profile).unwrap();
     }
 }

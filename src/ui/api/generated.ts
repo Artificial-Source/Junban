@@ -804,6 +804,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/plugins/contributions/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["plugin_contribution_events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/plugins/packages/inspect": {
     parameters: {
       query?: never;
@@ -1936,7 +1952,7 @@ export interface components {
       lease_secs?: number | null;
     };
     AddRelationRequest: {
-      /** @description Only `blocks` is supported in Phase 2. */
+      /** @description The supported relation kind is `blocks`. */
       kind: string;
       /** Format: uuid */
       to_task_id: string;
@@ -1957,6 +1973,10 @@ export interface components {
     };
     AiApprovalDto: {
       action_hash: string;
+      /**
+       * @description Canonical arguments covered by `action_hash`. New calendar replan proposals
+       *     include `action`, `as_of_date` (YYYY-MM-DD), and ordered `candidate_ids` (UUIDs).
+       */
       arguments: unknown;
       created_at: string;
       expires_at: string;
@@ -2040,6 +2060,24 @@ export interface components {
       voice_stt?: components["schemas"]["AiCredentialMetadataDto"] | null;
       voice_tts?: components["schemas"]["AiCredentialMetadataDto"] | null;
     };
+    /** @description Destination displayed when the operator entered the credential. */
+    AiCredentialDestinationDto:
+      | {
+          base_url: string | null;
+          provider: components["schemas"]["AiProviderPresetDto"] | null;
+          /** @enum {string} */
+          target: "ai_provider";
+        }
+      | {
+          provider: components["schemas"]["SpeechProviderPresetDto"];
+          /** @enum {string} */
+          target: "voice_stt";
+        }
+      | {
+          provider: components["schemas"]["SpeechProviderPresetDto"];
+          /** @enum {string} */
+          target: "voice_tts";
+        };
     AiCredentialMetadataDto: {
       /** Format: uuid */
       id: string;
@@ -2697,6 +2735,8 @@ export interface components {
     HealthResponse: {
       /** @description Random per-process id mirrored from private runtime metadata. */
       instance_id: string;
+      maintenance_active: boolean;
+      restart_required: boolean;
       status: string;
     };
     /** @description Replace the persisted Host allowlist (CLI hosts are always retained). */
@@ -2705,6 +2745,10 @@ export interface components {
     };
     /** @description Effective Host allowlist (CLI hosts plus persisted extras). */
     HostListResponse: {
+      /** @description Listener/configuration authorities that cannot be removed via this endpoint. */
+      cli_hosts: string[];
+      /** @description Persisted hostnames which can be replaced by a PUT. */
+      custom_hosts: string[];
       hosts: string[];
     };
     ImportApplyRequest: {
@@ -2746,6 +2790,7 @@ export interface components {
       package_generation: number;
       package_sha256: string;
       plugin_id: string;
+      provenance: components["schemas"]["PluginProvenanceDto"];
       publisher_key_id: string;
       requested_permissions: components["schemas"]["PluginPermissionDto"][];
       runtime_state: string;
@@ -2957,6 +3002,11 @@ export interface components {
       due_time?: components["schemas"]["LocalDueTimeDto"] | null;
       /** Format: int32 */
       estimated_minutes?: number | null;
+      /**
+       * Format: int64
+       * @description If present, reject a new edit unless the stored task still has this revision.
+       */
+      expected_revision?: number | null;
       /** Format: uuid */
       parent_id?: string | null;
       /**
@@ -3050,6 +3100,13 @@ export interface components {
       | "services:consume"
       | "http"
       | "logging";
+    PluginCommandInputDto: {
+      description: string;
+      id: string;
+      kind: string;
+      label: string;
+      required: boolean;
+    };
     PluginContributionDto: {
       actions: string[];
       /** Format: int64 */
@@ -3057,6 +3114,7 @@ export interface components {
       contribution_id: string;
       description?: string | null;
       host_session_id: string;
+      inputs: components["schemas"]["PluginCommandInputDto"][];
       kind: string;
       local_id: string;
       location?: string | null;
@@ -3064,6 +3122,10 @@ export interface components {
       package_generation: number;
       plugin_id: string;
       title: string;
+    };
+    /** @description A null ID requests a full refresh after connect or lag; otherwise only the named plugin changed. */
+    PluginContributionEventDto: {
+      plugin_id: string | null;
     };
     PluginContributionListResponse: {
       contributions: components["schemas"]["PluginContributionDto"][];
@@ -3228,6 +3290,8 @@ export interface components {
       | components["schemas"]["PluginEventScopeDto"]
       | components["schemas"]["PluginServiceScopeDto"]
       | components["schemas"]["PluginHttpScopeDto"];
+    /** @enum {string} */
+    PluginProvenanceDto: "bundled" | "community";
     PluginScalarNamedValueDto: {
       name: string;
       value: components["schemas"]["PluginScalarValueDto"];
@@ -3326,6 +3390,22 @@ export interface components {
       | components["schemas"]["PluginBooleanSettingSchemaDto"]
       | components["schemas"]["PluginSelectSettingSchemaDto"];
     PluginSettingValueDto: string | number | boolean;
+    PluginSummaryDto: {
+      /** Format: int64 */
+      activation_epoch: number;
+      dependencies: string[];
+      dependencies_satisfied: boolean;
+      desired_enabled: boolean;
+      granted_capabilities: string[];
+      last_error_code?: string | null;
+      name: string;
+      /** Format: int64 */
+      package_generation: number;
+      plugin_id: string;
+      requested_capabilities: string[];
+      runtime_state: string;
+      version: string;
+    };
     PluginTextSettingSchemaDto: {
       default?: string | null;
       /** Format: int32 */
@@ -3405,6 +3485,7 @@ export interface components {
       publishers: components["schemas"]["PublisherTrustDto"][];
     };
     PutAiCredentialRequest: {
+      expected_destination: components["schemas"]["AiCredentialDestinationDto"];
       kind: components["schemas"]["AiSecretKindDto"];
       secret: string;
     };
@@ -3534,6 +3615,11 @@ export interface components {
       lease_secs?: number | null;
     };
     ReorderTasksRequest: {
+      /**
+       * @description Current relative order of the pending siblings to reorder. If present, ordered_ids
+       *     must permute these IDs only; unlisted siblings keep their slots.
+       */
+      expected_order?: string[] | null;
       ordered_ids: string[];
       /** Format: uuid */
       parent_id?: string | null;
@@ -3625,6 +3711,11 @@ export interface components {
           /** @enum {string} */
           resource_type: "time_slot";
           time_slot: components["schemas"]["TimeSlotDto"];
+        }
+      | {
+          plugin: components["schemas"]["PluginSummaryDto"];
+          /** @enum {string} */
+          resource_type: "plugin";
         };
     /** @enum {string} */
     ResourceTypeDto:
@@ -3642,7 +3733,8 @@ export interface components {
       | "settings"
       | "ai_session"
       | "ai_memory"
-      | "ai_approval";
+      | "ai_approval"
+      | "plugin";
     /** @description Successful restore response; process must restart before normal traffic resumes. */
     RestoreResponse: {
       restart_required: boolean;
@@ -8031,6 +8123,50 @@ export interface operations {
       };
     };
   };
+  plugin_contribution_events: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Ephemeral contribution invalidations */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream": components["schemas"]["PluginContributionEventDto"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   inspect_plugin_package: {
     parameters: {
       query?: never;
@@ -8620,6 +8756,14 @@ export interface operations {
         };
       };
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };

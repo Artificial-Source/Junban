@@ -1,9 +1,9 @@
 import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MutationResponse, TaskDto } from "../api/client";
+import { ApiError, type MutationResponse, type TaskDto } from "../api/client";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import { buildTaskPatch } from "./taskDraft";
+import { buildTaskPatch, draftFromTask, localDateTimeInputFromInstant } from "./taskDraft";
 
 // React 19 act() requires this flag outside @testing-library.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,7 +23,8 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-const patchTask = vi.fn<(taskId: string, body: unknown) => Promise<MutationResponse | null>>();
+const patchTask =
+  vi.fn<(taskId: string, body: unknown, operationId: string) => Promise<MutationResponse>>();
 const deleteTask = vi.fn<(taskId: string) => Promise<MutationResponse | null>>();
 const completeTask = vi.fn();
 const uncompleteTask = vi.fn();
@@ -47,7 +48,6 @@ const listTaskReminders = vi.fn();
 
 vi.mock("../hooks/useTaskMutations", () => ({
   useTaskMutations: () => ({
-    patchTask: (...args: [string, unknown]) => patchTask(...args),
     deleteTask: (...args: [string]) => deleteTask(...args),
     completeTask: (...args: unknown[]) => completeTask(...args),
     uncompleteTask: (...args: unknown[]) => uncompleteTask(...args),
@@ -78,6 +78,13 @@ vi.mock("../context/WorkspaceContext", () => ({
     canUndo: false,
     undoStack: [],
     revision: 1,
+    runMutation: async (mutate: (operationId: string) => Promise<MutationResponse>) => {
+      try {
+        return await mutate("op-test");
+      } catch {
+        return null;
+      }
+    },
   }),
 }));
 
@@ -108,12 +115,13 @@ vi.mock("../api/client", async () => {
   return {
     ...actual,
     getTask: (...args: unknown[]) => getTask(...args),
+    patchTask: (...args: [string, unknown, string]) => patchTask(...args),
     listTasks: (...args: unknown[]) => listTasks(...args),
     createComment: (...args: unknown[]) => createComment(...args),
     patchComment: (...args: unknown[]) => patchComment(...args),
     deleteComment: (...args: unknown[]) => deleteComment(...args),
     listTaskReminders: (...args: unknown[]) => listTaskReminders(...args),
-    generateOperationId: () => "op-test",
+    generateOperationId: () => "op-retry",
   };
 });
 
@@ -153,6 +161,23 @@ let root: Root;
 function render(ui: ReactElement) {
   act(() => {
     root.render(ui);
+  });
+}
+
+function button(label: string): HTMLButtonElement {
+  const match = Array.from(container.querySelectorAll("button")).find(
+    (entry) => entry.textContent?.trim() === label,
+  );
+  if (!match) throw new Error(`Missing button: ${label}`);
+  return match;
+}
+
+function writeConflict() {
+  return new ApiError("The task changed", {
+    status: 409,
+    code: "conflict",
+    retryable: false,
+    requestId: "test",
   });
 }
 
@@ -224,6 +249,7 @@ describe("buildTaskPatch", () => {
       description: "new body",
       priority: 2,
       due_date: "",
+      due_time: null,
       deadline: "",
       someday: false,
       estimated_minutes: "",
@@ -241,6 +267,25 @@ describe("buildTaskPatch", () => {
     });
   });
 
+  it("uses the local deadline input and preserves the unchanged instant and its precision", () => {
+    const previousZone = testEnvironment.TZ;
+    testEnvironment.TZ = "America/New_York";
+    try {
+      const task = makeTask({ deadline: "2026-07-23T14:23:12.345Z" });
+      const draft = draftFromTask(task);
+      expect(localDateTimeInputFromInstant(draft.deadline)).toBe("2026-07-23T10:23");
+      expect(buildTaskPatch(task, { ...draft, title: "Changed title" })).toEqual({
+        title: "Changed title",
+      });
+      expect(buildTaskPatch(task, { ...draft, deadline: "2026-07-23T15:00:00.000Z" })).toEqual({
+        deadline: "2026-07-23T15:00:00.000Z",
+      });
+    } finally {
+      if (previousZone === undefined) delete testEnvironment.TZ;
+      else testEnvironment.TZ = previousZone;
+    }
+  });
+
   it("returns null when nothing changed", () => {
     const task = makeTask();
     const draft = {
@@ -248,6 +293,7 @@ describe("buildTaskPatch", () => {
       description: task.description,
       priority: task.priority ?? null,
       due_date: task.due_date ?? "",
+      due_time: null,
       deadline: "",
       someday: task.someday,
       estimated_minutes: "",
@@ -318,7 +364,7 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('[role="dialog"]')).toBeTruthy();
   });
 
-  it("shows stale notice on dirty same-task remote change and Reload restores committed fields (P2-FE-001)", async () => {
+  it("blocks a same-field remote conflict until the user chooses the latest value", async () => {
     const initial = makeTask({ title: "Original", revision: 1 });
     function DetailHost() {
       const [task, setTask] = useState(initial);
@@ -359,10 +405,11 @@ describe("TaskDetailPanel", () => {
     expect(
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
     ).toBe("My local edit");
-    const reload = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Reload",
-    ) as HTMLButtonElement;
-    expect(reload).toBeTruthy();
+    const save = button("Save changes");
+    expect(save.disabled).toBe(true);
+    await act(async () => save.click());
+    expect(patchTask).not.toHaveBeenCalled();
+    const reload = button("Use latest values");
 
     await act(async () => {
       reload.click();
@@ -372,6 +419,70 @@ describe("TaskDetailPanel", () => {
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
     ).toBe("Server wins");
     expect(container.textContent).not.toContain("This task changed elsewhere");
+  });
+
+  it("keeps the remote title after reverting a conflict and saving another field", async () => {
+    const initial = makeTask({ title: "Original" });
+    const remote = { ...initial, title: "Server wins", revision: 2 };
+    render(createElement(Host, { task: initial }));
+    const title = container.querySelector<HTMLInputElement>('input[aria-label="Task title"]')!;
+    await act(async () => {
+      setInputValue(title, "My local edit");
+      container.querySelector<HTMLButtonElement>('button[aria-label="Priority P1"]')!.click();
+    });
+    render(createElement(Host, { task: remote }));
+    expect(button("Save changes").disabled).toBe(true);
+
+    await act(async () => setInputValue(title, initial.title));
+    expect(title.value).toBe(remote.title);
+    expect(button("Save changes").disabled).toBe(false);
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue({ ...remote, description: "Another edit", revision: 3 });
+    await act(async () => button("Save changes").click());
+    expect(patchTask.mock.calls).toEqual([
+      [initial.id, { priority: 1, expected_revision: 2 }, "op-test"],
+      [initial.id, { priority: 1, expected_revision: 3 }, "op-retry"],
+    ]);
+  });
+
+  it("does not clear a concurrently edited due time without resolving the date conflict", async () => {
+    const initial = makeTask({ due_time: { time: "08:00:00", time_zone: "UTC" } });
+    const remote = {
+      ...initial,
+      due_time: { time: "11:30:00", time_zone: "UTC" },
+      revision: 2,
+    };
+    render(createElement(Host, { task: initial }));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Clear due date"]')!.click(),
+    );
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue(remote);
+    await act(async () => button("Save changes").click());
+    expect(button("Save changes").disabled).toBe(true);
+    expect(patchTask).toHaveBeenCalledTimes(1);
+
+    await act(async () => button("Use latest values").click());
+    expect(container.querySelector<HTMLInputElement>("#task-due-date")!.value).toBe(
+      initial.due_date,
+    );
+    expect(container.textContent).not.toContain("This task changed elsewhere");
+  });
+
+  it("detects a remote deadline edit within the same displayed minute", async () => {
+    const initial = makeTask({ deadline: "2026-07-23T14:23:12.345Z" });
+    render(createElement(Host, { task: initial }));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Clear deadline"]')!.click(),
+    );
+    render(
+      createElement(Host, {
+        task: { ...initial, deadline: "2026-07-23T14:23:53.678Z", revision: 2 },
+      }),
+    );
+    expect(button("Save changes").disabled).toBe(true);
+    expect(container.textContent).toContain("Review your edits to deadline");
+    expect(patchTask).not.toHaveBeenCalled();
   });
 
   it("saves all draft field changes in one PATCH when Save is pressed", async () => {
@@ -399,15 +510,27 @@ describe("TaskDetailPanel", () => {
     });
 
     expect(patchTask).toHaveBeenCalledTimes(1);
-    expect(patchTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
-      title: "Renamed task",
-      due_date: "2026-08-01",
-      priority: 1,
-    });
+    expect(patchTask).toHaveBeenCalledWith(
+      "11111111-1111-4111-8111-111111111111",
+      {
+        title: "Renamed task",
+        due_date: "2026-08-01",
+        priority: 1,
+        expected_revision: 1,
+      },
+      "op-test",
+    );
   });
 
-  it("clears due date in the draft and sends null on Save", async () => {
-    render(createElement(Host, { task: makeTask({ due_date: "2026-07-23" }) }));
+  it("clears a timed due date and its dependent time in the sparse patch", async () => {
+    render(
+      createElement(Host, {
+        task: makeTask({
+          due_date: "2026-07-23",
+          due_time: { time: "10:00:00", time_zone: "UTC" },
+        }),
+      }),
+    );
 
     const clear = container.querySelector(
       'button[aria-label="Clear due date"]',
@@ -426,9 +549,59 @@ describe("TaskDetailPanel", () => {
       save.click();
     });
 
-    expect(patchTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", {
-      due_date: null,
-    });
+    expect(patchTask).toHaveBeenCalledWith(
+      "11111111-1111-4111-8111-111111111111",
+      {
+        due_date: null,
+        due_time: null,
+        expected_revision: 1,
+      },
+      "op-test",
+    );
+  });
+
+  it("pulled after a write conflict, preserves an unrelated priority and retries the title alone", async () => {
+    const task = makeTask({ priority: 4 });
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue({ ...task, revision: 2, priority: 1 });
+    render(createElement(Host, { task }));
+    await act(async () =>
+      setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"),
+    );
+    await act(async () => button("Save changes").click());
+    expect(patchTask.mock.calls).toEqual([
+      [task.id, { title: "Local title", expected_revision: 1 }, "op-test"],
+      [task.id, { title: "Local title", expected_revision: 2 }, "op-retry"],
+    ]);
+  });
+
+  it("does not retry or overwrite an unseen remote edit to the same field", async () => {
+    const task = makeTask();
+    patchTask.mockRejectedValueOnce(writeConflict());
+    getTask.mockResolvedValue({ ...task, revision: 2, title: "Remote title" });
+    render(createElement(Host, { task }));
+    await act(async () =>
+      setInputValue(container.querySelector('input[aria-label="Task title"]')!, "Local title"),
+    );
+    await act(async () => button("Save changes").click());
+    expect(patchTask).toHaveBeenCalledTimes(1);
+    expect(button("Save changes").disabled).toBe(true);
+    expect(button("Use latest values")).toBeTruthy();
+  });
+
+  it("snoozes an overdue reminder one hour from now, not from yesterday", async () => {
+    const due = new Date(Date.now() - 86_400_000).toISOString();
+    const task = makeTask({ remind_at: due });
+    getTask.mockResolvedValue(task);
+    render(createElement(Host, { task }));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit reminder"]')!.click(),
+    );
+    const start = Date.now();
+    await act(async () => button("Snooze 1h").click());
+    const snoozed = Date.parse(rescheduleReminder.mock.calls[0]?.[1] as string);
+    expect(snoozed).toBeGreaterThanOrEqual(start + 3_600_000);
+    expect(snoozed).toBeLessThanOrEqual(Date.now() + 3_600_000);
   });
 
   it("closes on Escape and restores focus to the opener", async () => {

@@ -38,7 +38,15 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test --locked --workspace --all-features
+        shell: bash
+        run: |
+          # The retry deadline includes cold-starting a real plugin host. Keep
+          # its five-second bound, but don't time it against parallel recovery IO.
+          retry_test=tests::plugin_worker_retries_a_due_plugin_without_an_unrelated_event
+          cargo test --locked --workspace --all-features -- --skip "$retry_test"
+          cargo test --locked -p junban-server --all-features --lib "$retry_test" -- --exact --color never \
+            | tee "$RUNNER_TEMP/plugin-retry-test.log"
+          grep -Fx "test $retry_test ... ok" "$RUNNER_TEMP/plugin-retry-test.log"
 
       - name: Release build
         run: cargo build --locked --release -p junban-server
@@ -127,9 +135,17 @@ jobs:
         with:
           toolchain: "1.100.0"
 
-      - name: Run Windows Ctrl-Break lifecycle regression
+      - name: Verify Windows owner lifecycle, attachment, and private files
         if: runner.os == 'Windows'
-        run: cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+        shell: bash
+        run: |
+          cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+          cargo test --locked -p junban-server --lib http_bounds_static_links_are_not_served_by_normal_or_recovery_router
+          cargo test --locked -p junban-cli --test discovery_session -- --test-threads=1
+          cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
+          cargo test --locked -p junban-storage --lib private_artifact_privacy_failure_happens_before_write
+          cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
+          cargo test --locked -p junban-storage --lib anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child
 
       # The retained TypeScript guest has a separate, exact toolchain.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -248,11 +264,14 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend assets
+      - name: Build production frontend assets
         run: pnpm build
 
-      - name: Build optimized server
-        run: cargo build --locked --release -p junban-server
+      - name: Build isolated QA frontend assets
+        run: pnpm build:qa
+
+      - name: Build optimized server and adjacent plugin host
+        run: cargo build --locked --release -p junban-server -p junban-plugin-host
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps

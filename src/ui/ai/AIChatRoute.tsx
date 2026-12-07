@@ -43,8 +43,9 @@ export function AIChatRoute({
   onOpenVoiceSettings,
   onSelectTask,
   welcomeStats,
-  fixture,
+  fixture: qaFixture,
 }: AIChatRouteProps) {
+  const fixture = __JUNBAN_QA__ ? qaFixture : undefined;
   const [loadState, setLoadState] = useState<LoadState>(() =>
     fixture
       ? fixture.forceNotConfigured
@@ -60,7 +61,7 @@ export function AIChatRoute({
   );
 
   const [focusedTaskId] = useState<string | null>(() => (fixture ? null : readFocusedTaskId()));
-  const [launchPrompt] = useState<string | null>(() => (fixture ? null : readFocusedTaskPrompt()));
+  const [launchDraft] = useState<string | null>(() => (fixture ? null : readFocusedTaskPrompt()));
   const [focusedTask, setFocusedTask] = useState<TaskDto | null>(null);
 
   const configuredReady =
@@ -169,8 +170,8 @@ export function AIChatRoute({
         focusedTaskId={focusedTaskId}
         focusedTaskTitle={focusedTask?.title ?? fixture?.focusedTaskTitle ?? null}
         dailyBriefingEnabled={loadState.config.ai.daily_briefing_enabled}
-        autoSend={loadState.config.ai.auto_send}
-        launchPrompt={launchPrompt}
+        voiceAutoSend={loadState.config.ai.auto_send}
+        launchDraft={launchDraft}
         welcomeStats={welcomeStats}
         voiceSettings={loadState.config.voice}
         localStt={localVoice.localStt}

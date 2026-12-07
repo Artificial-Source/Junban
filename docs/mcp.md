@@ -26,7 +26,7 @@ Node is not required at runtime.
 }
 ```
 
-Without `--server`, Junban reads private `runtime.json`, requires loopback, probes health, and matches `instance_id` before loading the operator token. If discovery fails, the process starts one in-process API-only owner after acquiring the exclusive profile lock and releases it on EOF or signal shutdown.
+Without `--server`, Junban verifies the profile directory is owned by the current user and not writable by other users. It reads the pin and operator token from that same directory without following links, and verifies the loopback owner's pinned TLS public key on each connection before sending the token. A public health response alone cannot authorize attachment. When no owner is available, MCP can acquire the exclusive profile lock and start one in-process API-only owner; it releases that owner on EOF or signal shutdown.
 
 ### Explicit server + scoped credential
 
@@ -57,6 +57,7 @@ Rules:
 
 - Explicit `--server` never uses the profile operator token.
 - Credential file is required (`--credential-file` or `JUNBAN_CREDENTIAL_FILE`).
+- Supplying either credential-file option without `--server` fails before MCP serves any tools.
 - URL userinfo/fragments are rejected. Non-loopback targets require HTTPS. Redirects are never followed with a bearer attached.
 - Raw tokens must never appear in argv logs, MCP results, resources, prompts, or chat.
 
@@ -74,7 +75,9 @@ On every `tools/list`, `tools/call`, resource list/read, and prompt list/get, MC
 | Automation `data`                          | Data tools only                | Export/backup style tools                                 |
 | Revoked / invalid                          | Fail closed                    | Next list/call fails; no stale authorization              |
 
-Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). Tool execution failures return structured JSON errors derived from the shared CLI error envelope.
+Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
+
+Validation errors can also include sanitized field-specific `details` (for example, which task field needs correcting). Treat this map as optional: MCP omits it rather than sending a partial map if the encoded error text would exceed 16 KiB. Check `error.code` even when no details are present.
 
 ## Resources
 
@@ -112,7 +115,9 @@ Prompts return bounded instructions plus live JSON context gathered through shar
 
 MCP exposes every shared catalog tool the live principal may use, excluding operator-only entries. Input/output JSON Schemas match the catalog exactly. Safety annotations set `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false`.
 
-`tools/call` enforces a 2 MiB argument ceiling after JSON decode and a 2 MiB ceiling on the complete serialized `CallToolResult` wire body (structured content plus duplicated text content). Oversized success payloads become small structured `result_too_large` tool errors. Local catalog planning validates wrapper/path fields once, then execution uses that single plan so mutation operation IDs are not regenerated. Destructive catalog tools still require their catalog `confirm` field where applicable.
+`tools/call` limits arguments after JSON decode and the complete serialized `CallToolResult` to 2 MiB each. An oversized success becomes a small `result_too_large` tool error. Local planning validates arguments once, preserving the operation ID. Destructive variants such as deleting unfinished time blocks require `confirm:"delete"`; preview and ordinary moves do not.
+
+**Choose a download directory on the host.** To allow `export_tasks` and `create_backup`, start `junban-mcp` with `--export-dir /absolute/path/to/private-exports`, pointing to an existing, dedicated owner-private directory. Tool input supplies a bare filename such as `tasks.json`, not a path or an authority to choose another directory. Without a configured root, a `data` grant alone does not authorize writing a local file. Interactive CLI output paths are not subject to this MCP-only rule.
 
 For genuinely disk-staged data tools (`export_tasks`, `create_backup`), if the request carries a progress token, MCP emits bounded start and completion progress notifications only after local planning/wrapper validation succeeds and immediately before disk-staged dispatch. Invalid staged inputs therefore produce zero progress frames. Import preview/apply are bounded in-memory operations and do not emit staged progress.
 

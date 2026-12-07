@@ -2991,37 +2991,50 @@ pub(crate) fn rewrite_ai_response(
     })
 }
 
-/// Fail-closed startup/restore recovery for ephemeral AI runtime authority.
-///
-/// Running and awaiting-approval runs are cancelled together with any streaming
-/// assistant placeholder; pending/approved approvals expire in the same transaction.
-/// Valid consumed/dispatching pairs survive for bounded startup dispatch recovery.
-/// This transaction emits no event or receipt.
+/// On ordinary startup, consumed/dispatching pairs are still local crash-recovery authority.
 pub(crate) fn expire_ai_runtime_state(
     connection: &Connection,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
+    recover_ai_runtime_state(connection, Some(now))
+}
+
+/// A restore imports history, not permission to run a tool on this workspace.
+pub(crate) fn cancel_restored_ai_runtime_state(
+    connection: &Connection,
+) -> Result<(), RepositoryError> {
+    recover_ai_runtime_state(connection, None)
+}
+
+fn recover_ai_runtime_state(
+    connection: &Connection,
+    local_recovery_at: Option<Timestamp>,
+) -> Result<(), RepositoryError> {
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
     validate_ai_approval_authority(&tx)?;
+    // Restore does not observe the time the source process stopped. Preserve the
+    // validated source timestamps (and session aggregates), even on an older clock.
+    let local_recovery_at = local_recovery_at.map(|at| at.to_string());
     tx.execute(
         "UPDATE ai_tool_approvals
-         SET status = 'expired', updated_at = MAX(updated_at, ?1)
+         SET status = 'expired', updated_at = COALESCE(MAX(updated_at, ?1), updated_at)
          WHERE status IN ('pending', 'approved')",
-        [now.to_string()],
+        [local_recovery_at.as_deref()],
     )
     .map_err(storage_error)?;
     tx.execute(
         "UPDATE ai_messages
-         SET status = 'cancelled', updated_at = MAX(updated_at, ?1)
+         SET status = 'cancelled', updated_at = COALESCE(MAX(updated_at, ?1), updated_at)
          WHERE role = 'assistant' AND status = 'streaming'
            AND EXISTS (
                SELECT 1 FROM ai_run_state
                WHERE ai_run_state.assistant_message_id = ai_messages.id
                  AND ai_run_state.session_id = ai_messages.session_id
                  AND ai_run_state.turn_id = ai_messages.turn_id
-                 AND ai_run_state.state IN ('running', 'awaiting_approval')
+                 AND (ai_run_state.state IN ('running', 'awaiting_approval')
+                      OR (?1 IS NULL AND ai_run_state.state = 'dispatching'))
            )",
-        [now.to_string()],
+        [local_recovery_at.as_deref()],
     )
     .map_err(storage_error)?;
     tx.execute(
@@ -3034,7 +3047,7 @@ pub(crate) fn expire_ai_runtime_state(
                  SELECT MAX(updated_at) FROM ai_messages
                  WHERE ai_messages.session_id = ai_sessions.id
              ))
-         WHERE EXISTS (
+         WHERE ?1 IS NOT NULL AND EXISTS (
              SELECT 1 FROM ai_messages
              JOIN ai_run_state
                ON ai_run_state.assistant_message_id = ai_messages.id
@@ -3045,14 +3058,16 @@ pub(crate) fn expire_ai_runtime_state(
                AND ai_messages.status = 'cancelled'
                AND ai_run_state.state IN ('running', 'awaiting_approval')
          )",
-        [],
+        [local_recovery_at.as_deref()],
     )
     .map_err(storage_error)?;
     tx.execute(
         "UPDATE ai_run_state
-         SET state = 'cancelled', approval_id = NULL, updated_at = MAX(updated_at, ?1)
-         WHERE state IN ('running', 'awaiting_approval')",
-        [now.to_string()],
+         SET state = 'cancelled',
+             approval_id = CASE WHEN state = 'dispatching' THEN approval_id ELSE NULL END,
+             updated_at = COALESCE(MAX(updated_at, ?1), updated_at)
+         WHERE state IN ('running', 'awaiting_approval') OR (?1 IS NULL AND state = 'dispatching')",
+        [local_recovery_at.as_deref()],
     )
     .map_err(storage_error)?;
     let mut quota = load_quota(&tx)?;
@@ -3506,35 +3521,27 @@ fn validate_ai_tool_transcripts(
     connection: &Connection,
     approval_ids: &[String],
 ) -> Result<(), RepositoryError> {
-    let rows = {
-        let mut statement = connection
-            .prepare(
-                "SELECT id, session_id, turn_id, content_json
-                 FROM ai_messages ORDER BY session_id, sequence",
-            )
-            .map_err(storage_error)?;
-        statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?
-    };
+    let mut statement = connection
+        .prepare(
+            "SELECT id, session_id, turn_id, content_json, status
+                  FROM ai_messages ORDER BY session_id, sequence",
+        )
+        .map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
     let mut seen_approvals = HashSet::new();
     let mut completed_approvals = HashSet::new();
     let mut approved_checkpoints = HashSet::new();
-    for (message_id, session_id, turn_id, content_json) in rows {
-        let message_id = AiMessageId::parse(&message_id).map_err(storage_error)?;
-        let session_id = AiSessionId::parse(&session_id).map_err(storage_error)?;
-        let turn_id = AiTurnId::parse(&turn_id).map_err(storage_error)?;
-        let content: AiMessageContent =
-            serde_json::from_str(&content_json).map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let text = |index: usize| {
+            row.get_ref(index)
+                .map_err(storage_error)?
+                .as_str()
+                .map_err(storage_error)
+        };
+        let message_id = AiMessageId::parse(text(0)?).map_err(storage_error)?;
+        let session_id = AiSessionId::parse(text(1)?).map_err(storage_error)?;
+        let turn_id = AiTurnId::parse(text(2)?).map_err(storage_error)?;
+        let content: AiMessageContent = serde_json::from_str(text(3)?).map_err(storage_error)?;
         content.validate().map_err(storage_error)?;
         let mut state = None;
         for event in &content.tool_events {
@@ -3634,8 +3641,12 @@ fn validate_ai_tool_transcripts(
             Some(TranscriptApprovalState::Approved(approval_id)) => {
                 let approval = load_validated_ai_approval(connection, approval_id)?;
                 let run = get_ai_run_state(connection, approval.run_id)?;
+                // A restored dispatch has no trustworthy result. Keep its exact approved
+                // checkpoint on a cancelled assistant; only Dispatching is ever resumed.
+                let interrupted = run.state == AiRunPhase::Cancelled
+                    && text(4)? == AiMessageStatus::Cancelled.as_str();
                 if approval.status != AiApprovalStatus::Consumed
-                    || run.state != AiRunPhase::Dispatching
+                    || !(run.state == AiRunPhase::Dispatching || interrupted)
                     || run.approval_id != Some(approval_id)
                     || !approved_checkpoints.insert(approval_id)
                 {
@@ -3675,8 +3686,8 @@ fn validate_ai_tool_transcripts(
                             Ok(run) => run,
                             Err(_) => return true,
                         };
-                        if run.state == AiRunPhase::Dispatching {
-                            !approved_checkpoints.contains(&approval_id)
+                        if approved_checkpoints.contains(&approval_id) {
+                            !matches!(run.state, AiRunPhase::Dispatching | AiRunPhase::Cancelled)
                         } else {
                             !run.state.is_terminal() || !completed_approvals.contains(&approval_id)
                         }

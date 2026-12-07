@@ -9,6 +9,7 @@ import type { TaskDto } from "../api/client";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { ViewSkeleton } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import {
   MATRIX_QUADRANTS,
   classifyMatrixTask,
@@ -25,10 +26,8 @@ interface MatrixProps {
 }
 
 export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixProps) {
-  const { tasks, loading, error, reload, asOfDate } = useViewTasks({
-    status: "pending",
-    limit: 100,
-  });
+  const query = useViewTasks({ status: "pending", limit: 100 });
+  const { tasks, loading, error, reload, asOfDate, nextCursor } = query;
   const today = asOfDate ?? "";
   const { patchTask } = useTaskMutations();
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -87,7 +86,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
     [draggingId, applyQuadrantMove],
   );
 
-  if ((loading && tasks.length === 0) || !today) return <ViewSkeleton />;
+  if (loading) return <ViewSkeleton />;
 
   return (
     <div className="flex h-full flex-col" aria-busy={movePending || undefined}>
@@ -95,6 +94,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
         <h1 className="text-2xl font-bold text-on-surface md:text-3xl">Matrix</h1>
         <span className="text-sm text-on-surface-muted">
           {pendingTasks.length} {pendingTasks.length === 1 ? "task" : "tasks"}
+          {nextCursor && " loaded"}
         </span>
       </div>
 
@@ -102,7 +102,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
         {liveMessage}
       </div>
 
-      {error && (
+      {error && !nextCursor && (
         <div
           role="alert"
           className="mb-3 rounded-md border border-error/30 bg-error/5 p-2 text-sm text-error"
@@ -122,26 +122,29 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
         </div>
       )}
 
-      <div
-        className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2"
-        onDragOver={(e) => e.preventDefault()}
-      >
-        {MATRIX_QUADRANTS.map((config) => (
-          <MatrixQuadrantPanel
-            key={config.id}
-            config={config}
-            tasks={quadrantTasks[config.id]}
-            onToggle={onToggleTask}
-            onSelect={onSelectTask}
-            selectedTaskId={selectedTaskId}
-            onDragStart={setDraggingId}
-            onDrop={() => handleDrop(config.id)}
-            onKeyboardMove={applyQuadrantMove}
-            movePending={movePending}
-            allQuadrants={MATRIX_QUADRANTS}
-          />
-        ))}
-      </div>
+      {today && (
+        <div
+          className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2"
+          onDragOver={(e) => e.preventDefault()}
+        >
+          {MATRIX_QUADRANTS.map((config) => (
+            <MatrixQuadrantPanel
+              key={config.id}
+              config={config}
+              tasks={quadrantTasks[config.id]}
+              onToggle={onToggleTask}
+              onSelect={onSelectTask}
+              selectedTaskId={selectedTaskId}
+              onDragStart={setDraggingId}
+              onDrop={() => handleDrop(config.id)}
+              onKeyboardMove={applyQuadrantMove}
+              movePending={movePending}
+              allQuadrants={MATRIX_QUADRANTS}
+            />
+          ))}
+        </div>
+      )}
+      <TaskPagination query={query} />
     </div>
   );
 }

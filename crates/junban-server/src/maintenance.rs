@@ -1,8 +1,23 @@
 //! Process-wide maintenance barrier and recovery-mode gate.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::Notify;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestorePhase {
+    Idle,
+    Running,
+    Complete,
+}
+
+pub(crate) struct LifecycleStatus {
+    pub(crate) maintenance_active: bool,
+    pub(crate) restart_required: bool,
+    pub(crate) recovery_mode: bool,
+}
 
 /// Process-wide maintenance state.
 ///
@@ -17,6 +32,9 @@ pub struct MaintenanceGate {
     recovery_mode: AtomicBool,
     /// Count of currently admitted normal requests.
     admitted: AtomicUsize,
+    requests_drained: Notify,
+    restore: Mutex<RestorePhase>,
+    restore_finished: Notify,
 }
 
 impl MaintenanceGate {
@@ -28,13 +46,16 @@ impl MaintenanceGate {
             restart_required: AtomicBool::new(false),
             recovery_mode: AtomicBool::new(false),
             admitted: AtomicUsize::new(0),
+            requests_drained: Notify::new(),
+            restore: Mutex::new(RestorePhase::Idle),
+            restore_finished: Notify::new(),
         })
     }
 
     /// True if normal requests are currently allowed.
     #[must_use]
     pub fn is_normal(&self) -> bool {
-        !self.maintenance_active.load(Ordering::Acquire)
+        !self.maintenance_active.load(Ordering::SeqCst)
             && !self.restart_required.load(Ordering::Acquire)
             && !self.recovery_mode.load(Ordering::Acquire)
     }
@@ -42,13 +63,15 @@ impl MaintenanceGate {
     /// True while the restore/maintenance barrier holds.
     #[must_use]
     pub fn maintenance_active(&self) -> bool {
-        self.maintenance_active.load(Ordering::Acquire)
+        self.maintenance_active.load(Ordering::SeqCst)
+            || (self.recovery_mode() && self.restore_phase() == RestorePhase::Running)
     }
 
-    /// True after a successful restore that requires process restart.
+    /// True once the live runtime is non-resumable or recovery requires restart.
     #[must_use]
     pub fn restart_required(&self) -> bool {
         self.restart_required.load(Ordering::Acquire)
+            || self.restore_phase() == RestorePhase::Complete
     }
 
     /// True when only health and recovery endpoints may be served.
@@ -57,10 +80,23 @@ impl MaintenanceGate {
         self.recovery_mode.load(Ordering::Acquire)
     }
 
+    pub(crate) fn lifecycle_status(&self) -> LifecycleStatus {
+        let phase = self.restore_phase();
+        let recovery_mode = self.recovery_mode();
+        let restart_required =
+            self.restart_required.load(Ordering::Acquire) || phase == RestorePhase::Complete;
+        LifecycleStatus {
+            maintenance_active: self.maintenance_active.load(Ordering::SeqCst)
+                || (recovery_mode && phase == RestorePhase::Running),
+            restart_required,
+            recovery_mode,
+        }
+    }
+
     /// Snapshot of currently admitted normal requests.
     #[must_use]
     pub fn admitted_requests(&self) -> usize {
-        self.admitted.load(Ordering::Acquire)
+        self.admitted.load(Ordering::SeqCst)
     }
 
     /// Enter maintenance mode. Returns true if this call won the race.
@@ -68,21 +104,11 @@ impl MaintenanceGate {
     /// Sets `maintenance_active` and stops new admission.
     pub fn enter_maintenance(&self) -> bool {
         self.maintenance_active
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
 
-    /// Leave maintenance mode after a failed pre-cutover restore attempt.
-    ///
-    /// No-op once restart is required so a successful restore cannot reopen traffic.
-    pub fn leave_maintenance(&self) {
-        if self.restart_required.load(Ordering::Acquire) {
-            return;
-        }
-        self.maintenance_active.store(false, Ordering::Release);
-    }
-
-    /// After successful restore, mark restart required.
+    /// Mark the normal runtime as non-resumable once quiescence starts.
     pub fn mark_restart_required(&self) {
         self.restart_required.store(true, Ordering::Release);
     }
@@ -92,45 +118,96 @@ impl MaintenanceGate {
         self.recovery_mode.store(true, Ordering::Release);
     }
 
-    /// Try to admit one normal request. Returns true if admitted.
-    pub fn try_admit(&self) -> bool {
+    /// Admit a normal request until its response headers or cancellation.
+    pub fn try_admit(&self) -> Option<NormalAdmission<'_>> {
         if !self.is_normal() {
-            return false;
+            return None;
         }
-        self.admitted.fetch_add(1, Ordering::AcqRel);
-        // Lose the race cleanly if maintenance flipped between the check and the increment.
-        if self.is_normal() {
-            true
-        } else {
-            self.admitted.fetch_sub(1, Ordering::AcqRel);
-            false
-        }
-    }
-
-    /// Release an admitted request count.
-    pub fn release(&self) {
-        // Saturating sub keeps a mismatched release from wrapping the counter.
-        let _ = self
-            .admitted
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                count.checked_sub(1)
-            });
+        self.admitted.fetch_add(1, Ordering::SeqCst);
+        let admission = NormalAdmission(self);
+        // The paired checks and drain use a single order with the maintenance transition.
+        self.is_normal().then_some(admission)
     }
 
     /// Wait for all admitted requests to drain, up to `deadline`.
-    ///
-    /// Returns true if all drained before the deadline elapsed.
     pub async fn drain(&self, deadline: Duration) -> bool {
-        let start = tokio::time::Instant::now();
-        loop {
-            if self.admitted.load(Ordering::Acquire) == 0 {
-                return true;
+        tokio::time::timeout(deadline, async {
+            loop {
+                let drained = self.requests_drained.notified();
+                if self.admitted_requests() == 0 {
+                    break;
+                }
+                drained.await;
             }
-            if start.elapsed() >= deadline {
-                return self.admitted.load(Ordering::Acquire) == 0;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        })
+        .await
+        .is_ok()
+            || self.admitted_requests() == 0
+    }
+
+    fn restore_phase(&self) -> RestorePhase {
+        *self.restore.lock().expect("restore phase lock poisoned")
+    }
+
+    pub(crate) fn try_begin_restore(self: &Arc<Self>) -> Option<RestorePermit> {
+        let mut phase = self.restore.lock().expect("restore phase lock poisoned");
+        if *phase != RestorePhase::Idle {
+            return None;
         }
+        *phase = RestorePhase::Running;
+        Some(RestorePermit {
+            gate: Arc::clone(self),
+            restart_on_finish: false,
+        })
+    }
+
+    /// Called after the listener has stopped admitting uploads.
+    pub(crate) async fn wait_for_restore(&self) {
+        loop {
+            let finished = self.restore_finished.notified();
+            if self.restore_phase() != RestorePhase::Running {
+                return;
+            }
+            finished.await;
+        }
+    }
+}
+
+/// Owns one admitted request count, including when its handler is dropped.
+pub struct NormalAdmission<'a>(&'a MaintenanceGate);
+
+impl Drop for NormalAdmission<'_> {
+    fn drop(&mut self) {
+        if self.0.admitted.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.requests_drained.notify_waiters();
+        }
+    }
+}
+
+pub(crate) struct RestorePermit {
+    gate: Arc<MaintenanceGate>,
+    restart_on_finish: bool,
+}
+
+impl RestorePermit {
+    /// Keep restore admission closed upon exit, after the worker reaches a terminal result.
+    pub(crate) fn require_restart_on_finish(&mut self) {
+        self.restart_on_finish = true;
+    }
+}
+
+impl Drop for RestorePermit {
+    fn drop(&mut self) {
+        *self
+            .gate
+            .restore
+            .lock()
+            .expect("restore phase lock poisoned") = if self.restart_on_finish {
+            RestorePhase::Complete
+        } else {
+            RestorePhase::Idle
+        };
+        self.gate.restore_finished.notify_waiters();
     }
 }
 
@@ -151,24 +228,23 @@ mod tests {
     #[test]
     fn try_admit_rejects_during_maintenance_and_tracks_count() {
         let gate = MaintenanceGate::new();
-        assert!(gate.try_admit());
+        let admission = gate.try_admit().unwrap();
         assert_eq!(gate.admitted_requests(), 1);
         assert!(gate.enter_maintenance());
-        assert!(!gate.try_admit());
-        gate.release();
+        assert!(gate.try_admit().is_none());
+        drop(admission);
         assert_eq!(gate.admitted_requests(), 0);
     }
 
     #[tokio::test]
     async fn drain_waits_for_release() {
         let gate = MaintenanceGate::new();
-        assert!(gate.try_admit());
-        let drain = tokio::spawn({
-            let gate = Arc::clone(&gate);
-            async move { gate.drain(Duration::from_secs(1)).await }
-        });
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        gate.release();
-        assert!(drain.await.unwrap());
+        let admission = gate.try_admit().unwrap();
+        let mut drain = std::pin::pin!(gate.drain(Duration::from_secs(1)));
+        let first_poll =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(drain.as_mut().poll(cx))).await;
+        assert!(first_poll.is_pending());
+        drop(admission);
+        assert!(drain.await);
     }
 }

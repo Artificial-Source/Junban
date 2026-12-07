@@ -3,19 +3,21 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use junban_server::LocalApiOwner;
+use junban_server::{LocalApiOwner, OwnerKeyPin};
 use reqwest::{Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 
 use junban_server::{AutomationScope, PrincipalKindDto, PrincipalResponse};
 
 use crate::discovery::{
-    ExplicitTarget, HEALTH_PROBE_TIMEOUT, HealthPayload, OWNER_RETRY_ATTEMPTS, OWNER_RETRY_DELAY,
-    RuntimeHint, TargetOptions, load_credential_file, load_operator_token,
-    metadata_address_is_loopback, read_runtime_hint, validate_explicit_server,
+    ExplicitTarget, HEALTH_PROBE_TIMEOUT, HealthPayload, LocalProfile, OWNER_RETRY_ATTEMPTS,
+    OWNER_RETRY_DELAY, TargetOptions, load_credential_file, metadata_address_is_loopback,
+    validate_explicit_server,
 };
 use crate::error::CliError;
-use crate::executor::map_error_envelope;
+use crate::executor::{
+    ERROR_BODY_LIMIT, SMALL_JSON_BODY_LIMIT, map_error_envelope_for_bearer, read_bounded_body,
+};
 
 /// Live principal capabilities from the server authority (never from local credential metadata).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -70,12 +72,18 @@ pub(crate) enum ExactPostFailure {
     Ambiguous,
 }
 
+/// Rediscovery may be interrupted at any await. NeedsAttachment retains the
+/// profile target but cannot dispatch, even if the old client still has a pool.
+enum SessionCredential {
+    Attached(String),
+    NeedsAttachment,
+}
+
 /// Shared CLI/MCP session. Holds at most one temporary owner.
 pub struct Session {
     client: Client,
     base_url: String,
-    /// Bearer loaded only after identity checks (or from an explicit credential file).
-    bearer: Option<String>,
+    credential: SessionCredential,
     instance_id: Option<String>,
     mode: SessionMode,
     local_owner: Option<LocalApiOwner>,
@@ -88,25 +96,49 @@ pub struct Session {
 }
 
 impl Session {
-    /// Build a redirect-disabled HTTP client for loopback and system-root HTTPS.
-    pub fn build_http_client() -> Result<Client, CliError> {
+    fn client_builder() -> reqwest::ClientBuilder {
         Client::builder()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(30))
-            .connect_timeout(HEALTH_PROBE_TIMEOUT)
+            // A closed Windows loopback port can take over a second to report
+            // refusal. Let normal requests observe that definitive failure;
+            // the unauthenticated discovery probe has its own 400 ms deadline.
+            .connect_timeout(Duration::from_secs(5))
             .no_proxy()
+    }
+
+    /// Build a redirect-disabled HTTP client for explicit targets.
+    pub fn build_http_client() -> Result<Client, CliError> {
+        Self::client_builder()
+            .build()
+            .map_err(|error| CliError::runtime("http_client_build_failed", error.to_string()))
+    }
+
+    fn pinned_client(pin: OwnerKeyPin) -> Result<Client, CliError> {
+        let config = pin
+            .client_config()
+            .map_err(|error| CliError::runtime("local_tls_config_failed", error.to_string()))?;
+        Self::client_builder()
+            .https_only(true)
+            .tls_backend_preconfigured(config)
             .build()
             .map_err(|error| CliError::runtime("http_client_build_failed", error.to_string()))
     }
 
     /// Connect using discovery, explicit target rules, or temporary ownership.
     pub async fn connect(options: TargetOptions) -> Result<Self, CliError> {
-        let client = Self::build_http_client()?;
         if let Some(server) = options.server.as_deref() {
+            let client = Self::build_http_client()?;
             return Self::connect_explicit(client, server, options.credential_file.as_deref())
                 .await;
         }
-        Self::connect_local(client, options).await
+        if options.credential_file.is_some() {
+            return Err(CliError::usage(
+                "server_required_for_credential_file",
+                "--credential-file and JUNBAN_CREDENTIAL_FILE require --server",
+            ));
+        }
+        Self::connect_local(options.profile_dir).await
     }
 
     async fn connect_explicit(
@@ -127,7 +159,7 @@ impl Session {
         Ok(Self {
             client,
             base_url,
-            bearer: Some(bearer),
+            credential: SessionCredential::Attached(bearer),
             instance_id: None,
             mode: SessionMode::Explicit,
             local_owner: None,
@@ -137,31 +169,19 @@ impl Session {
         })
     }
 
-    async fn connect_local(client: Client, options: TargetOptions) -> Result<Self, CliError> {
-        let attachment = attach_local(&client, &options.profile_dir).await?;
-        Ok(Self::from_local_attachment(
-            client,
-            options.profile_dir,
-            attachment,
-        ))
-    }
-
-    fn from_local_attachment(
-        client: Client,
-        profile_dir: PathBuf,
-        attachment: LocalAttachment,
-    ) -> Self {
-        Self {
-            client,
+    async fn connect_local(profile_dir: PathBuf) -> Result<Self, CliError> {
+        let attachment = attach_local(&profile_dir).await?;
+        Ok(Self {
+            client: attachment.client,
             base_url: attachment.base_url,
-            bearer: Some(attachment.bearer),
+            credential: SessionCredential::Attached(attachment.bearer),
             instance_id: Some(attachment.instance_id),
             mode: attachment.mode,
             local_owner: attachment.local_owner,
             local_profile_dir: Some(profile_dir),
             #[cfg(test)]
             authorization_send_attempted: false,
-        }
+        })
     }
 
     /// Discovered local sessions may reconnect once after a definitive connect failure.
@@ -171,9 +191,7 @@ impl Session {
 
     /// Re-attach through verified discovery or exclusive temporary ownership.
     ///
-    /// Clears any prior bearer before network use and reloads the operator token only after
-    /// instance-matched verification. Used when a discovered owner exits before the first
-    /// public or authenticated request is dispatched (`reqwest` connect failure).
+    /// Only definitive pre-dispatch connect failures reach this path.
     pub(crate) async fn reconnect_local_after_discovered_connect_failure(
         &mut self,
     ) -> Result<(), CliError> {
@@ -183,24 +201,23 @@ impl Session {
                 "local reconnect is only available for discovered local sessions",
             ));
         }
-        let profile_dir = self.local_profile_dir.clone().ok_or_else(|| {
-            CliError::runtime(
-                "session_reconnect_unavailable",
-                "local reconnect requires a retained profile target",
-            )
-        })?;
-        // Discovered sessions never hold a temporary owner; drop secrets before rediscovery.
         debug_assert!(self.local_owner.is_none());
-        self.bearer = None;
+        self.credential = SessionCredential::NeedsAttachment;
         self.instance_id = None;
+        self.ensure_attached().await
+    }
 
-        let attachment = attach_local(&self.client, &profile_dir).await?;
-        self.base_url = attachment.base_url;
-        self.bearer = Some(attachment.bearer);
-        self.instance_id = Some(attachment.instance_id);
-        self.mode = attachment.mode;
-        self.local_owner = attachment.local_owner;
-        self.local_profile_dir = Some(profile_dir);
+    pub(crate) async fn ensure_attached(&mut self) -> Result<(), CliError> {
+        if matches!(self.credential, SessionCredential::NeedsAttachment) {
+            let profile = self.local_profile_dir.as_ref().ok_or_else(|| {
+                CliError::runtime(
+                    "session_reconnect_unavailable",
+                    "missing local profile target",
+                )
+            })?;
+            // Do not consume the target or commit partial state before the await.
+            *self = Self::connect_local(profile.clone()).await?;
+        }
         Ok(())
     }
 
@@ -240,12 +257,13 @@ impl Session {
     }
 
     pub(crate) fn bearer_str(&self) -> Result<&str, CliError> {
-        self.bearer.as_deref().ok_or_else(|| {
-            CliError::auth(
-                "authorization_unavailable",
-                "session has no bearer credential",
-            )
-        })
+        match &self.credential {
+            SessionCredential::Attached(bearer) => Ok(bearer),
+            SessionCredential::NeedsAttachment => Err(CliError::runtime(
+                "attachment_required",
+                "local session must reattach before dispatch",
+            )),
+        }
     }
 
     #[cfg(test)]
@@ -261,6 +279,7 @@ impl Session {
         &mut self,
         path: &str,
     ) -> Result<T, CliError> {
+        self.ensure_attached().await?;
         match self.get_json_public_once(path).await {
             Ok(value) => Ok(value),
             Err(error) => {
@@ -281,10 +300,7 @@ impl Session {
             .map_err(|error| map_transport_error(error, false))?;
         reject_redirect(&response)?;
         let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| CliError::runtime("http_body_failed", error.to_string()))?;
+        let bytes = read_small_response(response).await?;
         if !status.is_success() {
             return Err(CliError::runtime(
                 "http_status",
@@ -343,6 +359,9 @@ impl Session {
         body: &[u8],
         operation_id: &str,
     ) -> Result<T, ExactPostFailure> {
+        self.ensure_attached()
+            .await
+            .map_err(ExactPostFailure::Local)?;
         match self
             .post_json_authenticated_exact_once(path, body, operation_id)
             .await
@@ -364,12 +383,7 @@ impl Session {
         body: &[u8],
         operation_id: &str,
     ) -> Result<T, ExactPostFailure> {
-        let bearer = self.bearer.as_deref().ok_or_else(|| {
-            ExactPostFailure::Local(CliError::auth(
-                "authorization_unavailable",
-                "session has no bearer credential",
-            ))
-        })?;
+        let bearer = self.bearer_str().map_err(ExactPostFailure::Local)?;
         let url = join_url(&self.base_url, path);
         let host = host_header_for(&self.base_url).map_err(ExactPostFailure::Local)?;
         let request = self
@@ -402,16 +416,19 @@ impl Session {
             return Err(ExactPostFailure::Ambiguous);
         }
         let status = response.status();
-        let bytes = response
-            .bytes()
+        let bytes = read_small_response(response)
             .await
             .map_err(|_| ExactPostFailure::Ambiguous)?;
         if status.is_server_error() {
             return Err(ExactPostFailure::Ambiguous);
         }
         if !status.is_success() {
-            return Err(ExactPostFailure::Rejected(map_error_envelope(
-                status, &bytes, "POST", path,
+            return Err(ExactPostFailure::Rejected(map_error_envelope_for_bearer(
+                status,
+                &bytes,
+                "POST",
+                path,
+                self.bearer_str().map_err(ExactPostFailure::Local)?,
             )));
         }
         serde_json::from_slice(&bytes).map_err(|_| ExactPostFailure::Ambiguous)
@@ -431,6 +448,7 @@ impl Session {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<Vec<u8>, CliError> {
+        self.ensure_attached().await?;
         match self
             .authenticated_exchange_once(method.clone(), path, body)
             .await
@@ -449,11 +467,11 @@ impl Session {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<Vec<u8>, CliError> {
-        let bearer = self.bearer_str()?.to_owned();
         #[cfg(test)]
         {
             self.mark_authorization_attempted();
         }
+        let bearer = self.bearer_str()?;
         let url = join_url(&self.base_url, path);
         let mut builder = self
             .client
@@ -476,15 +494,17 @@ impl Session {
             .map_err(|error| map_transport_error(error, true))?;
         reject_redirect(&response)?;
         let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| CliError::runtime("http_body_failed", error.to_string()))?
-            .to_vec();
+        let bytes = read_small_response(response).await?;
         if status.is_success() {
             return Ok(bytes);
         }
-        Err(map_error_envelope(status, &bytes, method.as_str(), path))
+        Err(map_error_envelope_for_bearer(
+            status,
+            &bytes,
+            method.as_str(),
+            path,
+            bearer,
+        ))
     }
 
     /// Release a temporary owner if this session started one.
@@ -508,6 +528,7 @@ where
 
 /// Verified local attachment produced by discovery or temporary ownership.
 struct LocalAttachment {
+    client: Client,
     base_url: String,
     bearer: String,
     instance_id: String,
@@ -516,37 +537,32 @@ struct LocalAttachment {
 }
 
 /// Discover an existing owner or take exclusive temporary ownership.
-async fn attach_local(
-    client: &Client,
-    profile_dir: &std::path::Path,
-) -> Result<LocalAttachment, CliError> {
+async fn attach_local(profile_dir: &std::path::Path) -> Result<LocalAttachment, CliError> {
     let mut last_busy = false;
     for attempt in 0..OWNER_RETRY_ATTEMPTS {
-        if let Some(attachment) = try_discover_local(client, profile_dir).await? {
+        if let Some(attachment) = try_discover_local(profile_dir, None).await? {
             return Ok(attachment);
         }
 
         match LocalApiOwner::start(profile_dir.to_path_buf()).await {
             Ok(owner) => {
-                let base_url = owner.base_url();
-                let instance_id = owner.instance_id().to_owned();
-                let health = probe_health(client, &base_url).await?;
-                if health.instance_id != instance_id {
-                    owner.shutdown().await;
-                    return Err(CliError::runtime(
-                        "instance_mismatch",
-                        "temporary owner health instance_id did not match runtime metadata",
-                    ));
+                let result = try_discover_local(profile_dir, Some(&owner)).await;
+                match result {
+                    Ok(Some(mut attachment)) => {
+                        attachment.mode = SessionMode::TemporaryOwner;
+                        attachment.local_owner = Some(owner);
+                        return Ok(attachment);
+                    }
+                    result => {
+                        owner.shutdown().await;
+                        return Err(result.err().unwrap_or_else(|| {
+                            CliError::runtime(
+                                "instance_mismatch",
+                                "temporary owner did not match verified discovery metadata and health",
+                            )
+                        }));
+                    }
                 }
-                // Load operator token only after instance-matched verification.
-                let bearer = load_operator_token(profile_dir)?;
-                return Ok(LocalAttachment {
-                    base_url,
-                    bearer,
-                    instance_id,
-                    mode: SessionMode::TemporaryOwner,
-                    local_owner: Some(owner),
-                });
             }
             Err(junban_server::LocalApiOwnerError::AlreadyOwned) => {
                 last_busy = true;
@@ -571,34 +587,61 @@ async fn attach_local(
 }
 
 async fn try_discover_local(
-    client: &Client,
     profile_dir: &std::path::Path,
+    expected: Option<&LocalApiOwner>,
 ) -> Result<Option<LocalAttachment>, CliError> {
-    let RuntimeHint::Present(metadata) = read_runtime_hint(profile_dir) else {
-        return Ok(None);
+    let invalid_authority = |error| {
+        CliError::auth(
+            "profile_authority_unverified",
+            format!("could not verify the local profile directory or its authority files: {error}"),
+        )
     };
-    if !metadata_address_is_loopback(&metadata) {
-        // Automatic discovery never leaves loopback; ignore non-loopback hints.
-        return Ok(None);
-    }
-    let base_url = format!("http://{}", metadata.address);
-    let health = match probe_health(client, &base_url).await {
-        Ok(health) => health,
-        Err(_) => return Ok(None), // stale pid/port: ignore and fall through
+    let profile = match LocalProfile::open(profile_dir) {
+        Ok(profile) => profile,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(CliError::auth(
+                "profile_authority_unverified",
+                format!(
+                    "cannot verify local profile directory {profile_dir:?}: {error}. \
+                     Verify that you own this directory, then set its permissions to 700 (chmod 700 <path>)."
+                ),
+            ));
+        }
+        Err(error) => return Err(invalid_authority(error)),
     };
-    if health.instance_id != metadata.instance_id {
-        // Do not load or send the operator token to a mismatched process.
-        return Ok(None);
+    let metadata = profile.runtime_metadata().map_err(invalid_authority)?;
+    if let Some(metadata) = metadata
+        && expected.is_none_or(|owner| {
+            metadata.address == owner.address()
+                && metadata.owner_key_pin == owner.owner_key_pin()
+                && metadata.instance_id == owner.instance_id()
+        })
+        && metadata_address_is_loopback(&metadata)
+    {
+        let base_url = format!("https://{}", metadata.address);
+        let client = Session::pinned_client(metadata.owner_key_pin)?;
+        if let Ok(health) = probe_health(&client, &base_url).await
+            && health.instance_id == metadata.instance_id
+        {
+            // The pin and bearer come from the same verified, held directory.
+            return Ok(Some(LocalAttachment {
+                client,
+                base_url,
+                bearer: profile.load_operator_token()?,
+                instance_id: metadata.instance_id,
+                mode: SessionMode::Discovered,
+                local_owner: None,
+            }));
+        }
     }
-    // Load operator token only after instance-matched verification.
-    let bearer = load_operator_token(profile_dir)?;
-    Ok(Some(LocalAttachment {
-        base_url,
-        bearer,
-        instance_id: metadata.instance_id,
-        mode: SessionMode::Discovered,
-        local_owner: None,
-    }))
+    // Do not start an owner on a token path that is linked or otherwise unsafe.
+    // This opens the entry for validation only; it never reads the bearer.
+    if expected.is_none() {
+        profile.verify_token_path().map_err(invalid_authority)?;
+    }
+    Ok(None)
 }
 
 pub async fn probe_health(client: &Client, base_url: &str) -> Result<HealthPayload, CliError> {
@@ -617,10 +660,18 @@ pub async fn probe_health(client: &Client, base_url: &str) -> Result<HealthPaylo
             format!("health probe failed with status {}", response.status()),
         ));
     }
-    response
-        .json::<HealthPayload>()
-        .await
+    let bytes = read_small_response(response).await?;
+    serde_json::from_slice(&bytes)
         .map_err(|error| CliError::runtime("health_decode_failed", error.to_string()))
+}
+
+async fn read_small_response(response: reqwest::Response) -> Result<Vec<u8>, CliError> {
+    let limit = if response.status().is_success() {
+        SMALL_JSON_BODY_LIMIT
+    } else {
+        ERROR_BODY_LIMIT
+    };
+    read_bounded_body(response, limit).await
 }
 
 fn reject_redirect(response: &reqwest::Response) -> Result<(), CliError> {

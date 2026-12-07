@@ -1,10 +1,13 @@
 //! One committed mutation publishes exactly one revisioned event envelope.
 
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 use junban_domain::{
-    AiApprovalId, AiMemoryId, AiSessionId, Comment, CommentId, OperationId, Project, ProjectId,
-    SavedFilter, SavedFilterId, Section, SectionId, Tag, TagId, Task, TaskId, Template, TemplateId,
-    TimeBlock, TimeBlockId, TimeSlot, TimeSlotId, UncompleteOutcome,
+    AiApprovalId, AiMemoryId, AiSessionId, Comment, CommentId, MAX_BULK_IDS, MAX_TAGS_PER_TASK,
+    OperationId, Project, ProjectId, SavedFilter, SavedFilterId, Section, SectionId, Tag, TagId,
+    Task, TaskId, Template, TemplateId, TimeBlock, TimeBlockId, TimeSlot, TimeSlotId,
+    UncompleteOutcome,
 };
 use junban_plugin_sdk::PluginId;
 use serde::{Deserialize, Serialize};
@@ -92,6 +95,11 @@ impl EventType {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
     }
 }
 
@@ -403,6 +411,42 @@ pub struct CommittedEvent {
     #[serde(default)]
     pub affected: AffectedIds,
     pub resync: ResyncScope,
+}
+
+impl CommittedEvent {
+    /// Identify the old import form for compatibility. Persisted rows must also be
+    /// corroborated by durable activity; this predicate does not establish provenance.
+    #[must_use]
+    pub fn has_legacy_import_tag_history_shape(&self) -> bool {
+        let ids = &self.affected;
+        // Old name mappings could create an orphaned tag, so the number of
+        // created tags cannot be inferred from the final memberships of each task.
+        if !(MAX_BULK_IDS + 1..=MAX_BULK_IDS * MAX_TAGS_PER_TASK).contains(&ids.tag_ids.len())
+            || !(1..=MAX_BULK_IDS).contains(&ids.task_ids.len())
+            || self.resync != ResyncScope::BOTH
+            || self.snapshot.is_some()
+            || !ids.section_ids.is_empty()
+            || !ids.template_ids.is_empty()
+            || !ids.saved_filter_ids.is_empty()
+            || !ids.comment_ids.is_empty()
+            || !ids.plugin_ids.is_empty()
+        {
+            return false;
+        }
+        let matches_kind = match (self.event_type.as_str(), self.primary.as_ref()) {
+            (EventType::IMPORT_APPLIED, None) => {
+                ids.time_block_ids.is_empty() && ids.time_slot_ids.is_empty()
+            }
+            (EventType::OPERATION_UNDONE, Some(primary)) => {
+                primary.resource_type == ResourceType::Operation
+                    && OperationId::parse(&primary.id)
+                        .is_ok_and(|id| id.to_string() == primary.id && id != self.operation_id)
+            }
+            _ => false,
+        };
+        matches_kind
+            && ids.tag_ids.iter().copied().collect::<HashSet<_>>().len() == ids.tag_ids.len()
+    }
 }
 
 /// Mutation response carries the single committed event envelope.

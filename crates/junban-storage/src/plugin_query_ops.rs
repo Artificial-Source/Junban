@@ -4,14 +4,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use junban_app::{
     PLUGIN_QUERY_REPLY_BYTES_MAX, PluginCatalogQuery, PluginQueryError, PluginTaskQuery,
-    plugin_catalog_query_bytes, plugin_project_reply_bytes, plugin_project_view,
-    plugin_tag_reply_bytes, plugin_tag_view, plugin_task_query_bytes, plugin_task_reply_bytes,
-    plugin_task_view,
+    plugin_catalog_query_bytes, plugin_project_view, plugin_query_json_len, plugin_tag_view,
+    plugin_task_query_bytes, plugin_task_view,
 };
-use junban_plugin_sdk::private_body_types::{
-    Priority, ProjectPage, ProjectViewRecord, TagPage, TagView, TaskPage, TaskStatus, TaskView,
+use junban_plugin_sdk::{
+    HostCallReply,
+    private_body_types::{Priority, ProjectPage, TagPage, TaskPage, TaskStatus, WitResult},
 };
-use rusqlite::{Connection, params_from_iter, types::Value};
+use rusqlite::{Connection, Row, Rows, params_from_iter, types::Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -26,6 +26,8 @@ const CURSOR_ENVELOPE_BYTES: usize = 122;
 const CURSOR_AUTHENTICATED_BYTES: usize = 90;
 const CURSOR_MAC_BYTES: usize = 32;
 const CURSOR_TEXT_BYTES: usize = 163;
+// The cursor replaces JSON null with an unescaped, quoted base64url string.
+const CURSOR_JSON_EXTRA_BYTES: usize = CURSOR_TEXT_BYTES + 2 - "null".len();
 const CURSOR_INPUT_BYTES_MAX: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +168,14 @@ fn query_tasks_at(
     query: PluginTaskQuery,
     now: u64,
 ) -> Result<TaskPage, PluginQueryError> {
-    query_tasks_at_with_after_sample(connection, keys, query, now, || {})
+    query_tasks_at_with_after_sample(
+        connection,
+        keys,
+        query,
+        now,
+        PLUGIN_QUERY_REPLY_BYTES_MAX,
+        || {},
+    )
 }
 
 fn query_tasks_at_with_after_sample(
@@ -174,6 +183,7 @@ fn query_tasks_at_with_after_sample(
     keys: &PluginQueryKeyring,
     query: PluginTaskQuery,
     now: u64,
+    maximum: usize,
     after_sample: impl FnOnce(),
 ) -> Result<TaskPage, PluginQueryError> {
     let query_hash = normalized_query_hash(QueryKind::Task, &plugin_task_query_bytes(&query)?)?;
@@ -189,16 +199,19 @@ fn query_tasks_at_with_after_sample(
     after_sample();
     require_snapshot(cursor.as_ref(), revision, &event_epoch)?;
     let after_id = cursor.as_ref().map(|cursor| cursor.last_id.as_str());
-    let candidates = select_tasks(&tx, &query, after_id, revision)?;
-    let page = build_task_page(
-        keys,
-        candidates,
-        revision,
-        &event_epoch,
-        query_hash,
-        query.limit(),
-        now,
-        PLUGIN_QUERY_REPLY_BYTES_MAX,
+    let page = select_tasks(
+        &tx,
+        &query,
+        after_id,
+        PageCursor {
+            keys,
+            kind: QueryKind::Task,
+            revision,
+            event_epoch: &event_epoch,
+            query_hash,
+            now,
+        },
+        maximum,
     )?;
     tx.commit().map_err(|_| PluginQueryError::Unavailable)?;
     Ok(page)
@@ -223,21 +236,18 @@ fn query_projects_at(
         .map_err(|_| PluginQueryError::Unavailable)?;
     let (revision, event_epoch) = read_state(&tx)?;
     require_snapshot(cursor.as_ref(), revision, &event_epoch)?;
-    let candidates = select_projects(
+    let page = select_projects(
         &tx,
         cursor.as_ref().map(|cursor| cursor.last_id.as_str()),
         query.limit(),
-        revision,
-    )?;
-    let page = build_project_page(
-        keys,
-        candidates,
-        revision,
-        &event_epoch,
-        query_hash,
-        query.limit(),
-        now,
-        PLUGIN_QUERY_REPLY_BYTES_MAX,
+        PageCursor {
+            keys,
+            kind: QueryKind::Project,
+            revision,
+            event_epoch: &event_epoch,
+            query_hash,
+            now,
+        },
     )?;
     tx.commit().map_err(|_| PluginQueryError::Unavailable)?;
     Ok(page)
@@ -260,21 +270,18 @@ fn query_tags_at(
         .map_err(|_| PluginQueryError::Unavailable)?;
     let (revision, event_epoch) = read_state(&tx)?;
     require_snapshot(cursor.as_ref(), revision, &event_epoch)?;
-    let candidates = select_tags(
+    let page = select_tags(
         &tx,
         cursor.as_ref().map(|cursor| cursor.last_id.as_str()),
         query.limit(),
-        revision,
-    )?;
-    let page = build_tag_page(
-        keys,
-        candidates,
-        revision,
-        &event_epoch,
-        query_hash,
-        query.limit(),
-        now,
-        PLUGIN_QUERY_REPLY_BYTES_MAX,
+        PageCursor {
+            keys,
+            kind: QueryKind::Tag,
+            revision,
+            event_epoch: &event_epoch,
+            query_hash,
+            now,
+        },
     )?;
     tx.commit().map_err(|_| PluginQueryError::Unavailable)?;
     Ok(page)
@@ -310,8 +317,9 @@ fn select_tasks(
     connection: &Connection,
     query: &PluginTaskQuery,
     after_id: Option<&str>,
-    revision: u64,
-) -> Result<Vec<TaskView>, PluginQueryError> {
+    cursor: PageCursor<'_>,
+    maximum: usize,
+) -> Result<TaskPage, PluginQueryError> {
     let request = query.canonical_request();
     let mut sql = String::from(
         "SELECT t.id, t.title, t.description, t.due_date, t.due_time, t.due_timezone, t.deadline,
@@ -408,27 +416,39 @@ fn select_tasks(
         .prepare(&sql)
         .map_err(|_| PluginQueryError::Unavailable)?;
     let rows = statement
-        .query_map(params_from_iter(binds), task_from_row)
+        .query(params_from_iter(binds))
         .map_err(|_| PluginQueryError::Unavailable)?;
-    let mut tasks = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| PluginQueryError::Unavailable)?;
-    for task in &mut tasks {
-        task.tag_ids =
-            load_task_tag_ids(connection, task.id).map_err(|_| PluginQueryError::Unavailable)?;
-    }
-    tasks
-        .iter()
-        .map(|task| plugin_task_view(task, revision))
-        .collect()
+    let revision = cursor.revision;
+    let (items, next_cursor) = cursor.read(
+        rows,
+        query.limit(),
+        HostCallReply::QueryTasks(WitResult::Ok(TaskPage {
+            items: Vec::new(),
+            next_cursor: None,
+            revision,
+        })),
+        maximum,
+        |row| {
+            let mut task = task_from_row(row).map_err(|_| PluginQueryError::Unavailable)?;
+            task.tag_ids = load_task_tag_ids(connection, task.id)
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            plugin_task_view(&task, revision)
+        },
+        |item| item.id.as_str(),
+    )?;
+    Ok(TaskPage {
+        items,
+        next_cursor,
+        revision,
+    })
 }
 
 fn select_projects(
     connection: &Connection,
     after_id: Option<&str>,
     limit: u16,
-    revision: u64,
-) -> Result<Vec<ProjectViewRecord>, PluginQueryError> {
+    cursor: PageCursor<'_>,
+) -> Result<ProjectPage, PluginQueryError> {
     let mut statement = connection
         .prepare(
             "SELECT id, name, color, icon, parent_id, favorite, archived, view_style,
@@ -440,24 +460,37 @@ fn select_projects(
         )
         .map_err(|_| PluginQueryError::Unavailable)?;
     let rows = statement
-        .query_map(
-            rusqlite::params![after_id, i64::from(limit) + 1],
-            project_from_row,
-        )
+        .query(rusqlite::params![after_id, i64::from(limit) + 1])
         .map_err(|_| PluginQueryError::Unavailable)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|_| PluginQueryError::Unavailable)?
-        .iter()
-        .map(|project| plugin_project_view(project, revision))
-        .collect()
+    let revision = cursor.revision;
+    let (items, next_cursor) = cursor.read(
+        rows,
+        limit,
+        HostCallReply::QueryProjects(WitResult::Ok(ProjectPage {
+            items: Vec::new(),
+            next_cursor: None,
+            revision,
+        })),
+        PLUGIN_QUERY_REPLY_BYTES_MAX,
+        |row| {
+            let project = project_from_row(row).map_err(|_| PluginQueryError::Unavailable)?;
+            plugin_project_view(&project, revision)
+        },
+        |item| item.id.as_str(),
+    )?;
+    Ok(ProjectPage {
+        items,
+        next_cursor,
+        revision,
+    })
 }
 
 fn select_tags(
     connection: &Connection,
     after_id: Option<&str>,
     limit: u16,
-    revision: u64,
-) -> Result<Vec<TagView>, PluginQueryError> {
+    cursor: PageCursor<'_>,
+) -> Result<TagPage, PluginQueryError> {
     let mut statement = connection
         .prepare(
             "SELECT id, name, color, created_at, updated_at
@@ -468,206 +501,99 @@ fn select_tags(
         )
         .map_err(|_| PluginQueryError::Unavailable)?;
     let rows = statement
-        .query_map(
-            rusqlite::params![after_id, i64::from(limit) + 1],
-            tag_from_row,
-        )
+        .query(rusqlite::params![after_id, i64::from(limit) + 1])
         .map_err(|_| PluginQueryError::Unavailable)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|_| PluginQueryError::Unavailable)?
-        .iter()
-        .map(|tag| plugin_tag_view(tag, revision))
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_task_page(
-    keys: &PluginQueryKeyring,
-    candidates: Vec<TaskView>,
-    revision: u64,
-    event_epoch: &str,
-    query_hash: [u8; 32],
-    limit: u16,
-    now: u64,
-    maximum: usize,
-) -> Result<TaskPage, PluginQueryError> {
-    let mut items = Vec::new();
-    for candidate in candidates.iter().take(usize::from(limit)) {
-        items.push(candidate.clone());
-        let has_more = candidates.len() > items.len();
-        let next_cursor = next_cursor(
-            keys,
-            QueryKind::Task,
+    let revision = cursor.revision;
+    let (items, next_cursor) = cursor.read(
+        rows,
+        limit,
+        HostCallReply::QueryTags(WitResult::Ok(TagPage {
+            items: Vec::new(),
+            next_cursor: None,
             revision,
-            event_epoch,
-            query_hash,
-            items.last().map(|item| item.id.as_str()),
-            has_more,
-            now,
-        )?;
-        let page = TaskPage {
-            items: items.clone(),
-            next_cursor,
-            revision,
-        };
-        if plugin_task_reply_bytes(page)?.len() > maximum {
-            items.pop();
-            if items.is_empty() {
-                return Err(PluginQueryError::OperationTooLarge);
-            }
-            break;
-        }
-    }
-    let has_more = candidates.len() > items.len();
-    let next_cursor = next_cursor(
-        keys,
-        QueryKind::Task,
-        revision,
-        event_epoch,
-        query_hash,
-        items.last().map(|item| item.id.as_str()),
-        has_more,
-        now,
+        })),
+        PLUGIN_QUERY_REPLY_BYTES_MAX,
+        |row| {
+            let tag = tag_from_row(row).map_err(|_| PluginQueryError::Unavailable)?;
+            plugin_tag_view(&tag, revision)
+        },
+        |item| item.id.as_str(),
     )?;
-    let page = TaskPage {
+    Ok(TagPage {
         items,
         next_cursor,
         revision,
-    };
-    if plugin_task_reply_bytes(page.clone())?.len() > maximum {
-        return Err(PluginQueryError::OperationTooLarge);
-    }
-    Ok(page)
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_project_page(
-    keys: &PluginQueryKeyring,
-    candidates: Vec<ProjectViewRecord>,
-    revision: u64,
-    event_epoch: &str,
-    query_hash: [u8; 32],
-    limit: u16,
-    now: u64,
-    maximum: usize,
-) -> Result<ProjectPage, PluginQueryError> {
-    let mut items = Vec::new();
-    for candidate in candidates.iter().take(usize::from(limit)) {
-        items.push(candidate.clone());
-        let page = ProjectPage {
-            next_cursor: next_cursor(
-                keys,
-                QueryKind::Project,
-                revision,
-                event_epoch,
-                query_hash,
-                items.last().map(|item| item.id.as_str()),
-                candidates.len() > items.len(),
-                now,
-            )?,
-            items: items.clone(),
-            revision,
-        };
-        if plugin_project_reply_bytes(page)?.len() > maximum {
-            items.pop();
-            if items.is_empty() {
-                return Err(PluginQueryError::OperationTooLarge);
-            }
-            break;
-        }
-    }
-    let page = ProjectPage {
-        next_cursor: next_cursor(
-            keys,
-            QueryKind::Project,
-            revision,
-            event_epoch,
-            query_hash,
-            items.last().map(|item| item.id.as_str()),
-            candidates.len() > items.len(),
-            now,
-        )?,
-        items,
-        revision,
-    };
-    if plugin_project_reply_bytes(page.clone())?.len() > maximum {
-        return Err(PluginQueryError::OperationTooLarge);
-    }
-    Ok(page)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_tag_page(
-    keys: &PluginQueryKeyring,
-    candidates: Vec<TagView>,
-    revision: u64,
-    event_epoch: &str,
-    query_hash: [u8; 32],
-    limit: u16,
-    now: u64,
-    maximum: usize,
-) -> Result<TagPage, PluginQueryError> {
-    let mut items = Vec::new();
-    for candidate in candidates.iter().take(usize::from(limit)) {
-        items.push(candidate.clone());
-        let page = TagPage {
-            next_cursor: next_cursor(
-                keys,
-                QueryKind::Tag,
-                revision,
-                event_epoch,
-                query_hash,
-                items.last().map(|item| item.id.as_str()),
-                candidates.len() > items.len(),
-                now,
-            )?,
-            items: items.clone(),
-            revision,
-        };
-        if plugin_tag_reply_bytes(page)?.len() > maximum {
-            items.pop();
-            if items.is_empty() {
-                return Err(PluginQueryError::OperationTooLarge);
-            }
-            break;
-        }
-    }
-    let page = TagPage {
-        next_cursor: next_cursor(
-            keys,
-            QueryKind::Tag,
-            revision,
-            event_epoch,
-            query_hash,
-            items.last().map(|item| item.id.as_str()),
-            candidates.len() > items.len(),
-            now,
-        )?,
-        items,
-        revision,
-    };
-    if plugin_tag_reply_bytes(page.clone())?.len() > maximum {
-        return Err(PluginQueryError::OperationTooLarge);
-    }
-    Ok(page)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn next_cursor(
-    keys: &PluginQueryKeyring,
+struct PageCursor<'a> {
+    keys: &'a PluginQueryKeyring,
     kind: QueryKind,
     revision: u64,
-    event_epoch: &str,
+    event_epoch: &'a str,
     query_hash: [u8; 32],
-    last_id: Option<&str>,
-    has_more: bool,
     now: u64,
-) -> Result<Option<String>, PluginQueryError> {
-    if !has_more {
-        return Ok(None);
+}
+
+impl PageCursor<'_> {
+    fn read<T: serde::Serialize>(
+        self,
+        mut rows: Rows<'_>,
+        limit: u16,
+        empty_reply: HostCallReply,
+        maximum: usize,
+        decode: impl Fn(&Row<'_>) -> Result<T, PluginQueryError>,
+        item_id: impl Fn(&T) -> &str,
+    ) -> Result<(Vec<T>, Option<String>), PluginQueryError> {
+        let mut bytes = plugin_query_json_len(&empty_reply)?;
+        if bytes > maximum {
+            return Err(PluginQueryError::OperationTooLarge);
+        }
+        let mut items = Vec::new();
+        let mut row = rows.next().map_err(|_| PluginQueryError::Unavailable)?;
+        let has_more = loop {
+            let Some(current) = row else {
+                break false;
+            };
+            if items.len() == usize::from(limit) {
+                break true;
+            }
+            let item = decode(current)?;
+            // Step once to determine whether this prefix would need a cursor,
+            // without decoding the lookahead row or loading its relationships.
+            row = rows.next().map_err(|_| PluginQueryError::Unavailable)?;
+            let item_bytes = plugin_query_json_len(&item)?;
+            let prefix_bytes = bytes + item_bytes + usize::from(!items.is_empty());
+            let cursor_bytes = if row.is_some() {
+                CURSOR_JSON_EXTRA_BYTES
+            } else {
+                0
+            };
+            if prefix_bytes + cursor_bytes > maximum {
+                break true;
+            }
+            items.push(item);
+            bytes = prefix_bytes;
+        };
+        let next_cursor = if has_more {
+            let last_id = items
+                .last()
+                .map(item_id)
+                .ok_or(PluginQueryError::OperationTooLarge)?;
+            Some(encode_cursor(
+                self.keys,
+                self.kind,
+                self.now,
+                self.revision,
+                self.event_epoch,
+                self.query_hash,
+                last_id,
+            )?)
+        } else {
+            None
+        };
+        Ok((items, next_cursor))
     }
-    let last_id = last_id.ok_or(PluginQueryError::OperationTooLarge)?;
-    encode_cursor(keys, kind, now, revision, event_epoch, query_hash, last_id).map(Some)
 }
 
 fn normalized_query_hash(kind: QueryKind, bytes: &[u8]) -> Result<[u8; 32], PluginQueryError> {

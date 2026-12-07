@@ -28,7 +28,7 @@ export const PHASE6_SCENE_IDS = [
 
 export type Phase6SceneId = (typeof PHASE6_SCENE_IDS)[number];
 
-const SCENE_SET = new Set<string>(PHASE6_SCENE_IDS);
+const SCENE_SET = /* @__PURE__ */ new Set<string>(PHASE6_SCENE_IDS);
 
 export type Phase6SceneMeta = {
   id: Phase6SceneId;

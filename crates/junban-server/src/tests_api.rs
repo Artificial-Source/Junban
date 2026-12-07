@@ -4,45 +4,57 @@ use std::{
     convert::Infallible,
     env, fs,
     net::SocketAddr,
-    path::{Path, PathBuf},
-    pin::Pin,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    task::{Context, Poll},
+    task::Context,
     time::{Duration, Instant, SystemTime},
 };
 
 use axum::{
     Router,
-    body::{Body, Bytes},
+    body::Body,
     http::{Method, StatusCode, header},
     response::{Response, sse::Event as SseEvent},
 };
-use futures_core::Stream;
 use http_body_util::BodyExt;
 use jiff::{Timestamp, ToSpan};
 use junban_app::{AppError, CommittedMutation, EventType, Repository, ResourceRef, ResyncScope};
-use junban_domain::{
-    OperationId, TaskId, UncompleteOutcome, frame_backup_envelope, parse_backup_envelope,
-    sha256_hex,
-};
-use junban_storage::{OpenError, ProfileOwner, RecoveryOwner};
+use junban_domain::{OperationId, TaskId, UncompleteOutcome, parse_backup_envelope};
+use junban_storage::{ProfileOwner, RecoveryOwner};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use self::ai_chat::{
+    ai_sse_envelopes, blocking_chat_fixture, configure_loopback_ai_session,
+    exact_auto_schedule_apply_fixture, fragmented_chat_fixture, fragmented_chat_socket,
+    provider_tool_frame, seed_ai_response_preflight,
+};
 use super::*;
 use crate::reminder_wake::{
     REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE, start_reminder_coordinator,
 };
 use crate::sse::{MAX_SSE_CONNECTIONS, send_event};
 
+#[path = "tests_api/ai_chat.rs"]
+mod ai_chat;
+
 #[path = "tests_api/ai_response_actions.rs"]
 mod ai_response_action_tests;
+
+#[path = "tests_api/ai_authority.rs"]
+mod ai_authority;
+
+#[path = "tests_api/optional_authority.rs"]
+mod optional_authority;
+
+#[path = "tests_api/recovery.rs"]
+mod recovery;
 
 #[path = "tests_api/tests_voice_api.rs"]
 mod voice_api_tests;
@@ -52,11 +64,26 @@ static TEST_CONTEXT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const TOKEN: &str = "test-token-that-is-never-written-to-runtime-metadata";
 
 struct TestContext {
-    directory: PathBuf,
-    _owner: ProfileOwner,
-    state: ServerState,
+    // Drop the router and its state before releasing the profile owner.
     app: Router,
+    state: ServerState,
+    _owner: ProfileOwner,
+    directory: PathBuf,
     preserve_directory: bool,
+    // Field drop order also keeps SQLite and the static asset directory closed
+    // before removing the fixture tree on Windows.
+    cleanup: TestDirectoryCleanup,
+}
+
+#[derive(Default)]
+struct TestDirectoryCleanup(Option<PathBuf>);
+
+impl Drop for TestDirectoryCleanup {
+    fn drop(&mut self) {
+        if let Some(directory) = &self.0 {
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
 }
 
 impl TestContext {
@@ -85,11 +112,12 @@ impl TestContext {
         .unwrap();
         let app = router(state.clone(), web_dir);
         Self {
-            directory,
-            _owner: owner,
-            state,
             app,
+            state,
+            _owner: owner,
+            directory,
             preserve_directory: false,
+            cleanup: TestDirectoryCleanup::default(),
         }
     }
 
@@ -152,7 +180,7 @@ impl TestContext {
 impl Drop for TestContext {
     fn drop(&mut self) {
         if !self.preserve_directory {
-            let _ = fs::remove_dir_all(&self.directory);
+            self.cleanup.0 = Some(std::mem::take(&mut self.directory));
         }
     }
 }
@@ -169,11 +197,12 @@ fn reopen_test_context(directory: PathBuf) -> TestContext {
     .unwrap();
     let app = router(state.clone(), directory.join("web"));
     TestContext {
-        directory,
-        _owner: owner,
-        state,
         app,
+        state,
+        _owner: owner,
+        directory,
         preserve_directory: false,
+        cleanup: TestDirectoryCleanup::default(),
     }
 }
 
@@ -215,30 +244,6 @@ async fn json(response: Response) -> Value {
 
 fn new_id() -> String {
     Uuid::now_v7().to_string()
-}
-
-fn staged_file_count(profile_dir: &Path) -> usize {
-    [profile_dir.join("backups"), profile_dir.join("transfers")]
-        .into_iter()
-        .filter_map(|directory| fs::read_dir(directory).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
-        .count()
-}
-
-struct HeldBodyStream {
-    first: Option<Bytes>,
-}
-
-impl Stream for HeldBodyStream {
-    type Item = Result<Bytes, Infallible>;
-
-    fn poll_next(mut self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.first
-            .take()
-            .map_or(Poll::Pending, |bytes| Poll::Ready(Some(Ok(bytes))))
-    }
 }
 
 async fn create_task_payload(context: &TestContext, payload: Value) -> Value {
@@ -340,243 +345,6 @@ async fn body_limits_are_route_specific_and_transfer_uploads_pass_the_ordinary_c
     assert_eq!(oversized_transfer.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-#[tokio::test]
-async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
-    let context = TestContext::new();
-    for index in 0..64 {
-        create_task_payload(
-            &context,
-            json!({
-                "title": format!("backup task {index}"),
-                "description": "x".repeat(10_000),
-            }),
-        )
-        .await;
-    }
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(backup_response.status(), StatusCode::OK);
-    let backup = response_bytes(backup_response).await;
-    assert!(backup.len() > MAX_BODY_BYTES);
-
-    let restored = context
-        .request(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(restored.status(), StatusCode::OK);
-    assert!(context.state.maintenance().restart_required());
-}
-
-#[tokio::test]
-async fn held_download_rejects_other_staged_operations_without_creating_files() {
-    let context = TestContext::new();
-    let profile_dir = context.directory.join("profile");
-    let held = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(held.status(), StatusCode::OK);
-    let held_count = staged_file_count(&profile_dir);
-    assert_eq!(held_count, 1);
-
-    for request in [
-        authenticated(Method::GET, "/api/v1/backup")
-            .body(Body::empty())
-            .unwrap(),
-        authenticated(Method::GET, "/api/v1/exports/tasks?format=json")
-            .body(Body::empty())
-            .unwrap(),
-        authenticated(Method::POST, "/api/v1/backup/restore")
-            .body(Body::from("must-not-be-staged"))
-            .unwrap(),
-    ] {
-        let response = context.request(request).await;
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        assert_eq!(
-            json(response).await["error"]["code"],
-            "staged_artifact_conflict"
-        );
-        assert_eq!(staged_file_count(&profile_dir), held_count);
-    }
-
-    drop(held);
-    assert_eq!(staged_file_count(&profile_dir), 0);
-    let next = context
-        .request(
-            authenticated(Method::GET, "/api/v1/exports/tasks?format=json")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(next.status(), StatusCode::OK);
-    drop(next);
-    assert_eq!(staged_file_count(&profile_dir), 0);
-}
-
-#[tokio::test]
-async fn held_restore_upload_rejects_staged_operations_and_cleans_up_on_cancel() {
-    let context = TestContext::new();
-    let profile_dir = context.directory.join("profile");
-    let app = context.app.clone();
-    let upload = tokio::spawn(async move {
-        app.oneshot(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from_stream(HeldBodyStream {
-                    first: Some(Bytes::from_static(b"JNBK")),
-                }))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-    });
-
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while staged_file_count(&profile_dir) != 1 {
-        assert!(Instant::now() < deadline, "restore upload was not staged");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        json(response).await["error"]["code"],
-        "staged_artifact_conflict"
-    );
-    assert_eq!(staged_file_count(&profile_dir), 1);
-
-    upload.abort();
-    let _ = upload.await;
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while staged_file_count(&profile_dir) != 0 {
-        assert!(
-            Instant::now() < deadline,
-            "cancelled upload was not removed"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let next = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(next.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn restore_drains_streams_and_requests_then_stops_owned_coordinator() {
-    let context = TestContext::new();
-    assert!(context.state.start_reminder_coordinator());
-    assert!(!context.state.start_reminder_coordinator());
-    let stream = context.open_sse().await;
-    let reminder_stream = context
-        .request(
-            authenticated(Method::GET, "/api/v1/reminders/events")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(reminder_stream.status(), StatusCode::OK);
-    context.wait_until_forwarders(2).await;
-
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    let backup = response_bytes(backup_response).await;
-    assert!(context.state.maintenance().try_admit());
-
-    let app = context.app.clone();
-    let restore = tokio::spawn(async move {
-        app.oneshot(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-    });
-    // Allow headroom under full-suite CPU/disk contention after upload + prepare_restore.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !context.state.maintenance().restart_required() {
-        assert!(
-            Instant::now() < deadline,
-            "restore did not enter quiescence"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    context.wait_until_forwarders(0).await;
-    assert!(
-        !restore.is_finished(),
-        "restore cut over before admitted request drained"
-    );
-
-    context.state.maintenance().release();
-    let restored = restore.await.unwrap();
-    assert_eq!(restored.status(), StatusCode::OK);
-    assert!(!context.state.reminder_coordinator_running());
-    assert!(!context.state.start_reminder_coordinator());
-    assert_eq!(context.state.active_forwarders.load(Ordering::SeqCst), 0);
-    drop(reminder_stream);
-    drop(stream);
-}
-
-#[tokio::test(start_paused = true)]
-async fn restore_forwarder_timeout_is_fail_closed_without_cutover() {
-    let context = TestContext::new();
-    let before = context.state.service.get_sync_state().await.unwrap();
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    let backup = response_bytes(backup_response).await;
-    context.state.active_forwarders.store(1, Ordering::SeqCst);
-
-    let response = context
-        .request(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        json(response).await["error"]["code"],
-        "maintenance_forwarder_timeout"
-    );
-    assert!(context.state.maintenance().restart_required());
-    let after = context.state.service.get_sync_state().await.unwrap();
-    assert_eq!(after, before, "timed-out drain must not apply restore");
-    context.state.active_forwarders.store(0, Ordering::SeqCst);
-}
-
 #[test]
 fn normal_owner_startup_constructs_no_ai_or_speech_provider_client() {
     let context = TestContext::new();
@@ -586,73 +354,6 @@ fn normal_owner_startup_constructs_no_ai_or_speech_provider_client() {
     assert!(context.state.ai_runtime().is_accepting());
     assert_eq!(context.state.speech_provider_client_construct_calls(), 0);
     assert!(!context.state.speech_runtime().runtime_constructed());
-}
-
-#[test]
-fn recovery_state_does_not_own_ai_runtime() {
-    // RecoveryState fields are intentionally AI-free; constructing recovery mode must not
-    // pull a supervisor through ServerState.
-    let directory = env::temp_dir().join(format!(
-        "junban-recovery-ai-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&directory).unwrap();
-    let owner = RecoveryOwner::open(&directory).unwrap();
-    let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
-    // Compile-time/ownership proof: RecoveryState has no ai_runtime accessor. Runtime
-    // observation is limited to confirming recovery health still constructs.
-    let _ = state.instance_id();
-    let _ = fs::remove_dir_all(&directory);
-}
-
-#[tokio::test(start_paused = true)]
-async fn restore_ai_timeout_is_fail_closed_without_cutover() {
-    let context = TestContext::new();
-    let before = context.state.service.get_sync_state().await.unwrap();
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    let backup = response_bytes(backup_response).await;
-
-    let stuck_guard = context
-        .state
-        .ai_runtime()
-        .admit_run(junban_domain::AiRunId::new(), 1)
-        .expect("active AI run");
-
-    let response = context
-        .request(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body = json(response).await;
-    assert_eq!(body["error"]["code"], "maintenance_ai_timeout");
-    assert!(
-        !body["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains('-')
-    );
-    assert!(context.state.maintenance().restart_required());
-    assert!(context.state.maintenance().maintenance_active());
-    assert!(!context.state.ai_runtime().is_accepting());
-    assert!(context.state.ai_runtime().has_runtime());
-    assert_eq!(context.state.ai_runtime().active_count(), 1);
-    let after = context.state.service.get_sync_state().await.unwrap();
-    assert_eq!(after, before, "AI drain timeout must not apply restore");
-    drop(stuck_guard);
 }
 
 #[tokio::test(start_paused = true)]
@@ -674,163 +375,6 @@ async fn server_ai_shutdown_lifecycle_is_idempotent() {
         .await;
     assert!(!context.state.ai_runtime().has_runtime());
     assert!(!context.state.ai_runtime().is_accepting());
-}
-
-#[test]
-fn restore_failures_after_quiescence_never_reopen_normal_admission() {
-    let ordinary = TestContext::new();
-    let gate = ordinary.state.maintenance();
-    assert!(gate.enter_maintenance());
-    gate.mark_restart_required();
-    let response = crate::routes::restore_failure_after_quiescence(
-        gate,
-        junban_app::AppError::Storage,
-        &RequestId("ordinary-rollback".to_owned()),
-    )
-    .into_response();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(gate.restart_required());
-    assert!(!gate.recovery_mode());
-    assert!(!gate.is_normal());
-
-    let catastrophic = TestContext::new();
-    let gate = catastrophic.state.maintenance();
-    assert!(gate.enter_maintenance());
-    gate.mark_restart_required();
-    let response = crate::routes::restore_failure_after_quiescence(
-        gate,
-        junban_app::AppError::CatastrophicRestore,
-        &RequestId("catastrophic-rollback".to_owned()),
-    )
-    .into_response();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(gate.restart_required());
-    assert!(gate.recovery_mode());
-    assert!(!gate.is_normal());
-}
-
-#[tokio::test]
-async fn catastrophic_runtime_boundary_accepts_authenticated_recovery_restore() {
-    let context = TestContext::new();
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    let backup = response_bytes(backup_response).await;
-
-    fs::write(
-        context
-            .state
-            .profile_dir
-            .join(junban_storage::RECOVERY_REQUIRED_FILE),
-        b"{\"version\":1,\"reason\":\"catastrophic_restore\"}\n",
-    )
-    .unwrap();
-    let gate = context.state.maintenance();
-    assert!(gate.enter_maintenance());
-    gate.mark_restart_required();
-    gate.enter_recovery();
-
-    let response = context
-        .request(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(json(response).await["restart_required"], true);
-    assert!(
-        !context
-            .state
-            .profile_dir
-            .join(junban_storage::RECOVERY_REQUIRED_FILE)
-            .exists(),
-        "durable successful recovery restore must clear the catastrophic marker"
-    );
-    assert!(
-        gate.recovery_mode(),
-        "normal admission stays closed until restart"
-    );
-}
-
-#[tokio::test]
-async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched() {
-    let context = TestContext::new();
-    create_task_payload(&context, json!({ "title": "hostile backup target" })).await;
-    let sync_before = context.state.service.get_sync_state().await.unwrap();
-    let stream = context.open_sse().await;
-    context.wait_until_forwarders(1).await;
-
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(backup_response.status(), StatusCode::OK);
-    let backup = response_bytes(backup_response).await;
-
-    let mut bad_magic = backup.clone();
-    bad_magic[0] ^= 0xff;
-    let mut bad_version = backup.clone();
-    bad_version[4..6].copy_from_slice(&99_u16.to_le_bytes());
-    let mut bad_hash = backup.clone();
-    *bad_hash.last_mut().unwrap() ^= 0xff;
-
-    let (manifest, payload) = parse_backup_envelope(&backup).unwrap();
-    let mut hostile_rows = Vec::new();
-    for (index, sql) in [
-        "CREATE TABLE unexpected_restore_table(value TEXT);",
-        "PRAGMA ignore_check_constraints=ON; UPDATE tasks SET title = '';",
-        "UPDATE events SET event_json = '{}';",
-        "UPDATE operation_receipts SET response_json = '{}';",
-        "UPDATE operation_undo SET inverse_json = '{}';",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let sqlite_path = context
-            .directory
-            .join(format!("hostile-restore-{index}.sqlite3"));
-        fs::write(&sqlite_path, &payload).unwrap();
-        let connection = rusqlite::Connection::open(&sqlite_path).unwrap();
-        connection.execute_batch(sql).unwrap();
-        drop(connection);
-        let hostile_payload = fs::read(&sqlite_path).unwrap();
-        let mut hostile_manifest = manifest.clone();
-        hostile_manifest.payload_sha256 = sha256_hex(&hostile_payload);
-        hostile_rows.push(frame_backup_envelope(&hostile_manifest, &hostile_payload).unwrap());
-    }
-
-    let mut candidates = vec![bad_magic, bad_version, bad_hash];
-    candidates.extend(hostile_rows);
-    for candidate in candidates {
-        let response = context
-            .request(
-                authenticated(Method::POST, "/api/v1/backup/restore")
-                    .header(header::CONTENT_TYPE, "application/octet-stream")
-                    .body(Body::from(candidate))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(context.state.maintenance().is_normal());
-        assert_eq!(
-            context.state.service.get_sync_state().await.unwrap(),
-            sync_before,
-            "invalid preflight must not rotate the live epoch or revision"
-        );
-        context.wait_until_forwarders(1).await;
-    }
-
-    drop(stream);
-    context.wait_until_forwarders(0).await;
 }
 
 #[tokio::test]
@@ -973,6 +517,33 @@ async fn p2_api_001_client_generated_create_id_is_rejected() {
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json(response).await["error"]["code"], "invalid_json");
+}
+
+#[tokio::test]
+async fn conditional_task_patch_replays_but_rejects_a_stale_new_edit() {
+    let context = TestContext::new();
+    let created = create_task(&context, "draft base").await;
+    let uri = format!("/api/v1/tasks/{}", task_id_from(&created));
+    let revision = &created["event"]["snapshot"]["task"]["revision"];
+    let patch = |operation: &str, title: &str| {
+        operation_header_key(authenticated(Method::PATCH, &uri), operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"title":title,"expected_revision":revision}).to_string(),
+            ))
+            .unwrap()
+    };
+    let id = Uuid::new_v4().to_string();
+    let original = context.request(patch(&id, "saved")).await;
+    assert_eq!(original.status(), StatusCode::OK);
+    let replay = context.request(patch(&id, "saved")).await;
+    assert_eq!(json(original).await, json(replay).await);
+    let stale = context
+        .request(patch(&Uuid::new_v4().to_string(), "stale draft"))
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "conflict");
+    assert_eq!(get_json(&context, &uri).await.1["title"], "saved");
 }
 
 #[tokio::test]
@@ -1316,6 +887,69 @@ async fn opaque_cursor_binds_sort_and_rejects_tamper() {
 }
 
 #[tokio::test]
+async fn title_cursor_pages_maximum_length_titles_and_ties_exactly_once() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use junban_domain::MAX_TASK_TITLE_CHARS;
+
+    let context = TestContext::new();
+    let ascii = "a".repeat(MAX_TASK_TITLE_CHARS);
+    // Control characters expand to six JSON bytes each; also exercise backslashes and quotes.
+    let escaped = format!("b\\\"{}", "\u{0001}".repeat(MAX_TASK_TITLE_CHARS - 3));
+    let multibyte = "🦀".repeat(MAX_TASK_TITLE_CHARS);
+    let mut expected = Vec::new();
+    for title in [&multibyte, &escaped, &ascii, &multibyte, &escaped, &ascii] {
+        let created = create_task(&context, title).await;
+        expected.push((title.as_str(), task_id_from(&created).to_owned()));
+    }
+    expected.sort_unstable();
+
+    let mut path = "/api/v1/tasks?sort=title_asc&limit=1".to_owned();
+    for (index, (title, id)) in expected.iter().enumerate() {
+        let response = context
+            .request(
+                authenticated(Method::GET, &path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "page {index}");
+        let page = json(response).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["title"].as_str(), Some(*title));
+        assert_eq!(tasks[0]["id"].as_str(), Some(id.as_str()));
+        if index + 1 == expected.len() {
+            assert!(page["next_cursor"].is_null());
+        } else {
+            let cursor = page["next_cursor"].as_str().expect("next page");
+            path = format!("/api/v1/tasks?sort=title_asc&limit=1&cursor={cursor}");
+        }
+    }
+
+    // A forged title can exceed the domain limit without exceeding the transport cap.
+    let invalid = URL_SAFE_NO_PAD.encode(
+        json!({
+            "sort": "title_asc",
+            "sort_value": "x".repeat(MAX_TASK_TITLE_CHARS + 1),
+            "task_id": expected[0].1,
+        })
+        .to_string(),
+    );
+    let response = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/tasks?sort=title_asc&limit=1&cursor={invalid}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json(response).await["error"]["code"], "validation_error");
+}
+
+#[tokio::test]
 async fn bulk_cap_and_move_keep_only_paths() {
     let context = TestContext::new();
     let mut ids = Vec::new();
@@ -1595,201 +1229,6 @@ async fn p2_api_002_constraint_violations_map_to_stable_http_conflicts() {
 }
 
 #[tokio::test]
-async fn recovery_router_is_lock_retaining_minimal_authenticated_and_restart_only() {
-    let directory = env::temp_dir().join(format!(
-        "junban-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let donor_dir = directory.join("donor");
-    let donor = ProfileOwner::open(&donor_dir).unwrap();
-    let backup = donor.repository().create_backup().await.unwrap();
-    let backup_bytes = fs::read(backup.path()).unwrap();
-    drop(backup);
-    drop(donor);
-
-    let profile_dir = directory.join("profile");
-    fs::create_dir_all(&profile_dir).unwrap();
-    fs::write(profile_dir.join("junban.sqlite3"), b"not a sqlite database").unwrap();
-    assert!(matches!(
-        ProfileOwner::open(&profile_dir),
-        Err(OpenError::Database(_))
-    ));
-    let owner = RecoveryOwner::open(&profile_dir).unwrap();
-    let web_dir = directory.join("web");
-    fs::create_dir_all(&web_dir).unwrap();
-    fs::write(web_dir.join("index.html"), "<main>Recovery</main>").unwrap();
-    let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
-    let app = recovery_router(state.clone(), &web_dir);
-
-    let ui = app
-        .clone()
-        .oneshot(request(Method::GET, "/").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(ui.status(), StatusCode::OK);
-    assert!(
-        String::from_utf8(response_bytes(ui).await)
-            .unwrap()
-            .contains("Junban recovery")
-    );
-
-    let health = app
-        .clone()
-        .oneshot(
-            request(Method::GET, "/api/v1/health")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(health.status(), StatusCode::OK);
-    assert_eq!(json(health).await["status"], "recovery");
-    let status = app
-        .clone()
-        .oneshot(
-            request(Method::GET, "/api/v1/recovery/status")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(status.status(), StatusCode::OK);
-    assert_eq!(json(status).await["mode"], "recovery");
-    let unavailable = app
-        .clone()
-        .oneshot(
-            authenticated(Method::GET, "/api/v1/tasks")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let unauthenticated_restore = app
-        .clone()
-        .oneshot(
-            request(Method::POST, "/api/v1/backup/restore")
-                .body(Body::from(backup_bytes.clone()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(unauthenticated_restore.status(), StatusCode::UNAUTHORIZED);
-    assert!(matches!(
-        RecoveryOwner::open(&profile_dir),
-        Err(OpenError::AlreadyOwned)
-    ));
-
-    let restored = app
-        .clone()
-        .oneshot(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup_bytes))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(restored.status(), StatusCode::OK);
-    assert_eq!(json(restored).await["restart_required"], true);
-    let repeated_restore = app
-        .clone()
-        .oneshot(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from("not-used-after-terminal-restore"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(repeated_restore.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        json(repeated_restore).await["error"]["code"],
-        "maintenance_conflict"
-    );
-    let still_unavailable = app
-        .clone()
-        .oneshot(
-            authenticated(Method::GET, "/api/v1/tasks")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(still_unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
-
-    drop(app);
-    drop(state);
-    let reopened = ProfileOwner::open(&profile_dir).expect("restored profile opens after restart");
-    drop(reopened);
-    assert!(
-        profile_dir
-            .join("backups/pre-recovery")
-            .read_dir()
-            .unwrap()
-            .next()
-            .is_some()
-    );
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn future_schema_profile_can_transfer_its_lock_to_recovery_owner() {
-    let directory = env::temp_dir().join(format!(
-        "junban-future-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&directory).unwrap();
-    let connection = rusqlite::Connection::open(directory.join("junban.sqlite3")).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE schema_migrations (
-                version INTEGER PRIMARY KEY,
-                applied_at TEXT NOT NULL
-            );
-            INSERT INTO schema_migrations(version, applied_at)
-            VALUES (999, '2026-01-01T00:00:00Z');",
-        )
-        .unwrap();
-    drop(connection);
-    match ProfileOwner::open(&directory) {
-        Err(OpenError::Database(_)) => {}
-        Err(error) => panic!("expected future-schema database error, got {error:?}"),
-        Ok(_) => panic!("future-schema profile unexpectedly opened"),
-    }
-    let recovery = RecoveryOwner::open(&directory).unwrap();
-    assert!(matches!(
-        RecoveryOwner::open(&directory),
-        Err(OpenError::AlreadyOwned)
-    ));
-    drop(recovery);
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn database_file_open_failure_can_transfer_its_lock_to_recovery_owner() {
-    let directory = env::temp_dir().join(format!(
-        "junban-open-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(directory.join("junban.sqlite3")).unwrap();
-    assert!(matches!(
-        ProfileOwner::open(&directory),
-        Err(OpenError::Database(_))
-    ));
-    let recovery = RecoveryOwner::open(&directory).unwrap();
-    assert!(matches!(
-        RecoveryOwner::open(&directory),
-        Err(OpenError::AlreadyOwned)
-    ));
-    drop(recovery);
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
 async fn api_fallback_never_returns_spa_html_and_static_bootstrap_is_public() {
     let context = TestContext::new();
     let api = context
@@ -1834,6 +1273,105 @@ async fn api_fallback_never_returns_spa_html_and_static_bootstrap_is_public() {
             .await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
     }
+}
+
+#[tokio::test]
+async fn http_bounds_static_assets_support_head_ranges_and_revalidation() {
+    let context = TestContext::new();
+    let path = "/assets/app.js";
+    let head = context
+        .request(request(Method::HEAD, path).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()[header::CONTENT_LENGTH], "17");
+    let last_modified = head.headers()[header::LAST_MODIFIED].clone();
+    assert!(response_bytes(head).await.is_empty());
+
+    let range = context
+        .request(
+            request(Method::GET, path)
+                .header(header::RANGE, "bytes=0-6")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.headers()[header::CONTENT_RANGE], "bytes 0-6/17");
+    assert_eq!(response_bytes(range).await, b"console");
+
+    let revalidated = context
+        .request(
+            request(Method::GET, path)
+                .header(header::IF_MODIFIED_SINCE, last_modified)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+}
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn http_bounds_static_links_are_not_served_by_normal_or_recovery_router() {
+    let context = TestContext::new();
+    let web = context.directory.join("web");
+    let outside = context.directory.join("fixture");
+    fs::create_dir(&outside).unwrap();
+    let marker = b"private inert fixture marker";
+    fs::write(outside.join("marker.txt"), marker).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&outside, web.join("linked-assets")).unwrap();
+        fs::remove_file(web.join("index.html")).unwrap();
+        symlink(outside.join("marker.txt"), web.join("index.html")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // A directory junction needs no developer mode or symlink privilege.
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(web.join("linked-assets"))
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let owner = RecoveryOwner::open(context.directory.join("recovery")).unwrap();
+    let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
+    for app in [context.app.clone(), recovery_router(state, &web)] {
+        let mut paths = vec!["/linked-assets/marker.txt"];
+        if cfg!(unix) {
+            paths.extend(["/index.html", "/unmatched-client-route"]);
+        }
+        for path in paths {
+            let response = app
+                .clone()
+                .oneshot(request(Method::GET, path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert!(
+                !response_bytes(response)
+                    .await
+                    .windows(marker.len())
+                    .any(|bytes| bytes == marker),
+                "{path}"
+            );
+        }
+        let normal_file = app
+            .oneshot(
+                request(Method::GET, "/assets/app.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(normal_file.status(), StatusCode::OK);
+    }
+    #[cfg(windows)]
+    fs::remove_dir(web.join("linked-assets")).unwrap();
 }
 
 #[tokio::test]
@@ -1990,6 +1528,40 @@ async fn sse_catches_up_with_full_envelope_and_multi_page() {
 }
 
 #[tokio::test]
+async fn live_revision_gap_recovers_exact_durable_events() {
+    use axum::response::IntoResponse as _;
+    let context = TestContext::new();
+    let before = context.state.service.list_events(0).await.unwrap();
+    create_task(&context, "first durable event").await;
+    // The live transport has no copy of the first committed revision.
+    let live = context.state.events.subscribe();
+    create_task(&context, "second durable event").await;
+    let mut body = crate::sse::open_sse_stream(
+        context.state.service.clone(),
+        live,
+        before,
+        0,
+        crate::sse::StreamAuthority::new(CancellationToken::new(), CancellationToken::new(), None),
+        context.state.try_acquire_sse().unwrap(),
+        context.state.active_forwarders.clone(),
+    )
+    .into_response()
+    .into_body();
+    for (revision, title) in [(1, "first durable event"), (2, "second durable event")] {
+        let data = tokio::time::timeout(Duration::from_secs(1), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        let frame = std::str::from_utf8(&data).unwrap();
+        assert!(frame.contains(&format!("id: {revision}\n")), "{frame}");
+        assert!(frame.contains(title), "{frame}");
+    }
+}
+
+#[tokio::test]
 async fn dropping_sse_body_without_mutations_releases_forwarder() {
     let context = TestContext::new();
     let response = context.open_sse().await;
@@ -2002,14 +1574,22 @@ async fn dropping_sse_body_without_mutations_releases_forwarder() {
 #[tokio::test]
 async fn repeated_sse_connect_drop_cycles_do_not_leave_forwarders() {
     let context = TestContext::new();
+    let metrics = tokio::runtime::Handle::current().metrics();
+    let baseline = metrics.num_alive_tasks();
     for _ in 0..32 {
         let response = context.open_sse().await;
-        context.wait_until_forwarders(1).await;
-        drop(response);
+        let reminder = open_reminder_sse(&context).await;
+        context.wait_until_forwarders(2).await;
+        drop((response, reminder));
         context.wait_until_forwarders(0).await;
     }
     assert_eq!(context.state.sse_connections.load(Ordering::SeqCst), 0);
     assert_eq!(context.state.active_forwarders.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        metrics.num_alive_tasks(),
+        baseline,
+        "disconnect leaked a stream task"
+    );
 }
 
 #[tokio::test]
@@ -2085,7 +1665,10 @@ async fn backpressured_send_observes_shutdown_without_dropping_receiver() {
         let shutdown = shutdown.clone();
         tokio::spawn(async move {
             let mut last_sent = 0;
-            send_event(&sender, &event, &mut last_sent, &shutdown).await
+            crate::sse::StreamAuthority::new(shutdown, CancellationToken::new(), None)
+                .until_cancelled(send_event(&sender, event, &mut last_sent))
+                .await
+                .unwrap_or(false)
         })
     };
 
@@ -2109,12 +1692,14 @@ fn runtime_metadata_is_private_contains_no_token_and_is_removed() {
     let profile = context.directory.join("profile");
     let address: SocketAddr = "127.0.0.1:4123".parse().unwrap();
     let instance_id = context.state.instance_id().to_owned();
-    let runtime = RuntimeMetadataFile::create(&profile, address, &instance_id).unwrap();
+    let pin = OwnerTransport::generate().unwrap().pin();
+    let runtime = RuntimeMetadataFile::create(&profile, address, &instance_id, pin).unwrap();
     let text = fs::read_to_string(profile.join(RUNTIME_FILE)).unwrap();
     assert!(!text.contains(TOKEN));
     let parsed = RuntimeMetadata::parse(text.as_bytes()).unwrap();
     assert_eq!(parsed.address, address);
     assert_eq!(parsed.instance_id, instance_id);
+    assert_eq!(parsed.owner_key_pin, pin);
     assert_eq!(parsed.version, RUNTIME_METADATA_VERSION);
     drop(runtime);
     assert!(!profile.join(RUNTIME_FILE).exists());
@@ -2122,25 +1707,25 @@ fn runtime_metadata_is_private_contains_no_token_and_is_removed() {
 
 #[test]
 fn runtime_metadata_parse_rejects_unknown_version_and_fields() {
-    let err = RuntimeMetadata::parse(
-        br#"{"version":99,"address":"127.0.0.1:1","pid":1,"instance_id":"abc"}"#,
-    )
-    .unwrap_err();
+    let mut metadata = serde_json::json!({
+        "version": 99, "address": "127.0.0.1:1", "pid": 1, "instance_id": "abc",
+        "owner_key_pin": OwnerKeyPin([0; 32]),
+    });
+    let parse = |value: &Value| RuntimeMetadata::parse(&serde_json::to_vec(value).unwrap());
+    let err = parse(&metadata).unwrap_err();
     assert!(matches!(
         err,
         RuntimeMetadataError::UnsupportedVersion { found: 99 }
     ));
 
-    let err = RuntimeMetadata::parse(
-        br#"{"version":1,"address":"127.0.0.1:1","pid":1,"instance_id":"abc","extra":true}"#,
-    )
-    .unwrap_err();
+    metadata["version"] = RUNTIME_METADATA_VERSION.into();
+    metadata["extra"] = true.into();
+    let err = parse(&metadata).unwrap_err();
     assert!(matches!(err, RuntimeMetadataError::Json(_)));
 
-    let err = RuntimeMetadata::parse(
-        br#"{"version":1,"address":"127.0.0.1:1","pid":1,"instance_id":""}"#,
-    )
-    .unwrap_err();
+    metadata.as_object_mut().unwrap().remove("extra");
+    metadata["instance_id"] = "".into();
+    let err = parse(&metadata).unwrap_err();
     assert!(matches!(err, RuntimeMetadataError::EmptyInstanceId));
 }
 
@@ -2921,35 +2506,102 @@ async fn reminder_coordinator_notification_bypasses_overdue_throttle() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn reminder_coordinator_sleeps_until_future_eligibility() {
+async fn reminder_coordinator_resamples_civil_time_after_backward_and_forward_steps() {
     let context = TestContext::new();
     let mut wakes = context.state.reminder_wakes.subscribe();
-    assert!(context.state.start_reminder_coordinator());
-    tokio::task::yield_now().await;
-
     let created = create_task(&context, "future-wake").await;
     let id = task_id_from(&created);
     let future = Timestamp::now()
-        .checked_add(Duration::from_secs(60))
-        .unwrap()
-        .to_string();
+        .checked_add(Duration::from_secs(3600))
+        .unwrap();
     assert_eq!(
-        reschedule(&context, id, &future, None).await.status(),
+        reschedule(&context, id, &future.to_string(), None)
+            .await
+            .status(),
         StatusCode::OK
     );
-    // Let the coordinator observe the future wake and arm its sleep.
-    tokio::task::yield_now().await;
-    tokio::task::yield_now().await;
+    let mut civil_time = [
+        future.checked_sub(Duration::from_secs(1)).unwrap(),
+        future.checked_sub(Duration::from_secs(3600)).unwrap(),
+        future,
+    ]
+    .into_iter();
+    let (sampled, mut samples) = mpsc::unbounded_channel();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(crate::reminder_wake::run_with_clock(
+        context.state.service.clone(),
+        context.state.reminder_wakes.clone(),
+        shutdown.clone(),
+        move || {
+            sampled.send(tokio::time::Instant::now()).unwrap();
+            civil_time.next().unwrap_or(future)
+        },
+    ));
+    let first = samples.recv().await.unwrap();
+    let second = samples.recv().await.unwrap();
+    assert_eq!(second - first, Duration::from_secs(1));
+    assert!(
+        wakes.try_recv().is_err(),
+        "a backwards step must defer the wake"
+    );
+    let third = samples.recv().await.unwrap();
+    assert_eq!(third - second, crate::reminder_wake::CIVIL_TIME_RECHECK);
+    assert_eq!(recv_wake(&mut wakes).await.sequence, 1);
+    shutdown.cancel();
+    task.await.unwrap();
+}
 
-    tokio::time::advance(Duration::from_secs(30)).await;
-    tokio::task::yield_now().await;
-    assert!(wakes.try_recv().is_err(), "must sleep until eligibility");
-
-    tokio::time::advance(Duration::from_secs(120)).await;
-    let wake = recv_wake(&mut wakes).await;
-    assert_eq!(wake.sequence, 1);
-
-    context.state.stop_reminder_coordinator().await;
+#[tokio::test]
+async fn abandoned_committed_reminder_wakes_an_idle_coordinator() {
+    let context = TestContext::new();
+    let created = create_task(&context, "recover reminder publication").await;
+    let task = TaskId::parse(task_id_from(&created)).unwrap();
+    let mut wakes = context.state.reminder_wakes.subscribe();
+    let (idle, sampled) = tokio::sync::oneshot::channel();
+    let mut idle = Some(idle);
+    let shutdown = CancellationToken::new();
+    let coordinator = tokio::spawn(crate::reminder_wake::run_with_clock(
+        context.state.service.clone(),
+        context.state.reminder_wakes.clone(),
+        shutdown.clone(),
+        move || {
+            if let Some(idle) = idle.take() {
+                let _ = idle.send(());
+            }
+            Timestamp::now()
+        },
+    ));
+    sampled.await.unwrap();
+    // Hold the write transaction so the caller can disappear after admission
+    // but before COMMIT. There is no HTTP response handler to wake the scheduler.
+    let mut blocker =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    let lock = blocker
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let mut request = Box::pin(context.state.service.reschedule_reminder(
+        OperationId::new(),
+        task,
+        Timestamp::now(),
+    ));
+    assert!(
+        request
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    drop(request);
+    lock.commit().unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), wakes.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .sequence,
+        1
+    );
+    shutdown.cancel();
+    coordinator.await.unwrap();
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -3064,9 +2716,9 @@ async fn reminder_sse_forwards_live_wake_and_ends_on_shutdown_or_disconnect() {
     drop(body);
     context.wait_until_connections(0).await;
 
-    let response = open_reminder_sse(&context).await;
-    context.wait_until_forwarders(1).await;
-    drop(response);
+    let mut late = open_reminder_sse(&context).await.into_body();
+    assert!(late.frame().await.is_none());
+    drop(late);
     context.wait_until_forwarders(0).await;
     context.wait_until_connections(0).await;
 }
@@ -5159,7 +4811,13 @@ async fn startup_reconciles_pending_rotation_and_retains_exact_retry_receipt() {
     )
     .unwrap();
     let operation_id = OperationId::parse(&Uuid::now_v7().to_string()).unwrap();
-    let issued = state.rotate_token(operation_id).unwrap();
+    let issued = state
+        .rotate_token(
+            RotationAuthority::Fresh(state.current_token()),
+            operation_id,
+        )
+        .await
+        .unwrap();
 
     // Model a crash after receipt fsync but before access-token replacement.
     write_token_atomic(&profile_dir, TOKEN).unwrap();
@@ -5274,6 +4932,8 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
     let hosts = body["hosts"].as_array().unwrap();
     assert!(hosts.iter().any(|h| h == "device.tailnet.ts.net"));
     assert!(hosts.iter().any(|h| h == HOST));
+    assert_eq!(body["custom_hosts"], json!(["device.tailnet.ts.net"]));
+    assert_eq!(body["cli_hosts"], json!([HOST]));
 
     let file =
         fs::read_to_string(context.directory.join("profile").join("allowed-hosts.json")).unwrap();
@@ -5288,6 +4948,38 @@ async fn host_allowlist_persists_and_rejects_invalid_entries() {
         )
         .await;
     assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(json(listed).await, body);
+    let restarted = ServerState::new(
+        context._owner.repository(),
+        TOKEN.to_owned(),
+        [HOST.to_owned()],
+        context.directory.join("profile"),
+    )
+    .unwrap();
+    let app = router(restarted, context.directory.join("web"));
+    let listed = app
+        .clone()
+        .oneshot(
+            authenticated(Method::GET, "/api/v1/hosts")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json(listed).await, body);
+    let removed = app
+        .oneshot(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":[]}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        json(removed).await,
+        json!({"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
+    );
 }
 
 #[tokio::test]
@@ -5350,6 +5042,9 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
 
 // ── Phase 5 Wave 1: automation credentials and route authorization ─────────
 
+#[path = "tests_api/stream_authority.rs"]
+mod stream_authority;
+
 fn bearer(method: Method, uri: &str, token: &str) -> axum::http::request::Builder {
     request(method, uri).header(header::AUTHORIZATION, format!("Bearer {token}"))
 }
@@ -5388,7 +5083,7 @@ async fn create_automation_via_api(
 
 #[tokio::test]
 async fn automation_credential_create_list_revoke_idempotent_and_secret() {
-    let context = TestContext::new();
+    let mut context = TestContext::new();
     let (id, token, _) = create_automation_via_api(&context, &["read"]).await;
 
     // Idempotent exact replay (same id/label/scopes/token).
@@ -5466,6 +5161,20 @@ async fn automation_credential_create_list_revoke_idempotent_and_secret() {
         )
         .await;
     assert_eq!(revoked_again.status(), StatusCode::NO_CONTENT);
+
+    let directory = context.directory.clone();
+    context.preserve_directory = true;
+    drop(context);
+    let context = reopen_test_context(directory);
+    let delayed = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(delayed.status(), StatusCode::CONFLICT);
 
     let denied = context
         .request(
@@ -5719,7 +5428,6 @@ async fn authorization_rejects_before_oversized_body_and_maintenance() {
         json(during_maintenance).await["error"]["code"],
         "insufficient_scope"
     );
-    context.state.maintenance().leave_maintenance();
 }
 
 #[tokio::test]
@@ -5751,269 +5459,6 @@ async fn malformed_automation_credentials_fail_closed_at_startup() {
 }
 
 // ── Phase 6 Wave 3c/3e: operator AI configuration and basic chat ───────────
-
-async fn configure_loopback_ai_session(context: &TestContext, address: SocketAddr) -> String {
-    let config = json!({
-        "ai": {
-            "enabled": true,
-            "provider": "ollama",
-            "model": "fixture-model",
-            "base_url": format!("http://{address}/v1"),
-            "custom_instructions": "Answer briefly.",
-            "daily_briefing_enabled": false,
-            "default_energy": null,
-            "auto_send": false,
-            "smart_endpoint": false
-        },
-        "voice": default_voice_config()
-    });
-    let configured = context
-        .request(
-            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(config.to_string()))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(configured.status(), StatusCode::OK);
-    let created = context
-        .request(
-            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"title":"Chat fixture"}).to_string()))
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    json(created).await["session"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-async fn seed_ai_response_preflight(
-    context: &TestContext,
-    session_id: junban_domain::AiSessionId,
-    identity: crate::ai_identity::AiResponseIdentity,
-    stage: u8,
-) {
-    context
-        .state
-        .service
-        .upsert_ai_message(
-            identity.user_message_operation_id,
-            junban_app::UpsertAiMessageRequest {
-                message_id: identity.user_message_id,
-                session_id,
-                turn_id: identity.turn_id,
-                role: junban_domain::AiMessageRole::User,
-                status: junban_domain::AiMessageStatus::Completed,
-                content: junban_domain::AiMessageContent::text("Recover me").unwrap(),
-            },
-        )
-        .await
-        .unwrap();
-    if stage >= 2 {
-        context
-            .state
-            .service
-            .upsert_ai_message(
-                identity.assistant_start_operation_id,
-                junban_app::UpsertAiMessageRequest {
-                    message_id: identity.assistant_message_id,
-                    session_id,
-                    turn_id: identity.turn_id,
-                    role: junban_domain::AiMessageRole::Assistant,
-                    status: junban_domain::AiMessageStatus::Streaming,
-                    content: junban_domain::AiMessageContent::text("").unwrap(),
-                },
-            )
-            .await
-            .unwrap();
-    }
-    if stage >= 3 {
-        let now = Timestamp::now();
-        context
-            .state
-            .service
-            .upsert_ai_run_state(
-                identity.running_run_operation_id,
-                junban_app::UpsertAiRunStateRequest {
-                    state: junban_domain::AiRunState {
-                        run_id: identity.run_id,
-                        session_id,
-                        turn_id: identity.turn_id,
-                        assistant_message_id: identity.assistant_message_id,
-                        generation: 1,
-                        state: junban_domain::AiRunPhase::Running,
-                        approval_id: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
-                },
-            )
-            .await
-            .unwrap();
-    }
-}
-
-async fn fragmented_chat_fixture(listener: tokio::net::TcpListener, chunks: &[&str]) -> String {
-    let (socket, _) = listener.accept().await.unwrap();
-    fragmented_chat_socket(socket, chunks).await
-}
-
-async fn fragmented_chat_socket(mut socket: tokio::net::TcpStream, chunks: &[&str]) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let mut request = Vec::new();
-    let header_end = loop {
-        let mut bytes = [0_u8; 1024];
-        let read = socket.read(&mut bytes).await.unwrap();
-        assert_ne!(read, 0, "provider request ended before headers");
-        request.extend_from_slice(&bytes[..read]);
-        if let Some(index) = request.windows(4).position(|window| window == b"\r\n\r\n") {
-            break index + 4;
-        }
-    };
-    let headers = String::from_utf8_lossy(&request[..header_end]);
-    let content_length = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().unwrap())
-        })
-        .unwrap();
-    while request.len() < header_end + content_length {
-        let mut bytes = [0_u8; 1024];
-        let read = socket.read(&mut bytes).await.unwrap();
-        assert_ne!(read, 0, "provider request ended before body");
-        request.extend_from_slice(&bytes[..read]);
-    }
-
-    let body = chunks.concat();
-    let response_headers = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-        body.len()
-    );
-    socket.write_all(response_headers.as_bytes()).await.unwrap();
-    'chunks: for chunk in chunks {
-        for fragment in chunk.as_bytes().chunks(3) {
-            if socket.write_all(fragment).await.is_err() {
-                break 'chunks;
-            }
-            tokio::task::yield_now().await;
-        }
-    }
-    let _ = socket.shutdown().await;
-    String::from_utf8(request[header_end..header_end + content_length].to_vec()).unwrap()
-}
-
-fn ai_sse_envelopes(bytes: &[u8]) -> Vec<Value> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .filter_map(|line| line.strip_prefix("data: "))
-        .map(|data| serde_json::from_str(data).unwrap())
-        .collect()
-}
-
-async fn exact_auto_schedule_apply_fixture(context: &TestContext) -> (String, String) {
-    let settings = context.state.service.get_settings().await.unwrap();
-    let date = jiff::ZonedDateTime::now().date().to_string();
-    create_task_payload(
-        context,
-        json!({
-            "title": "Auto-schedule fixture",
-            "due_date": date,
-            "estimated_minutes": 30,
-        }),
-    )
-    .await;
-    let (preview_action, _) = crate::ai_tool_registry::validate_tool_call(
-        "auto_schedule_day",
-        &json!({"date": date}).to_string(),
-    )
-    .unwrap();
-    let execution_context = crate::ai_tool_executor::ToolExecContext::with_confirmed_settings(
-        jiff::ZonedDateTime::now(),
-        &settings,
-    );
-    let preview = crate::ai_tool_executor::execute_tool(
-        &context.state.service,
-        &preview_action,
-        &execution_context,
-        None,
-    )
-    .await;
-    assert_eq!(
-        preview.outcome,
-        crate::ai_tool_registry::ToolOutcome::Success
-    );
-    assert_eq!(preview.data["preview_only"], true);
-    assert_eq!(preview.data["apply_supported"], true);
-    assert!(
-        !preview.data["proposed_blocks"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    let apply = json!({
-        "date": preview.data["date"].clone(),
-        "blocks": preview.data["proposed_blocks"].clone(),
-    });
-    let (_, canonical_apply) =
-        crate::ai_tool_registry::validate_tool_call("apply_auto_schedule_day", &apply.to_string())
-            .unwrap();
-    (date, canonical_apply)
-}
-
-fn provider_tool_frame(call_id: &str, name: &str, canonical_arguments: &str) -> String {
-    format!(
-        "data: {}\n\n",
-        json!({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": call_id,
-                        "function": {
-                            "name": name,
-                            "arguments": canonical_arguments,
-                        },
-                    }],
-                },
-                "finish_reason": "tool_calls",
-            }],
-        })
-    )
-}
-
-async fn blocking_chat_fixture(
-    listener: tokio::net::TcpListener,
-    ready: tokio::sync::oneshot::Sender<()>,
-    release: tokio::sync::oneshot::Receiver<()>,
-) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let (mut socket, _) = listener.accept().await.unwrap();
-    let mut request = Vec::new();
-    loop {
-        let mut bytes = [0_u8; 1024];
-        let read = socket.read(&mut bytes).await.unwrap();
-        assert_ne!(read, 0);
-        request.extend_from_slice(&bytes[..read]);
-        if request.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
-    }
-    socket
-        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
-        .await
-        .unwrap();
-    socket.flush().await.unwrap();
-    ready.send(()).unwrap();
-    let _ = release.await;
-}
 
 #[tokio::test]
 async fn ai_response_empty_unknown_and_oversized_context_reject_before_mutation() {
@@ -6844,7 +6289,9 @@ async fn ai_response_rejects_fragmented_credential_reflection_before_emission_or
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"kind":"api_key", "secret":SECRET}).to_string(),
+                confirmed_credential(&context, "ai_provider", "api_key", SECRET)
+                    .await
+                    .to_string(),
             ))
             .unwrap(),
         )
@@ -6897,7 +6344,7 @@ async fn ai_response_rejects_fragmented_credential_reflection_before_emission_or
         .await
         .unwrap();
     assert_eq!(assistant.status, junban_domain::AiMessageStatus::Failed);
-    assert_eq!(assistant.content.text, "prefix credential-");
+    assert_eq!(assistant.content.text, "prefix ");
     assert!(!assistant.content.text.contains(SECRET));
     for name in ["junban.sqlite3", "junban.sqlite3-wal", "junban.sqlite3-shm"] {
         let path = context.directory.join("profile").join(name);
@@ -6913,6 +6360,33 @@ async fn ai_response_rejects_fragmented_credential_reflection_before_emission_or
         )
         .await;
     assert!(!String::from_utf8_lossy(&response_bytes(diagnostics).await).contains(SECRET));
+}
+
+/// Test clients bind a new credential only to the destination they just read.
+async fn confirmed_credential(
+    context: &TestContext,
+    target: &str,
+    kind: &str,
+    secret: &str,
+) -> Value {
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let config = json(response).await;
+    let expected = match target {
+        "ai_provider" => {
+            json!({"target":target,"provider":config["ai"]["provider"],"base_url":config["ai"]["base_url"]})
+        }
+        "voice_stt" => json!({"target":target,"provider":config["voice"]["stt_provider"]}),
+        "voice_tts" => json!({"target":target,"provider":config["voice"]["tts_provider"]}),
+        _ => panic!("unknown credential target"),
+    };
+    json!({"kind":kind, "secret":secret, "expected_destination":expected})
 }
 
 fn default_voice_config() -> Value {
@@ -7069,7 +6543,7 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
     assert_eq!(initially_configured.status(), StatusCode::OK);
 
     let credential_operation = Uuid::now_v7().to_string();
-    let credential_body = json!({"kind": "api_key", "secret": SECRET});
+    let credential_body = confirmed_credential(&context, "ai_provider", "api_key", SECRET).await;
     let credential = context
         .request(
             operation_header_key(
@@ -7314,7 +6788,9 @@ async fn voice_credential_targets_bind_and_clear_presence_only_metadata() {
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({"kind":kind, "secret":marker}).to_string(),
+                    confirmed_credential(&context, target, kind, &marker)
+                        .await
+                        .to_string(),
                 ))
                 .unwrap(),
             )
@@ -7394,7 +6870,9 @@ async fn bound_ai_credential_blocks_every_authority_transition_before_drain_or_n
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({"kind":"api_key", "secret":MARKER}).to_string(),
+                    confirmed_credential(&context, "ai_provider", "api_key", MARKER)
+                        .await
+                        .to_string(),
                 ))
                 .unwrap(),
             )
@@ -7507,7 +6985,9 @@ async fn bound_ai_credential_blocks_every_authority_transition_before_drain_or_n
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({"kind":"bearer", "secret":MARKER}).to_string(),
+                    confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                        .await
+                        .to_string(),
                 ))
                 .unwrap(),
             )
@@ -7596,8 +7076,14 @@ async fn bound_speech_credentials_block_provider_changes_before_drain() {
                     ))
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
-                        json!({"kind":kind, "secret":format!("{target}-authority-marker")})
-                            .to_string(),
+                        confirmed_credential(
+                            &context,
+                            target,
+                            kind,
+                            &format!("{target}-authority-marker")
+                        )
+                        .await
+                        .to_string(),
                     ))
                     .unwrap(),
                 )
@@ -7652,7 +7138,9 @@ async fn credential_put_for_none_authority_rejects_before_drain_or_secret_public
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"kind":"bearer", "secret":MARKER}).to_string(),
+                confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                    .await
+                    .to_string(),
             ))
             .unwrap(),
         )
@@ -7708,7 +7196,9 @@ async fn credential_put_for_none_authority_rejects_before_drain_or_secret_public
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"kind":"bearer", "secret":MARKER}).to_string(),
+                confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                    .await
+                    .to_string(),
             ))
             .unwrap(),
         )
@@ -7782,7 +7272,9 @@ async fn reflected_discovery_credential_is_rejected_without_response_leak() {
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({"kind":"bearer", "secret":MARKER}).to_string(),
+                    confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                        .await
+                        .to_string(),
                 ))
                 .unwrap(),
             )
@@ -8038,72 +7530,6 @@ async fn cancelled_handler_during_drain_cannot_strand_temporary_lifecycle() {
 }
 
 #[tokio::test]
-async fn restore_waits_for_owned_reconfigure_commit_then_permanently_drains() {
-    let context = TestContext::new();
-    let backup = response_bytes(
-        context
-            .request(
-                authenticated(Method::GET, "/api/v1/backup")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await,
-    )
-    .await;
-    let body = json!({
-        "ai": {
-            "enabled": true,
-            "provider": "ollama",
-            "model": "restore-overlap",
-            "base_url": "http://127.0.0.1:11434/v1",
-            "custom_instructions": "",
-            "daily_briefing_enabled": false,
-            "default_energy": null,
-            "auto_send": false,
-            "smart_endpoint": false
-        },
-        "voice": default_voice_config()
-    });
-    context.state.ai_reconfigure_test_gate.arm();
-    let app = context.app.clone();
-    let config_request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let config = tokio::spawn(async move { app.oneshot(config_request).await.unwrap() });
-    context.state.ai_reconfigure_test_gate.wait_reached().await;
-
-    let app = context.app.clone();
-    let restore = tokio::spawn(async move {
-        app.oneshot(
-            authenticated(Method::POST, "/api/v1/backup/restore")
-                .header(header::CONTENT_TYPE, "application/octet-stream")
-                .body(Body::from(backup))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-    });
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !context.state.maintenance().restart_required() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("restore entered maintenance");
-    assert!(!restore.is_finished());
-    assert!(!config.is_finished());
-    assert!(!context.state.ai_runtime().is_accepting());
-
-    context.state.ai_reconfigure_test_gate.release();
-    assert_eq!(config.await.unwrap().status(), StatusCode::OK);
-    assert_eq!(restore.await.unwrap().status(), StatusCode::OK);
-    assert!(!context.state.ai_runtime().is_accepting());
-    assert!(!context.state.ai_runtime().has_runtime());
-    assert!(context.state.maintenance().restart_required());
-}
-
-#[tokio::test]
 async fn shutdown_invalidates_inflight_epoch_after_commit_and_never_resumes() {
     let context = TestContext::new();
     let body = json!({
@@ -8195,7 +7621,9 @@ async fn ai_reconfigure_timeout_leaves_database_and_secret_file_unchanged() {
     ))
     .header(header::CONTENT_TYPE, "application/json")
     .body(Body::from(
-        json!({"kind":"api_key", "secret":SECRET}).to_string(),
+        confirmed_credential(&context, "ai_provider", "api_key", SECRET)
+            .await
+            .to_string(),
     ))
     .unwrap();
     let pending = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
@@ -8250,7 +7678,11 @@ async fn malformed_and_oversize_ai_credentials_never_publish_secret() {
                 "/api/v1/ai/credentials/ai_provider",
             ))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"kind":"api_key","secret":"has\ncontrol"}"#))
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "api_key", "has\ncontrol")
+                    .await
+                    .to_string(),
+            ))
             .unwrap(),
         )
         .await;
@@ -8266,7 +7698,9 @@ async fn malformed_and_oversize_ai_credentials_never_publish_secret() {
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"kind":"api_key", "secret":oversized_secret}).to_string(),
+                confirmed_credential(&context, "ai_provider", "api_key", &oversized_secret)
+                    .await
+                    .to_string(),
             ))
             .unwrap(),
         )
@@ -9220,52 +8654,34 @@ fn install_test_plugin_host_sibling() {
 
 #[cfg(all(feature = "plugin-sdk", unix))]
 async fn install_enabled_pomodoro_plugin(context: &TestContext) -> u64 {
-    use junban_app::{
-        PluginInstallSource, PluginPackageAdmission, StagedFile, TrustPublisherRequest,
-    };
-
     install_test_plugin_host_sibling();
-    let package = include_bytes!(
-        "../../../plugins/registry/sha256/829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b.jbp"
-    );
-    let public_key = *include_bytes!("../../../plugins/registry/publisher-public-key.bin");
-    context
-        .state
-        .service
-        .trust_publisher(
-            OperationId::new(),
-            TrustPublisherRequest::new(public_key),
-            Timestamp::now(),
+    let (status, publishers) = get_json(context, "/api/v1/plugins/publishers").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(publishers["publishers"], json!([]));
+    let (status, entry) =
+        get_json(context, "/api/v1/plugins/registry/pomodoro?version=0.1.0").await;
+    assert_eq!(status, StatusCode::OK);
+    let installed = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/registry/pomodoro/install",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "version":entry["version"], "expected_package_sha256":entry["package_sha256"],
+                    "replace_existing":false
+                })
+                .to_string(),
+            ))
+            .unwrap(),
         )
-        .await
-        .unwrap();
-    context
-        .state
-        .service
-        .set_community_plugin_policy(OperationId::new(), true, Timestamp::now())
-        .await
-        .unwrap();
-    let staged_path = context.directory.join("pomodoro.jbp");
-    fs::write(&staged_path, package).unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600)).unwrap();
-    let staged = StagedFile::new(staged_path, u64::try_from(package.len()).unwrap());
-    let admission = PluginPackageAdmission::inspect(staged).unwrap();
-    context
-        .state
-        .service
-        .install_plugin_admission(
-            OperationId::new(),
-            admission,
-            PluginInstallSource::LocalPackage,
-            false,
-            false,
-            Timestamp::now(),
-        )
-        .await
-        .unwrap();
+        .await;
+    assert_eq!(installed.status(), StatusCode::OK);
 
     let (_, plugin) = get_json(context, "/api/v1/plugins/pomodoro").await;
+    assert_eq!(plugin["provenance"], "bundled");
     let package_generation = plugin["package_generation"].as_u64().unwrap();
     let grants = context
         .request(
@@ -9300,6 +8716,48 @@ async fn install_enabled_pomodoro_plugin(context: &TestContext) -> u64 {
     let (_, plugin) = get_json(context, "/api/v1/plugins/pomodoro").await;
     assert_eq!(plugin["runtime_state"], "active");
     package_generation
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+#[tokio::test]
+async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
+    let context = TestContext::new();
+    install_enabled_pomodoro_plugin(&context).await;
+    context.state.shutdown_plugin_runtime().await;
+    // Reopen-shaped persisted state: a prior activation failed and its
+    // deadline elapsed with no clients and no more task mutations.
+    let due = Timestamp::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap();
+    let connection =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE plugins SET runtime_state = 'degraded', failure_count = 1,
+         last_error_code = 'timeout', next_retry_at = ?1 WHERE plugin_id = 'pomodoro'",
+            [due.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let retry = context
+        .state
+        .plugin_runtime
+        .next_reconcile_retry_at()
+        .await
+        .unwrap();
+    assert_eq!(retry, Some(due));
+    let before = context.state.plugin_event_reconciliations();
+    context.state.ensure_plugin_event_worker(retry);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        context.state.wait_for_plugin_event_reconciliation(before),
+    )
+    .await
+    .unwrap();
+    let (_, plugin) = get_json(&context, "/api/v1/plugins/pomodoro").await;
+    assert_eq!(plugin["runtime_state"], "active");
+    assert!(plugin["next_retry_at"].is_null());
+    context.state.shutdown_plugin_runtime().await;
 }
 
 #[cfg(all(feature = "plugin-sdk", unix))]
@@ -9519,6 +8977,23 @@ async fn plugin_command_api_rejects_stale_contribution_fences_before_dispatch() 
             "stale_plugin_authority"
         );
     }
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn core_requests_run_while_plugin_startup_is_pending() {
+    let context = TestContext::new();
+    let gate = context.state.plugin_reconfigure.lock().await;
+    let startup = context.state.spawn_plugin_startup();
+    let created = create_task(&context, "core remains available").await;
+    assert_eq!(
+        created["event"]["snapshot"]["task"]["title"],
+        "core remains available"
+    );
+    assert!(!startup.is_finished());
+    drop(gate);
+    startup.await.unwrap();
+    context.state.shutdown_plugin_runtime().await;
 }
 
 #[cfg(feature = "plugin-sdk")]
@@ -9783,6 +9258,38 @@ async fn bundled_registry_install_uses_private_staging_and_uninstall_removes_pac
     let install_status = install.status();
     let install_body = json(install).await;
     assert_eq!(install_status, StatusCode::OK, "{install_body}");
+    let schema: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schemas = &schema["components"]["schemas"];
+    let event = &install_body["event"];
+    let tag = &event["primary"]["resource_type"];
+    assert_eq!(tag, "plugin");
+    assert!(
+        schemas["ResourceTypeDto"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(tag)
+    );
+    let snapshot = &event["snapshot"];
+    let plugin_variant = schemas["ResourceSnapshotDto"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|variant| {
+            variant["properties"]["resource_type"]["enum"][0] == snapshot["resource_type"]
+        })
+        .expect("actual plugin snapshot tag is in the public contract");
+    assert_eq!(
+        plugin_variant["properties"]["plugin"]["$ref"],
+        "#/components/schemas/PluginSummaryDto"
+    );
+    let summary = &snapshot["plugin"];
+    assert_eq!(summary["plugin_id"], "automation");
+    for key in schemas["PluginSummaryDto"]["required"].as_array().unwrap() {
+        assert!(
+            summary.get(key.as_str().unwrap()).is_some(),
+            "missing {key}"
+        );
+    }
 
     let profile = context.directory.join("profile");
     let package = profile

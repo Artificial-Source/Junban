@@ -83,6 +83,7 @@ describe("PluginProvider command authority", () => {
               description: null,
               location: null,
               actions: [],
+              inputs: [],
               package_generation: 12,
               activation_epoch: 6,
               host_session_id: "33333333-3333-4333-8333-333333333333",
@@ -179,7 +180,7 @@ describe("PluginProvider command authority", () => {
         activationEpoch: 6,
         hostSessionId: "33333333-3333-4333-8333-333333333333",
       }),
-    ).rejects.toThrow("plugin contribution is not a command");
+    ).rejects.toThrow("Plugin contribution is not a command.");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

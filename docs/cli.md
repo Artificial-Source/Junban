@@ -22,9 +22,10 @@ Node is not required at runtime.
 
 Discovery rules:
 
-1. Without `--server`, read private `runtime.json`, require loopback, probe `/api/v1/health`, and match `instance_id` before loading the operator token.
-2. If discovery fails, start one in-process API-only owner (`LocalApiOwner`) after acquiring the exclusive profile lock. The owner shuts down when the command exits.
+1. Without `--server`, read the TLS key pin and operator token from the same verified, current-user-owned profile directory. Linked authority files and directories writable by other users are rejected. Verify the pinned loopback key on every connection before sending the token. A matching public health response alone is not proof of ownership.
+2. If no owner is available, start one in-process API-only owner (`LocalApiOwner`) only after acquiring the exclusive profile lock. It shuts down when the command exits. A failed identity check never falls back to sending the operator token over unverified HTTP.
 3. Explicit `--server` never uses the operator token. It requires a credential file, rejects URL userinfo/fragments, requires HTTPS off-loopback, and never follows redirects.
+4. Supplying a credential file via the flag or environment without `--server` is an error; it never selects the operator token.
 
 ## Catalog discovery
 
@@ -47,6 +48,8 @@ Each tool has a stable OpenAPI operation-id name, description, self-contained in
 
 Export and backup tools use HTTP reads but are catalogued as destructive mutations because they write a local artifact and can replace it when overwrite is explicitly enabled. Their output is owner-private, streamed to a same-directory temporary file, and atomically published.
 
+Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or semicolon in a name round-trips. Older `tags` columns retain their delimiter rules. Native Markdown exports start with `<!-- junban_tasks: markdown v2 -->` to distinguish indented multiline descriptions from ordinary unmarked Markdown. Keep the header when reimporting an export. Both LF and CRLF documents are supported; the header's line ending determines the separator for description blocks. Neither format is a complete profile backup.
+
 ## Ergonomic commands
 
 All of these reduce to the shared catalog/session:
@@ -66,6 +69,8 @@ All of these reduce to the shared catalog/session:
 | `server diagnostics get\|clear`                                                             | Operator diagnostics ring                           |
 | `server maintenance`                                                                        | Maintenance/restart status                          |
 | `server recovery status`                                                                    | Recovery-mode probe                                 |
+
+`server hosts get` distinguishes the effective allowlist (`hosts`), listener/command-line authorities (`cli_hosts`), and editable hostnames (`custom_hosts`). `server hosts set` replaces **only** the custom list. Enter hostnames, not URLs or `host:port` values; listener authorities stay effective without being copied into that list.
 
 Examples:
 
@@ -91,7 +96,9 @@ Human mutations print one compact receipt with the event, exact resource ID, rev
 - Error fields may include `request_id`, `retryable`, and `details` when the server provided them.
 - Exit codes: `0` success, `1` runtime, `2` usage, `3` busy, `4` auth.
 
-Raw backup/export bytes never mix with JSON stdout. Download tools require an `output_path` (or `--output`) and refuse overwrite unless `overwrite=true` / `--overwrite`.
+Raw backup/export bytes never mix with JSON stdout. Download tools require an `output_path` (or `--output`) and refuse overwrite unless `overwrite=true` / `--overwrite`. Export, backup and restore paths passed through the JSON tool interface must be valid UTF-8. The CLI rejects an unrepresentable path before opening a session; it never substitutes a different filename.
+
+If publication succeeds but the directory cannot be synced, `output_durability_uncertain` means the new file may already be visible. Inspect the destination rather than blindly repeating the command with `--overwrite`.
 
 ## IDs, dates, and instants
 
@@ -111,7 +118,7 @@ Non-interactive only. No browser or native prompts.
 | rotate operator token        | `--confirm rotate-token` |
 | revoke automation credential | `--confirm revoke`       |
 
-Generic `tool call` uses the same `confirm` field inside JSON input when the catalog marks the tool destructive. Bulk task calls require `confirm:"delete"` only when `action.type` is `delete`; the confirmation field is removed before the HTTP request.
+Generic `tool call` uses the same `confirm` field inside JSON input when the catalog requires it. Bulk task deletion and the delete variant of time-block replanning require `confirm:"delete"`; ordinary moves do not. The wrapper consumes the confirmation before sending the HTTP request. `reschedule_reminder` sets the first reminder or replaces an existing one; it does not require changing the task's due date.
 
 ## Credentials
 
@@ -129,7 +136,12 @@ junban --server https://junban.example --credential-file ./agent.token --json ta
 
 ## Operator rotation, restore, and restart
 
-`server rotate-token` reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same `--write-token` path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
+`server rotate-token` requires a UTF-8 `--write-token` path. An unrepresentable path is rejected before opening a session or changing the credential. The command reserves the owner-private destination and persists its operation ID before contacting the server. If the result is ambiguous or the final token write fails, rerun the same command with the same path; Junban replays the durable receipt and writes the exact issued token. Do not delete the empty reservation or its adjacent pending-state file while recovery is pending.
+
+- `token_path_durability_uncertain` during `auth create`: the private name may be present; no server registration was attempted.
+- `token_rotation_durability_uncertain`: resume using the same output path.
+- `token_rotation_cleanup_failed`: retry with that same path to finish cleanup.
+- `token_rotation_cleanup_durability_uncertain`: use the token already saved; do not initiate a new rotation just to clear the warning.
 
 `data restore` is operator-only, never auto-retried, and returns `restart_required: true` on success. If it returns `restore_outcome_unknown`, do not repeat it blindly: restart Junban and inspect maintenance/recovery status first. After a successful restore, restart the owning server/process before normal traffic.
 

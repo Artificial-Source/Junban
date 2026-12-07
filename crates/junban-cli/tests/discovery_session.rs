@@ -15,7 +15,8 @@ use junban_cli::{
     Session, SessionMode, TargetOptions, collect_status, discovery::validate_explicit_server,
 };
 use junban_server::{
-    LocalApiOwner, RUNTIME_FILE, RUNTIME_METADATA_VERSION, RuntimeMetadata, TOKEN_FILE,
+    LocalApiOwner, OwnerKeyPin, OwnerTransport, RUNTIME_FILE, RUNTIME_METADATA_VERSION,
+    RuntimeMetadata, RuntimeMetadataFile, TOKEN_FILE,
 };
 use junban_storage::ProfileOwner;
 use serde_json::json;
@@ -33,8 +34,9 @@ fn unique_temp(label: &str) -> PathBuf {
 }
 
 fn write_token(profile: &std::path::Path, token: &str) {
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{token}\n")).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(&profile.join(TOKEN_FILE), format!("{token}\n").as_bytes())
+        .unwrap();
 }
 
 fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &str) {
@@ -43,10 +45,11 @@ fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &s
         address,
         pid: 1,
         instance_id: instance_id.to_owned(),
+        owner_key_pin: OwnerKeyPin([0; 32]),
     };
-    fs::write(
-        profile.join(RUNTIME_FILE),
-        serde_json::to_vec_pretty(&metadata).unwrap(),
+    junban_storage::write_private_file(
+        &profile.join(RUNTIME_FILE),
+        &serde_json::to_vec_pretty(&metadata).unwrap(),
     )
     .unwrap();
 }
@@ -76,6 +79,70 @@ async fn temporary_owner_status_releases_lock() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn untrusted_profile_or_linked_metadata_never_falls_back_to_local_owner() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let root = unique_temp("untrusted-profile");
+    let profile = root.join("profile");
+    junban_storage::ensure_private_dir(&profile).unwrap();
+    let address = "127.0.0.1:1".parse().unwrap();
+    write_runtime(&profile, address, "inert-profile");
+    fs::set_permissions(&profile, fs::Permissions::from_mode(0o770)).unwrap();
+
+    for linked in [false, true] {
+        if linked {
+            fs::set_permissions(&profile, fs::Permissions::from_mode(0o700)).unwrap();
+            let inert = root.join("inert.json");
+            fs::rename(profile.join(RUNTIME_FILE), &inert).unwrap();
+            symlink(inert, profile.join(RUNTIME_FILE)).unwrap();
+        }
+        let error = Session::connect(TargetOptions {
+            profile_dir: profile.clone(),
+            server: None,
+            credential_file: None,
+        })
+        .await
+        .err()
+        .expect("discovery must fail closed");
+        assert_eq!(error.code(), "profile_authority_unverified");
+        if !linked {
+            let message = error.to_string();
+            assert!(
+                message.contains(profile.to_str().unwrap()) && message.contains("chmod 700"),
+                "{message}"
+            );
+        }
+        assert!(!profile.join(TOKEN_FILE).exists());
+        assert!(!profile.join("junban.sqlite3").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn unprotected_windows_profile_never_falls_back_to_local_owner() {
+    let root = unique_temp("unprotected-profile");
+    let profile = root.join("profile");
+    // Ordinary creation inherits the parent ACL; it does not protect the DACL.
+    fs::create_dir_all(&profile).unwrap();
+    write_runtime(&profile, "127.0.0.1:1".parse().unwrap(), "inert-profile");
+
+    let error = Session::connect(TargetOptions {
+        profile_dir: profile.clone(),
+        server: None,
+        credential_file: None,
+    })
+    .await
+    .err()
+    .expect("discovery must fail closed on the unprotected DACL");
+    assert_eq!(error.code(), "profile_authority_unverified");
+    assert!(!profile.join(TOKEN_FILE).exists());
+    assert!(!profile.join("junban.sqlite3").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn discovered_owner_does_not_take_second_lock() {
     let root = unique_temp("discover");
@@ -83,7 +150,7 @@ async fn discovered_owner_does_not_take_second_lock() {
     write_token(&profile, &"cd".repeat(32));
     let owner = LocalApiOwner::start(profile.clone()).await.unwrap();
 
-    let session = Session::connect(TargetOptions {
+    let mut session = Session::connect(TargetOptions {
         profile_dir: profile.clone(),
         server: None,
         credential_file: None,
@@ -92,6 +159,13 @@ async fn discovered_owner_does_not_take_second_lock() {
     .unwrap();
     assert_eq!(session.mode(), SessionMode::Discovered);
     assert_eq!(session.instance_id(), Some(owner.instance_id()));
+    assert!(
+        session
+            .principal_capabilities()
+            .await
+            .unwrap()
+            .is_operator()
+    );
     // Original owner still holds the lock exclusively.
     assert!(matches!(
         ProfileOwner::open(&profile),
@@ -129,7 +203,7 @@ async fn stale_metadata_falls_back_to_temporary_owner() {
 }
 
 #[tokio::test]
-async fn instance_mismatch_sends_no_authorization_header() {
+async fn matching_public_health_without_owner_key_never_receives_authorization() {
     let root = unique_temp("mismatch");
     let profile = root.join("profile");
     let token = "11".repeat(32);
@@ -142,7 +216,7 @@ async fn instance_mismatch_sends_no_authorization_header() {
     write_runtime(&profile, address, "metadata-instance");
 
     let server = tokio::spawn(async move {
-        // Handle a few probes; always claim a different instance id.
+        // Knowing the public health response is not a transport credential.
         for _ in 0..8 {
             let Ok((mut socket, _)) = listener.accept().await else {
                 break;
@@ -153,7 +227,7 @@ async fn instance_mismatch_sends_no_authorization_header() {
             if request.to_ascii_lowercase().contains("authorization:") {
                 seen_auth.store(true, Ordering::SeqCst);
             }
-            let body = json!({"status":"ok","instance_id":"other-instance"}).to_string();
+            let body = json!({"status":"ok","instance_id":"metadata-instance"}).to_string();
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -169,9 +243,222 @@ async fn instance_mismatch_sends_no_authorization_header() {
     })
     .await
     .unwrap();
-    // Mismatch must not authorize against the foreign listener; fallback owns locally.
+    // The plaintext fixture is not an owner; fallback takes the real profile lock.
     assert!(!seen_authorization.load(Ordering::SeqCst));
     assert_eq!(session.mode(), SessionMode::TemporaryOwner);
+    session.shutdown().await;
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn every_new_connection_requires_the_discovered_owner_key() {
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, Uri},
+    };
+
+    let root = unique_temp("new-connection-pin");
+    let profile = root.join("profile");
+    write_token(&profile, &"12".repeat(32));
+    // Give each fixture its own listening socket. Duplicating and registering
+    // the same socket twice can leave an outstanding Windows accept attached
+    // to the first Tokio registration.
+    let bind = |address| {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind(address).unwrap();
+        socket.listen(16).unwrap()
+    };
+    let listener = bind("127.0.0.1:0".parse().unwrap());
+    let address = listener.local_addr().unwrap();
+    let start_fixture = |listener, transport: OwnerTransport, headers_seen: Arc<AtomicUsize>| {
+        let router = Router::new().fallback(move |headers: HeaderMap, uri: Uri| {
+            if headers.contains_key("authorization") {
+                headers_seen.fetch_add(1, Ordering::SeqCst);
+            }
+            async move {
+                let body = if uri.path() == "/api/v1/health" {
+                    json!({"status":"ok", "instance_id":"fixture"})
+                } else {
+                    json!({"kind":"operator", "scopes":["read"]})
+                };
+                // Force a new TLS handshake even if the session already has a pool.
+                ([("connection", "close")], Json(body))
+            }
+        });
+        tokio::spawn(transport.serve(listener, router, Default::default()))
+    };
+    let first = OwnerTransport::generate().unwrap();
+    let metadata = RuntimeMetadataFile::create(&profile, address, "fixture", first.pin()).unwrap();
+    let trusted = Arc::new(AtomicUsize::new(0));
+    let first_server = start_fixture(listener, first, trusted.clone());
+    let mut session = Session::connect(TargetOptions {
+        profile_dir: profile.clone(),
+        server: None,
+        credential_file: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(session.mode(), SessionMode::Discovered);
+    assert!(
+        session
+            .principal_capabilities()
+            .await
+            .unwrap()
+            .is_operator()
+    );
+    assert_eq!(trusted.load(Ordering::SeqCst), 1);
+    first_server.abort();
+    assert!(first_server.await.unwrap_err().is_cancelled());
+
+    // Same fixture address and public identity, independently generated key.
+    let unrelated = Arc::new(AtomicUsize::new(0));
+    let replacement = start_fixture(
+        bind(address),
+        OwnerTransport::generate().unwrap(),
+        unrelated.clone(),
+    );
+    assert!(
+        session
+            .principal_capabilities()
+            .await
+            .unwrap()
+            .is_operator()
+    );
+    assert_eq!(session.mode(), SessionMode::TemporaryOwner);
+    assert_eq!(unrelated.load(Ordering::SeqCst), 0);
+    session.shutdown().await;
+    replacement.abort();
+    assert!(replacement.await.unwrap_err().is_cancelled());
+    drop(metadata);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn bounded_session_responses_cover_public_principal_and_exact_registration() {
+    use axum::{
+        Json, Router,
+        body::{Body, Bytes},
+        routing::{get, post},
+    };
+    use serde_json::Value;
+    use std::convert::Infallible;
+
+    const LIMIT: usize = 256 * 1024;
+    fn padded_json(value: Value, size: usize) -> Body {
+        let json = serde_json::to_vec(&value).unwrap();
+        let padding = vec![b' '; size - json.len()];
+        Body::from_stream(futures_util::stream::iter([
+            Ok::<_, Infallible>(Bytes::from(json)),
+            Ok(Bytes::from(padding)),
+        ]))
+    }
+
+    let root = unique_temp("response-limits");
+    write_token(&root, &"ef".repeat(32));
+    let registrations = Arc::new(AtomicUsize::new(0));
+    let ordinary_posts = Arc::new(AtomicUsize::new(0));
+    let count = registrations.clone();
+    let writes = ordinary_posts.clone();
+    let app = Router::new()
+        .route(
+            "/api/v1/health",
+            get(|| async { Json(json!({"status":"ok","instance_id":"fixture"})) }),
+        )
+        .route(
+            "/exact-boundary",
+            get(|| async { padded_json(json!(true), LIMIT) }),
+        )
+        .route(
+            "/too-large",
+            get(|| async { padded_json(json!(true), LIMIT + 1) }),
+        )
+        .route(
+            "/unacknowledged",
+            post(move || {
+                writes.fetch_add(1, Ordering::SeqCst);
+                async { padded_json(json!(true), LIMIT + 1) }
+            }),
+        )
+        .route(
+            "/api/v1/auth/principal",
+            get(|| async { padded_json(json!({"kind":"operator","scopes":["read"]}), LIMIT + 1) }),
+        )
+        .route(
+            "/api/v1/auth/credentials",
+            post(move |Json(request): Json<Value>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    padded_json(
+                        json!({
+                            "id":request["id"],"label":request["label"],"scopes":request["scopes"],
+                            "created_at":"2026-01-01T00:00:00Z",
+                        }),
+                        LIMIT + 1,
+                    )
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut session = Session::connect(TargetOptions {
+        profile_dir: root.clone(),
+        server: Some(format!("http://{address}")),
+        credential_file: Some(root.join(TOKEN_FILE)),
+    })
+    .await
+    .unwrap();
+    assert!(
+        session
+            .get_json_public::<bool>("/exact-boundary")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        session
+            .get_json_public::<bool>("/too-large")
+            .await
+            .unwrap_err()
+            .code(),
+        "response_too_large"
+    );
+    assert_eq!(
+        session.principal_capabilities().await.unwrap_err().code(),
+        "response_too_large"
+    );
+    assert_eq!(
+        session
+            .post_json_authenticated::<bool>("/unacknowledged", &json!({}))
+            .await
+            .unwrap_err()
+            .code(),
+        "response_too_large"
+    );
+    assert_eq!(
+        ordinary_posts.load(Ordering::SeqCst),
+        1,
+        "an ambiguous ordinary write must not be replayed"
+    );
+
+    let token_path = root.join("scoped-token");
+    let err = junban_cli::auth::create_credential(
+        &mut session,
+        "read",
+        &[junban_server::AutomationScope::Read],
+        &token_path,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "credential_create_outcome_unknown");
+    assert_eq!(
+        registrations.load(Ordering::SeqCst),
+        2,
+        "only the bounded exact registration replay is allowed"
+    );
+    assert!(token_path.is_file());
     session.shutdown().await;
     server.abort();
     fs::remove_dir_all(root).unwrap();
@@ -588,10 +875,11 @@ async fn explicit_redirect_target_does_not_forward_authorization() {
 #[test]
 fn runtime_metadata_strict_decode_helpers() {
     let good = json!({
-        "version": 1,
+        "version": RUNTIME_METADATA_VERSION,
         "address": "127.0.0.1:9",
         "pid": 7,
-        "instance_id": "abc"
+        "instance_id": "abc",
+        "owner_key_pin": OwnerKeyPin([0; 32])
     });
     let parsed = RuntimeMetadata::parse(good.to_string().as_bytes()).unwrap();
     assert_eq!(parsed.instance_id, "abc");
@@ -599,7 +887,7 @@ fn runtime_metadata_strict_decode_helpers() {
     assert!(
         RuntimeMetadata::parse(
             json!({
-                "version": 2,
+                "version": 1,
                 "address": "127.0.0.1:9",
                 "pid": 7,
                 "instance_id": "abc"

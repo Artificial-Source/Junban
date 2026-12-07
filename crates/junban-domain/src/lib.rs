@@ -107,13 +107,15 @@ pub use timeblock::{
 };
 pub use transfer::{
     BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_VERSION, BackupError, BackupHeader, BackupManifest,
-    ImportDraft, MAX_BACKUP_MANIFEST_BYTES, MAX_BACKUP_PAYLOAD_BYTES, MAX_TRANSFER_CONTENT_BYTES,
-    TransferApply, TransferError, TransferFormat, TransferPreview, TransferWarning,
-    content_fingerprint, decode_sha256_hex, draft_to_task_fields, export_tasks_csv,
-    export_tasks_csv_with_names, export_tasks_json, export_tasks_markdown, frame_backup_envelope,
-    parse_backup_envelope, parse_csv_transfer, parse_json_transfer, parse_markdown_transfer,
-    parse_todoist_json, preview_transfer, read_backup_header, sha256_bytes, sha256_hex,
-    validate_backup_header, validate_preview_matches_apply, write_backup_header,
+    CSV_TRANSFER_HEADER, ImportDraft, MARKDOWN_TRANSFER_HEADER, MAX_BACKUP_MANIFEST_BYTES,
+    MAX_BACKUP_PAYLOAD_BYTES, MAX_TRANSFER_CONTENT_BYTES, TransferApply, TransferError,
+    TransferFormat, TransferPreview, TransferWarning, content_fingerprint, decode_sha256_hex,
+    draft_to_task_fields, export_tasks_csv, export_tasks_csv_with_names, export_tasks_json,
+    export_tasks_markdown, frame_backup_envelope, parse_backup_envelope, parse_csv_transfer,
+    parse_json_transfer, parse_markdown_transfer, parse_todoist_json, preview_transfer,
+    read_backup_header, sha256_bytes, sha256_hex, validate_backup_header,
+    validate_preview_matches_apply, write_backup_header, write_csv_transfer_task,
+    write_markdown_transfer_task,
 };
 pub use values::{
     ActualMinutes, CommentBody, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor,

@@ -30,7 +30,7 @@ Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `j
 | `junban-app`         | Framework-free task use cases and application-owned repository/event ports                                                                                 |
 | `junban-server`      | Axum composition, HTTP DTO/OpenAPI authority, principal/scope auth, static serving, SSE, and reusable API-only owner runtime                               |
 | `junban-cli`         | Native CLI session, HTTP executor, versioned automation catalog, and human/JSON commands                                                                   |
-| `junban-mcp`         | Native MCP stdio adapter over the CLI session/catalog (Wave 3 completes tools/resources/prompts)                                                           |
+| `junban-mcp`         | Native MCP stdio server exposing tools, resources, and prompts over the CLI session and automation catalog                                                 |
 | `junban-ai`          | Optional lazy chat/speech provider clients (no default-startup construct)                                                                                  |
 | `junban-plugin-sdk`  | Exact WIT, source/runtime manifests, JBP1/JRI1 trust, artifact tooling, capability/dependency inspection, and private protocol contracts; no runtime owner |
 | `junban-plugin-host` | Adjacent on-demand Wasmtime child with selective linking, bounded multi-plugin runtime ownership, typed callbacks, deadlines, and cleanup                  |
@@ -46,13 +46,13 @@ Rules:
 
 ## Runtime ownership
 
-At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable. Private `runtime.json` is a versioned discovery hint (`version`, `address`, `pid`, `instance_id`) and is never authoritative; clients may send a bearer only after an unauthenticated health probe returns the matching `instance_id`. CLI/MCP prefer a verified loopback owner and otherwise start an in-process API-only owner (`LocalApiOwner`) that holds the same lock for exactly their lifetime.
+At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable. Private `runtime.json` records the owner's loopback address, process and instance IDs, format version, and a pin for its per-start TLS key. A CLI/MCP client must authenticate each automatically discovered connection against that pin before it sends a bearer. The public health ID is not authentication. When no owner is available, an in-process API-only owner (`LocalApiOwner`) must acquire the same exclusive lock for the lifetime of the command or session.
 
 Authenticated requests resolve a principal after Host/origin checks: the operator bearer, or a hashed automation credential with exact scopes `read`, `write`, and/or `data`. Route authorization is centralized and runs before body materialization and maintenance admission. Automation credentials live in private `automation-credentials.json` (not SQLite); operator-only routes cover token rotation, hostname policy, credential admin, restore/recovery mutations, diagnostics, and reminder delivery control-plane.
 
 One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) WAL auto-checkpoint bound (below SQLite's 1000-page default) so commit-path checkpoints stay small. There is no pool.
 
-Schema v2 stores complete tasks plus projects, sections, tags, templates, comments, directed relations and saved filters. A single global revision orders task activity and bounded durable events. Each mutation uses one immediate transaction for its complete effect, canonical-request receipt, activity summary, revision and event; bulk and cascade work is capped at 500 affected tasks. The application publishes only the newly committed event returned by storage. Replayed operations return the original bytes and generated IDs exactly; reusing an operation ID for another canonical request conflicts. Supported task operations carry bounded before/post material for conflict-safe undo.
+Tasks, projects, sections, tags, templates, comments, directed relations and saved filters share one workspace. A global revision orders task activity and durable events. A mutation commits its complete effect, canonical-request receipt, activity summary, revision and event together; bulk and cascade work is capped at 500 affected tasks. The SQLite worker signals live subscribers after the successful outer commit and before replying, even if the requester has disconnected. A rollback or an exact replay publishes nothing. Replays return the original bytes and generated IDs; reusing an operation ID for a different canonical request conflicts. Supported task operations retain bounded before/post material for undo.
 
 ## HTTP contract and live updates
 
@@ -60,7 +60,7 @@ Transport DTOs live in `junban-server`, not the domain. Utoipa derives the deter
 
 SSE clients subscribe before durable catch-up. Revision IDs deduplicate queued/live overlap, and a lagged in-process receiver catches up from SQLite again. Catch-up pages are bounded to 100 events and 2 MiB; retained history is bounded to 2,048 events and 64 MiB, with an explicit resync signal when a client falls behind retained history. This makes SQLite—not the broadcast queue—the live-change authority. Each forwarder selects on client disconnect, process shutdown cancellation, and broadcast work so dropped responses and SIGINT/SIGTERM both release the task promptly. Concurrent SSE connections are hard-capped per process.
 
-Reminder delivery adds one process-global Tokio wake coordinator (started only from `main`, cancelled with the same shutdown token) and an authenticated ephemeral `GET /api/v1/reminders/events` stream. The coordinator sleeps until `next_reminder_wake_at`, broadcasts a content-free `reminders_due` signal with a process-local sequence, and recomputes on `Notify` after committed user mutations and successful reminder control-plane routes. Overdue wakes throttle at 30 seconds unless notified. These wakes are not committed task events and never increment the global revision. They share the same 64-connection SSE cap as `/api/v1/events`.
+Reminder delivery uses one process-global Tokio wake coordinator and an authenticated ephemeral `GET /api/v1/reminders/events` stream. When no reminder is scheduled, the coordinator waits for a notification without polling. For a future reminder it resamples civil time at least every 60 seconds, and recomputes on committed mutations or successful reminder control-plane changes. A due reminder broadcasts a content-free `reminders_due` signal with a process-local sequence. Overdue wakes throttle at 30 seconds unless notified. These wakes do not change the global revision. Reminder streams share the same 64-connection cap as `/api/v1/events`.
 
 ## Durable AI response authority
 
@@ -74,7 +74,7 @@ Mutation tools require an approval bound to canonical tool name and arguments be
 
 - `src/` is React/Vite/Tailwind only.
 - Node and pnpm build and test the frontend; they are not shipped runtimes.
-- The production UI is static assets served by the Rust server (Phase 1+).
+- The Rust server serves the production UI from `dist/`. Browser fixtures and voice acceptance run from a separate QA build in `target/qa-web/`, never from the shipped artifact.
 - Components should not import backend, storage, or Node APIs.
 
 ## Plugin architecture

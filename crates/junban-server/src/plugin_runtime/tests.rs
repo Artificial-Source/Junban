@@ -17,7 +17,7 @@ use junban_app::{
     PluginEventCursor, PluginInvocation, PluginInvocationState, PluginInvocationTerminalKind,
     PluginManifestEntry, ResourceRef, ResourceSnapshot, ResyncScope,
 };
-use junban_domain::{Task, TaskId, TaskTitle};
+use junban_domain::{Task, TaskDraft, TaskId, TaskTitle};
 use junban_plugin_sdk::{
     Capability, CommandDeclaration, DataKind, Dependency, EventKind, EventScope, HttpMethod,
     HttpOrigin, HttpScope, Permission, PermissionScope, Publisher, RuntimeManifest, RuntimeProfile,
@@ -346,6 +346,7 @@ fn installed_plugin(
         runtime_state: state,
         granted_capabilities: vec![Capability::Commands],
         dependencies_satisfied: true,
+        policy_eligible: true,
         failure_count: 0,
         last_error_code: None,
         next_retry_at: None,
@@ -1537,6 +1538,17 @@ fn seed_sqlite_active_plugins_with_permissions(
     let mut connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     let transaction = connection.transaction().unwrap();
     let now = "2020-01-01T00:00:00Z";
+    let public_key = ed25519_dalek::SigningKey::from_bytes(&[41; 32])
+        .verifying_key()
+        .to_bytes();
+    let key_id = junban_plugin_sdk::signer_key_id(&public_key).to_string();
+    transaction
+        .execute(
+            "UPDATE plugin_profile_state
+             SET next_package_generation = ?1, updated_at = ?2 WHERE singleton = 1",
+            params![i64::try_from(count).unwrap() + 1, now],
+        )
+        .unwrap();
     let event_epoch: String = transaction
         .query_row(
             "SELECT event_epoch FROM app_state WHERE singleton = 1",
@@ -1549,7 +1561,13 @@ fn seed_sqlite_active_plugins_with_permissions(
             "INSERT INTO plugin_publisher_trust(
                 key_id, public_key, status, trusted_at, revoked_at
              ) VALUES (?1, ?2, 'active', ?3, NULL)",
-            params!["1".repeat(64), vec![0_u8; 32], now],
+            params![key_id, public_key.as_slice(), now],
+        )
+        .unwrap();
+    transaction
+        .execute(
+            "UPDATE plugin_policy SET community_enabled = 1, updated_at = ?1 WHERE singleton = 1",
+            [now],
         )
         .unwrap();
     for index in 0..count {
@@ -1557,6 +1575,7 @@ fn seed_sqlite_active_plugins_with_permissions(
         let generation = u64::try_from(index + 1).unwrap();
         let component = [u8::try_from(generation).unwrap_or(1)];
         let mut manifest = manifest(&id, Vec::new());
+        manifest.publisher.key_id.clone_from(&key_id);
         let command_permission = Permission {
             capability: Capability::Commands,
             scope: PermissionScope::Unscoped(UnscopedPermission {}),
@@ -1564,6 +1583,21 @@ fn seed_sqlite_active_plugins_with_permissions(
         manifest.permissions = std::iter::once(command_permission)
             .chain(extra_permissions.iter().cloned())
             .collect();
+        for permission in &extra_permissions {
+            if let PermissionScope::Events(scope) = &permission.scope {
+                manifest.subscriptions = scope.event_kinds.clone();
+            }
+            if permission.capability == Capability::UiView {
+                manifest.surfaces.push(SurfaceDeclaration {
+                    id: "main".to_owned(),
+                    kind: SurfaceKind::View,
+                    title: "Main".to_owned(),
+                    icon: None,
+                    location: SurfaceLocation::Workspace,
+                    actions: Vec::new(),
+                });
+            }
+        }
         manifest.component_sha256 = Sha256Digest::of(&component).to_string();
         let permission_hash = Sha256Digest::from_bytes(
             permission_set_hash(&manifest.permissions).expect("permission set hash"),
@@ -1582,8 +1616,8 @@ fn seed_sqlite_active_plugins_with_permissions(
                     i64::try_from(generation).unwrap(),
                     Sha256Digest::of(format!("package-{index}").as_bytes()).to_string(),
                     manifest.component_sha256,
-                    "1".repeat(64),
-                    serde_json::to_string(&manifest).unwrap(),
+                    key_id,
+                    String::from_utf8(manifest.canonical_bytes().unwrap()).unwrap(),
                     permission_hash.to_string(),
                     now,
                 ],
@@ -1800,7 +1834,7 @@ fn prune_sqlite_invalidating_event_into_gap(profile_dir: &Path) {
 
 fn sqlite_app_service(owner: &ProfileOwner) -> AppService {
     let sink = BroadcastEventSink::new(16, Arc::new(ReminderWakeHub::new()));
-    junban_app::TaskService::new(Arc::new(owner.repository()), Arc::new(sink))
+    AppService::new(Arc::new(owner.repository()), Arc::new(sink))
 }
 
 fn test_deadlines() -> ProcessDeadlines {
@@ -1934,6 +1968,8 @@ def read_message():
     frame = json.loads(exact(size))
     body_size = frame.get("component_size", frame.get("request_size", frame.get("response_size", 0)))
     body = exact(body_size) if body_size else b""
+    if frame.get("kind") == "resync":
+        frame["resync_request"] = json.loads(body)["val"]["argument"]
     with capture.open("a") as output:
         output.write(json.dumps({"launch": launch, "frame": frame}, separators=(",", ":")) + "\n")
     return frame, body
@@ -1971,6 +2007,14 @@ def outcome_body(kind, request_body=None, mode="success"):
         value = {"tag": "ok", "val": {"values": []}}
     elif kind == "activate" or kind == "deactivate":
         value = {"tag": "ok", "val": None}
+    elif kind == "render_surface" and CFG.get("render_success", False):
+        args = json.loads(request_body)["val"]["argument"]
+        value = {"tag": "ok", "val": {
+            "surface-id": args["surface-id"], "root-index": 0, "nodes": [{
+                "id": "root", "parent-index": None,
+                "content": {"tag": "text", "val": {"text": "Ready", "tone": "neutral", "size": "medium"}},
+            }],
+        }}
     elif kind == "resync":
         request = json.loads(request_body)
         page = request["val"]["argument"]
@@ -2140,10 +2184,14 @@ while True:
         invocations[invocation_id] = frame
         modes = CFG.get("invoke_modes", {})
         mode = modes.get(frame["fence"]["plugin_id"], CFG.get("invoke", "success"))
-        if frame["kind"] == "deactivate":
+        if frame["kind"] == "activate":
+            mode = CFG.get("activate_modes", {}).get(frame["fence"]["plugin_id"], CFG.get("activate", "success"))
+        elif frame["kind"] == "deactivate":
             mode = "settings_callback" if CFG.get("deactivate_callback", False) else CFG.get("deactivate", "success")
         if mode == "guest_error":
             send({"type": "failed", "fence": frame["fence"], "code": "guest_error"})
+        elif mode == "exit":
+            sys.exit(0)
         elif mode in ("callback", "callback_wrong_id", "service_callback", "settings_callback", "http_callback"):
             send_callback(frame, mode)
         elif mode != "hold" and not (mode == "hold_call_service" and frame["kind"] == "call_service"):
@@ -2215,14 +2263,17 @@ async fn wait_active_invocations(
 }
 
 #[cfg(unix)]
-async fn wait_for_captured_frame(fixture: &HostFixture, frame_type: &str) {
+async fn wait_for_captured_frame(fixture: &HostFixture, frame_type: &str, kind: Option<&str>) {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let captured = fs::read(&fixture.capture_file).unwrap_or_default();
             if captured.split(|byte| *byte == b'\n').any(|line| {
                 serde_json::from_slice::<Value>(line)
                     .ok()
-                    .is_some_and(|capture| capture["frame"]["type"] == frame_type)
+                    .is_some_and(|capture| {
+                        let frame = &capture["frame"];
+                        frame["type"] == frame_type && kind.is_none_or(|kind| frame["kind"] == kind)
+                    })
             }) {
                 return;
             }
@@ -2499,6 +2550,7 @@ async fn parent_admission_enforces_four_per_plugin_cycles_and_depth_eight() {
         PluginHostLaunchPolicy::default(),
         callback_adapter,
         Arc::new(AtomicBool::new(false)),
+        broadcast::Sender::new(1),
         receiver,
     );
     actor.lifecycle = PluginRuntimeLifecycle::Running;
@@ -2744,7 +2796,7 @@ async fn stopping_actor_blocks_reconcile_until_the_child_is_reaped() {
 
     let stopping = Arc::clone(&supervisor);
     let stop = tokio::spawn(async move { stopping.shutdown().await });
-    wait_for_captured_frame(&fixture, "shutdown").await;
+    wait_for_captured_frame(&fixture, "shutdown", None).await;
     assert_eq!(
         supervisor.reconcile().await,
         Err(PluginRuntimeError::Closed)
@@ -3083,6 +3135,7 @@ async fn active_event_worker_delivers_subscribed_work_and_skips_cursor_only_work
     );
     let snapshot = result.unwrap();
     assert_eq!(snapshot.admitting_plugins, vec![plugin.plugin_id]);
+    assert_eq!(supervisor.reconcile().await.unwrap(), snapshot);
     {
         let state = service.lock();
         assert_eq!(state.cursor_revision, 2);
@@ -3097,7 +3150,7 @@ async fn active_event_worker_delivers_subscribed_work_and_skips_cursor_only_work
         .filter(|capture| capture["frame"]["type"] == "invoke")
         .filter_map(|capture| capture["frame"]["kind"].as_str().map(str::to_owned))
         .collect();
-    assert_eq!(kinds, ["handle_event"]);
+    assert_eq!(kinds, ["activate", "handle_event"]);
 
     supervisor.shutdown().await.unwrap();
     assert!(process_is_absent(pids.lock().unwrap()[0]));
@@ -3512,6 +3565,7 @@ async fn starting_dependency_waits_without_graph_fencing_after_provider_failure(
         "dependency-local-failure",
         json!({
             "loads": 2,
+            "activate_modes": {"dependency-base": "guest_error"},
             "invoke_modes": {
                 "dependency-base": "guest_error",
                 "dependency-client": "success"
@@ -3569,6 +3623,24 @@ async fn starting_dependency_waits_without_graph_fencing_after_provider_failure(
 }
 
 #[cfg(unix)]
+fn assert_replacement_activates_only_after_resync(frames: &[Value]) {
+    let mut invokes = frames
+        .iter()
+        .rev()
+        .filter(|capture| capture["frame"]["type"] == "invoke");
+    let activation = invokes.next().expect("replacement must activate");
+    assert_eq!(activation["launch"], 1);
+    assert_eq!(activation["frame"]["kind"], "activate");
+    let mut resyncs = 0;
+    for capture in invokes {
+        assert_eq!(capture["launch"], 1);
+        assert_eq!(capture["frame"]["kind"], "resync");
+        resyncs += 1;
+    }
+    assert!(resyncs > 0, "activation must follow resync");
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn sqlite_retention_loss_rotates_then_resyncs_without_rerunning_guest_work() {
     let profile_dir = unique_root("sqlite-retention-loss");
@@ -3616,25 +3688,7 @@ async fn sqlite_retention_loss_rotates_then_resyncs_without_rerunning_guest_work
     assert!(!cursor.resync_required);
     assert!(runtime.fence_requests.lock().unwrap().is_empty());
 
-    let invocations: Vec<_> = fixture
-        .captured_frames()
-        .into_iter()
-        .filter(|capture| capture["frame"]["type"] == "invoke")
-        .filter_map(|capture| capture["frame"]["kind"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(
-        invocations
-            .iter()
-            .filter(|kind| kind.as_str() == "activate")
-            .count(),
-        1
-    );
-    assert!(invocations.iter().any(|kind| kind == "resync"));
-    assert!(
-        invocations
-            .iter()
-            .all(|kind| matches!(kind.as_str(), "activate" | "resync"))
-    );
+    assert_replacement_activates_only_after_resync(&fixture.captured_frames());
 
     let connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     let (receipt_count, raw_session_count): (i64, i64) = connection
@@ -3729,23 +3783,7 @@ async fn sqlite_resync_final_tail_invalidation_restarts_at_a_fresh_head_then_act
         "expected two fresh resync operations from {resync_invocations} calls"
     );
     assert_eq!(resync_invocations, 10);
-    assert!(
-        frames
-            .iter()
-            .filter(|capture| {
-                capture["frame"]["type"] == "invoke" && capture["frame"]["kind"] == "resync"
-            })
-            .all(|capture| capture["launch"] == 1)
-    );
-    assert_eq!(
-        frames
-            .iter()
-            .filter(|capture| {
-                capture["frame"]["type"] == "invoke" && capture["frame"]["kind"] == "activate"
-            })
-            .count(),
-        1
-    );
+    assert_replacement_activates_only_after_resync(&frames);
     let connection = Connection::open(profile_dir.join("junban.sqlite3")).unwrap();
     assert_eq!(
         connection
@@ -3838,7 +3876,11 @@ async fn sqlite_repeated_resync_final_invalidation_stops_at_the_fresh_head_bound
 
     assert_eq!(
         supervisor.shutdown().await.unwrap_err(),
-        PluginRuntimeError::Closed
+        PluginRuntimeError::Fenced
+    );
+    assert_eq!(
+        supervisor.reconcile().await.unwrap_err(),
+        PluginRuntimeError::Fenced
     );
     wait_pids_reaped(&fixture.pid_file).await;
     drop(supervisor);
@@ -4206,6 +4248,7 @@ async fn sqlite_guest_effect_rejection_is_atomic_local_and_exactly_replayable() 
         .iter()
         .filter(|capture| {
             capture["frame"]["type"] == "invoke"
+                && capture["frame"]["kind"] == "invoke_command"
                 && capture["frame"]["fence"]["plugin_id"] == failing.plugin_id.as_str()
         })
         .count();
@@ -4384,6 +4427,7 @@ async fn sqlite_unresolved_http_stays_ambiguous_and_is_plugin_local() {
             .iter()
             .filter(|capture| {
                 capture["frame"]["type"] == "invoke"
+                    && capture["frame"]["kind"] == "invoke_command"
                     && capture["frame"]["fence"]["plugin_id"] == offender.plugin_id.as_str()
             })
             .count(),
@@ -4428,7 +4472,7 @@ async fn durable_cancellation_waits_for_receipt_before_publishing_success() {
     supervisor.reconcile().await.unwrap();
 
     let handle = supervisor.invoke(dispatch(&plugin, 341)).await.unwrap();
-    wait_for_captured_frame(&fixture, "invoke").await;
+    wait_for_captured_invocations(&fixture, &[341]).await;
     handle.cancel();
     SqliteRuntimeService::wait(&runtime.completion_started, "cancellation completion start").await;
     let outcome = handle.outcome();
@@ -4651,6 +4695,7 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         Arc::new(DenyCallbacks),
     );
     supervisor.reconcile().await.unwrap();
+    let mut changes = supervisor.subscribe_contribution_changes();
 
     assert!(matches!(
         supervisor
@@ -4663,6 +4708,11 @@ async fn durable_effects_transition_before_the_authorized_terminal_commit() {
         InvocationOutcome::Completed(_)
     ));
     service.wait_completion().await;
+    assert_eq!(changes.try_recv().unwrap(), plugin.plugin_id);
+    assert!(matches!(
+        changes.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
     {
         let state = service.lock();
         assert_eq!(state.counts.reservations, 1);
@@ -5176,6 +5226,7 @@ async fn authorized_nested_service_uses_parent_authority_without_durable_reserva
         .captured_frames()
         .into_iter()
         .filter(|capture| capture["frame"]["type"] == "invoke")
+        .filter(|capture| capture["frame"]["kind"] != "activate")
         .collect();
     assert_eq!(nested_invokes.len(), 2);
     assert_eq!(nested_invokes[1]["frame"]["kind"], "call_service");
@@ -5454,7 +5505,7 @@ async fn cancellation_before_reservation_never_reaches_the_child() {
         fixture
             .captured_frames()
             .iter()
-            .all(|capture| { capture["frame"]["type"] != "invoke" })
+            .all(|capture| capture["frame"]["kind"] != "invoke_command")
     );
     supervisor.shutdown().await.unwrap();
     assert!(process_is_absent(pids.lock().unwrap()[0]));
@@ -5743,7 +5794,7 @@ async fn launch_failure_fences_the_fresh_graph_without_a_stale_trigger() {
     let reconciling = Arc::clone(&supervisor);
     let reconcile = tokio::spawn(async move { reconciling.reconcile().await });
 
-    wait_for_captured_frame(&fixture, "load").await;
+    wait_for_captured_frame(&fixture, "load", None).await;
     let mut current = initial;
     current.plugins[0].runtime_state = PluginRuntimeState::Degraded;
     current.plugins[0].failure_count = 1;
@@ -5820,7 +5871,7 @@ async fn concurrent_graph_drift_during_load_failure_never_fences_a_stale_plan() 
 
         // Seeing the load frame is the exact launch-phase barrier. The child
         // remains blocked until the unchanged compile/load deadline closes it.
-        wait_for_captured_frame(&fixture, "load").await;
+        wait_for_captured_frame(&fixture, "load", None).await;
         service.update_profile(current.clone());
 
         assert_eq!(
@@ -6027,9 +6078,14 @@ async fn graceful_and_forced_shutdown_reap_without_detached_processes() {
 #[cfg(unix)]
 #[tokio::test]
 async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
-    let mut due = chain_profile(1, PluginRuntimeState::Degraded);
+    let mut due = chain_profile(3, PluginRuntimeState::Degraded);
+    let retry_at = timestamp("2026-01-02T00:00:00Z");
     due.plugins[0].failure_count = 2;
-    due.plugins[0].next_retry_at = Some(timestamp("2026-01-01T00:00:00Z"));
+    due.plugins[0].next_retry_at = Some(retry_at);
+    due.plugins[1].policy_eligible = false;
+    due.plugins[1].next_retry_at = Some(timestamp("2026-01-01T00:00:00Z"));
+    due.plugins[2].desired_enabled = false;
+    due.plugins[2].next_retry_at = due.plugins[1].next_retry_at;
     let fixture = HostFixture::new("due-retry", json!({"loads": 1}));
     let service = MockService::new("due-retry", due);
     let pids = Arc::new(Mutex::new(Vec::new()));
@@ -6038,8 +6094,13 @@ async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
         fixture.policy(vec![session(190)], Arc::clone(&pids)),
         Arc::new(DenyCallbacks),
     );
+    assert_eq!(
+        supervisor.next_reconcile_retry_at().await.unwrap(),
+        Some(retry_at)
+    );
     let snapshot = supervisor.reconcile().await.unwrap();
     assert_eq!(snapshot.admitting_plugins.len(), 1);
+    assert_eq!(supervisor.next_reconcile_retry_at().await.unwrap(), None);
     {
         let state = service.lock();
         assert_eq!(state.counts.due_retries, 1);
@@ -6060,4 +6121,471 @@ async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
     let state = service.lock();
     assert_eq!(state.counts.open_sources, 1);
     assert!(state.fence_requests.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
+    let profile_dir = unique_root("sqlite-cascade-resync");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    seed_sqlite_active_plugins_with_permissions(
+        &profile_dir,
+        1,
+        vec![
+            Permission {
+                capability: Capability::EventsSubscribe,
+                scope: PermissionScope::Events(EventScope {
+                    event_kinds: vec![EventKind::TaskCompleted],
+                }),
+            },
+            Permission {
+                capability: Capability::TasksRead,
+                scope: PermissionScope::Unscoped(UnscopedPermission {}),
+            },
+        ],
+    );
+    let service = sqlite_app_service(&owner);
+    let parent = service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("Parent").unwrap()),
+        )
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    let mut child = TaskDraft::new(TaskTitle::new("Child".to_owned()).unwrap());
+    child.parent_id = Some(parent);
+    child.due_date = Some("2027-01-01".parse().unwrap());
+    child.recurrence_rule = Some(junban_domain::RecurrenceRule::new("daily").unwrap());
+    let child = service
+        .create_task(OperationId::new(), child)
+        .await
+        .unwrap()
+        .task()
+        .unwrap()
+        .id;
+    let completion = service
+        .complete_task(OperationId::new(), parent)
+        .await
+        .unwrap();
+    assert_eq!(
+        completion.event.event_type.as_str(),
+        EventType::TASK_COMPLETED
+    );
+    assert!(completion.event.snapshot.is_none());
+    assert_eq!(completion.event.affected.task_ids.len(), 3);
+    let successor = completion
+        .event
+        .affected
+        .task_ids
+        .iter()
+        .copied()
+        .find(|id| *id != parent && *id != child)
+        .unwrap()
+        .to_string();
+
+    let runtime = SqliteRuntimeService::new(service, profile_dir.join("runtime-sources"));
+    let fixture = HostFixture::new("sqlite-cascade-resync", json!({"loads_by_launch": [1, 1]}));
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        runtime.clone(),
+        fixture.policy(vec![session(191), session(192)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    );
+    let ready = supervisor.reconcile().await.unwrap();
+    assert_eq!(ready.admitting_plugins.len(), 1);
+    assert_eq!(supervisor.reconcile().await.unwrap(), ready);
+    let cursor = runtime
+        .service
+        .get_plugin_cursor(ready.admitting_plugins[0].clone())
+        .await
+        .unwrap();
+    assert!(cursor.revision >= completion.event.revision);
+    assert!(!cursor.resync_required);
+
+    let frames = fixture.captured_frames();
+    let mut task_records = frames
+        .iter()
+        .map(|capture| &capture["frame"]["resync_request"])
+        .filter(|page| page["tag"] == "snapshot" && page["val"]["kind"] == "task")
+        .flat_map(|page| page["val"]["records"]["val"].as_array().unwrap());
+    let completed: BTreeSet<_> = task_records
+        .clone()
+        .filter(|task| task["status"] == "completed")
+        .map(|task| task["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        task_records.any(|task| task["id"] == successor.as_str() && task["status"] == "pending")
+    );
+    assert_eq!(
+        completed,
+        BTreeSet::from([parent.to_string(), child.to_string()])
+    );
+    assert!(
+        frames
+            .iter()
+            .all(|capture| capture["frame"]["kind"] != "handle_event")
+    );
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|capture| capture["frame"]["resync_request"]["tag"] == "finalize")
+            .count(),
+        1
+    );
+    assert_eq!(pids.lock().unwrap().len(), 2);
+    supervisor.shutdown().await.unwrap();
+    drop(supervisor);
+    drop(runtime);
+    drop(owner);
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use junban_app::{
+        PluginInstallSource, PluginPackageAdmission, ReplacePluginGrantsRequest, StagedFile,
+        TrustPublisherRequest,
+    };
+
+    let component = include_bytes!("../../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public_key = key.verifying_key().to_bytes();
+    let plugin_id = PluginId::parse("plugin-00").unwrap();
+    let mut manifest = manifest(plugin_id.as_str(), Vec::new());
+    manifest.runtime_profile = RuntimeProfile::Rust;
+    manifest.publisher.key_id = junban_plugin_sdk::signer_key_id(&public_key).to_string();
+    manifest.component_sha256 = Sha256Digest::of(component).to_string();
+    // These capabilities cover the standard Rust consumer fixture's imports.
+    let unscoped = |capability| Permission {
+        capability,
+        scope: PermissionScope::Unscoped(UnscopedPermission {}),
+    };
+    manifest.permissions = vec![
+        unscoped(Capability::Commands),
+        Permission {
+            capability: Capability::Http,
+            scope: PermissionScope::Http(HttpScope {
+                origins: vec![HttpOrigin("https://example.test".to_owned())],
+                methods: vec![HttpMethod::Post],
+            }),
+        },
+        unscoped(Capability::Logging),
+        unscoped(Capability::ProjectsRead),
+        unscoped(Capability::Settings),
+        unscoped(Capability::Storage),
+        unscoped(Capability::TagsRead),
+        unscoped(Capability::TasksRead),
+        unscoped(Capability::TasksWrite),
+    ];
+    let bytes = junban_plugin_sdk::pack_package(&manifest, component, &key).unwrap();
+    let staged_path = profile_dir.join("fixture.jbp");
+    fs::write(&staged_path, &bytes).unwrap();
+    fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let stage = StagedFile::new(staged_path, u64::try_from(bytes.len()).unwrap());
+    let admission = PluginPackageAdmission::inspect(stage).unwrap();
+    service
+        .trust_publisher(
+            OperationId::new(),
+            TrustPublisherRequest::new(public_key),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    service
+        .set_community_plugin_policy(OperationId::new(), true, Timestamp::now())
+        .await
+        .unwrap();
+    service
+        .install_plugin_admission(
+            OperationId::new(),
+            admission,
+            PluginInstallSource::LocalPackage,
+            false,
+            false,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let plugin = service
+        .get_installed_plugin(plugin_id.clone())
+        .await
+        .unwrap();
+    let grants = ReplacePluginGrantsRequest::new(
+        plugin_id.clone(),
+        plugin.package_generation,
+        &manifest.permissions,
+        manifest.permissions.clone(),
+    )
+    .unwrap();
+    service
+        .replace_plugin_grants(OperationId::new(), grants, Timestamp::now())
+        .await
+        .unwrap();
+    service
+        .set_plugin_desired_enabled(OperationId::new(), plugin_id, true, Timestamp::now())
+        .await
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    for (method, path) in [
+        ("POST", "/api/v1/plugins/plugin-00/disable"),
+        ("DELETE", "/api/v1/plugins/plugin-00"),
+    ] {
+        let profile_dir = unique_root("sqlite-plugin-removal");
+        let owner = ProfileOwner::open(&profile_dir).unwrap();
+        let token = crate::generate_access_token();
+        let mut state = crate::ServerState::new(
+            owner.repository(),
+            token.clone(),
+            ["localhost".to_owned()],
+            &profile_dir,
+        )
+        .unwrap();
+        install_reopenable_plugin(&state.service, &profile_dir).await;
+        let fixture = HostFixture::new(
+            "sqlite-plugin-removal",
+            json!({"loads": 1, "deactivate": "exit"}),
+        );
+        let pids = Arc::new(Mutex::new(Vec::new()));
+        state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::new(
+            state.service.clone(),
+            fixture.policy(vec![session(193)], Arc::clone(&pids)),
+        ));
+        assert_eq!(
+            state
+                .plugin_runtime
+                .reconcile()
+                .await
+                .unwrap()
+                .admitting_plugins
+                .len(),
+            1
+        );
+        let before = state.service.get_sync_state().await.unwrap().revision;
+        let response = crate::api_only_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("host", "localhost")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("idempotency-key", OperationId::new().to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(process_is_absent(pids.lock().unwrap()[0]));
+        let junban_app::EventCatchUp::Page { events, .. } =
+            state.service.list_events(before).await.unwrap()
+        else {
+            panic!("stop and removal events must be retained");
+        };
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type.as_str() == EventType::PLUGIN_HEALTH_CHANGED)
+                .count(),
+            1
+        );
+        state.shutdown_plugin_runtime().await;
+        drop(state);
+        drop(owner);
+
+        let reopened = ProfileOwner::open(&profile_dir).unwrap();
+        let profile = sqlite_app_service(&reopened)
+            .get_installed_plugin_profile()
+            .await
+            .unwrap();
+        if method == "DELETE" {
+            assert!(profile.plugins.is_empty());
+        } else {
+            assert!(!profile.plugins[0].desired_enabled);
+            assert_eq!(
+                profile.plugins[0].runtime_state,
+                PluginRuntimeState::Disabled
+            );
+        }
+        drop(reopened);
+        fs::remove_dir_all(profile_dir).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
+    let fixture = HostFixture::new(
+        "failed-stop-fence",
+        json!({"loads": 1, "deactivate": "exit"}),
+    );
+    let service = MockService::new(
+        "failed-stop-fence",
+        chain_profile(1, PluginRuntimeState::Active),
+    );
+    service.lock().fail_fence = true;
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service,
+        fixture.policy(vec![session(194)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    );
+    supervisor.reconcile().await.unwrap();
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn slow_fenced_render_does_not_block_an_independent_render() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let profile_dir = unique_root("independent-renders");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    seed_sqlite_active_plugins_with_permissions(
+        &profile_dir,
+        2,
+        vec![Permission {
+            capability: Capability::UiView,
+            scope: PermissionScope::Unscoped(UnscopedPermission {}),
+        }],
+    );
+    let token = crate::generate_access_token();
+    let mut state = crate::ServerState::new(
+        owner.repository(),
+        token.clone(),
+        ["localhost".to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    let runtime = SqliteRuntimeService::new(state.service.clone(), profile_dir.join("sources"));
+    let fixture = HostFixture::new(
+        "independent-renders",
+        json!({"loads": 2, "invoke_modes": {"plugin-00": "hold"}, "render_success": true}),
+    );
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::for_test(
+        runtime,
+        fixture.policy(vec![session(195)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    ));
+    let ready = state.plugin_runtime.reconcile().await.unwrap();
+    assert_eq!(ready.admitting_plugins.len(), 2);
+    let app = crate::api_only_router(state.clone());
+    let render = |plugin: &str, generation: u64| {
+        Request::post(format!("/api/v1/plugins/{plugin}/surfaces/main/render"))
+            .header("host", "localhost")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "package_generation": generation,
+                    "activation_epoch": 10,
+                    "host_session_id": ready.host_session_id.unwrap().to_string(),
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    let first = tokio::spawn(app.clone().oneshot(render("plugin-00", 1)));
+    wait_for_captured_frame(&fixture, "invoke", Some("render_surface")).await;
+    let response = tokio::time::timeout(
+        Duration::from_secs(1),
+        app.clone().oneshot(render("plugin-01", 2)),
+    )
+    .await
+    .expect("independent surface must not queue behind the held guest")
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!first.is_finished());
+    first.abort();
+    let _ = first.await;
+    state.shutdown_plugin_runtime().await;
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+    drop(app);
+    drop(state);
+    drop(owner);
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_ineligible_dependency_does_not_load_or_restart_an_independent_plugin() {
+    let mut blocked = installed_plugin(
+        "restricted-base",
+        1,
+        10,
+        PluginRuntimeState::Active,
+        Vec::new(),
+    );
+    blocked.policy_eligible = false;
+    let dependent = installed_plugin(
+        "restricted-dependent",
+        2,
+        10,
+        PluginRuntimeState::Active,
+        vec![Dependency {
+            id: "restricted-base".to_owned(),
+            requirement: "^1.0.0".to_owned(),
+            services: Vec::new(),
+        }],
+    );
+    let independent = installed_plugin(
+        "allowed-plugin",
+        3,
+        10,
+        PluginRuntimeState::Active,
+        Vec::new(),
+    );
+    let allowed = independent.plugin_id.clone();
+    let service = MockService::new(
+        "restricted-selection",
+        profile(
+            vec![blocked, dependent, independent],
+            vec!["restricted-base", "restricted-dependent", "allowed-plugin"],
+        ),
+    );
+    let fixture = HostFixture::new("restricted-selection", json!({"loads": 1}));
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service,
+        fixture.policy(vec![session(196)], Arc::clone(&pids)),
+        Arc::new(DenyCallbacks),
+    );
+    let ready = supervisor.reconcile().await.unwrap();
+    assert_eq!(ready.admitting_plugins, [allowed]);
+    assert_eq!(supervisor.reconcile().await.unwrap(), ready);
+    let activation_count = fixture
+        .captured_frames()
+        .iter()
+        .filter(|capture| capture["frame"]["kind"] == "activate")
+        .count();
+    assert_eq!(activation_count, 1);
+    supervisor.shutdown().await.unwrap();
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
 }

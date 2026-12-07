@@ -1,13 +1,13 @@
 //! Typed application/storage authority for normalized plugin persistence.
 //!
-//! This module deliberately contains no runtime host, transport, registry, or UI
-//! wrappers. The SQLite owner implements [`PluginRepository`]; later runtime
-//! waves consume this bounded port.
+//! This module contains no runtime host, transport, or UI wrappers. The SQLite
+//! owner implements [`PluginRepository`]; the runtime consumes this bounded port.
 
 use std::{
     cmp::Ordering,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
+    sync::LazyLock,
 };
 
 use jiff::Timestamp;
@@ -373,12 +373,43 @@ impl PluginPackageAdmission {
     }
 }
 
-/// Nonserializable proof that one staged package exact-matches an entry from a
-/// registry accepted by the SDK's signed JRI1 authority.
+/// The release's single bundled registry authority, verified against the shipped root.
+#[must_use]
+pub fn bundled_plugin_registry() -> Option<&'static junban_plugin_sdk::VerifiedRegistry> {
+    static REGISTRY: LazyLock<Option<junban_plugin_sdk::VerifiedRegistry>> = LazyLock::new(|| {
+        junban_plugin_sdk::parse_and_verify_registry(
+            include_bytes!("../../../plugins/registry/index.jri"),
+            include_bytes!("../../../plugins/registry/root-public-key.bin"),
+        )
+        .ok()
+    });
+    REGISTRY.as_ref()
+}
+
+/// An ID or publisher alone cannot establish provenance for installed bytes.
+#[must_use]
+pub fn bundled_plugin_entry(
+    plugin_id: &PluginId,
+    version: &str,
+    package_sha256: &str,
+    publisher_key_id: &str,
+) -> Option<&'static junban_plugin_sdk::RegistryEntry> {
+    bundled_plugin_registry()?
+        .index()
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.plugin_id == plugin_id.as_str()
+                && entry.version == version
+                && entry.package_sha256 == package_sha256
+                && entry.publisher_key_id == publisher_key_id
+        })
+}
+
+/// Nonserializable proof that one staged package matches the release registry.
 #[derive(Debug)]
 pub struct VerifiedBundledPluginAdmission {
     admission: PluginPackageAdmission,
-    registry_index_sha256: Sha256Digest,
 }
 
 impl VerifiedBundledPluginAdmission {
@@ -389,29 +420,33 @@ impl VerifiedBundledPluginAdmission {
         version: &str,
     ) -> Result<Self, SdkError> {
         let package = admission.package();
-        let entry = registry
-            .index()
-            .entries
-            .iter()
-            .find(|entry| entry.plugin_id == plugin_id.as_str() && entry.version == version)
-            .ok_or(SdkError::Registry { field: "entry" })?;
+        if bundled_plugin_registry()
+            .is_none_or(|pinned| pinned.index_sha256() != registry.index_sha256())
+        {
+            return Err(SdkError::Registry {
+                field: "bundled index",
+            });
+        }
+        let entry = bundled_plugin_entry(
+            plugin_id,
+            version,
+            package.package_sha256().as_str(),
+            package.publisher_key_id().as_str(),
+        )
+        .ok_or(SdkError::Registry { field: "entry" })?;
         let manifest = package.manifest();
-        let requested_capabilities: Vec<_> = manifest
-            .permissions
-            .iter()
-            .map(|permission| permission.capability)
-            .collect();
         if entry.plugin_id != package.plugin_id().as_str()
             || entry.version != package.manifest().version
-            || entry.package_sha256 != package.package_sha256().as_str()
             || entry.package_size != package.package_size()
-            || entry.publisher_key_id != package.publisher_key_id().as_str()
             || entry.name != manifest.name
             || entry.description != manifest.description
             || entry.author != manifest.publisher.name
             || entry.license != manifest.license
             || entry.runtime_profile != manifest.runtime_profile
-            || entry.requested_capabilities != requested_capabilities
+            || entry.requested_capabilities.iter().copied().ne(manifest
+                .permissions
+                .iter()
+                .map(|permission| permission.capability))
             || entry.filename
                 != junban_plugin_sdk::registry_package_path(package.package_sha256().as_str())?
         {
@@ -419,10 +454,7 @@ impl VerifiedBundledPluginAdmission {
                 field: "entry/package agreement",
             });
         }
-        Ok(Self {
-            admission,
-            registry_index_sha256: Sha256Digest::parse(registry.index_sha256().to_owned())?,
-        })
+        Ok(Self { admission })
     }
 
     #[must_use]
@@ -431,13 +463,8 @@ impl VerifiedBundledPluginAdmission {
     }
 
     #[must_use]
-    pub const fn registry_index_sha256(&self) -> &Sha256Digest {
-        &self.registry_index_sha256
-    }
-
-    #[must_use]
-    pub fn into_parts(self) -> (PluginPackageAdmission, Sha256Digest) {
-        (self.admission, self.registry_index_sha256)
+    pub fn into_admission(self) -> PluginPackageAdmission {
+        self.admission
     }
 }
 
@@ -479,6 +506,8 @@ pub struct InstalledPlugin {
     pub component_sha256: Sha256Digest,
     pub publisher_key_id: Sha256Digest,
     pub package_generation: u64,
+    /// Current package policy and publisher authority, independent of lifecycle and grants.
+    pub policy_eligible: bool,
     pub activation_epoch: u64,
     pub desired_enabled: bool,
     pub runtime_state: PluginRuntimeState,
@@ -492,6 +521,17 @@ pub struct InstalledPlugin {
 }
 
 impl InstalledPlugin {
+    #[must_use]
+    pub fn is_bundled(&self) -> bool {
+        bundled_plugin_entry(
+            &self.plugin_id,
+            &self.version,
+            self.package_sha256.as_str(),
+            self.publisher_key_id.as_str(),
+        )
+        .is_some()
+    }
+
     #[must_use]
     pub fn summary(&self) -> PluginSummary {
         let mut requested_capabilities: Vec<_> = self

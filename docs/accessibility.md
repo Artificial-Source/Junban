@@ -18,7 +18,6 @@ Junban preserves the approved interface, including its accessibility behavior. T
 
 ## Validation posture
 
-- Phase 0 establishes tooling only; no product UI is claimed.
 - Representative desktop and mobile scenes run axe with zero serious/critical findings, plus structural tests for skip navigation, narrow viewports, task-entry keyboard behavior, full-shell modal isolation/focus restoration, platform shortcuts, list/board keyboard movement, bulk selection, and menu keyboard behavior.
 - Visible design changes, including spacing or control chrome that affect accessibility, require explicit user approval.
 

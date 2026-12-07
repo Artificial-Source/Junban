@@ -622,7 +622,10 @@ class ProductServer:
                 value = json.loads(runtime_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 return False
-            if set(value) != {"version", "address", "pid", "instance_id"} or value.get("version") != 1:
+            if set(value) != {"version", "address", "pid", "instance_id", "owner_key_pin"} or value.get("version") != 2:
+                return False
+            pin = value["owner_key_pin"]
+            if not isinstance(pin, list) or len(pin) != 32 or any(type(b) is not int or not 0 <= b <= 255 for b in pin):
                 return False
             address = value.get("address")
             if not isinstance(address, str) or not address.startswith("127.0.0.1:"):

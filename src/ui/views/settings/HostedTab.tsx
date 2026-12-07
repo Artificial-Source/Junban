@@ -1,7 +1,7 @@
 /**
  * Hosted — allowed hosts list and one-time token rotation with ConfirmDialog.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import {
   ApiError,
   generateOperationId,
@@ -10,6 +10,7 @@ import {
   rotateToken,
   storeToken,
 } from "../../api/client";
+import type { HostListResponse } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { SettingsStatusBanner } from "./settingsComponents";
@@ -17,12 +18,13 @@ import { isValidHostname, primaryButtonClass, secondaryButtonClass } from "./set
 
 export function HostedTab() {
   const { showToast } = useWorkspace();
-  const [hosts, setHosts] = useState<string[]>([]);
+  const [hostLists, setHostLists] = useState<HostListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [draftHost, setDraftHost] = useState("");
+  const draftHostId = useId();
   const [rotating, setRotating] = useState(false);
   const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
@@ -32,8 +34,7 @@ export function HostedTab() {
     setLoading(true);
     setError(null);
     try {
-      const response = await getHosts();
-      setHosts(response.hosts);
+      setHostLists(await getHosts());
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load allowed hosts.");
     } finally {
@@ -51,9 +52,9 @@ export function HostedTab() {
       setError(null);
       setFieldError(null);
       try {
-        const response = await putHosts({ hosts: next });
-        setHosts(response.hosts);
+        setHostLists(await putHosts({ hosts: next }));
         showToast("success", "Hosts updated");
+        return true;
       } catch (err) {
         if (err instanceof ApiError) {
           setError(err.message);
@@ -64,6 +65,7 @@ export function HostedTab() {
         } else {
           setError("Could not update hosts.");
         }
+        return false;
       } finally {
         setSaving(false);
       }
@@ -71,7 +73,8 @@ export function HostedTab() {
     [showToast],
   );
 
-  const handleAdd = useCallback(() => {
+  const handleAdd = useCallback(async () => {
+    if (!hostLists || saving) return;
     const host = draftHost.trim().toLowerCase();
     setFieldError(null);
     if (!host) {
@@ -82,19 +85,19 @@ export function HostedTab() {
       setFieldError("Hostname must be ASCII-only without ports, paths, or wildcards.");
       return;
     }
-    if (hosts.some((existing) => existing.toLowerCase() === host)) {
+    if (hostLists.hosts.some((existing) => existing.toLowerCase() === host)) {
       setFieldError("That host is already listed.");
       return;
     }
-    setDraftHost("");
-    void persistHosts([...hosts, host]);
-  }, [draftHost, hosts, persistHosts]);
+    if (await persistHosts([...hostLists.custom_hosts, host])) setDraftHost("");
+  }, [draftHost, hostLists, persistHosts, saving]);
 
   const handleRemove = useCallback(
     (host: string) => {
-      void persistHosts(hosts.filter((item) => item !== host));
+      if (!hostLists || saving) return;
+      void persistHosts(hostLists.custom_hosts.filter((item) => item !== host));
     },
-    [hosts, persistHosts],
+    [hostLists, persistHosts, saving],
   );
 
   const handleRotateConfirm = useCallback(async () => {
@@ -140,39 +143,75 @@ export function HostedTab() {
       <section className="space-y-4">
         <h3 className="text-base font-semibold text-on-surface">Allowed hosts</h3>
         <p className="max-w-lg text-sm text-on-surface-muted">
-          CLI hosts are always retained. Extra hostnames must be plain ASCII without ports.
+          CLI hosts are configured at server startup and can’t be changed here. Custom hostnames
+          must be plain ASCII without ports.
         </p>
         {loading ? (
           <p className="text-sm text-on-surface-muted">Loading hosts…</p>
-        ) : (
+        ) : hostLists ? (
           <>
-            <ul className="max-w-lg divide-y divide-border rounded-lg border border-border">
-              {hosts.length === 0 ? (
-                <li className="px-3 py-3 text-sm text-on-surface-muted">No hosts configured.</li>
-              ) : (
-                hosts.map((host) => (
-                  <li
-                    key={host}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-                  >
-                    <span className="min-w-0 truncate font-mono text-on-surface">{host}</span>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => handleRemove(host)}
-                      className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
+            <div className="max-w-lg space-y-2">
+              <h4 className="text-sm font-medium text-on-surface">CLI hosts</h4>
+              <ul
+                aria-label="CLI hosts"
+                className="divide-y divide-border rounded-lg border border-border"
+              >
+                {hostLists.cli_hosts.length === 0 ? (
+                  <li className="px-3 py-3 text-sm text-on-surface-muted">
+                    No CLI hosts configured.
                   </li>
-                ))
-              )}
-            </ul>
+                ) : (
+                  hostLists.cli_hosts.map((host) => (
+                    <li
+                      key={host}
+                      className="px-3 py-2 font-mono text-sm break-all text-on-surface"
+                    >
+                      {host}
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+
+            <div className="max-w-lg space-y-2">
+              <h4 className="text-sm font-medium text-on-surface">Custom hosts</h4>
+              <ul
+                aria-label="Custom hosts"
+                className="divide-y divide-border rounded-lg border border-border"
+              >
+                {hostLists.custom_hosts.length === 0 ? (
+                  <li className="px-3 py-3 text-sm text-on-surface-muted">
+                    No custom hosts configured.
+                  </li>
+                ) : (
+                  hostLists.custom_hosts.map((host) => (
+                    <li
+                      key={host}
+                      className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                    >
+                      <span className="min-w-0 break-all font-mono text-on-surface">{host}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${host}`}
+                        disabled={saving}
+                        onClick={() => handleRemove(host)}
+                        className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
 
             <div className="flex max-w-lg flex-col gap-2 sm:flex-row sm:items-end">
-              <label className="min-w-0 flex-1 space-y-1.5">
-                <span className="text-sm text-on-surface">Add hostname</span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <label htmlFor={draftHostId} className="block text-sm text-on-surface">
+                  Add hostname
+                </label>
                 <input
+                  id={draftHostId}
                   value={draftHost}
                   placeholder="example.ts.net"
                   disabled={saving}
@@ -184,18 +223,18 @@ export function HostedTab() {
                     {fieldError}
                   </span>
                 )}
-              </label>
+              </div>
               <button
                 type="button"
                 disabled={saving}
-                onClick={handleAdd}
+                onClick={() => void handleAdd()}
                 className={primaryButtonClass(saving)}
               >
                 {saving ? "Saving…" : "Add host"}
               </button>
             </div>
           </>
-        )}
+        ) : null}
       </section>
 
       <section className="space-y-4">

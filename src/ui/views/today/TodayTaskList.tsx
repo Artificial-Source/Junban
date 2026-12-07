@@ -1,10 +1,13 @@
 import { TaskList } from "../../components/TaskList";
 import type { TaskDto } from "../../api/client";
-import { formatTodayHeader } from "../../lib/dates";
+
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC" });
+const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" });
 
 interface TodayTaskListProps {
   todayTasks: TaskDto[];
   overdueTasks: TaskDto[];
+  partial?: boolean;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
@@ -20,6 +23,7 @@ interface TodayTaskListProps {
 export function TodayTaskList({
   todayTasks,
   overdueTasks,
+  partial,
   onToggleTask,
   onSelectTask,
   selectedTaskId,
@@ -27,9 +31,15 @@ export function TodayTaskList({
   onMultiSelect,
   todayKey,
 }: TodayTaskListProps) {
+  // Format the server's civil day without projecting it into the browser's time zone.
+  const date = new Date(todayKey);
   return (
     <div>
-      <h2 className="text-base font-bold text-on-surface mb-1 px-1">{formatTodayHeader()}</h2>
+      <h2 className="text-base font-bold text-on-surface mb-1 px-1">
+        <time dateTime={todayKey}>
+          {monthFormat.format(date)} {date.getUTCDate()} · Today · {weekdayFormat.format(date)}
+        </time>
+      </h2>
       <div className="h-0.5 bg-accent-action mb-3 rounded-full" />
       <TaskList
         tasks={todayTasks}
@@ -39,9 +49,11 @@ export function TodayTaskList({
         selectedTaskIds={selectedTaskIds}
         onMultiSelect={onMultiSelect}
         emptyMessage={
-          overdueTasks.length === 0
-            ? "No tasks for today. Add one above to get started!"
-            : "Nothing else due today."
+          partial
+            ? "No tasks due today loaded yet."
+            : overdueTasks.length === 0
+              ? "No tasks for today. Add one above to get started!"
+              : "Nothing else due today."
         }
         todayKey={todayKey}
       />

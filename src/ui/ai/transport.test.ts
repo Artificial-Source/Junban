@@ -205,7 +205,15 @@ describe("AI transport request shapes", () => {
 
     await putAiCredential(
       "ai_provider",
-      { kind: "api_key", secret: "sk-super-secret-value" },
+      {
+        kind: "api_key",
+        secret: "sk-super-secret-value",
+        expected_destination: {
+          target: "ai_provider",
+          provider: "openai",
+          base_url: "https://api.openai.com/v1",
+        },
+      },
       { operationId: OP },
     );
 
@@ -215,8 +223,15 @@ describe("AI transport request shapes", () => {
       "Idempotency-Key": OP,
       Authorization: `Bearer ${TOKEN}`,
     });
-    const body = JSON.parse(String(calls[0]?.init.body)) as { secret: string; kind: string };
-    expect(body).toEqual({ kind: "api_key", secret: "sk-super-secret-value" });
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      kind: "api_key",
+      secret: "sk-super-secret-value",
+      expected_destination: {
+        target: "ai_provider",
+        provider: "openai",
+        base_url: "https://api.openai.com/v1",
+      },
+    });
 
     enqueue(
       jsonResponse(400, {
@@ -227,10 +242,17 @@ describe("AI transport request shapes", () => {
     await expect(
       putAiCredential(
         "ai_provider",
-        { kind: "api_key", secret: "sk-super-secret-value" },
+        {
+          kind: "api_key",
+          secret: "sk-super-secret-value",
+          expected_destination: { target: "ai_provider", provider: null, base_url: null },
+        },
         { operationId: OP },
       ),
     ).rejects.toBeInstanceOf(ApiError);
+    expect(JSON.parse(String(calls[1]?.init.body))).toMatchObject({
+      expected_destination: { target: "ai_provider", provider: null, base_url: null },
+    });
 
     enqueue(
       jsonResponse(400, {
@@ -241,15 +263,83 @@ describe("AI transport request shapes", () => {
     try {
       await putAiCredential(
         "voice_stt",
-        { kind: "api_key", secret: "sk-super-secret-value" },
+        {
+          kind: "api_key",
+          secret: "sk-super-secret-value",
+          expected_destination: { target: "voice_stt", provider: "openai" },
+        },
         { operationId: OP },
       );
       expect.fail("expected ApiError");
     } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
       const text = `${String(error)}\n${JSON.stringify(error, Object.getOwnPropertyNames(error as object))}`;
       expect(text).not.toContain("sk-super-secret-value");
       expect(text).not.toContain(TOKEN);
     }
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({
+      kind: "api_key",
+      secret: "sk-super-secret-value",
+      expected_destination: { target: "voice_stt", provider: "openai" },
+    });
+  });
+
+  it("surfaces a changed credential destination without reissuing the write", async () => {
+    const { calls, enqueue } = captureFetches();
+    enqueue(
+      jsonResponse(409, {
+        request_id: "req-destination",
+        error: {
+          code: "credential_destination_changed",
+          message: "credential destination changed",
+          retryable: false,
+        },
+      }),
+    );
+    await expect(
+      putAiCredential(
+        "ai_provider",
+        {
+          kind: "api_key",
+          secret: "sk-test-value",
+          expected_destination: {
+            target: "ai_provider",
+            provider: "custom",
+            base_url: "https://provider.example/v1",
+          },
+        },
+        { operationId: OP },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "credential_destination_changed" });
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
+      expected_destination: {
+        target: "ai_provider",
+        provider: "custom",
+        base_url: "https://provider.example/v1",
+      },
+    });
+  });
+
+  it("binds TTS independently and never replays a secret after a network failure", async () => {
+    const { calls, enqueue } = captureFetches();
+    enqueue(new TypeError("Failed to fetch"));
+    await expect(
+      putAiCredential(
+        "voice_tts",
+        {
+          kind: "api_key",
+          secret: "sk-test-value",
+          expected_destination: { target: "voice_tts", provider: "inworld" },
+        },
+        { operationId: OP },
+      ),
+    ).rejects.toBeInstanceOf(NetworkError);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("/api/v1/ai/credentials/voice_tts");
+    expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
+      expected_destination: { target: "voice_tts", provider: "inworld" },
+    });
   });
 
   it("creates sessions and lists messages with exact query encoding", async () => {
@@ -372,6 +462,47 @@ describe("AI transport request shapes", () => {
       assistantMessageId: MESSAGE,
     });
     expect(headersOf(calls[1]?.init)).toMatchObject({ "Idempotency-Key": OP });
+  });
+
+  it("carries the exact replan preview and stale terminal tool result over SSE", async () => {
+    const { enqueue } = captureFetches();
+    const tool = "timeblocking_replan_day";
+    const preview = {
+      action: "delete",
+      as_of_date: "2026-01-01",
+      candidate_ids: [SESSION, MESSAGE],
+    };
+    const events = [
+      envelope(1, "run_started", { replay: true }),
+      envelope(2, "tool_proposed", {
+        approval_id: APPROVAL,
+        tool,
+        arguments: preview,
+        action_hash: "a".repeat(64),
+        expires_at: "2026-01-01T00:01:00Z",
+      }),
+      envelope(3, "tool_approved", { approval_id: APPROVAL }),
+      envelope(4, "tool_result", {
+        tool,
+        outcome: "error",
+        data: { code: "stale_replan_preview" },
+        truncated: false,
+      }),
+      envelope(5, "run_completed", { assistant_message_id: MESSAGE }),
+    ];
+    enqueue(sseResponse(events.map((data) => `data: ${data}\n\n`).join("")));
+
+    const { state } = await createAiResponse(
+      SESSION,
+      { message: "Replan my day" },
+      { operationId: OP },
+    );
+    expect(state.proposals).toHaveLength(1);
+    expect(state.proposals[0]?.arguments).toEqual(preview);
+    expect(state.results).toMatchObject([
+      { tool, outcome: "error", data: { code: "stale_replan_preview" }, revision: null },
+    ]);
+    expect(state.terminal?.kind).toBe("completed");
   });
 
   it("cancels runs without an idempotency key and handles approval decide bodies", async () => {

@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+mod support;
+
 use std::{
     fs,
     io::{Read, Write},
@@ -50,6 +52,7 @@ fn ctrl_break_gracefully_releases_server_resources() {
         || server_is_healthy(metadata.address),
         "server did not become healthy",
     );
+    support::assert_pinned_principal(&profile, &metadata);
 
     // SAFETY: the child was created as a new console process group whose ID is
     // its process ID, and CTRL_BREAK_EVENT supports targeted process groups.

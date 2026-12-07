@@ -36,6 +36,32 @@ import { fixtureVoiceConfig, readVoiceSettingsVisualState } from "../voice/voice
 
 export type AiDraft = AiConfigInput;
 export type VoiceDraft = VoiceConfigInput;
+type CredentialInput = Pick<PutAiCredentialRequest, "kind" | "secret">;
+
+function matchingCredentialDestination(
+  target: AiCredentialTargetDto,
+  confirmed: AiConfigResponse,
+  ai: AiDraft,
+  voice: VoiceDraft,
+): PutAiCredentialRequest["expected_destination"] | null {
+  switch (target) {
+    case "ai_provider": {
+      const provider = confirmed.ai.provider ?? null;
+      const base_url = confirmed.ai.base_url ?? null;
+      return (ai.provider ?? null) === provider && (ai.base_url ?? null) === base_url
+        ? { target, provider, base_url }
+        : null;
+    }
+    case "voice_stt": {
+      const provider = confirmed.voice.stt_provider;
+      return voice.stt_provider === provider ? { target, provider } : null;
+    }
+    case "voice_tts": {
+      const provider = confirmed.voice.tts_provider;
+      return voice.tts_provider === provider ? { target, provider } : null;
+    }
+  }
+}
 
 function aiToDraft(ai: AiConfigResponse["ai"]): AiDraft {
   return {
@@ -114,15 +140,14 @@ export type UseAiConfigControllerResult = {
   discoverModels: () => Promise<void>;
   clearDiscoveredModels: () => void;
   /**
-   * When the draft provider differs from a confirmed provider that still has a
-   * bound credential, callers must confirm before save — this flag surfaces it.
+   * Changing the confirmed provider or base URL with a bound credential
+   * requires confirmation before saving the new destination.
    */
   providerCredentialSwitchRequired: boolean;
   deleteCredentialThenSave: (target?: AiCredentialTargetDto) => Promise<boolean>;
-  submitCredential: (
-    target: AiCredentialTargetDto,
-    body: PutAiCredentialRequest,
-  ) => Promise<boolean>;
+  canEditCredential: (target: AiCredentialTargetDto) => boolean;
+  credentialsNeedRefresh: boolean;
+  submitCredential: (target: AiCredentialTargetDto, body: CredentialInput) => Promise<boolean>;
   removeCredential: (target: AiCredentialTargetDto) => Promise<boolean>;
   credentialBusy: AiCredentialTargetDto | null;
 };
@@ -131,6 +156,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [credentialBusy, setCredentialBusy] = useState<AiCredentialTargetDto | null>(null);
+  const [credentialsNeedRefresh, setCredentialsNeedRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<AiConfigResponse | null>(null);
@@ -143,17 +169,18 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const generationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const fixtureMode = useRef(resolveFixtureConfig() !== null).current;
+  const fixtureMode = useRef(__JUNBAN_QA__ && resolveFixtureConfig() !== null).current;
 
   const applyConfirmed = useCallback((response: AiConfigResponse) => {
     setConfirmed(response);
     setAiDraftState(aiToDraft(response.ai));
     setVoiceDraftState(voiceToDraft(response.voice));
+    setCredentialsNeedRefresh(false);
   }, []);
 
   const refresh = useCallback(async () => {
-    const fixture = resolveFixtureConfig();
-    if (fixture) {
+    const fixture = __JUNBAN_QA__ ? resolveFixtureConfig() : null;
+    if (__JUNBAN_QA__ && fixture) {
       applyConfirmed(fixture);
       setProviders(fixtureAiProviders());
       setLoading(false);
@@ -242,10 +269,10 @@ export function useAiConfigController(): UseAiConfigControllerResult {
 
   const providerCredentialSwitchRequired = useMemo(() => {
     if (!confirmed || !aiDraft) return false;
-    const prev = confirmed.ai.provider ?? null;
-    const next = aiDraft.provider ?? null;
-    if (prev === next) return false;
-    return Boolean(prev && confirmed.credentials.ai_provider?.present);
+    const destinationChanged =
+      (confirmed.ai.provider ?? null) !== (aiDraft.provider ?? null) ||
+      (confirmed.ai.base_url ?? null) !== (aiDraft.base_url ?? null);
+    return destinationChanged && Boolean(confirmed.credentials.ai_provider?.present);
   }, [aiDraft, confirmed]);
 
   const buildPutBody = useCallback((): AiConfigPutRequest | null => {
@@ -254,7 +281,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
   }, [aiDraft, voiceDraft]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatusMessage("Fixture mode — changes are not saved.");
       return false;
     }
@@ -263,14 +290,14 @@ export function useAiConfigController(): UseAiConfigControllerResult {
       return false;
     }
     const body = buildPutBody();
-    if (!body || saving) return false;
+    if (!body || saving || credentialBusy || credentialsNeedRefresh) return false;
     setSaving(true);
     setError(null);
     setStatusMessage(null);
     const operationId = createAiOperationId();
     try {
-      const response = await putAiConfig(body, { operationId });
-      applyConfirmed(response);
+      await putAiConfig(body, { operationId });
+      setCredentialsNeedRefresh(true);
       // Refetch authoritative credential presence after config commit.
       const fresh = await getAiConfig();
       applyConfirmed(fresh);
@@ -282,15 +309,23 @@ export function useAiConfigController(): UseAiConfigControllerResult {
     } finally {
       setSaving(false);
     }
-  }, [applyConfirmed, buildPutBody, fixtureMode, providerCredentialSwitchRequired, saving]);
+  }, [
+    applyConfirmed,
+    buildPutBody,
+    credentialBusy,
+    credentialsNeedRefresh,
+    fixtureMode,
+    providerCredentialSwitchRequired,
+    saving,
+  ]);
 
   const deleteCredentialThenSave = useCallback(
     async (target: AiCredentialTargetDto = "ai_provider"): Promise<boolean> => {
-      if (fixtureMode) {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — changes are not saved.");
         return false;
       }
-      if (saving || credentialBusy) return false;
+      if (saving || credentialBusy || credentialsNeedRefresh) return false;
       setCredentialBusy(target);
       setSaving(true);
       setError(null);
@@ -298,11 +333,11 @@ export function useAiConfigController(): UseAiConfigControllerResult {
       const deleteOp = createAiOperationId();
       try {
         await deleteAiCredential(target, { operationId: deleteOp });
+        setCredentialsNeedRefresh(true);
         const body = buildPutBody();
         if (!body) return false;
         const saveOp = createAiOperationId();
-        const response = await putAiConfig(body, { operationId: saveOp });
-        applyConfirmed(response);
+        await putAiConfig(body, { operationId: saveOp });
         const fresh = await getAiConfig();
         applyConfirmed(fresh);
         setStatusMessage("Saved");
@@ -313,6 +348,7 @@ export function useAiConfigController(): UseAiConfigControllerResult {
         try {
           const fresh = await getAiConfig();
           setConfirmed(fresh);
+          setCredentialsNeedRefresh(false);
         } catch {
           // keep prior confirmed
         }
@@ -322,23 +358,39 @@ export function useAiConfigController(): UseAiConfigControllerResult {
         setSaving(false);
       }
     },
-    [applyConfirmed, buildPutBody, credentialBusy, fixtureMode, saving],
+    [applyConfirmed, buildPutBody, credentialBusy, credentialsNeedRefresh, fixtureMode, saving],
   );
 
+  const credentialDestination = useCallback(
+    (target: AiCredentialTargetDto) =>
+      confirmed && aiDraft && voiceDraft && !loading && !credentialsNeedRefresh
+        ? matchingCredentialDestination(target, confirmed, aiDraft, voiceDraft)
+        : null,
+    [aiDraft, confirmed, credentialsNeedRefresh, loading, voiceDraft],
+  );
+  const canEditCredential = (target: AiCredentialTargetDto) =>
+    credentialDestination(target) !== null;
+
   const submitCredential = useCallback(
-    async (target: AiCredentialTargetDto, body: PutAiCredentialRequest): Promise<boolean> => {
-      if (fixtureMode) {
+    async (target: AiCredentialTargetDto, body: CredentialInput): Promise<boolean> => {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — credentials are not stored.");
         return false;
       }
-      if (credentialBusy) return false;
+      if (saving || credentialBusy) return false;
+      const expectedDestination = credentialDestination(target);
+      if (!expectedDestination) {
+        setError("Confirm and save the credential destination before entering a new key.");
+        return false;
+      }
       setCredentialBusy(target);
       setError(null);
       setStatusMessage(null);
       const operationId = createAiOperationId();
-      const request: PutAiCredentialRequest = {
+      const request = {
         kind: body.kind,
         secret: body.secret,
+        expected_destination: expectedDestination,
       };
       try {
         await putAiCredential(target, request, { operationId });
@@ -347,23 +399,42 @@ export function useAiConfigController(): UseAiConfigControllerResult {
         setStatusMessage("Credential saved");
         return true;
       } catch (err) {
-        setError(errorMessage(err));
+        if (
+          err instanceof ApiError &&
+          err.status === 409 &&
+          err.code === "credential_destination_changed"
+        ) {
+          setCredentialsNeedRefresh(true);
+          try {
+            const fresh = await getAiConfig();
+            applyConfirmed(fresh);
+            setError(
+              "The credential destination changed. Review the current settings and re-enter the key.",
+            );
+          } catch {
+            setError(
+              "The credential destination changed. Reload settings before entering a new key.",
+            );
+          }
+        } else {
+          setError(errorMessage(err));
+        }
         return false;
       } finally {
         (request as { secret?: string }).secret = undefined;
         setCredentialBusy(null);
       }
     },
-    [applyConfirmed, credentialBusy, fixtureMode],
+    [applyConfirmed, credentialBusy, credentialDestination, fixtureMode, saving],
   );
 
   const removeCredential = useCallback(
     async (target: AiCredentialTargetDto): Promise<boolean> => {
-      if (fixtureMode) {
+      if (__JUNBAN_QA__ && fixtureMode) {
         setStatusMessage("Fixture mode — credentials are not modified.");
         return false;
       }
-      if (credentialBusy) return false;
+      if (saving || credentialBusy || credentialsNeedRefresh) return false;
       setCredentialBusy(target);
       setError(null);
       setStatusMessage(null);
@@ -381,11 +452,11 @@ export function useAiConfigController(): UseAiConfigControllerResult {
         setCredentialBusy(null);
       }
     },
-    [applyConfirmed, credentialBusy, fixtureMode],
+    [applyConfirmed, credentialBusy, credentialsNeedRefresh, fixtureMode, saving],
   );
 
   const discoverModels = useCallback(async () => {
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setDiscoveredModels([
         {
           id: "gpt-4.1",
@@ -450,6 +521,8 @@ export function useAiConfigController(): UseAiConfigControllerResult {
     clearDiscoveredModels,
     providerCredentialSwitchRequired,
     deleteCredentialThenSave,
+    canEditCredential,
+    credentialsNeedRefresh,
     submitCredential,
     removeCredential,
     credentialBusy,

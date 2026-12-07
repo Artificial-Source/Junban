@@ -541,6 +541,7 @@ Acceptance:
 
 Work:
 
+- Before wiring the shell, extract one hosted start/shutdown handle for the server executable, `LocalApiOwner` and Tauri. Keep the existing credential, worker and shutdown ordering; exercise the same lifecycle through each caller.
 - Tauri v2 shell with in-process server composition;
 - AppData paths, owner admission and renderer readiness;
 - tray, close-to-tray, Quit, autostart and hidden startup;
@@ -556,6 +557,7 @@ Acceptance:
 - abrupt parent death and relaunch recover without orphan authority;
 - hidden login launch and Quick Capture work target-natively;
 - package scan proves no Node executable, Node backend, sql.js or legacy sidecar;
+- build `dist/` from the packaged revision and run `pnpm check:release-graph` before bundling it; do not reuse an unverified frontend build;
 - desktop process-tree cold/warm memory and launch-to-interactive time are recorded;
 - target-native package, install and launch smoke evidence passes for Linux x64, macOS Intel, macOS ARM64, Windows x64 and Windows ARM64;
 - each supported installed package verifies that the server and `junban-plugin-host` sibling directory is writable only by the same OS principal that owns the installation or by administrator/elevated authority, using target-native owner/mode/ACL evidence; a less-privileged writer is an unsupported insecure installation with fail/stop guidance, not a supported lower-privilege boundary;
@@ -777,6 +779,8 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
   - [x] Wave 5 protocol/recheck: [`evidence/phase-7-wave-5-protocol.md`](evidence/phase-7-wave-5-protocol.md) records SDK-owned typed source-manifest and permanent pack-sign-verify/public-checker tooling before ceremony, disposable-key preflight and public checks before one-time-key destruction, exact separate five-sample default/Rust/TypeScript corpora and byte budgets, and clean-candidate invalidation/single-commit/final-CI rules. `P7-W5-PLAN-001`–`003` are fixed and closed after the focused recheck approved the corrected protocol.
   - [x] Wave 5 implementation and Phase 7 closure: finalized signed references/registry, public-only checks, Linux/macOS/Windows reference and composition matrices, authoritative product dogfood, separate clean-candidate default/Rust/TypeScript reports, final security approval, docs/outcome, one squashed Phase commit, and exact-head final CI.
 - [x] 2026-11-25: refreshed host build toolchains and removed all 34 baseline Rust vulnerabilities; [Wave 1 evidence](evidence/wave-1-refresh.md) tracks validation and the sole upstream maintenance exception.
+- [x] Wave 2 quality integration: 56 fixes, one memory-attribution finding closed, eight explicitly deferred. The four-surface corpus, release/QA separation, immutable browser checks and native Linux/macOS/Windows CI passed. Frozen five-sample hosted maxima were 11.52 MiB warm and 11.88 MiB peak (ceilings 24/32). [Evidence, CI and carry-forward decisions](evidence/wave-2-quality.md); [stacked PR #35](https://github.com/Artificial-Source/Junban/pull/35).
+  - [x] 2026-11-26: integrated packages A–D. All four optimized surfaces completed the frozen 17-revision corpus with identical normalized results; this is not the final CI or memory gate.
 - [ ] Phase 8 implementation.
 - [ ] Phase 9 implementation.
 - [x] User requested sequential execution through a new Phase 10 without pausing at phase boundaries.
@@ -841,9 +845,11 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - 2026-11-25 (owner): push work branches, test macOS and Windows on GitHub, and open stacked PRs for owner review. Do not merge into `main` or merge the existing Dependabot PRs.
 - 2026-11-25 (owner): refresh Rust to stable 1.100, Rust and frontend dependencies, and Actions; fix every security advisory. Preserve existing visual baselines during dependency upgrades.
 - 2026-11-25 (owner): reviewed visible changes and new features are explicitly approved for the overnight run. When an intentional design change lands, record the approval here and update its matching immutable baseline.
+- 2026-11-26 (Wave 2, under the owner's visible-change approval): W2-064 separates read-only CLI hosts from editable custom hostnames. The dark Hosted Settings snapshot now shows both sections and no Remove action on startup pins. Updated only the matching rewrite screenshot; preserved the independent legacy authority, original manifest, and 1% comparison limit.
 - 2026-11-25 (owner): do not publish, tag, or release. OS builds are unsigned and must be documented as such. Use only a throwaway updater test key; create the real key with the owner later.
 - 2026-11-25 (owner): retain the hosted 24 MiB maximum warm / 32 MiB peak ceilings and target about 150 MB or less for the entire Linux desktop process tree.
 - 2026-11-25 (orchestrator): retain released rmcp rather than vendoring an MCP SDK solely for transitive chrono's unmaintained notice. The only permitted advisory exception is RUSTSEC-2026-0543; remove it once rmcp drops chrono. No vulnerability exceptions.
+- 2026-11-25 (orchestrator): retain historical signed TypeScript reference inputs; their independent npm audits fail on the authoring host, outside the shipped runtime. Wave 4 must provide a clean-audit starter and point new authors to it, not ask them to adopt the retained reference lock.
 - 2026-07-28: chose a fresh repository because there are no active users or compatibility obligations and the existing architecture would make a clean Rust runtime harder to achieve.
 - 2026-07-28: preserved the React design as a non-negotiable product contract.
 - 2026-07-28: chose SQLite as the only live store and Markdown as import/export.

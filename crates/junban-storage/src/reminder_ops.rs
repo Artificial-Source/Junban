@@ -7,10 +7,12 @@
 //!
 //! Durable ack is idempotent for `(task_id, remind_at, claim_attempt, channel)`.
 //! External browser/OS presentation remains at-least-once across the
-//! accept-before-ack window. Expired claims are never auto-retried; an explicit
-//! owner-lost sweep returns them to pending with bounded backoff under the new
-//! fence term. Terminal audit rows are compacted in-process under the frozen
-//! 90-day / 2_000-row / 2 MiB bounds without a background framework.
+//! accept-before-ack window. A claim request or explicit owner-lost sweep under
+//! the current lease recovers expired claims with bounded backoff, but only
+//! while the task still wants that exact reminder. Terminal audit rows are
+//! compacted in-process under the frozen 90-day / 2_000-row / 2 MiB bounds.
+
+use std::collections::HashMap;
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
@@ -18,11 +20,12 @@ use junban_app::{
     ResyncScope, TaskPatch,
 };
 use junban_domain::{
-    ClaimedReminder, OperationId, REMINDER_TERMINAL_MAX_BYTES, REMINDER_TERMINAL_MAX_ROWS,
-    REMINDER_TERMINAL_RETENTION_DAYS, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode,
-    ReminderFenceTerm, ReminderOccurrence, ReminderOccurrenceState, Task, TaskActivityAction,
-    TaskId, TaskStatus, format_reminder_timestamp, reminder_failure_backoff,
-    validate_owner_lost_mark_limit, validate_reminder_claim_limit, validate_reminder_lease_secs,
+    ClaimedReminder, MAX_OWNER_LOST_MARK_LIMIT, OperationId, REMINDER_TERMINAL_MAX_BYTES,
+    REMINDER_TERMINAL_MAX_ROWS, REMINDER_TERMINAL_RETENTION_DAYS, ReminderChannel,
+    ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence,
+    ReminderOccurrenceState, Task, TaskActivityAction, TaskId, TaskStatus,
+    format_reminder_timestamp, reminder_failure_backoff, validate_owner_lost_mark_limit,
+    validate_reminder_claim_limit, validate_reminder_lease_secs,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
@@ -286,7 +289,7 @@ pub(crate) fn compact_terminal_reminder_audit(
     Ok(())
 }
 
-pub(crate) fn upsert_reminder_occurrence(
+fn upsert_reminder_occurrence(
     tx: &Connection,
     occurrence: &ReminderOccurrence,
 ) -> Result<(), RepositoryError> {
@@ -342,12 +345,20 @@ pub(crate) fn delete_reminders_for_tasks(
     Ok(())
 }
 
-/// Replace all occurrence rows for the given tasks with the provided snapshot.
+/// Restore occurrence rows without transferring a revoked delivery claim.
 pub(crate) fn replace_reminders_for_tasks(
     tx: &Connection,
     task_ids: &[TaskId],
     reminders: &[ReminderOccurrence],
+    now: Timestamp,
 ) -> Result<(), RepositoryError> {
+    if reminders.is_empty() {
+        return delete_reminders_for_tasks(tx, task_ids);
+    }
+    let current: HashMap<_, _> = load_reminders_for_tasks(tx, task_ids)?
+        .into_iter()
+        .map(|row| ((row.task_id, row.remind_at), row))
+        .collect();
     delete_reminders_for_tasks(tx, task_ids)?;
     for occurrence in reminders {
         if !task_ids.contains(&occurrence.task_id) {
@@ -355,15 +366,46 @@ pub(crate) fn replace_reminders_for_tasks(
                 "reminder snapshot task_id outside restore set".into(),
             ));
         }
-        upsert_reminder_occurrence(tx, occurrence)?;
+        let live = current.get(&(occurrence.task_id, occurrence.remind_at));
+        restore_reminder_occurrence(tx, occurrence, live, now)?;
     }
     Ok(())
 }
 
-/// Cancel still-pending occurrences so they cannot be claimed for delivery.
-pub(crate) fn cancel_pending_occurrences(
+pub(crate) fn restore_reminder_occurrence(
+    tx: &Connection,
+    occurrence: &ReminderOccurrence,
+    current: Option<&ReminderOccurrence>,
+    now: Timestamp,
+) -> Result<(), RepositoryError> {
+    let attempts = current.map_or(occurrence.attempts, |row| {
+        row.attempts.max(occurrence.attempts)
+    });
+    let revoked =
+        occurrence.state == ReminderOccurrenceState::Claimed && current != Some(occurrence);
+    if !revoked && attempts == occurrence.attempts {
+        return upsert_reminder_occurrence(tx, occurrence);
+    }
+
+    let mut restored = occurrence.clone();
+    restored.attempts = attempts;
+    if revoked {
+        // Only an unchanged live claim may survive undo. A fresh claim must
+        // advance the attempt even if the same lease owner claims it again.
+        restored.state = ReminderOccurrenceState::Pending;
+        restored.claim_term = None;
+        restored.claim_expires_at = None;
+        restored.next_attempt_at = None;
+        restored.updated_at = now;
+    }
+    upsert_reminder_occurrence(tx, &restored)
+}
+
+/// Revoke superseded delivery immediately, including callbacks already in flight.
+fn cancel_open_occurrences(
     tx: &Connection,
     task_id: TaskId,
+    keep: Option<Timestamp>,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
     tx.execute(
@@ -373,8 +415,10 @@ pub(crate) fn cancel_pending_occurrences(
              claim_expires_at = NULL,
              next_attempt_at = NULL,
              updated_at = ?1
-         WHERE task_id = ?2 AND state = 'pending'",
-        params![ts_text(now), task_id.to_string()],
+         WHERE task_id = ?2
+           AND state IN ('pending', 'claimed')
+           AND (?3 IS NULL OR remind_at != ?3)",
+        params![ts_text(now), task_id.to_string(), keep.map(ts_text)],
     )
     .map_err(storage_error)?;
     Ok(())
@@ -429,40 +473,22 @@ pub(crate) fn ensure_pending_occurrence(
 
 /// Reconcile occurrence rows with the task's current user-facing schedule.
 ///
-/// Terminal tasks cancel pending delivery. Pending tasks keep at most one
-/// pending intent for the active `remind_at`, without clobbering claimed or
-/// terminal ownership of the same instant.
+/// Only a pending task's exact current instant stays open. Ordinary writes
+/// that leave that intent unchanged preserve its existing delivery ownership.
 pub(crate) fn sync_task_reminder_intent(
     tx: &Connection,
     task: &Task,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
-    match task.status {
-        TaskStatus::Completed | TaskStatus::Cancelled => {
-            cancel_pending_occurrences(tx, task.id, now)
-        }
-        TaskStatus::Pending => {
-            // Drop other pending instants first so a reschedule cannot leave two live intents.
-            if let Some(remind_at) = task.remind_at {
-                tx.execute(
-                    "UPDATE reminder_occurrences
-                     SET state = 'cancelled',
-                         claim_term = NULL,
-                         claim_expires_at = NULL,
-                         next_attempt_at = NULL,
-                         updated_at = ?1
-                     WHERE task_id = ?2
-                       AND state = 'pending'
-                       AND remind_at != ?3",
-                    params![ts_text(now), task.id.to_string(), ts_text(remind_at)],
-                )
-                .map_err(storage_error)?;
-                ensure_pending_occurrence(tx, task.id, remind_at, now)
-            } else {
-                cancel_pending_occurrences(tx, task.id, now)
-            }
-        }
+    let active = match task.status {
+        TaskStatus::Completed | TaskStatus::Cancelled => None,
+        TaskStatus::Pending => task.remind_at,
+    };
+    cancel_open_occurrences(tx, task.id, active, now)?;
+    if let Some(remind_at) = active {
+        ensure_pending_occurrence(tx, task.id, remind_at, now)?;
     }
+    Ok(())
 }
 
 pub(crate) fn reminders_into_post(
@@ -645,12 +671,14 @@ pub(crate) fn next_reminder_wake_at(
             // forever; pending rows already supply their own eligibility.
             "SELECT MIN(wake_at) FROM (
                 SELECT CASE
-                    WHEN next_attempt_at IS NOT NULL AND next_attempt_at > remind_at
-                        THEN next_attempt_at
-                    ELSE remind_at
+                    WHEN r.next_attempt_at IS NOT NULL AND r.next_attempt_at > r.remind_at
+                        THEN r.next_attempt_at
+                    ELSE r.remind_at
                 END AS wake_at
-                FROM reminder_occurrences
-                WHERE state = 'pending'
+                FROM reminder_occurrences r JOIN tasks t ON t.id = r.task_id
+                WHERE r.state = 'pending'
+                  AND t.status = 'pending'
+                  AND t.remind_at = r.remind_at
                 UNION ALL
                 SELECT claim_expires_at AS wake_at
                 FROM reminder_occurrences
@@ -886,19 +914,23 @@ pub(crate) fn claim_due_reminders(
     let _ = require_unexpired_owner(&tx, &fence_term, now)?;
     let claim_expires_at = add_secs(now, claim_secs)?;
     let now_s = ts_text(now);
+    // A startup sweep can occur before inherited claims expire. Recover both
+    // current and prior terms here so a healthy lease never strands due work.
+    recover_expired_claims(&tx, now, &now_s, MAX_OWNER_LOST_MARK_LIMIT)?;
     let claim_expires_s = ts_text(claim_expires_at);
 
     // Same current owner recovers its still-unexpired claimed batch first so a
     // coordinator restart can finish in-flight work before taking new pending rows.
     let mut statement = tx
         .prepare(
-            "SELECT task_id, remind_at
-             FROM reminder_occurrences
-             WHERE state = 'claimed'
-               AND claim_term = ?1
-               AND claim_expires_at IS NOT NULL
-               AND claim_expires_at > ?2
-             ORDER BY remind_at ASC, task_id ASC
+            "SELECT r.task_id, r.remind_at
+             FROM reminder_occurrences r JOIN tasks t ON t.id = r.task_id
+             WHERE r.state = 'claimed'
+               AND r.claim_term = ?1
+               AND r.claim_expires_at > ?2
+               AND t.status = 'pending'
+               AND t.remind_at = r.remind_at
+             ORDER BY r.remind_at ASC, r.task_id ASC
              LIMIT ?3",
         )
         .map_err(storage_error)?;
@@ -936,12 +968,14 @@ pub(crate) fn claim_due_reminders(
 
     let mut statement = tx
         .prepare(
-            "SELECT task_id, remind_at
-             FROM reminder_occurrences
-             WHERE state = 'pending'
-               AND remind_at <= ?1
-               AND (next_attempt_at IS NULL OR next_attempt_at <= ?1)
-             ORDER BY remind_at ASC, task_id ASC
+            "SELECT r.task_id, r.remind_at
+             FROM reminder_occurrences r JOIN tasks t ON t.id = r.task_id
+             WHERE r.state = 'pending'
+               AND r.remind_at <= ?1
+               AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?1)
+               AND t.status = 'pending'
+               AND t.remind_at = r.remind_at
+             ORDER BY r.remind_at ASC, r.task_id ASC
              LIMIT ?2",
         )
         .map_err(storage_error)?;
@@ -1060,8 +1094,8 @@ fn settle_claimed(
         }
     }
 
-    // Live claim settlement requires matching term+attempt, unexpired claim, and
-    // a current unexpired lease with the same term.
+    // Live settlement requires the exact unexpired attempt/lease and a task
+    // that still wants this reminder. Terminal replay above is non-mutating.
     let _ = require_unexpired_owner(&tx, fence_term, now)?;
     let Some(claim_term) = existing.claim_term.as_ref() else {
         return Err(RepositoryError::Conflict);
@@ -1095,7 +1129,11 @@ fn settle_claimed(
                AND claim_term = ?7
                AND attempts = ?8
                AND claim_expires_at IS NOT NULL
-               AND claim_expires_at > ?4",
+               AND claim_expires_at > ?4
+               AND EXISTS (
+                   SELECT 1 FROM tasks
+                   WHERE id = ?5 AND status = 'pending' AND remind_at = ?6
+               )",
             params![
                 state.as_str(),
                 channel.map(ReminderChannel::as_str),
@@ -1178,74 +1216,451 @@ pub(crate) fn mark_owner_lost_reminders(
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
-    // Only the current unexpired owner may recover abandoned claims. This is an
-    // explicit sweep — expired claims are never auto-retried in the background.
     let _ = require_unexpired_owner(&tx, &fence_term, now)?;
-    let now_s = ts_text(now);
+    let marked = recover_expired_claims(&tx, now, &ts_text(now), limit)?;
+    tx.commit().map_err(storage_error)?;
+    Ok(marked)
+}
+
+/// The caller holds the current unexpired lease inside a write transaction.
+fn recover_expired_claims(
+    tx: &Connection,
+    now: Timestamp,
+    now_s: &str,
+    limit: u32,
+) -> Result<u32, RepositoryError> {
     let mut statement = tx
         .prepare(
-            "SELECT task_id, remind_at, attempts
-             FROM reminder_occurrences
-             WHERE state = 'claimed'
-               AND claim_expires_at IS NOT NULL
-               AND claim_expires_at <= ?1
-             ORDER BY claim_expires_at ASC, remind_at ASC, task_id ASC
+            "SELECT r.task_id, r.remind_at, r.attempts, EXISTS (
+                 SELECT 1 FROM tasks t
+                 WHERE t.id = r.task_id AND t.status = 'pending' AND t.remind_at = r.remind_at
+             )
+             FROM reminder_occurrences r
+             WHERE r.state = 'claimed' AND r.claim_expires_at <= ?1
+             ORDER BY r.claim_expires_at ASC, r.remind_at ASC, r.task_id ASC
              LIMIT ?2",
         )
         .map_err(storage_error)?;
     let rows = statement
-        .query_map(params![now_s.as_str(), i64::from(limit)], |row| {
-            let task_id = parse_sql(row.get::<_, String>(0)?, TaskId::parse)?;
-            let remind_at = parse_sql(row.get::<_, String>(1)?, |value| {
-                value.parse::<Timestamp>().map_err(|_| {
-                    junban_domain::ValidationError::InvalidFormat {
-                        field: "remind_at",
-                        expected: "RFC3339 timestamp",
-                    }
-                })
-            })?;
-            let attempts = row.get::<_, i64>(2)?;
-            Ok((task_id, remind_at, attempts))
+        .query_map(params![now_s, i64::from(limit)], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u32>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
         })
         .map_err(storage_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(storage_error)?;
     drop(statement);
+    if rows.is_empty() {
+        return Ok(0);
+    }
 
-    let mut marked = 0u32;
-    for (task_id, remind_at, attempts) in rows {
-        let attempt_u32 = u32::try_from(attempts).unwrap_or(u32::MAX);
-        // Return to pending with bounded backoff so the new owner can reclaim later.
-        // terminal_error_code records owner_lost until the next successful claim clears it.
-        let backoff = reminder_failure_backoff(attempt_u32.max(1));
-        let next_attempt_at = add_secs(now, backoff.as_secs())?;
-        let updated = tx
-            .execute(
-                "UPDATE reminder_occurrences
-                 SET state = 'pending',
-                     claim_term = NULL,
-                     claim_expires_at = NULL,
-                     next_attempt_at = ?1,
-                     terminal_channel = NULL,
-                     terminal_error_code = 'owner_lost',
-                     updated_at = ?2
-                 WHERE task_id = ?3
-                   AND remind_at = ?4
-                   AND state = 'claimed'
-                   AND claim_expires_at IS NOT NULL
-                   AND claim_expires_at <= ?2",
-                params![
-                    ts_text(next_attempt_at),
-                    now_s.as_str(),
-                    task_id.to_string(),
-                    ts_text(remind_at)
-                ],
-            )
+    let mut marked = 0;
+    let mut cancelled = false;
+    let mut update = tx
+        .prepare(
+            "UPDATE reminder_occurrences
+             SET state = ?1,
+                 claim_term = NULL,
+                 claim_expires_at = NULL,
+                 next_attempt_at = ?2,
+                 terminal_channel = NULL,
+                 terminal_error_code = ?3,
+                 updated_at = ?4
+             WHERE task_id = ?5 AND remind_at = ?6",
+        )
+        .map_err(storage_error)?;
+    for (task_id, remind_at, attempts, live) in rows {
+        let (state, next_attempt_at, error) = if live {
+            let backoff = reminder_failure_backoff(attempts);
+            let retry_at = add_secs(now, backoff.as_secs())?;
+            ("pending", Some(ts_text(retry_at)), Some("owner_lost"))
+        } else {
+            ("cancelled", None, None)
+        };
+        let updated = update
+            .execute(params![
+                state,
+                next_attempt_at,
+                error,
+                now_s,
+                task_id,
+                remind_at
+            ])
             .map_err(storage_error)?;
         if updated == 1 {
-            marked = marked.saturating_add(1);
+            marked += 1;
+            cancelled |= !live;
         }
     }
-    tx.commit().map_err(storage_error)?;
+    if cancelled {
+        compact_terminal_reminder_audit(tx, now)?;
+    }
     Ok(marked)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use jiff::tz::TimeZone;
+    use junban_app::TemporalContext;
+    use junban_domain::{TaskDraft, TaskTitle};
+
+    use super::*;
+    use crate::{migration, task_ops, tx::global_revision};
+
+    fn fixture() -> Connection {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        migration::migrate(&mut connection, Path::new(":memory:")).unwrap();
+        connection
+    }
+
+    fn task_at(connection: &mut Connection, remind_at: Timestamp, now: Timestamp) -> TaskId {
+        let task_id = TaskId::new();
+        let mut draft = TaskDraft::new(TaskTitle::new("scheduled reminder").unwrap());
+        draft.remind_at = Some(remind_at);
+        task_ops::create_task(connection, OperationId::new(), task_id, draft, now).unwrap();
+        task_id
+    }
+
+    fn ack(
+        connection: &mut Connection,
+        claim: &ClaimedReminder,
+        now: Timestamp,
+    ) -> Result<(), RepositoryError> {
+        settle_reminder_delivered(
+            connection,
+            claim.claim_term.clone(),
+            claim.task_id,
+            claim.remind_at,
+            claim.claim_attempt,
+            ReminderChannel::InApp,
+            now,
+        )
+    }
+
+    #[test]
+    fn reminder_claim_recovers_same_term_at_expiry_with_backoff() {
+        let mut connection = fixture();
+        let due: Timestamp = "2026-07-28T12:00:00.000000001Z".parse().unwrap();
+        let before_due = due.checked_sub(1.nanoseconds()).unwrap();
+        let task_id = task_at(&mut connection, due, before_due);
+        let revision = global_revision(&connection).unwrap();
+        let term = acquire_reminder_lease(&mut connection, before_due, 90)
+            .unwrap()
+            .fence_term;
+        let mut claim =
+            |now| claim_due_reminders(&mut connection, term.clone(), now, 1, 1).unwrap();
+        assert!(claim(before_due).is_empty());
+        let first = claim(due).pop().unwrap();
+        assert_eq!(first.claim_attempt, 1);
+        let expiry: Timestamp = "2026-07-28T12:00:01.000000001Z".parse().unwrap();
+        assert_eq!(first.claim_expires_at, expiry);
+        assert_eq!(
+            claim(expiry.checked_sub(1.nanoseconds()).unwrap()),
+            std::slice::from_ref(&first)
+        );
+        assert_eq!(
+            ack(&mut connection, &first, expiry),
+            Err(RepositoryError::Conflict)
+        );
+        assert!(
+            claim_due_reminders(&mut connection, term.clone(), expiry, 1, 1)
+                .unwrap()
+                .is_empty()
+        );
+
+        let retry: Timestamp = "2026-07-28T12:00:31.000000001Z".parse().unwrap();
+        let row = list_task_reminders(&mut connection, task_id, expiry)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(row.state, ReminderOccurrenceState::Pending);
+        assert_eq!(row.next_attempt_at, Some(retry));
+        assert_eq!(
+            row.terminal_error_code,
+            Some(ReminderFailureCode::OwnerLost)
+        );
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(retry));
+        let before_retry = retry.checked_sub(1.nanoseconds()).unwrap();
+        assert!(
+            claim_due_reminders(&mut connection, term.clone(), before_retry, 1, 1)
+                .unwrap()
+                .is_empty()
+        );
+        let second = claim_due_reminders(&mut connection, term.clone(), retry, 1, 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(
+            (second.task_id, second.remind_at, second.claim_attempt),
+            (task_id, due, 2)
+        );
+        assert_eq!(
+            ack(&mut connection, &first, retry),
+            Err(RepositoryError::Conflict)
+        );
+        ack(&mut connection, &second, retry).unwrap();
+        ack(&mut connection, &second, retry).unwrap();
+        assert!(
+            claim_due_reminders(&mut connection, term, retry, 1, 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), None);
+        assert_eq!(global_revision(&connection).unwrap(), revision);
+    }
+
+    #[test]
+    fn reminder_claim_recovers_inherited_expiry_after_replacement() {
+        let mut connection = fixture();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        let task_id = task_at(&mut connection, now, now);
+        let old = acquire_reminder_lease(&mut connection, now, 1).unwrap();
+        let first = claim_due_reminders(&mut connection, old.fence_term.clone(), now, 1, 2)
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        let replacement = acquire_reminder_lease(&mut connection, old.expires_at, 90).unwrap();
+        let term = replacement.fence_term;
+        assert_ne!(term, old.fence_term);
+        assert_eq!(
+            mark_owner_lost_reminders(&mut connection, term.clone(), old.expires_at, 1).unwrap(),
+            0
+        );
+        assert_eq!(
+            ack(&mut connection, &first, old.expires_at),
+            Err(RepositoryError::Conflict)
+        );
+        assert_eq!(
+            mark_owner_lost_reminders(&mut connection, old.fence_term, old.expires_at, 1),
+            Err(RepositoryError::Conflict)
+        );
+        let expiry = first.claim_expires_at;
+        for instant in [expiry.checked_sub(1.nanoseconds()).unwrap(), expiry] {
+            assert!(
+                claim_due_reminders(&mut connection, term.clone(), instant, 1, 1)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let retry: Timestamp = "2026-07-28T12:00:32Z".parse().unwrap();
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(retry));
+        let second = claim_due_reminders(&mut connection, term.clone(), retry, 1, 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!((second.task_id, second.claim_attempt), (task_id, 2));
+        ack(&mut connection, &second, retry).unwrap();
+        assert!(
+            claim_due_reminders(&mut connection, term, retry, 1, 1)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reminder_changes_revoke_unexpired_claims() {
+        let mut connection = fixture();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        let [dismissed, rescheduled, completed, cancelled, deleted] =
+            std::array::from_fn(|_| task_at(&mut connection, now, now));
+        let term = acquire_reminder_lease(&mut connection, now, 90)
+            .unwrap()
+            .fence_term;
+        let first = claim_due_reminders(&mut connection, term.clone(), now, 5, 60).unwrap();
+        assert_eq!(first.len(), 5);
+        let changed_at = now.checked_add(1.seconds()).unwrap();
+        let new_due = now.checked_add(2.seconds()).unwrap();
+        dismiss_reminder(&mut connection, OperationId::new(), dismissed, changed_at).unwrap();
+        reschedule_reminder(
+            &mut connection,
+            OperationId::new(),
+            rescheduled,
+            new_due,
+            changed_at,
+        )
+        .unwrap();
+        task_ops::complete_task(
+            &mut connection,
+            OperationId::new(),
+            completed,
+            changed_at,
+            TemporalContext::new("2026-07-28".parse().unwrap(), TimeZone::UTC),
+        )
+        .unwrap();
+        task_ops::cancel_task(&mut connection, OperationId::new(), cancelled, changed_at).unwrap();
+        task_ops::delete_task(&mut connection, OperationId::new(), deleted, changed_at).unwrap();
+        assert!(
+            claim_due_reminders(&mut connection, term.clone(), changed_at, 5, 60)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(new_due));
+        for claim in &first {
+            let expected = if claim.task_id == deleted {
+                RepositoryError::NotFound
+            } else {
+                let row = list_task_reminders(&mut connection, claim.task_id, changed_at)
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.remind_at == now)
+                    .unwrap();
+                assert_eq!(row.state, ReminderOccurrenceState::Cancelled);
+                RepositoryError::Conflict
+            };
+            assert_eq!(
+                ack(&mut connection, claim, changed_at),
+                Err(expected.clone())
+            );
+            assert_eq!(
+                settle_reminder_failed(
+                    &mut connection,
+                    claim.claim_term.clone(),
+                    claim.task_id,
+                    claim.remind_at,
+                    claim.claim_attempt,
+                    ReminderFailureCode::ChannelFailed,
+                    changed_at,
+                ),
+                Err(expected)
+            );
+        }
+        let new_claims =
+            claim_due_reminders(&mut connection, term.clone(), new_due, 5, 60).unwrap();
+        assert_eq!(new_claims.len(), 1);
+        assert_eq!(
+            (new_claims[0].task_id, new_claims[0].remind_at),
+            (rescheduled, new_due)
+        );
+        ack(&mut connection, &new_claims[0], new_due).unwrap();
+
+        // Returning to the original instant is intentional, but must not
+        // re-authorize a callback from the revoked attempt.
+        reschedule_reminder(
+            &mut connection,
+            OperationId::new(),
+            rescheduled,
+            now,
+            new_due,
+        )
+        .unwrap();
+        let restored = claim_due_reminders(&mut connection, term.clone(), new_due, 5, 60).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(
+            (
+                restored[0].task_id,
+                restored[0].remind_at,
+                restored[0].claim_attempt,
+            ),
+            (rescheduled, now, 2)
+        );
+        let revoked = first
+            .iter()
+            .find(|claim| claim.task_id == rescheduled)
+            .unwrap();
+        assert_eq!(
+            ack(&mut connection, revoked, new_due),
+            Err(RepositoryError::Conflict)
+        );
+        ack(&mut connection, &restored[0], new_due).unwrap();
+        let after_expiry = now.checked_add(61.seconds()).unwrap();
+        assert_eq!(
+            mark_owner_lost_reminders(&mut connection, term.clone(), after_expiry, 5).unwrap(),
+            0
+        );
+        assert!(
+            claim_due_reminders(&mut connection, term, after_expiry, 5, 60)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), None);
+    }
+
+    #[test]
+    fn reminder_recovery_ignores_legacy_stale_occurrences() {
+        let mut connection = fixture();
+        let now: Timestamp = "2026-07-28T12:00:00Z".parse().unwrap();
+        let older = now.checked_sub(1.seconds()).unwrap();
+        let dismissed = task_at(&mut connection, older, now);
+        let rescheduled = task_at(&mut connection, now, now);
+        let live = task_at(&mut connection, now, now);
+        let old = acquire_reminder_lease(&mut connection, now, 1).unwrap();
+        let claims = claim_due_reminders(&mut connection, old.fence_term, now, 3, 1).unwrap();
+        assert_eq!(claims.len(), 3);
+        // Older versions could leave claimed or requeued rows after intent changed.
+        let terminal = task_at(&mut connection, older, now);
+        connection
+            .execute(
+                "UPDATE tasks SET remind_at = NULL WHERE id = ?1",
+                [dismissed.to_string()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE tasks SET remind_at = ?1 WHERE id = ?2",
+                params![
+                    ts_text(now.checked_add(1.hours()).unwrap()),
+                    rescheduled.to_string()
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE tasks SET status = 'cancelled', cancelled_at = ?1 WHERE id = ?2",
+                params![ts_text(now), terminal.to_string()],
+            )
+            .unwrap();
+        let recovered =
+            claim_due_reminders(&mut connection, claims[0].claim_term.clone(), now, 3, 1).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].task_id, live);
+        for claim in claims.iter().filter(|claim| claim.task_id != live) {
+            assert_eq!(
+                ack(&mut connection, claim, now),
+                Err(RepositoryError::Conflict)
+            );
+        }
+        let expiry = old.expires_at;
+        let term = acquire_reminder_lease(&mut connection, expiry, 90)
+            .unwrap()
+            .fence_term;
+        assert_eq!(
+            mark_owner_lost_reminders(&mut connection, term.clone(), expiry, 1).unwrap(),
+            1
+        );
+        assert!(
+            claim_due_reminders(&mut connection, term.clone(), expiry, 1, 1)
+                .unwrap()
+                .is_empty()
+        );
+        for task_id in [dismissed, rescheduled] {
+            let row = list_task_reminders(&mut connection, task_id, expiry)
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert_eq!(row.state, ReminderOccurrenceState::Cancelled);
+            assert_eq!(row.next_attempt_at, None);
+        }
+        let retry = expiry.checked_add(30.seconds()).unwrap();
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), Some(retry));
+        let retried = claim_due_reminders(&mut connection, term.clone(), retry, 3, 1).unwrap();
+        assert_eq!(retried.len(), 1);
+        assert_eq!((retried[0].task_id, retried[0].claim_attempt), (live, 2));
+        ack(&mut connection, &retried[0], retry).unwrap();
+        assert!(
+            claim_due_reminders(&mut connection, term, retry, 3, 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(next_reminder_wake_at(&connection).unwrap(), None);
+    }
 }

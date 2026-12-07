@@ -9,13 +9,16 @@
  *   node scripts/run-phase6-local-voice-acceptance.mjs --build
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const evidenceDir = path.join(root, "goals/rust-rewrite/evidence");
-const blockerPath = path.join(evidenceDir, "phase-6-wave-5-local-voice-acceptance-blocker.json");
+const scratch = mkdtempSync(path.join(tmpdir(), "junban-local-voice-"));
+const playwrightOutput = path.join(scratch, "playwright");
+const blockerPath = path.join(scratch, "blocker.json");
+console.log(`Local-voice acceptance scratch: ${scratch}`);
 const wantBuild = process.argv.includes("--build");
 
 function run(command, args, env = {}) {
@@ -25,11 +28,11 @@ function run(command, args, env = {}) {
     stdio: "inherit",
     env: { ...process.env, ...env },
   });
+  if (result.error) console.error(result.error.message);
   return result.status ?? 1;
 }
 
 function writeBlocker(reason, extra = {}) {
-  mkdirSync(evidenceDir, { recursive: true });
   writeFileSync(
     blockerPath,
     `${JSON.stringify(
@@ -45,13 +48,14 @@ function writeBlocker(reason, extra = {}) {
       null,
       2,
     )}\n`,
+    { flag: "wx" },
   );
   console.error(`Wrote blocker evidence: ${blockerPath}`);
 }
 
 if (wantBuild) {
-  if (run("pnpm", ["build"]) !== 0) {
-    writeBlocker("pnpm build failed");
+  if (run("pnpm", ["build:qa"]) !== 0) {
+    writeBlocker("pnpm build:qa failed");
     process.exit(1);
   }
   if (run("cargo", ["build", "--locked", "--release", "-p", "junban-server"]) !== 0) {
@@ -60,10 +64,11 @@ if (wantBuild) {
   }
 }
 
-const dist = path.join(root, "dist/index.html");
-const bin = path.join(root, "target/release/junban-server");
-if (!existsSync(dist)) {
-  writeBlocker("dist/index.html missing — run pnpm build or pass --build");
+const qaIndex = path.join(root, "target", "qa-web", "index.html");
+const executable = process.platform === "win32" ? "junban-server.exe" : "junban-server";
+const bin = path.join(root, "target", "release", executable);
+if (!existsSync(qaIndex)) {
+  writeBlocker("target/qa-web/index.html missing — run pnpm build:qa or pass --build");
   process.exit(1);
 }
 if (!existsSync(bin)) {
@@ -73,19 +78,44 @@ if (!existsSync(bin)) {
 
 const status = run(
   "pnpm",
-  ["exec", "playwright", "test", "-c", "playwright.local-voice-acceptance.config.ts"],
+  [
+    "exec",
+    "playwright",
+    "test",
+    "-c",
+    "playwright.local-voice-acceptance.config.ts",
+    "--output",
+    playwrightOutput,
+  ],
   { JUNBAN_LOCAL_VOICE_ACCEPTANCE: "1" },
 );
 
+function findReport(name) {
+  if (!existsSync(playwrightOutput)) return undefined;
+  const file = readdirSync(playwrightOutput, { recursive: true, withFileTypes: true }).find(
+    (entry) => entry.isFile() && entry.name === name,
+  );
+  return file && path.join(file.parentPath, file.name);
+}
+
+const reportPath = findReport("acceptance.json");
 if (status !== 0) {
-  if (!existsSync(path.join(evidenceDir, "phase-6-wave-5-local-voice-acceptance.json"))) {
-    writeBlocker("playwright acceptance exited non-zero without a pass evidence file", {
-      exitStatus: status,
-    });
+  const detail = findReport("blocker.json") ?? reportPath;
+  if (detail) {
+    console.error(`Local-voice acceptance failed. Report: ${detail}`);
+  } else {
+    writeBlocker("Playwright acceptance did not produce a report", { exitStatus: status });
   }
   process.exit(status);
 }
 
-console.log("Local-voice acceptance passed. Evidence:");
-console.log("  goals/rust-rewrite/evidence/phase-6-wave-5-local-voice-acceptance.json");
-process.exit(0);
+try {
+  if (!reportPath || JSON.parse(readFileSync(reportPath, "utf8")).status !== "passed") {
+    throw new Error("current run did not produce a passing acceptance report");
+  }
+} catch (error) {
+  writeBlocker(error.message);
+  process.exit(1);
+}
+
+console.log(`Local-voice acceptance passed. Report: ${reportPath}`);

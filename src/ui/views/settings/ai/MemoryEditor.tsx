@@ -48,10 +48,10 @@ export function MemoryEditor() {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const generationRef = useRef(0);
   const createId = useId();
-  const fixtureMode = readAiSettingsVisualState() !== null;
+  const fixtureMode = __JUNBAN_QA__ && readAiSettingsVisualState() !== null;
 
   const load = useCallback(async () => {
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setMemories(FIXTURE_MEMORIES);
       setLoading(false);
       return;
@@ -91,7 +91,7 @@ export function MemoryEditor() {
       setError(`At most ${MEMORIES_PER_PROFILE_MAX} memories are retained.`);
       return;
     }
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatus("Fixture mode — memories are not modified.");
       return;
     }
@@ -118,7 +118,7 @@ export function MemoryEditor() {
       setError(`Memory must be at most ${MEMORY_CONTENT_MAX} characters.`);
       return;
     }
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatus("Fixture mode — memories are not modified.");
       return;
     }
@@ -139,7 +139,7 @@ export function MemoryEditor() {
 
   const handleDelete = async (id: string) => {
     setConfirmDeleteId(null);
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatus("Fixture mode — memories are not modified.");
       return;
     }
@@ -158,7 +158,7 @@ export function MemoryEditor() {
 
   const handleClearAll = async () => {
     setConfirmClearAll(false);
-    if (fixtureMode) {
+    if (__JUNBAN_QA__ && fixtureMode) {
       setStatus("Fixture mode — memories are not modified.");
       return;
     }

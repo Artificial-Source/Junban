@@ -32,8 +32,9 @@ fn random_token() -> String {
 
 fn write_token(profile: &Path) -> String {
     let token = random_token();
-    fs::create_dir_all(profile).unwrap();
-    fs::write(profile.join(TOKEN_FILE), format!("{token}\n")).unwrap();
+    junban_storage::ensure_private_dir(profile).unwrap();
+    junban_storage::write_private_file(&profile.join(TOKEN_FILE), format!("{token}\n").as_bytes())
+        .unwrap();
     token
 }
 

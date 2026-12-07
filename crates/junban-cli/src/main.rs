@@ -114,9 +114,9 @@ enum ToolCommand {
         /// JSON object, or @path to a JSON file.
         #[arg(long)]
         input: String,
-        /// Optional download output path for data tools.
+        /// Optional UTF-8 download output path for data tools.
         #[arg(long)]
-        output: Option<PathBuf>,
+        output: Option<String>,
     },
 }
 
@@ -320,7 +320,7 @@ enum DataCommand {
         #[arg(long)]
         format: String,
         #[arg(long)]
-        output: PathBuf,
+        output: String,
         #[arg(long, default_value_t = false)]
         overwrite: bool,
     },
@@ -341,13 +341,13 @@ enum DataCommand {
     },
     Backup {
         #[arg(long)]
-        output: PathBuf,
+        output: String,
         #[arg(long, default_value_t = false)]
         overwrite: bool,
     },
     Restore {
         #[arg(long)]
-        input: PathBuf,
+        input: String,
         #[arg(long)]
         confirm: Option<String>,
     },
@@ -382,7 +382,7 @@ enum ServerCommand {
     #[command(name = "rotate-token")]
     RotateToken {
         #[arg(long = "write-token")]
-        write_token: PathBuf,
+        write_token: String,
         #[arg(long)]
         confirm: Option<String>,
     },
@@ -498,14 +498,7 @@ async fn run(mode: OutputMode, args: Args) -> i32 {
                     },
             } => {
                 with_session(options, async move |session| {
-                    tools::tool_call(
-                        session,
-                        mode,
-                        &name,
-                        &input,
-                        output.as_ref().map(|path| path.to_str().unwrap_or("")),
-                    )
-                    .await
+                    tools::tool_call(session, mode, &name, &input, output.as_deref()).await
                 })
                 .await?;
             }

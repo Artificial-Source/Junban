@@ -536,6 +536,7 @@ impl PluginInvocationCallbackState {
         let expected = self.authority.plugin();
         let current = &live.plugin;
         if current != expected
+            || !callback_policy_allows(&self.authority, current)
             || canonical_grants(&live.grants) != canonical_grants(self.authority.grants())
         {
             return Err(PluginCallbackError::StaleAuthority);
@@ -928,13 +929,23 @@ fn durable_hook(entry: &PluginManifestEntry) -> junban_app::PluginHookKind {
     }
 }
 
+fn callback_policy_allows(authority: &PluginCallbackAuthority, plugin: &InstalledPlugin) -> bool {
+    plugin.policy_eligible
+        || matches!(
+            &authority.invocation,
+            PluginInvocationAuthority::Transient(transient)
+                if matches!(transient.call, PluginTransientCall::Deactivate)
+        )
+}
+
 fn validate_static_authority(
     authority: &PluginCallbackAuthority,
 ) -> Result<(), PluginCallbackError> {
     let callback = &authority.callback;
     let plugin = authority.plugin();
     let grants = authority.grants();
-    if callback.callback_id != 1
+    if !callback_policy_allows(authority, plugin)
+        || callback.callback_id != 1
         || callback.plugin_id != plugin.plugin_id.as_str()
         || callback.package_generation != plugin.package_generation
         || callback.activation_epoch != plugin.activation_epoch
@@ -1027,7 +1038,11 @@ fn validate_transient_authority(
             junban_plugin_sdk::InvocationRequest::Activate(payload),
         ) => {
             admitted
-                && plugin.runtime_state == junban_app::PluginRuntimeState::Starting
+                && matches!(
+                    plugin.runtime_state,
+                    junban_app::PluginRuntimeState::Starting
+                        | junban_app::PluginRuntimeState::Active
+                )
                 && payload.entry_id().is_none()
                 && authority.ancestors.is_empty()
         }
@@ -1656,13 +1671,23 @@ fn validate_data_value(
     value: &wit::DataValue,
     kind: junban_plugin_sdk::DataKind,
 ) -> Result<(), PluginCallbackError> {
-    use junban_plugin_sdk::DataKind as K;
-    use wit::{DataValue as V, ScalarValue as S};
-
     if !service_value_within_element_bounds(value) {
         return Err(PluginCallbackError::OperationTooLarge);
     }
-    let valid = match (value, kind) {
+    if data_value_matches_kind(value, kind) {
+        Ok(())
+    } else {
+        Err(PluginCallbackError::InvalidInput)
+    }
+}
+
+pub(crate) fn data_value_matches_kind(
+    value: &wit::DataValue,
+    kind: junban_plugin_sdk::DataKind,
+) -> bool {
+    use junban_plugin_sdk::DataKind as K;
+    use wit::{DataValue as V, ScalarValue as S};
+    match (value, kind) {
         (V::Scalar(S::StringValue(_)), K::String)
         | (V::Scalar(S::IntegerValue(_)), K::Integer)
         | (V::Scalar(S::BooleanValue(_)), K::Boolean)
@@ -1695,11 +1720,6 @@ fn validate_data_value(
             values.iter().all(|value| PluginId::parse(value).is_ok())
         }
         _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(PluginCallbackError::InvalidInput)
     }
 }
 
@@ -2075,6 +2095,7 @@ fn convert_task_patch(value: wit::TaskPatch) -> Result<junban_app::TaskPatch, Pl
         recurrence_anchor_day: optional_change(value.recurrence_anchor_day, |v| {
             MonthlyAnchorDay::new(v).map_err(invalid)
         })?,
+        expected_revision: None,
     })
 }
 
@@ -2530,6 +2551,7 @@ mod tests {
             runtime_state: PluginRuntimeState::Active,
             granted_capabilities: capabilities.to_vec(),
             dependencies_satisfied: true,
+            policy_eligible: true,
             failure_count: 0,
             last_error_code: None,
             next_retry_at: None,

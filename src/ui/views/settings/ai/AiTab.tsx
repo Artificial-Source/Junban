@@ -40,6 +40,9 @@ export function AiTab() {
     save,
     discoverModels,
     providerCredentialSwitchRequired,
+    canEditCredential,
+    credentialsNeedRefresh,
+    refresh,
     deleteCredentialThenSave,
     submitCredential,
     removeCredential,
@@ -62,7 +65,9 @@ export function AiTab() {
 
   const showBaseUrl = aiDraft.provider === "custom";
   const showDropdown = discoveredModels.length > 0 && !useCustomModel;
-  const credentialPresent = Boolean(confirmed.credentials.ai_provider?.present);
+  const credentialReady = canEditCredential("ai_provider");
+  const credentialPresent = credentialReady && Boolean(confirmed.credentials.ai_provider?.present);
+  const saveDisabled = saving || Boolean(credentialBusy) || credentialsNeedRefresh || !dirty;
 
   const handleProviderChange = (value: string) => {
     const next = value === "" ? null : (value as NonNullable<typeof aiDraft.provider>);
@@ -105,6 +110,11 @@ export function AiTab() {
               <SettingsStatusBanner kind="success">{statusMessage}</SettingsStatusBanner>
             )}
           </div>
+        )}
+        {credentialsNeedRefresh && !credentialBusy && (
+          <button type="button" className="mb-4 text-sm underline" onClick={() => void refresh()}>
+            Reload settings
+          </button>
         )}
 
         <div className="max-w-md space-y-4">
@@ -153,14 +163,25 @@ export function AiTab() {
 
               {selectedProvider.credential_required && (
                 <CredentialControl
+                  key={JSON.stringify([
+                    credentialReady,
+                    confirmed.ai.provider,
+                    confirmed.ai.base_url,
+                  ])}
                   target="ai_provider"
                   label="API Key"
-                  helpText={PROVIDER_HELP[aiDraft.provider]}
+                  helpText={
+                    credentialReady
+                      ? PROVIDER_HELP[aiDraft.provider]
+                      : credentialsNeedRefresh
+                        ? "Reload settings before entering a credential."
+                        : "Save the provider and base URL before entering a credential."
+                  }
                   present={credentialPresent}
-                  metadata={confirmed.credentials.ai_provider}
+                  metadata={credentialReady ? confirmed.credentials.ai_provider : null}
                   defaultKind={defaultSecretKindForProvider(aiDraft.provider)}
                   busy={credentialBusy === "ai_provider"}
-                  disabled={saving}
+                  disabled={saving || !credentialReady}
                   onSubmit={(body) => submitCredential("ai_provider", body)}
                   onDelete={() => removeCredential("ai_provider")}
                 />
@@ -283,9 +304,9 @@ export function AiTab() {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={saving || !dirty}
+                  disabled={saveDisabled}
                   onClick={handleSaveClick}
-                  className={primaryButtonClass(saving || !dirty)}
+                  className={primaryButtonClass(saveDisabled)}
                 >
                   {saving ? "Saving…" : "Save"}
                 </button>
@@ -343,9 +364,9 @@ export function AiTab() {
           </div>
           <button
             type="button"
-            disabled={saving || !dirty}
+            disabled={saveDisabled}
             onClick={handleSaveClick}
-            className={secondaryButtonClass(saving || !dirty)}
+            className={secondaryButtonClass(saveDisabled)}
           >
             Save briefing preferences
           </button>
@@ -376,7 +397,7 @@ export function AiTab() {
         <div className="mt-2 flex items-center gap-3">
           <button
             type="button"
-            disabled={saving || !dirty}
+            disabled={saveDisabled}
             onClick={handleSaveClick}
             className="rounded-lg bg-on-surface px-3 py-1.5 text-xs text-surface transition-opacity hover:opacity-90 disabled:opacity-50"
           >
@@ -392,8 +413,8 @@ export function AiTab() {
 
       <ConfirmDialog
         open={confirmProviderSwitch}
-        title="Change provider credential?"
-        message="The current provider has a stored credential. Changing providers will remove that binding before saving the new configuration."
+        title="Change credential destination?"
+        message="The current destination has a stored credential. Changing the provider or base URL will remove that binding before saving the new configuration."
         confirmLabel="Remove credential and save"
         cancelLabel="Cancel"
         pending={saving}

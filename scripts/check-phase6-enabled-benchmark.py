@@ -227,6 +227,8 @@ def generate_pki(root: Path) -> dict[str, Any]:
             "1",
             "-subj",
             "/CN=Junban Phase 6 Ephemeral Benchmark CA",
+            "-addext",
+            "keyUsage=critical,keyCertSign",
             "-keyout",
             str(ca_key),
             "-out",
@@ -276,6 +278,7 @@ def generate_pki(root: Path) -> dict[str, Any]:
         [
             "openssl",
             "verify",
+            "-x509_strict",
             "-CAfile",
             str(ca_cert),
             "-verify_hostname",
@@ -1066,12 +1069,18 @@ def configure_profile(base: str, host: str, token: str, secrets_list: list[str])
         config,
         {200},
     )
-    for target, secret in zip(("ai_provider", "voice_stt", "voice_tts"), secrets_list[1:]):
+    destinations = (
+        {"target": "ai_provider", "provider": payload["ai"]["provider"], "base_url": payload["ai"]["base_url"]},
+        {"target": "voice_stt", "provider": payload["voice"]["stt_provider"]},
+        {"target": "voice_tts", "provider": payload["voice"]["tts_provider"]},
+    )
+    for destination, secret in zip(destinations, secrets_list[1:], strict=True):
+        target = destination["target"]
         response, _ = plain_json(
             "PUT",
             f"{base}/api/v1/ai/credentials/{target}",
             auth_headers(token, host, True),
-            {"kind": "api_key", "secret": secret},
+            {"kind": "api_key", "secret": secret, "expected_destination": destination},
             {200},
         )
         ensure_secret_absent(json.dumps(response), secrets_list, f"{target} response")

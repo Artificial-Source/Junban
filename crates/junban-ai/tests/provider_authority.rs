@@ -108,6 +108,18 @@ fn every_domain_preset_has_exactly_one_runtime_descriptor() {
 }
 
 #[test]
+fn gemini_cannot_resolve_a_loopback_origin() {
+    assert!(
+        ProviderEndpoint::resolve(
+            descriptor(ProviderPreset::Gemini),
+            Some("http://127.0.0.1:9111/v1beta"),
+            Some(SecretString::new(SYNTH)),
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn inventory_includes_deepseek_and_excludes_xai() {
     assert!(AiProviderPreset::ALL.contains(&AiProviderPreset::DeepSeek));
     assert!(descriptor_by_id("deepseek").is_ok());

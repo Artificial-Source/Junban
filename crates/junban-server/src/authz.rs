@@ -314,6 +314,12 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
         },
         #[cfg(feature = "plugin-sdk")]
         ClassifiedRoute {
+            method: "GET",
+            path: "/api/v1/plugins/contributions/events",
+            access: RouteAccess::OperatorOnly,
+        },
+        #[cfg(feature = "plugin-sdk")]
+        ClassifiedRoute {
             method: "POST",
             path: "/api/v1/plugins/{plugin_id}/commands/{command_id}",
             access: RouteAccess::OperatorOnly,

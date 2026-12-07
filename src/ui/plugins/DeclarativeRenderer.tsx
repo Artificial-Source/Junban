@@ -115,7 +115,7 @@ function NodeView({
   index: number;
   onAction?: DeclarativeActionHandler;
   disabled: boolean;
-  values: Record<string, ScalarValue>;
+  values: ReadonlyMap<string, ScalarValue>;
   setValue: (actionId: string, value: ScalarValue) => void;
 }): ReactNode {
   const node = nodes[index];
@@ -227,10 +227,7 @@ function NodeView({
           className={buttonClass(content.val.tone)}
           onClick={() => {
             if (disabled || !onAction) return;
-            const named: ScalarNamedValue[] = Object.entries(values).map(([name, value]) => ({
-              name,
-              value,
-            }));
+            const named = Array.from(values, ([name, value]) => ({ name, value }));
             void onAction(content.val.actionId, named);
           }}
         >
@@ -238,7 +235,7 @@ function NodeView({
         </button>
       );
     case "text-input": {
-      const current = values[content.val.actionId] ?? content.val.value;
+      const current = values.get(content.val.actionId) ?? content.val.value;
       const display =
         current.tag === "string-value" || current.tag === "option-id"
           ? current.val
@@ -259,7 +256,7 @@ function NodeView({
       );
     }
     case "number-input": {
-      const current = values[content.val.actionId] ?? content.val.value;
+      const current = values.get(content.val.actionId) ?? content.val.value;
       const num = current.tag === "integer-value" ? current.val : Number(scalarDisplay(current));
       return (
         <label data-ui-node={node.id} className="flex flex-col gap-1 text-sm">
@@ -280,7 +277,7 @@ function NodeView({
       );
     }
     case "select": {
-      const current = values[content.val.actionId] ?? content.val.value;
+      const current = values.get(content.val.actionId) ?? content.val.value;
       const selected =
         current.tag === "option-id" || current.tag === "string-value"
           ? current.val
@@ -291,9 +288,12 @@ function NodeView({
           <select
             value={selected}
             disabled={disabled}
-            onChange={(e) =>
-              setValue(content.val.actionId, { tag: "option-id", val: e.target.value })
-            }
+            onChange={(e) => {
+              const selectedOption = content.val.options.find(
+                (opt) => scalarDisplay(opt.value) === e.target.value,
+              );
+              if (selectedOption) setValue(content.val.actionId, selectedOption.value);
+            }}
             className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-50"
           >
             {content.val.options.map((opt) => (
@@ -306,7 +306,7 @@ function NodeView({
       );
     }
     case "toggle": {
-      const current = values[content.val.actionId] ?? content.val.value;
+      const current = values.get(content.val.actionId) ?? content.val.value;
       const on = current.tag === "boolean-value" ? current.val : false;
       return (
         <label
@@ -365,28 +365,54 @@ function NodeView({
   }
 }
 
-export function DeclarativeRenderer({
+type Field = { initial: ScalarValue; options?: ScalarNamedValue[] };
+
+function surfaceFields({ nodes, rootIndex }: PluginSurface): Map<string, Field> {
+  if (rootIndex < 0 || rootIndex >= nodes.length) return new Map();
+  const fields = new Map<string, Field>();
+  const reached = new Set<number>();
+  for (let index = rootIndex; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (!node) continue;
+    if (index !== rootIndex && (node.parentIndex === null || !reached.has(node.parentIndex)))
+      continue;
+    const { content } = node;
+    if (content.tag === "stack" || content.tag === "row") reached.add(index);
+    if (
+      content.tag === "text-input" ||
+      content.tag === "number-input" ||
+      content.tag === "toggle" ||
+      content.tag === "select"
+    ) {
+      fields.set(content.val.actionId, {
+        initial: content.val.value,
+        options: content.tag === "select" ? content.val.options : undefined,
+      });
+    }
+  }
+  return fields;
+}
+
+function SurfaceForm({
   surface,
+  fields,
   onAction,
   disabled = false,
   className = "",
-}: DeclarativeRendererProps) {
-  const [values, setValues] = useState<Record<string, ScalarValue>>({});
-
-  const setValue = (actionId: string, value: ScalarValue) => {
-    setValues((prev) => ({ ...prev, [actionId]: value }));
-  };
-
-  const root = useMemo(() => surface.rootIndex, [surface.rootIndex]);
-
-  if (surface.nodes.length === 0 || root < 0 || root >= surface.nodes.length) {
-    return (
-      <p role="alert" className="text-sm text-error">
-        Invalid plugin surface.
-      </p>
-    );
+}: DeclarativeRendererProps & { fields: ReadonlyMap<string, Field> }) {
+  const [edits, setEdits] = useState<ReadonlyMap<string, ScalarValue>>(new Map());
+  const values = new Map<string, ScalarValue>();
+  for (const [id, field] of fields) {
+    const edit = edits.get(id);
+    const validEdit =
+      edit &&
+      (!field.options ||
+        field.options.some(({ value }) => value.tag === edit.tag && value.val === edit.val));
+    values.set(id, validEdit ? edit : field.initial);
   }
-
+  const setValue = (actionId: string, value: ScalarValue) => {
+    setEdits((previous) => new Map(previous).set(actionId, value));
+  };
   return (
     <div
       className={className}
@@ -395,7 +421,7 @@ export function DeclarativeRenderer({
     >
       <NodeView
         nodes={surface.nodes}
-        index={root}
+        index={surface.rootIndex}
         onAction={onAction}
         disabled={disabled}
         values={values}
@@ -403,6 +429,25 @@ export function DeclarativeRenderer({
       />
     </div>
   );
+}
+
+export function DeclarativeRenderer(props: DeclarativeRendererProps) {
+  const { surface } = props;
+  const fields = useMemo(() => surfaceFields(surface), [surface]);
+  const root = surface.rootIndex;
+  if (surface.nodes.length === 0 || root < 0 || root >= surface.nodes.length) {
+    return (
+      <p role="alert" className="text-sm text-error">
+        Invalid plugin surface.
+      </p>
+    );
+  }
+
+  const formKey = JSON.stringify([
+    surface.surfaceId,
+    [...fields].map(([id, field]) => [id, field.initial.tag]),
+  ]);
+  return <SurfaceForm key={formKey} {...props} fields={fields} />;
 }
 
 /** Build fence payload for invoke/render from a contribution or render result. */

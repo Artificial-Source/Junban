@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
@@ -344,6 +346,24 @@ test("optimized server restart retains task state for an authenticated reload", 
   await page.reload();
   await expect(page.locator("h1")).toBeVisible();
   await expect(page.getByText("Restart persistence test")).toBeVisible();
+});
+
+test("browser fixtures discover and verify their own live server", async () => {
+  const other = await startServer({ seed: false });
+  try {
+    expect(other.baseUrl).not.toBe(server.baseUrl);
+    for (const fixture of [server, other]) {
+      const { address, instance_id } = JSON.parse(
+        await readFile(join(fixture.dataDir, "runtime.json"), "utf8"),
+      ) as { address: string; instance_id: string };
+      expect(fixture.baseUrl).toBe(`http://${address}`);
+      const health = await fetch(`${fixture.baseUrl}/api/v1/health`);
+      expect(health.ok).toBe(true);
+      expect(await health.json()).toMatchObject({ status: "ok", instance_id });
+    }
+  } finally {
+    await other.cleanup();
+  }
 });
 
 test("malformed request returns validation error", async ({ page }) => {
@@ -939,12 +959,12 @@ test("Smart Nudge session dismissal", async ({ page }) => {
   // Session-local: in-app navigation keeps the dismissal for this tab session.
   await page
     .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Today" })
+    .getByRole("link", { name: "Today" })
     .click();
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await page
     .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Stats" })
+    .getByRole("link", { name: "Stats" })
     .click();
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible();
   await page.waitForTimeout(1500);

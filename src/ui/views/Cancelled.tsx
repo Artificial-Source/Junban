@@ -5,6 +5,7 @@
 import { useMemo } from "react";
 import { XCircle } from "lucide-react";
 import { EmptyState } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -25,7 +26,8 @@ function formatTime(isoStr: string): string {
 
 export function Cancelled({ onSelectTask }: CancelledProps) {
   const { catalog } = useWorkspace();
-  const { tasks, loading, error, reload } = useViewTasks({ view: "cancelled", limit: 100 });
+  const query = useViewTasks({ view: "cancelled", status: "cancelled", limit: 100 });
+  const { tasks, loading, error, reload, nextCursor } = query;
   const { reopenTask } = useTaskMutations();
 
   const projectMap = useMemo(() => {
@@ -79,7 +81,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load cancelled tasks: {error}</p>
@@ -166,6 +168,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
           ))}
         </div>
       )}
+      <TaskPagination query={query} />
     </div>
   );
 }

@@ -1,18 +1,18 @@
 //! Task list queries with typed filters and keyset pagination.
 
-use std::collections::HashMap;
-
-use jiff::{Timestamp, civil::Date};
-use junban_app::{RepositoryError, TaskListAsOf, TaskListPage};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use junban_app::{AnalysisTaskScope, RepositoryError, TaskListAsOf, TaskListPage};
 use junban_domain::{
     MAX_ANALYSIS_TASK_READ, MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TagId,
-    TaskCursor, TaskId, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
+    Task, TaskCursor, TaskId, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::helpers::validation;
 use crate::ops_types::status_name;
-use crate::rows::{load_task, parse_sql, resolve_tag_names, storage_error, task_from_row};
+use crate::rows::{
+    invalid_sql, load_task, parse_sql, resolve_tag_names, storage_error, task_from_row,
+};
 use crate::tx::global_revision;
 
 fn escape_like(raw: &str) -> String {
@@ -58,62 +58,123 @@ fn resolve_query_names(
     Ok(())
 }
 
+fn analysis_task_sql(scope: &AnalysisTaskScope) -> String {
+    let predicate = match scope {
+        AnalysisTaskScope::History => "1",
+        AnalysisTaskScope::DueThroughToday => "status = 'pending' AND due_date <= ?2",
+        AnalysisTaskScope::EndOfDay { .. } => {
+            // SQLite's conversion is only a conservative prefilter. Use typed local
+            // dates below, including for timestamps outside SQLite's accepted formats.
+            "(status = 'pending' AND due_date IN (?1, ?2))
+             OR (status = 'completed' AND completed_at IS NOT NULL
+                 AND coalesce(unixepoch(completed_at) BETWEEN ?3 AND ?4, 1))"
+        }
+        AnalysisTaskScope::Pending => "status = 'pending'",
+        AnalysisTaskScope::Dreaded => "status = 'pending' AND dread > 0",
+        AnalysisTaskScope::DopamineMenu => {
+            "status = 'pending' AND (estimated_minutes <= 15 OR priority IN (3, 4))"
+        }
+    };
+    let tail = match scope {
+        // Stream the superset without buffering wide task rows in a SQLite sort.
+        // The domain orders each group after exact local-date filtering and the cap.
+        AnalysisTaskScope::EndOfDay { .. } => "",
+        _ => "ORDER BY sort_order ASC, id ASC LIMIT ?1",
+    };
+    format!(
+        "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
+                status, priority, dread, estimated_minutes, actual_minutes,
+                project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
+                completed_at, cancelled_at, created_at, updated_at, revision,
+                remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
+         FROM tasks
+         WHERE {predicate}
+         {tail}"
+    )
+}
+
 pub(crate) fn list_analysis_tasks(
     connection: &Connection,
     as_of: TaskListAsOf,
+    scope: AnalysisTaskScope,
 ) -> Result<TaskListPage, RepositoryError> {
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let revision: i64 = tx
-        .query_row(
-            "SELECT global_revision FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
-    let revision = u64::try_from(revision).map_err(storage_error)?;
-
-    // The extra row detects an oversized analysis read without allocating or hydrating it.
-    let limit = i64::try_from(MAX_ANALYSIS_TASK_READ + 1).map_err(storage_error)?;
+    let revision = global_revision(&tx)?;
     let mut statement = tx
-        .prepare(
-            "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
-                    status, priority, dread, estimated_minutes, actual_minutes,
-                    project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
-                    completed_at, cancelled_at, created_at, updated_at, revision,
-                    remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
-             FROM tasks
-             ORDER BY sort_order ASC, id ASC
-             LIMIT ?1",
-        )
+        .prepare_cached(&analysis_task_sql(&scope))
         .map_err(storage_error)?;
-    let rows = statement
-        .query_map([limit], task_from_row)
-        .map_err(storage_error)?;
-    let mut tasks = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-    if tasks.len() > MAX_ANALYSIS_TASK_READ {
-        return Err(RepositoryError::OperationTooLarge);
+    let limit = (MAX_ANALYSIS_TASK_READ + 1) as i64;
+    let mut rows = match &scope {
+        AnalysisTaskScope::DueThroughToday => {
+            statement.query(params![limit, as_of.as_of_date.to_string()])
+        }
+        AnalysisTaskScope::EndOfDay { .. } => {
+            // Jiff accepts civil offsets smaller than 26 hours; a one-second
+            // cushion also covers rounding of fractional seconds in SQLite.
+            const MARGIN_SECONDS: i64 = 26 * 3_600 + 1;
+            let utc_midnight = as_of
+                .as_of_date
+                .to_zoned_datetime(TimeZone::UTC)
+                .map_err(storage_error)?
+                .timestamp()
+                .as_second();
+            let tomorrow = as_of
+                .as_of_date
+                .checked_add(1.day())
+                .ok()
+                .map(|day| day.to_string());
+            // The SQL predicate is a superset. Only limit the exact typed matches below.
+            statement.query(params![
+                as_of.as_of_date.to_string(),
+                tomorrow,
+                utc_midnight - MARGIN_SECONDS,
+                utc_midnight + 86_400 + MARGIN_SECONDS,
+            ])
+        }
+        _ => statement.query([limit]),
+    }
+    .map_err(storage_error)?;
+
+    let mut tasks = Vec::new();
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        if let AnalysisTaskScope::EndOfDay { zone } = &scope {
+            let status = analysis_text_column(row, 7)?;
+            if status == "completed" {
+                let instant: Timestamp = analysis_text_column(row, 18)?
+                    .parse()
+                    .map_err(storage_error)?;
+                if junban_domain::civil_date_in_zone(instant, zone) != as_of.as_of_date {
+                    continue;
+                }
+            }
+        }
+        if tasks.len() == MAX_ANALYSIS_TASK_READ {
+            return Err(RepositoryError::OperationTooLarge);
+        }
+        tasks.push(task_from_row(row).map_err(storage_error)?);
     }
 
-    let mut statement = tx
-        .prepare("SELECT task_id, tag_id FROM task_tags ORDER BY task_id ASC, rowid ASC")
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            let task_id: String = row.get(0)?;
-            let tag_id: String = row.get(1)?;
-            Ok((
-                parse_sql(task_id, TaskId::parse)?,
-                parse_sql(tag_id, TagId::parse)?,
-            ))
-        })
-        .map_err(storage_error)?;
-    let mut tags = HashMap::<TaskId, Vec<TagId>>::new();
-    for row in rows {
-        let (task_id, tag_id) = row.map_err(storage_error)?;
-        tags.entry(task_id).or_default().push(tag_id);
-    }
-    for task in &mut tasks {
-        task.tag_ids = tags.remove(&task.id).unwrap_or_default();
+    if !tasks.is_empty() {
+        // Join against the exact selected task IDs, not the workspace's tag history.
+        // The JSON array gives SQLite the snapshot's order without one bind per task.
+        let ids = serde_json::to_string(&SelectedTaskIds(&tasks)).map_err(storage_error)?;
+        let mut statement = tx
+            .prepare_cached(
+                "SELECT selected.key, tt.tag_id
+                 FROM json_each(?1) AS selected
+                 CROSS JOIN task_tags tt ON tt.task_id = selected.value
+                 ORDER BY selected.key, tt.rowid",
+            )
+            .map_err(storage_error)?;
+        let mut rows = statement.query([ids]).map_err(storage_error)?;
+        while let Some(row) = rows.next().map_err(storage_error)? {
+            let index = row.get::<_, u32>(0).map_err(storage_error)? as usize;
+            let tag = row
+                .get(1)
+                .and_then(|raw| parse_sql(raw, TagId::parse))
+                .map_err(storage_error)?;
+            tasks[index].tag_ids.push(tag);
+        }
     }
 
     Ok(TaskListPage {
@@ -122,6 +183,23 @@ pub(crate) fn list_analysis_tasks(
         as_of_date: as_of.as_of_date,
         next_cursor: None,
     })
+}
+
+struct SelectedTaskIds<'a>(&'a [Task]);
+
+impl serde::Serialize for SelectedTaskIds<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|task| task.id))
+    }
+}
+
+fn analysis_text_column<'a>(
+    row: &'a rusqlite::Row<'_>,
+    column: usize,
+) -> Result<&'a str, RepositoryError> {
+    row.get_ref(column)
+        .and_then(|value| value.as_str().map_err(invalid_sql))
+        .map_err(storage_error)
 }
 
 fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), ValidationError> {
@@ -477,4 +555,32 @@ pub(crate) fn list_tasks(
         as_of_date: as_of.as_of_date,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_of_day_prefilter_does_not_sort_candidates_in_sqlite() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        crate::migration::migrate(&mut connection, std::path::Path::new(".")).unwrap();
+        let sql = analysis_task_sql(&AnalysisTaskScope::EndOfDay {
+            zone: TimeZone::UTC,
+        });
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let plan = statement
+            .query_map(params!["2026-03-08", "2026-03-09", 0, 0], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            !plan.iter().any(|step| step.contains("ORDER BY")),
+            "{plan:?}"
+        );
+    }
 }

@@ -73,9 +73,9 @@ export const MessageBubble = memo(function MessageBubble({
     // Immutable Phase 6 captures rendered user chips without a solid accent fill.
     // Longer focused-task prompts match the capture better without medium weight.
     const phase6User =
-      isPhase6VisualFixture() && message.text.length > 40
+      __JUNBAN_QA__ && isPhase6VisualFixture() && message.text.length > 40
         ? "px-3 py-2 rounded-lg text-sm text-on-surface text-right"
-        : isPhase6VisualFixture()
+        : __JUNBAN_QA__ && isPhase6VisualFixture()
           ? "px-3 py-2 rounded-lg text-sm text-on-surface font-medium text-right"
           : null;
     const bubbleClass =
@@ -88,7 +88,7 @@ export const MessageBubble = memo(function MessageBubble({
             <span
               className="whitespace-pre-wrap"
               style={
-                isPhase6VisualFixture() && message.text.length > 40
+                __JUNBAN_QA__ && isPhase6VisualFixture() && message.text.length > 40
                   ? {
                       letterSpacing: "-0.02em",
                       fontSize: "12.5px",
@@ -128,7 +128,7 @@ export const MessageBubble = memo(function MessageBubble({
         />
         <div
           className={
-            isPhase6VisualFixture()
+            __JUNBAN_QA__ && isPhase6VisualFixture()
               ? "inline-flex flex-row flex-nowrap items-center gap-0 overflow-hidden rounded-md border border-border bg-surface-secondary"
               : "flex flex-wrap gap-1.5"
           }
@@ -179,7 +179,7 @@ export const MessageBubble = memo(function MessageBubble({
         {(combinedText || message.text) && (
           <div
             className={
-              isPhase6VisualFixture()
+              __JUNBAN_QA__ && isPhase6VisualFixture()
                 ? "px-1 py-1 text-sm text-on-surface"
                 : "px-3 py-2 rounded-lg text-sm bg-surface-tertiary text-on-surface"
             }

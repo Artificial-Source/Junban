@@ -1,5 +1,6 @@
 //! Stable CLI/MCP error codes and exit status mapping.
 
+use std::borrow::Cow;
 use std::io;
 
 use serde::Serialize;
@@ -20,7 +21,7 @@ pub const EXIT_AUTH: i32 = 4;
 pub enum CliError {
     #[error("{message}")]
     Usage {
-        code: &'static str,
+        code: Cow<'static, str>,
         message: String,
         request_id: Option<String>,
         retryable: Option<bool>,
@@ -28,7 +29,7 @@ pub enum CliError {
     },
     #[error("{message}")]
     Runtime {
-        code: &'static str,
+        code: Cow<'static, str>,
         message: String,
         request_id: Option<String>,
         retryable: Option<bool>,
@@ -36,7 +37,7 @@ pub enum CliError {
     },
     #[error("{message}")]
     Busy {
-        code: &'static str,
+        code: Cow<'static, str>,
         message: String,
         request_id: Option<String>,
         retryable: Option<bool>,
@@ -44,7 +45,7 @@ pub enum CliError {
     },
     #[error("{message}")]
     Auth {
-        code: &'static str,
+        code: Cow<'static, str>,
         message: String,
         request_id: Option<String>,
         retryable: Option<bool>,
@@ -54,7 +55,7 @@ pub enum CliError {
 
 impl CliError {
     #[must_use]
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Usage { code, .. }
             | Self::Runtime { code, .. }
@@ -104,9 +105,9 @@ impl CliError {
     }
 
     #[must_use]
-    pub fn usage(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn usage(code: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
         Self::Usage {
-            code,
+            code: code.into(),
             message: message.into(),
             request_id: None,
             retryable: Some(false),
@@ -115,9 +116,9 @@ impl CliError {
     }
 
     #[must_use]
-    pub fn runtime(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn runtime(code: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
         Self::Runtime {
-            code,
+            code: code.into(),
             message: message.into(),
             request_id: None,
             retryable: None,
@@ -126,9 +127,9 @@ impl CliError {
     }
 
     #[must_use]
-    pub fn busy(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn busy(code: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
         Self::Busy {
-            code,
+            code: code.into(),
             message: message.into(),
             request_id: None,
             retryable: Some(true),
@@ -137,9 +138,9 @@ impl CliError {
     }
 
     #[must_use]
-    pub fn auth(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn auth(code: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
         Self::Auth {
-            code,
+            code: code.into(),
             message: message.into(),
             request_id: None,
             retryable: Some(false),
@@ -180,7 +181,7 @@ impl CliError {
                 ..
             } => {
                 *slot_id = request_id;
-                *slot_retry = retryable;
+                *slot_retry = retryable.or(*slot_retry);
                 *slot_details = details;
             }
         }

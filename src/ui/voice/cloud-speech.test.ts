@@ -136,6 +136,47 @@ describe("cloud-speech transport", () => {
     expect(JSON.stringify(result)).not.toContain("super-secret-token-value");
   });
 
+  it.each([
+    { kind: "transcription", stop: "abort" },
+    { kind: "audio", stop: "abort" },
+    { kind: "error", stop: "abort" },
+    { kind: "error", stop: "timeout" },
+  ])("honors $stop during a pending $kind body after headers", async ({ kind, stop }) => {
+    const caller = new AbortController();
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(stream) {
+            init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+            if (stop === "abort") caller.abort();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return new Response(body, {
+        status: kind === "error" ? 503 : 200,
+        headers: {
+          "content-type": kind === "audio" ? "audio/wav" : "application/json",
+          "cache-control": "no-store",
+        },
+      });
+    };
+    const options = {
+      signal: caller.signal,
+      fetchImpl,
+      timeoutMs: stop === "timeout" ? 1 : null,
+      getToken: () => "fake-token",
+    };
+    const result =
+      kind === "transcription"
+        ? await createVoiceTranscription(new Blob(["fixture"], { type: "audio/wav" }), options)
+        : await createVoiceSpeech("fixture", options);
+    expect(result).toMatchObject({
+      status: "error",
+      error: { code: stop === "abort" ? "aborted" : "network" },
+    });
+  });
+
   it("plays blob audio then pause/reset/revokes URL", async () => {
     const revoke = vi.fn();
     const create = vi.fn(() => "blob:test-url");

@@ -628,6 +628,60 @@ async fn dashscope_runtime_non_stream_tools_against_mock() {
 }
 
 #[tokio::test]
+async fn undispatched_connection_failure_remains_retryable() {
+    // Bind a port without listening; keep ownership so it cannot become a live service.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
+    let error = ProviderRuntime::new()
+        .chat(&endpoint, &simple_request(), &RunCancel::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        classify_retry(RequestBodyPhase::PreBody, &error, 1),
+        RetryDecision::RetryAfter(_)
+    ));
+}
+
+#[tokio::test]
+async fn accepted_post_without_response_headers_is_not_replayed() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let peer = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.starts_with("POST "));
+            let size: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            socket.read_exact(&mut vec![0; size]).await.unwrap();
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let endpoint = endpoint_for_mock(ProviderPreset::Custom, &url);
+    let error = ProviderRuntime::new()
+        .chat(&endpoint, &simple_request(), &RunCancel::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ProviderError::Stream { .. }));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    peer.abort();
+}
+
+#[tokio::test]
 async fn retry_succeeds_on_second_pre_body_503() {
     let hits = Arc::new(AtomicUsize::new(0));
     let url = spawn_flaky_then_sse(Arc::clone(&hits)).await;
@@ -704,6 +758,31 @@ async fn incremental_first_delta_before_terminal() {
             .iter()
             .any(|event| matches!(event, NormalizedStreamEvent::Completed))
     );
+}
+
+#[tokio::test]
+async fn provider_terminal_ends_text_delivery() {
+    let prefix = b"data: {\"choices\":[{\"delta\":{\"content\":\"fake-fixture-\"}}]}\n\n";
+    let terminal = b"data: [DONE]\n\n";
+    let suffix = b"data: {\"choices\":[{\"delta\":{\"content\":\"key\"}}]}\n\n";
+    for chunks in [
+        vec![[prefix.as_slice(), terminal, suffix].concat()],
+        vec![prefix.to_vec(), terminal.to_vec(), suffix.to_vec()],
+    ] {
+        let events = stream_family_incremental(ProviderKind::OpenAiChatCompletions, chunks)
+            .await
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                NormalizedStreamEvent::RunStarted,
+                NormalizedStreamEvent::TextDelta {
+                    text: "fake-fixture-".into()
+                },
+                NormalizedStreamEvent::Completed,
+            ]
+        );
+    }
 }
 
 /// Wave 3e: fragmented UTF-8/event order via incremental sink for all four families.

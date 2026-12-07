@@ -1,9 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-/**
- * Playwright configuration for Junban Phase 1 E2E tests.
- * Tests run against the optimized Rust server binary with built dist assets.
- */
+/** Production scenarios use dist; visual and offline fixture scenarios opt into target/qa-web. */
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: false,
@@ -13,14 +10,13 @@ export default defineConfig({
   reporter: "list",
   updateSnapshots: "none",
   use: {
-    baseURL: "http://127.0.0.1:4299",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },
   projects: [
     {
       name: "functional",
-      testMatch: /functional\.spec\.ts/,
+      testMatch: /(?:functional|workspace-quality)\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },

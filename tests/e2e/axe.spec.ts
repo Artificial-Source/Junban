@@ -40,7 +40,7 @@ async function authenticate(
       async () => {
         if (
           await page
-            .locator("h1")
+            .locator("#main-content h1")
             .first()
             .isVisible()
             .catch(() => false)
@@ -173,8 +173,17 @@ test("keyboard: task input is focusable and operable", async ({ page }) => {
 
   // Type and submit
   await input.fill("Keyboard test task");
-  await input.press("Enter");
-  await expect(page.getByText("Keyboard test task")).toBeVisible({ timeout: 5000 });
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/v1/tasks",
+    ),
+    input.press("Enter"),
+  ]);
+  expect(created.status()).toBe(201);
+  await expect(input).toHaveValue("");
+  await expect(page.getByText("Keyboard test task", { exact: true })).toBeVisible();
 });
 
 test("keyboard: task dialog traps focus, escapes, and restores its opener", async ({ page }) => {
@@ -269,6 +278,7 @@ test("a11y: command palette combobox is labelled without nested option buttons (
 test("a11y: Add Project closes on Escape (P2-A11Y-004)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
+  await expect(page.locator("#main-content")).toBeFocused();
 
   await page.keyboard.press("g");
   await page.keyboard.press("n");

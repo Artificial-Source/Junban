@@ -1,7 +1,7 @@
 //! Explicit request and result shapes for Phase 2 use cases.
 
 use jiff::{
-    Timestamp, ToSpan, Zoned,
+    Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
     tz::TimeZone,
 };
@@ -12,6 +12,10 @@ use junban_domain::{
     SectionId, SortOrder, StatsSummary, Tag, TagId, TagName, Task, TaskCursor, TaskId, TaskTitle,
     Template, TemplateId, TimeBlock, TimeBlockId, TimeSlot, TimeSlotId, TimeZoneName, WeekStart,
     WeeklyReviewSummary,
+};
+
+pub use junban_domain::{
+    AppSettings, SettingsPatch, TransferApply, TransferFormat, TransferPreview,
 };
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +77,7 @@ pub struct TemporalContext {
 impl TemporalContext {
     /// Sample once from the host zone via Jiff `tz-system`.
     pub fn sample_now() -> Self {
-        let now = Zoned::now();
+        let now = ZonedDateTime::now();
         Self {
             sampled_completion_date: now.date(),
             server_time_zone: now.time_zone().clone(),
@@ -182,8 +186,8 @@ pub struct TaskListAsOf {
 }
 
 impl TaskListAsOf {
-    /// Build bounds from one local [`Zoned`] clock sample.
-    pub fn from_zoned(now: &Zoned) -> Result<Self, junban_domain::ValidationError> {
+    /// Build bounds from one local [`ZonedDateTime`] clock sample.
+    pub fn from_zoned(now: &ZonedDateTime) -> Result<Self, junban_domain::ValidationError> {
         Self::for_local_date(now.date(), now.time_zone())
     }
 
@@ -205,14 +209,14 @@ impl TaskListAsOf {
             }
         })?;
         let recent_completed_from = first_recent
-            .to_zoned(time_zone.clone())
+            .to_zoned_datetime(time_zone.clone())
             .map_err(|_| junban_domain::ValidationError::Invalid {
                 field: "as_of_date",
                 reason: "could not resolve local day start to a timestamp",
             })?
             .timestamp();
         let recent_completed_until = next_local_day
-            .to_zoned(time_zone.clone())
+            .to_zoned_datetime(time_zone.clone())
             .map_err(|_| junban_domain::ValidationError::Invalid {
                 field: "as_of_date",
                 reason: "could not resolve next local day start to a timestamp",
@@ -280,7 +284,7 @@ mod task_list_as_of_tests {
     fn from_zoned_uses_the_sample_date_and_zone() {
         let now = Date::constant(2026, 7, 29)
             .at(18, 30, 0, 0)
-            .to_zoned(TimeZone::fixed(tz::offset(-6)))
+            .to_zoned_datetime(TimeZone::fixed(tz::offset(-6)))
             .unwrap();
         let as_of = TaskListAsOf::from_zoned(&now).unwrap();
         assert_eq!(as_of.as_of_date, Date::constant(2026, 7, 29));
@@ -308,6 +312,22 @@ pub struct CatalogSnapshot {
     pub templates: Vec<Template>,
     pub saved_filters: Vec<SavedFilter>,
     pub revision: u64,
+}
+
+/// Bounded project page for callers that must not load the full catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectListPage {
+    pub projects: Vec<Project>,
+    pub revision: u64,
+    pub truncated: bool,
+}
+
+/// Bounded tag page for callers that must not load the full catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagListPage {
+    pub tags: Vec<Tag>,
+    pub revision: u64,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -705,7 +725,7 @@ pub struct NudgesPage {
     pub revision: u64,
 }
 
-/// Phase 3 read-only temporal defaults until Phase 4 settings mutations exist.
+/// Compatibility projection of the settings aggregate for Phase 3 temporal callers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalSettings {
     pub time_zone: String,
@@ -714,6 +734,24 @@ pub struct TemporalSettings {
     pub nudges_enabled: bool,
     pub eat_the_frog_enabled: bool,
     pub task_jar_enabled: bool,
+}
+
+impl TemporalSettings {
+    /// Project persisted settings plus the currently sampled system IANA zone.
+    ///
+    /// `time_zone` is not a user-persisted authority; callers must pass the live
+    /// server-local/system zone name.
+    #[must_use]
+    pub fn from_app_settings(settings: &AppSettings, time_zone: impl Into<String>) -> Self {
+        Self {
+            time_zone: time_zone.into(),
+            capacity_minutes: settings.planning.capacity_minutes,
+            week_start: settings.date_time.week_start,
+            nudges_enabled: settings.features.nudges_enabled,
+            eat_the_frog_enabled: settings.features.eat_the_frog_enabled,
+            task_jar_enabled: settings.features.task_jar_enabled,
+        }
+    }
 }
 
 /// Eat-the-Frog selection (single task or none).
@@ -757,6 +795,85 @@ impl TimeBlockPatch {
                 time_zone: Some(range.time_zone),
             }),
             ..Self::default()
+        }
+    }
+}
+
+/// Preview a transfer import without writing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportPreviewRequest {
+    pub format: TransferFormat,
+    pub content: String,
+}
+
+/// Apply a previously previewed transfer import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportApplyRequest {
+    pub format: TransferFormat,
+    pub content: String,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_name_mapping: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_name_mapping: Vec<(String, String)>,
+}
+
+impl ImportApplyRequest {
+    #[must_use]
+    pub fn into_apply(self) -> TransferApply {
+        TransferApply {
+            format: self.format,
+            content: self.content,
+            fingerprint: self.fingerprint,
+            project_name_mapping: self.project_name_mapping,
+            tag_name_mapping: self.tag_name_mapping,
+        }
+    }
+}
+
+/// Export format for task transfer downloads (`todoist_json` is import-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Csv,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn parse(value: &str) -> Result<Self, junban_domain::TransferError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "json" => Ok(Self::Json),
+            "csv" => Ok(Self::Csv),
+            "markdown" | "md" => Ok(Self::Markdown),
+            _ => Err(junban_domain::TransferError::UnsupportedFormat),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Csv => "csv",
+            Self::Markdown => "markdown",
+        }
+    }
+
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Json => "application/json; charset=utf-8",
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Markdown => "text/markdown; charset=utf-8",
+        }
+    }
+
+    #[must_use]
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Json => "junban-tasks.json",
+            Self::Csv => "junban-tasks.csv",
+            Self::Markdown => "junban-tasks.md",
         }
     }
 }

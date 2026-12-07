@@ -79,7 +79,8 @@ export function TaskItem({
 
   return (
     <div
-      className={`group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
+      data-density-row
+      className={`density-row group relative flex items-center gap-2 px-3 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
         isSelected
           ? "bg-accent-action/5 ring-1 ring-accent-action/50"
           : isMultiSelected
@@ -168,7 +169,6 @@ export function TaskItem({
         type="button"
         data-task-focus-control
         data-task-id={task.id}
-        aria-label={`Task: ${task.title}${isMultiSelected ? ", selected" : ""}`}
         onClick={() => onSelect(task.id)}
         onKeyDown={(e) => {
           if (!onMultiSelect) return;
@@ -235,7 +235,7 @@ export function TaskItem({
                     isOverdue ? "text-error font-medium" : "text-on-surface-muted"
                   }`}
                 >
-                  <Calendar size={11} />
+                  <Calendar size={11} aria-hidden="true" />
                   {formatDate(task.due_date)}
                 </span>
               )}
@@ -254,6 +254,7 @@ export function TaskItem({
             </div>
           )}
         </div>
+        {isMultiSelected && <span className="sr-only">, selected</span>}
       </button>
 
       {/* Sibling actions */}

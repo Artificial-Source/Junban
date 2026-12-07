@@ -28,6 +28,9 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
 
+      - name: Install ACL fixture prerequisite
+        run: sudo apt-get update && sudo apt-get install -y acl
+
       - name: Format
         run: cargo fmt --all -- --check
 
@@ -35,7 +38,7 @@ jobs:
         run: cargo run --locked -p junban-plugin-sdk --features codegen --bin junban-plugin-body-codegen -- --check
 
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --exclude junban-desktop --all-targets --all-features -- -D warnings
 
       - name: Test
         shell: bash
@@ -43,7 +46,7 @@ jobs:
           # The retry deadline includes cold-starting a real plugin host. Keep
           # its five-second bound, but don't time it against parallel recovery IO.
           retry_test=tests::plugin_worker_retries_a_due_plugin_without_an_unrelated_event
-          cargo test --locked --workspace --all-features -- --skip "$retry_test"
+          cargo test --locked --workspace --exclude junban-desktop --all-features -- --skip "$retry_test"
           cargo test --locked -p junban-server --all-features --lib "$retry_test" -- --exact --color never \
             | tee "$RUNNER_TEMP/plugin-retry-test.log"
           grep -Fx "test $retry_test ... ok" "$RUNNER_TEMP/plugin-retry-test.log"

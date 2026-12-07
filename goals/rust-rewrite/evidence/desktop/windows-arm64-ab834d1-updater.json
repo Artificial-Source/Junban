@@ -1,0 +1,239 @@
+{
+  "commit": "0137c3b009a4b23c4f1e570a2e55250a63f41909",
+  "target": "aarch64-pc-windows-msvc",
+  "cases": {
+    "pre_update_handshake": {
+      "plugin": "pomodoro",
+      "package_sha256": "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b",
+      "metric": "25:00",
+      "package_generation": 1,
+      "activation_epoch": 2,
+      "host_session_id": "01a23ab3-8628-7372-9083-88f2d6955d0d"
+    },
+    "bad_signature": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "data_and_both_binaries_unchanged": true
+    },
+    "cancel_consent": {
+      "request_paths": [
+        "/update"
+      ],
+      "data_and_both_binaries_unchanged": true
+    },
+    "valid_upgrade": {
+      "visible_native_workspace": true,
+      "new_pid": 1808,
+      "task_preserved": true,
+      "real_plugin_handshake": {
+        "plugin": "pomodoro",
+        "package_sha256": "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b",
+        "metric": "25:00",
+        "package_generation": 1,
+        "activation_epoch": 4,
+        "host_session_id": "01a23ab4-846d-74d0-bddb-9e216a7517aa"
+      },
+      "process_tree": {
+        "owner_pid": 1808,
+        "tree": [
+          {
+            "pid": 1808,
+            "ppid": 8928,
+            "name": "junban-desktop.exe",
+            "path": "C:\\Users\\runneradmin\\AppData\\Local\\Junban\\junban-desktop.exe"
+          },
+          {
+            "pid": 1820,
+            "ppid": 1852,
+            "name": "conhost.exe",
+            "path": "C:\\Windows\\system32\\conhost.exe"
+          },
+          {
+            "pid": 1852,
+            "ppid": 1808,
+            "name": "junban-plugin-host.exe",
+            "path": "C:\\Users\\runneradmin\\AppData\\Local\\Junban\\junban-plugin-host.exe"
+          },
+          {
+            "pid": 2088,
+            "ppid": 11116,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          },
+          {
+            "pid": 5060,
+            "ppid": 11116,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          },
+          {
+            "pid": 7160,
+            "ppid": 11116,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          },
+          {
+            "pid": 7396,
+            "ppid": 11116,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          },
+          {
+            "pid": 9792,
+            "ppid": 11116,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          },
+          {
+            "pid": 11116,
+            "ppid": 1808,
+            "name": "msedgewebview2.exe",
+            "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.33\\msedgewebview2.exe"
+          }
+        ],
+        "sibling_pids": [
+          1852
+        ]
+      },
+      "hidden_owner_opened_before_consent": true
+    }
+  },
+  "status": "passed",
+  "version_a": "0.1.90",
+  "version_b": "0.1.91",
+  "a_installer_sha256": "a481775a085768ee27ccd33be9e7edbde881c7cbe5b0efe2c8da81994285fe5c",
+  "b_installer_sha256": "b04105678c750f0401b4c077c4978f782179f7e45e71fcb08843bd4c91954d48",
+  "signed_payload_sha256": "b04105678c750f0401b4c077c4978f782179f7e45e71fcb08843bd4c91954d48",
+  "installed_a": {
+    "junban-desktop.exe": {
+      "format": "PE",
+      "machines": [
+        "aarch64"
+      ],
+      "imports": [
+        "kernel32.dll",
+        "advapi32.dll",
+        "bcryptprimitives.dll",
+        "ntdll.dll",
+        "user32.dll",
+        "shell32.dll",
+        "combase.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "comctl32.dll",
+        "gdi32.dll",
+        "dwmapi.dll",
+        "imm32.dll",
+        "shlwapi.dll",
+        "msimg32.dll",
+        "api-ms-win-core-winrt-l1-1-0.dll",
+        "api-ms-win-core-winrt-error-l1-1-0.dll",
+        "bcrypt.dll",
+        "ws2_32.dll",
+        "crypt32.dll",
+        "KERNEL32.dll",
+        "ADVAPI32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll"
+      ],
+      "sha256": "2e3512b6ad1530878dffdc0b1aae1cc9f5ab4c8460fa1a6777d8e60c2942cb6d"
+    },
+    "junban-plugin-host.exe": {
+      "format": "PE",
+      "machines": [
+        "aarch64"
+      ],
+      "imports": [
+        "kernel32.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "ntdll.dll",
+        "bcryptprimitives.dll",
+        "bcrypt.dll",
+        "ADVAPI32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll"
+      ],
+      "sha256": "321d38c3898165668ac77f93964b433f6a3e2acbc7bca0727c3c77fed6e23908"
+    }
+  },
+  "expected_b": {
+    "junban-desktop.exe": {
+      "format": "PE",
+      "machines": [
+        "aarch64"
+      ],
+      "imports": [
+        "kernel32.dll",
+        "advapi32.dll",
+        "bcryptprimitives.dll",
+        "ntdll.dll",
+        "user32.dll",
+        "shell32.dll",
+        "combase.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "comctl32.dll",
+        "gdi32.dll",
+        "dwmapi.dll",
+        "imm32.dll",
+        "shlwapi.dll",
+        "msimg32.dll",
+        "api-ms-win-core-winrt-l1-1-0.dll",
+        "api-ms-win-core-winrt-error-l1-1-0.dll",
+        "bcrypt.dll",
+        "ws2_32.dll",
+        "crypt32.dll",
+        "KERNEL32.dll",
+        "ADVAPI32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll"
+      ],
+      "sha256": "c150211eb17c08f4d8eb566f087dbe439965639d799d0380c3fe1b177b13a380"
+    },
+    "junban-plugin-host.exe": {
+      "format": "PE",
+      "machines": [
+        "aarch64"
+      ],
+      "imports": [
+        "kernel32.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "ntdll.dll",
+        "bcryptprimitives.dll",
+        "bcrypt.dll",
+        "ADVAPI32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll"
+      ],
+      "sha256": "321d38c3898165668ac77f93964b433f6a3e2acbc7bca0727c3c77fed6e23908"
+    }
+  }
+}

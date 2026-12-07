@@ -162,7 +162,9 @@ impl ToolAccess {
             RouteAccess::Public => Some(Self::OperatorOnly),
             // Authenticated principal discovery is excluded from the catalog entirely.
             RouteAccess::Authenticated => None,
-            RouteAccess::OperatorOnly => Some(Self::OperatorOnly),
+            RouteAccess::OperatorOnly | RouteAccess::DurableOperatorOnly => {
+                Some(Self::OperatorOnly)
+            }
             RouteAccess::Scope(AutomationScope::Read) => Some(Self::Read),
             RouteAccess::Scope(AutomationScope::Write) => Some(Self::Write),
             RouteAccess::Scope(AutomationScope::Data) => Some(Self::Data),

@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "mode": "wayland",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "failed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "GNOME Shell 50.1 headless virtual monitor; no Xwayland",
+    "load_average_at_start": [
+      3.53515625,
+      4.39013671875,
+      4.087890625
+    ],
+    "display_class": "stand-in (isolated compositor, not a logged-in GNOME seat)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu",
+    "requested_webkit_disable_compositing_mode": false
+  },
+  "artifact": {
+    "deb_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+    "binary_sha256": "bac848c3ebd843134ce9bf13bf49ad9483e77570b289cec60cbf05c632352238",
+    "binary": "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc"
+  },
+  "observations": {
+    "wayland_command_capture": {
+      "classification": "real",
+      "main_previously_unopened": true,
+      "detail": "native Wayland only; installed --quick-capture produced accessible Task entry"
+    }
+  },
+  "error": "TimeoutError: accessible visible control: ('Record shortcut', 'push button')"
+}

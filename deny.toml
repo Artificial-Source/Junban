@@ -6,9 +6,16 @@ version = 2
 yanked = "deny"
 unmaintained = "all"
 unsound = "all"
-# Informational only: rmcp 3.11.0 requires chrono and no patched chrono exists.
-# Remove when rmcp drops chrono: https://github.com/modelcontextprotocol/rust-sdk/issues/1469
-ignore = ["RUSTSEC-2026-0543"]
+ignore = [
+  # rmcp still needs chrono: https://github.com/modelcontextprotocol/rust-sdk/issues/1469
+  "RUSTSEC-2026-0543",
+  # zvariant: remove when tauri-apps/plugins-workspace#3759 ships a stable singleton with zbus 6.
+  "RUSTSEC-2026-0370",
+  # zbus_names: remove when tauri-apps/plugins-workspace#3759 ships a stable singleton with zbus 6.
+  "RUSTSEC-2026-0371",
+  # zvariant_derive: remove when tauri-apps/plugins-workspace#3759 ships a stable singleton with zbus 6.
+  "RUSTSEC-2026-0372",
+]
 
 [licenses]
 version = 2
@@ -23,8 +30,19 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
-# reqwest's platform verifier distributes Mozilla CA certificate data under CDLA.
-exceptions = [{ crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] }]
+exceptions = [
+  # reqwest's platform verifier distributes Mozilla CA certificate data under CDLA.
+  { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+  # arboard's Windows clipboard backend and its Win32 error wrapper.
+  { crate = "clipboard-win@5.4.3", allow = ["BSL-1.0"] },
+  { crate = "error-code@3.4.0", allow = ["BSL-1.0"] },
+  # Unmodified desktop dependencies; keep the bundled source notice in sync.
+  { crate = "cssparser@0.38.0", allow = ["MPL-2.0"] },
+  { crate = "cssparser-macros@0.7.1", allow = ["MPL-2.0"] },
+  { crate = "dtoa-short@0.3.5", allow = ["MPL-2.0"] },
+  { crate = "option-ext@0.2.0", allow = ["MPL-2.0"] },
+  { crate = "selectors@0.41.0", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

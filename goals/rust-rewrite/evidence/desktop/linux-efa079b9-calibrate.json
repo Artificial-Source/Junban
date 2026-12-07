@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "mode": "calibrate",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "passed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      5.07470703125,
+      3.568359375,
+      3.3525390625
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu"
+  },
+  "artifact": {
+    "deb_sha256": "cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577",
+    "binary_sha256": "52b47e0ef41561d0dfe423d284eeffe04236ac67f0d851f565147c24324802fe",
+    "binary": "/home/xn3/.cache/junban-p8-measure-efa079b9-2/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "efa079b948f6962e76c1ef1593da73ff82360e76"
+  },
+  "protocol": {
+    "dataset": [
+      "Baseline apricot"
+    ],
+    "workload": "inline Add Measured persimmon; read committed row in Today",
+    "cache": "same stopped SQLite seed; empty private WebKit, XDG cache and state each run; OS page cache retained",
+    "checkpoints": "first observed visible completed-row control for seed, then fixed settle after added row",
+    "poll_interval_ms": 50,
+    "settle_seconds": 10,
+    "attribution": "exclusive child subreaper; all live descendants including adopted helpers; retries unstable PID/starttime inventory",
+    "units": "smaps_rollup Pss kB \u00d7 1024; bytes",
+    "capture": "never requested; no capture window permitted"
+  },
+  "runs": [
+    {
+      "number": 1,
+      "pid": 121193,
+      "spawn_ns": 588608770103723,
+      "observed_render_ns": 588611158644891,
+      "render_ns": 2388541168,
+      "render": {
+        "start_ns": 588611158652949,
+        "end_ns": 588611231065052,
+        "processes": [
+          {
+            "pid": 121193,
+            "ppid": 121192,
+            "start_ticks": 58860877,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 134417408
+          },
+          {
+            "pid": 121311,
+            "ppid": 121193,
+            "start_ticks": 58860891,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 41773056
+          },
+          {
+            "pid": 121322,
+            "ppid": 121193,
+            "start_ticks": 58860902,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 275549184
+          }
+        ],
+        "bytes": 451739648
+      },
+      "main_geometry": "WINDOW=6291469\nX=121\nY=130\nWIDTH=1200\nHEIGHT=800\nSCREEN=0",
+      "input_ack_ns": 588611459518584,
+      "settled": {
+        "start_ns": 588621482414506,
+        "end_ns": 588621556535988,
+        "processes": [
+          {
+            "pid": 121193,
+            "ppid": 121192,
+            "start_ticks": 58860877,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 134355968
+          },
+          {
+            "pid": 121311,
+            "ppid": 121193,
+            "start_ticks": 58860891,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 41742336
+          },
+          {
+            "pid": 121322,
+            "ppid": 121193,
+            "start_ticks": 58860902,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 292071424
+          }
+        ],
+        "bytes": 468169728
+      }
+    }
+  ]
+}

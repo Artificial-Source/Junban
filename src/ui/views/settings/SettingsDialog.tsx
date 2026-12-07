@@ -12,6 +12,7 @@ import {
   Database,
   FileText,
   Keyboard,
+  Info,
   Mic,
   Palette,
   Puzzle,
@@ -24,6 +25,9 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import type { SettingsTabId } from "../../hooks/useRouting";
+import { isDesktop } from "../../desktop/bridge";
+import { DesktopAbout } from "../../desktop/DesktopAbout";
+import { DesktopHosted } from "../../desktop/DesktopHosted";
 import { AppearanceTab } from "./AppearanceTab";
 import { DataTab } from "./DataTab";
 import { DiagnosticsTab } from "./DiagnosticsTab";
@@ -129,6 +133,12 @@ const TABS: TabMeta[] = SETTINGS_TAB_META.map((meta) => {
         icon: <Activity {...iconProps} />,
         mobileIcon: <Activity {...mobileIconProps} />,
       };
+    case "about":
+      return {
+        ...meta,
+        icon: <Info {...iconProps} />,
+        mobileIcon: <Info {...mobileIconProps} />,
+      };
   }
 });
 
@@ -174,9 +184,11 @@ function renderTabContent(tab: SettingsTabId): ReactNode {
     case "data":
       return wrap(<DataTab />);
     case "hosted":
-      return wrap(<HostedTab />);
+      return wrap(isDesktop() ? <DesktopHosted /> : <HostedTab />);
     case "diagnostics":
       return wrap(<DiagnosticsTab />);
+    case "about":
+      return isDesktop() ? wrap(<DesktopAbout />) : null;
   }
 }
 
@@ -193,6 +205,7 @@ export function SettingsDialog({
   returnFocusTarget?: HTMLElement | null;
 }) {
   const isMobile = useIsMobile();
+  const native = isDesktop();
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const mobileBackButtonRef = useRef<HTMLButtonElement>(null);
@@ -370,6 +383,7 @@ export function SettingsDialog({
                       {section.label}
                     </h3>
                     {section.tabs.map((tabId) => {
+                      if (tabId === "about" && !native) return null;
                       const item = TABS.find((candidate) => candidate.id === tabId)!;
                       return (
                         <button
@@ -416,9 +430,12 @@ export function SettingsDialog({
               <h2 id={titleId} className="mb-4 px-2 text-lg font-bold text-on-surface">
                 Settings
               </h2>
-              <nav aria-label="Settings tabs" className="flex-1">
+              <nav
+                aria-label="Settings tabs"
+                className={native ? "min-h-0 flex-1 overflow-y-auto" : "flex-1"}
+              >
                 <ul className="space-y-0.5">
-                  {TABS.map((item) => (
+                  {TABS.filter((item) => native || item.id !== "about").map((item) => (
                     <li key={item.id}>
                       <button
                         type="button"

@@ -85,16 +85,33 @@ const SOUND_MAP: Record<SoundEvent, (ctx: AudioContext, volume: number) => void>
  * Play a sound event at the given volume percent (0..100).
  * Returns whether audio was scheduled (not whether the OS emitted samples).
  */
-export async function playSound(event: SoundEvent, volumePercent: number): Promise<boolean> {
+export async function playSound(
+  event: SoundEvent,
+  volumePercent: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const volume = soundGain(volumePercent);
-  if (volume <= 0) return false;
+  if (volume <= 0 || signal?.aborted) return false;
   try {
     const ctx = getAudioContext();
     if (!ctx) return false;
     if (ctx.state === "suspended") {
-      await ctx.resume();
+      const resume = ctx.resume();
+      if (signal) {
+        // A locked AudioContext can wait for the next user gesture indefinitely.
+        let onAbort!: () => void;
+        const cancelled = new Promise<void>((resolve) => {
+          onAbort = () => resolve();
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+        await Promise.race([resume, cancelled]).finally(() =>
+          signal.removeEventListener("abort", onAbort),
+        );
+      } else {
+        await resume;
+      }
     }
-    if (ctx.state !== "running") return false;
+    if (ctx.state !== "running" || signal?.aborted) return false;
     SOUND_MAP[event](ctx, Math.min(volume, 1));
     return true;
   } catch {

@@ -229,6 +229,7 @@ enum LaunchMode {
         deadlines: crate::plugin_host_process::ProcessDeadlines,
         sessions: Arc<Mutex<std::collections::VecDeque<Uuid>>>,
         launched_pids: Arc<Mutex<Vec<u32>>>,
+        trust_lost: Option<Arc<AtomicBool>>,
     },
 }
 
@@ -261,8 +262,15 @@ impl PluginHostLaunchPolicy {
                 executable,
                 deadlines,
                 launched_pids,
+                trust_lost,
                 ..
             } => {
+                if trust_lost
+                    .as_ref()
+                    .is_some_and(|lost| lost.load(Ordering::Acquire))
+                {
+                    return Err(PluginHostProcessError::InstallationUntrusted);
+                }
                 let process =
                     PluginHostProcess::connect_for_test(executable, session_id, *deadlines)?;
                 if let Some(pid) = process.process_id() {
@@ -289,6 +297,7 @@ impl PluginHostLaunchPolicy {
                 deadlines,
                 sessions: Arc::new(Mutex::new(sessions.into())),
                 launched_pids,
+                trust_lost: None,
             },
         }
     }
@@ -5464,7 +5473,10 @@ fn launch_process(
         .map_err(|_| LaunchFailure::worker())?;
     let session_string = session.hyphenated().to_string();
     let mut process = policy.connect(session).map_err(|error| LaunchFailure {
-        host_session_id: Some(session_string.clone()),
+        // An installation rejected before spawn has no child session to fence in
+        // SQLite. Fence the supervisor instead; this isn't a guest failure.
+        host_session_id: (!matches!(error, PluginHostProcessError::InstallationUntrusted))
+            .then(|| session_string.clone()),
         failing_plugin: None,
         cause: PluginGraphFenceCause::SessionLost,
         package_fault: false,

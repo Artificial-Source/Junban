@@ -11,6 +11,9 @@ import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { formatDate, calendarDayKey, todayKey } from "../lib/dates";
 
+const overlayClass =
+  "fixed inset-0 z-50 flex h-dvh max-h-[var(--desktop-workspace-height,100dvh)] w-full max-w-[100vw] overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 backdrop-blur-sm";
+
 const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
   1: "bg-priority-1",
   2: "bg-priority-2",
@@ -277,7 +280,7 @@ export function FocusMode({ open, startTaskId, onClose, onPendingChange }: Focus
         role="dialog"
         aria-modal="true"
         aria-label="Focus mode"
-        className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] items-center justify-center overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 px-3 py-4 backdrop-blur-sm"
+        className={`${overlayClass} items-center justify-center px-3 py-4`}
       >
         <p className="text-sm text-on-surface-muted">Loading Focus Mode…</p>
       </div>
@@ -291,7 +294,7 @@ export function FocusMode({ open, startTaskId, onClose, onPendingChange }: Focus
         role="dialog"
         aria-modal="true"
         aria-label="Focus mode"
-        className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] items-center justify-center overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 px-3 py-4 backdrop-blur-sm"
+        className={`${overlayClass} items-center justify-center px-3 py-4`}
       >
         <div className="text-center">
           <p role="alert" className="mb-3 text-sm text-error">
@@ -324,7 +327,7 @@ export function FocusMode({ open, startTaskId, onClose, onPendingChange }: Focus
         aria-modal="true"
         aria-label="Focus mode"
         aria-busy={pending || undefined}
-        className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] items-center justify-center overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 px-3 py-4 backdrop-blur-sm"
+        className={`${overlayClass} items-center justify-center px-3 py-4`}
       >
         <div className="my-auto min-w-0 max-w-full text-center">
           <h2 className="mb-2 break-words text-2xl font-bold text-on-surface">All done!</h2>
@@ -365,7 +368,7 @@ export function FocusMode({ open, startTaskId, onClose, onPendingChange }: Focus
       aria-modal="true"
       aria-label="Focus mode"
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 backdrop-blur-sm"
+      className={`${overlayClass} flex-col`}
       aria-busy={pending || undefined}
     >
       <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 px-3 py-2 sm:px-6 sm:py-4">

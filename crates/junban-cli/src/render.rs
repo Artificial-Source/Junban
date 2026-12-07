@@ -668,15 +668,20 @@ fn classify_transfer_warning(message: &str) -> Option<&'static str> {
 }
 
 fn render_hosts(value: &Value) -> String {
-    let Some(hosts) = value.get("hosts").and_then(Value::as_array) else {
-        return "no hosts".to_owned();
-    };
-    if hosts.is_empty() {
-        return "no hosts".to_owned();
-    }
-    let mut lines = vec![format!("hosts ({})", hosts.len())];
-    for host in hosts {
-        lines.push(host.as_str().unwrap_or("-").to_owned());
+    let enabled = value["enabled"].as_bool().unwrap_or(false);
+    let mut lines = vec![format!(
+        "Hosted access: {}",
+        if enabled { "enabled" } else { "disabled" }
+    )];
+    for (label, key) in [
+        ("Listener / CLI", "cli_hosts"),
+        ("Configured", "custom_hosts"),
+    ] {
+        if let Some(hosts) = value[key].as_array() {
+            for host in hosts.iter().filter_map(Value::as_str) {
+                lines.push(format!("{label}: {host}"));
+            }
+        }
     }
     lines.join("\n")
 }

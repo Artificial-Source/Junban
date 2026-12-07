@@ -351,6 +351,12 @@ The accepted clean-candidate campaign at `7ac35e3588a0521671de19ac16bfa4ffc4ddd9
 
 Machine-readable authorities are [`phase-7-default-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-default-benchmark.json), [`phase-7-rust-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-rust-benchmark.json), and [`phase-7-typescript-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-typescript-benchmark.json). The full accepted scope, product dogfood, cross-platform matrices, reviews, and limitations are recorded in the [Phase 7 outcome](../goals/rust-rewrite/evidence/phase-7-outcome.md).
 
+## Desktop main-window memory
+
+The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed proportional set size (PSS) with the authenticated main workspace visible and settled. It covers the whole Junban tree, not just the Rust process. A [blank GTK/WebKit window on the reference machine](../goals/rust-rewrite/evidence/phase-8-desktop.md#physical-seat-memory-authenticated-main-capture-unopened) measured 224–335 MB depending on compositing. The independent five-sample hosted-server ceiling remains 24 MiB warm cgroup memory and 32 MiB peak.
+
+Measure five independent launches of the same installed, optimized Linux package with a fixed dataset, viewport, scale, compositor, WebKitGTK version and cache policy. Keep the driver and build jobs out of the measurement. Record monotonic time from process spawn to first authenticated render with initial data; validate that checkpoint with a working input. Record PSS there and after a deterministic task add/read and settle interval. For each checkpoint retain `/proc/<pid>/smaps_rollup` PSS and process identity for the desktop owner and all attributable WebKit content, network and GPU helpers, including reparented ones. Convert the reported KiB to bytes before summing. Record sample bytes, median and range; do not substitute summed RSS, tray-only memory, or a browser-free run. Capture stays unopened for both checkpoints.
+
 ## Measurement rules
 
 - Optimized release binaries are authoritative. Development servers are not.

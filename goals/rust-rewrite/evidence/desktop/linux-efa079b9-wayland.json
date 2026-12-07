@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "mode": "wayland",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "failed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "GNOME Shell 50.1 headless virtual monitor; no Xwayland",
+    "load_average_at_start": [
+      3.099609375,
+      3.28271484375,
+      3.267578125
+    ],
+    "display_class": "stand-in (isolated compositor, not a logged-in GNOME seat)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu"
+  },
+  "artifact": {
+    "deb_sha256": "cb094175064985da218061a974f88d57e149a732276643067f005d5d093a7577",
+    "binary_sha256": "52b47e0ef41561d0dfe423d284eeffe04236ac67f0d851f565147c24324802fe",
+    "binary": "/home/xn3/.cache/junban-p8-measure-efa079b9-2/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "efa079b948f6962e76c1ef1593da73ff82360e76"
+  },
+  "observations": {},
+  "error": "Error: atspi_error: No such interface \u201corg.a11y.atspi.Accessible\u201d on object at path /org/a11y/atspi/accessible/baa2ba71_decb_4eb0_ad63_b2ff910f6369 (1)"
+}

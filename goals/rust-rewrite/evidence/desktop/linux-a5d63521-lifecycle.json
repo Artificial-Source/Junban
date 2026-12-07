@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "mode": "lifecycle",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "failed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      2.22802734375,
+      3.74462890625,
+      3.91015625
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu",
+    "requested_webkit_disable_compositing_mode": false
+  },
+  "artifact": {
+    "deb_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+    "binary_sha256": "bac848c3ebd843134ce9bf13bf49ad9483e77570b289cec60cbf05c632352238",
+    "binary": "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc"
+  },
+  "observations": {
+    "main": {
+      "classification": "real",
+      "pid": 246832,
+      "verified": "keyboard task create + read committed row via AT-SPI",
+      "screenshot": {
+        "file": "linux-a5d63521-lifecycle-windows/main.png",
+        "sha256": "eb6eda1874f003e859b545109fe2362bf9ab6339d3ca8521465334887262c3d8"
+      }
+    },
+    "close_restore": {
+      "classification": "real",
+      "tray_client": "stand-in",
+      "labels": [
+        "Show Junban",
+        "Hide Junban",
+        "Quick Capture",
+        "separator",
+        "Quit Junban"
+      ],
+      "listener_remained_open": true,
+      "same_pid": 246832
+    },
+    "no_replace_export": {
+      "classification": "real",
+      "file": "junban-tasks (1).json",
+      "bytes": 161,
+      "sha256": "c73040f4923938fd6d9c3257799f0cf5afc966448b24361e42c93aec968e0994",
+      "preserved_existing": true
+    },
+    "theme_screens": {
+      "classification": "real",
+      "screenshots": {
+        "Light_hosted": {
+          "file": "linux-a5d63521-lifecycle-windows/hosted-light.png",
+          "sha256": "1157cb0e112e47ce60278946f79c4cd16e384c9978879339004f6d03fb3e1e08"
+        },
+        "Light_main": {
+          "file": "linux-a5d63521-lifecycle-windows/main-light.png",
+          "sha256": "fc2a32b73d76ac178ee71e72fa030e8d1b9855ee09f74a921f5909db69cdca34"
+        },
+        "Light_capture": {
+          "file": "linux-a5d63521-lifecycle-windows/capture-light.png",
+          "sha256": "0c3db9e67872d1d6935977b64760b15028ead09fcdc52fe24ed4f19fc57fcb66",
+          "geometry": "WINDOW=6291818\nX=380\nY=430\nWIDTH=680\nHEIGHT=200\nSCREEN=0"
+        },
+        "Dark_hosted": {
+          "file": "linux-a5d63521-lifecycle-windows/hosted-dark.png",
+          "sha256": "b9276bcd05862fc3207de679913d893acc6950ec8e22584dcdb6ff7c776ce707"
+        },
+        "Dark_main": {
+          "file": "linux-a5d63521-lifecycle-windows/main-dark.png",
+          "sha256": "90a67025f9883d6b9205c9b57c0fabf502116ec3c9f78d4ba2da0ee4d941256c"
+        },
+        "Dark_capture": {
+          "file": "linux-a5d63521-lifecycle-windows/capture-dark.png",
+          "sha256": "de08d4c51e0a35b4f29a684d00f6cdebfcb718fc6a1a1a08a66b9182fab2c95a",
+          "geometry": "WINDOW=6291818\nX=0\nY=800\nWIDTH=680\nHEIGHT=200\nSCREEN=0"
+        }
+      },
+      "limitation": "observed synthetic screens, not approval of parity"
+    },
+    "os_registration": {
+      "classification": "real",
+      "command": [
+        "/usr/bin/env",
+        "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+        "--hidden"
+      ],
+      "screenshot": {
+        "file": "linux-a5d63521-lifecycle-windows/hosted.png",
+        "sha256": "20ff37b83c973221a8a01c1d1e8430fb3f30d2277239f95d22126bad5e9720fc"
+      }
+    },
+    "quit": {
+      "classification": "real",
+      "pid": 246832,
+      "no_surviving_product_tree": true,
+      "metadata_removed": true,
+      "listener_closed": true
+    },
+    "hidden_login_launch": {
+      "classification": "stand-in",
+      "command": [
+        "/usr/bin/env",
+        "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+        "--hidden"
+      ],
+      "detail": "executed registered OS entry; no actual login or first-frame flash observation"
+    },
+    "capture": {
+      "classification": "real",
+      "shortcut": "Ctrl+Shift+Space (X11)",
+      "verified": "autofocused submission before main, exact command reopen, Escape, committed row in main",
+      "screenshot": {
+        "file": "linux-a5d63521-lifecycle-windows/capture-at-login.png",
+        "sha256": "de08d4c51e0a35b4f29a684d00f6cdebfcb718fc6a1a1a08a66b9182fab2c95a"
+      }
+    },
+    "backup_download": {
+      "classification": "real",
+      "bytes": 606505,
+      "sha256": "e879eea027f725933396eedee1db2cd16bf8c9edd7da3a110f383388d0f8c933"
+    }
+  },
+  "unwitnessed": {
+    "gnome_banner_lifetime": "No unlocked GNOME Shell in this Xvfb session; daemon submission is not a witnessed banner.",
+    "wayland": "X11 input and --quick-capture do not prove native Wayland shortcut unavailability.",
+    "mic_consent": "No interactive device/OS consent flow in this private Xvfb session.",
+    "login": "Not an actual OS login.",
+    "visual_reference": "Screenshots are installed current synthetic UI; capture is not a signed-off comparison.",
+    "accessibility": "AT-SPI names and real keyboard input are not a complete accessibility audit."
+  },
+  "failures": {
+    "hidden_capture_restore": "TimeoutError: accessible visible control: ('Restore complete backup?', None)"
+  },
+  "error": "RuntimeError: installed lifecycle failures: hidden_capture_restore"
+}

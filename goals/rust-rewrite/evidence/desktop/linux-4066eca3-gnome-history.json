@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "mode": "gnome-history",
+  "verdict": "passed",
+  "artifact": {
+    "revision": "4066eca3d865219ea5d600ebf05d89944c41884b",
+    "deb_sha256": "885f3243f221650782f10629da6d412fdbdef3b6fda2dd39847b7e5086ada8e3",
+    "binary_sha256": "24e09b2d1bed8c6dbea651a5efadbcdba00efefdd463501a691ee590130410f4",
+    "package": "junban 0.1.0 amd64",
+    "installation": "dpkg --root, new private prefix, host libraries",
+    "desktop_entry_sha256": "5e9217aebb85ae9431484802baa01eccd3129efee6e4e5030d8271ecbe114868"
+  },
+  "environment": {
+    "notification_service": ["gnome-shell", "GNOME", "50.1", "1.2"],
+    "display": "private GNOME Wayland session, 1280x800 virtual monitor, no X11",
+    "session_bus": "private dbus-run-session",
+    "screen_locked_at_submission_and_history_readback": false,
+    "launch_argument": "--hidden"
+  },
+  "observations": {
+    "reminder_banner": {
+      "classification": "real",
+      "method": "Submit a reminder for a unique synthetic task, observe terminal native settlement, then find the matching visible text in GNOME Shell's AT-SPI notification tree.",
+      "banner_row_xywh": [396, 106, 211, 19]
+    },
+    "gnome_banner_lifetime": {
+      "classification": "real",
+      "method": "After 61 seconds on the monotonic clock, open GNOME's date menu and observe the same synthetic text in its notification list. The banner itself need not remain onscreen.",
+      "history_elapsed_seconds": 64.92,
+      "history_row_xywh": [287, 119, 211, 19],
+      "desktop_entry_hint": "Junban",
+      "expiry_close_notification_calls": 0
+    }
+  },
+  "local_log_sha256": {
+    "driver.log": "7185b172a39850f07eba174997002f0c4d1331a4489a7a474ed11df4afc5fcc1",
+    "notification-bus.log": "a397622398972c29a573420df9b8ae2446ca5bb3b7720de73eb0bcfd22c7c705"
+  },
+  "limits": "Not a physical GNOME login, DND/permission test, actual panel interaction on the owner's seat, or observation of the banner remaining continuously visible for 61 seconds."
+}

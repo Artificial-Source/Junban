@@ -87,6 +87,7 @@ export interface WorkspaceContextValue {
    * The server is fail-closed; retry banners would contradict DataTab status.
    */
   enterRestartRequired: () => void;
+  restartRequired: boolean;
 
   // Task event fan-out registration
   registerTaskEventHandler: (handler: TaskEventHandler) => () => void;
@@ -470,6 +471,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sseError,
       retrySync,
       enterRestartRequired,
+      restartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,
       runMutation,
@@ -497,6 +499,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sseError,
       retrySync,
       enterRestartRequired,
+      restartRequired,
       registerTaskEventHandler,
       registerTaskResyncHandler,
       runMutation,

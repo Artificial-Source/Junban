@@ -21,7 +21,7 @@ The hosted Rust server implements:
 - private hashed automation credentials in `automation-credentials.json` (at most 32 live entries). Each credential stores id, label, creation time, optional expiry, exact sorted scopes (`read`, `write`, `data` — none implies another), and a SHA-256 digest checked in constant time. The bearer format is `jba_<uuid>_<64-hex>`; raw secrets are never stored. Startup fails closed on malformed authority. Create/list/revoke are operator-only. Revoked IDs are retained for the profile lifetime, so replaying an old create cannot reactivate one. The 65,536 lifetime-ID limit rejects new registrations rather than evicting revocation records;
 - route authorization resolves an immutable principal (operator or automation id/scopes) after Host/origin checks and before body limits or maintenance admission. Unknown API routes default operator-only. Restore, recovery mutation, hostname policy, operator-token rotation, credential administration, diagnostics clear/read, and reminder delivery lease/claim/settle/owner-lost remain operator-only;
 - a process-wide window for classifying authentication failures: the first eight invalid attempts within 30 seconds return `401`; additional invalid attempts return `429`. Every protected request still undergoes authentication. This bounds the rejection history, not authentication work, and does not lock out valid credentials;
-- workspace and reminder SSE streams are bound to the credential that opened them. Revocation, operator-token rotation (for operator streams), expiry, disconnect or shutdown stops delivery, including queued events. The shared 64-stream limit returns retryable `503 sse_connection_limit` when full;
+- workspace and reminder SSE streams are bound to the admitted Host and credential that opened them. Removing a host, revocation, operator-token rotation (for operator streams), expiry, disconnect or shutdown stops delivery, including queued events. The shared 64-stream limit returns retryable `503 sse_connection_limit` when full;
 - rejection of unsafe browser mutations when an optional `Origin` does not exactly match the raw Host, while clients with no Origin remain usable;
 - a 512 KiB JSON body limit with JSON errors, independent 4 MiB receipt-material and 512 KiB event limits, global CSP/frame/content-type/referrer headers, and generated request IDs returned in `x-request-id` and error envelopes;
 - explicit `/api` fallback routes before the static SPA fallback, so unknown API paths never return HTML;
@@ -35,6 +35,12 @@ Static assets remain public because URL fragments are not sent to the server. Th
 Junban never invokes, installs, or configures Tailscale. Restore retains exclusive admission through cutover even if the initiating client disconnects; health, recovery status and authenticated maintenance status remain readable.
 
 Hosted Settings lists startup CLI hosts separately from persisted custom hostnames. The former are read-only, including port-bearing loopback addresses. Add or remove only plain custom hostnames in the editable list; removing one does not revoke a host supplied at startup.
+
+## Desktop and hosted access
+
+The desktop launch bearer is short-lived (one owner lifetime), valid only on the exact owned loopback authority, and held in renderer memory. It is not the operator token. A hosted browser, an arbitrary loopback page, an iframe, or the capture window cannot stand in for the main window to perform privileged native operations. Operator-token copy and rotation are native main-window actions; the UI does not display or receive the raw token. A successful clipboard copy deliberately makes the token available to other software with clipboard access. Use a scoped automation credential instead when full operator access is unnecessary.
+
+Granting microphone access in the operating system does not enable AI or voice. Only an explicit interaction in the owned main document can request the desktop microphone; the hosted and capture documents do not inherit that permission. External links open outside the workspace rather than giving another origin desktop access.
 
 ## Profile files and secrets
 

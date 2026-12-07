@@ -29,7 +29,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install native build and ACL fixture prerequisites
-        run: sudo apt-get update && sudo apt-get install -y acl libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y acl libfontconfig-dev libxkbcommon-dev libwayland-dev
 
       - name: Format
         run: cargo fmt --all -- --check

@@ -33,6 +33,10 @@ Five alternating retained/destroyed pairs, the same stopped light profile and X1
 
 Shortcut → observed typed character, 20 activations per arm: retained **101.26/102.38 ms** p50/p95; immediate destruction **452.92/481.22 ms**. Thus immediate retirement would impose a noticeable delay on repeated entry. The product uses a three-minute uninterrupted grace period to keep rapid captures warm. Three minutes is a policy choice, not an inferred user frequency or an empirically optimal cutoff.
 
+### What makes the Linux capture eligible?
+
+Only a successful save response—including a confirmed replay of the original request—starts the clock. Escape, blur, a lost response, or closing an empty window does not. A new presentation cancels the old deadline; a response from an old presentation cannot hide the new one. At expiry the shell keeps the view if a main workspace has ever opened, a microphone grant or download is outstanding, the owner is stopping/restoring, or the recovery file cannot be proven absent. The capture renderer must still acknowledge that its input is empty and it has no save, retry or recovery pending. Failure to get that acknowledgement means **keep the view**. Reopening after retirement uses the same owner and the normal capture creation path.
+
 ### Why not evict the main window?
 
 The 313.19 MB used-and-hidden main window is an opportunity, not a safe eviction rule. A blank-looking screen can still have off-screen form drafts, pending mutation receipts, an undo action, a voice session, or a prepared, in-flight or unpublished download. There is no single authoritative inventory for all of these. Recreating the renderer would discard its transient state; absence of a visible input is not evidence that no work would be lost. Keep the main window resident unless those lifetimes are accounted for end to end.

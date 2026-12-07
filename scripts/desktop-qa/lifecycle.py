@@ -193,7 +193,7 @@ def hidden_capture(args, evidence, command):
         evidence['hidden_login_launch'] = dict(classification='stand-in', command=command,
                                                detail='executed registered OS entry; no actual login or first-frame flash observation')
         ui.key('ctrl+shift+space')
-        ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))
+        first_window = ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))[0]
         ui.observe('Task', role='entry')
         shot = picture(args, 'capture-at-login', 'Junban Quick Capture')
         ui.type_text('Capture citron today')  # Do not focus the input: witness autofocus.
@@ -201,14 +201,23 @@ def hidden_capture(args, evidence, command):
         ui.until('successful capture hides', lambda: not ui.windows('Junban Quick Capture'))
         require(not ui.windows('Junban'), 'capture opened the main workspace')
         subprocess.run([args.binary, '--quick-capture'], cwd=Path.home(), check=True, timeout=8)
-        ui.until('CLI capture action', lambda: ui.windows('Junban Quick Capture'))
+        reopened = ui.until('CLI capture action', lambda: ui.windows('Junban Quick Capture'))[0]
+        require(reopened == first_window, 'quick repeat capture recreated its window during the grace period')
+        ui.observe('Task', role='entry')
+        ui.type_text('Unsent citron draft')
         ui.key('Escape')
         ui.until('capture Escape hides', lambda: not ui.windows('Junban Quick Capture'))
+        tray.menu('Quick Capture')
+        entry = ui.observe('Task', role='entry')
+        require(ui.Atspi.Text.get_text(entry.get_text_iface(), 0, -1) == 'Unsent citron draft',
+                'hiding and reopening discarded unsaved input')
+        ui.key('ctrl+a', 'BackSpace', 'Escape')
+        ui.until('draft cleared and hidden', lambda: not ui.windows('Junban Quick Capture'))
         tray.menu('Show Junban')
         ui.until('show after hidden launch', lambda: ui.windows('Junban'))
         observe_task('Capture citron')
         evidence['capture'] = dict(classification='real', shortcut='Ctrl+Shift+Space (X11)',
-                                   verified='autofocused submission before main, exact command reopen, Escape, committed row in main', screenshot=shot)
+                                   verified='autofocused save, same-window warm reopen, unsent draft retention, committed row in main', screenshot=shot)
         backup_restore(args, evidence, guard, owner, hidden=True)
         quit_app(guard)
 

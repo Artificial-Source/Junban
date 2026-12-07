@@ -969,6 +969,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Discoveries and risks
 
+- The browser can finish loading `/today` before React mounts the connection screen. Both a [main push](https://github.com/Artificial-Source/Junban/actions/runs/47889450658/job/146875390002) and a [pull request](https://github.com/Artificial-Source/Junban/actions/runs/47845190673/job/146719002957) sent the first Tab without waiting for the disclosure. The [keyboard regression](../../tests/e2e/product-shell.spec.ts) starts at navigation commit, waits for the visible disclosure, then tests native Tab order without setting focus.
 - The legacy Tailnet memory reading is reproducible: the launcher plus TypeScript/Node server measured 179.25 MiB warm on this host.
 - The legacy UI is fetch-first in active behavior, so removing dormant direct/sql.js branches is feasible without redesigning components.
 - The UI still imports many legacy domain helpers and types. Copying `src/ui` wholesale would import the old architecture; migration must be vertical and contract-led.

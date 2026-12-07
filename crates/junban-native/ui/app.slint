@@ -16,17 +16,19 @@ export component MainWindow inherits Window {
     in property <bool> busy;
     in property <bool> dark;
     in property <bool> has-more;
-    callback open-capture(); callback complete(string); callback edit(string, string);
+    callback open-capture(); callback complete(string); callback edit(string, string, string);
     callback undo(); callback load-more();
     private property <Colors> colors: Theme.colors(dark);
     private property <bool> about;
     private property <string> editing-id;
+    private property <string> editing-revision;
     public function edit-saved() {
         root.editing-id = "";
         if rail.visible { add.focus(); } else { compact-add.focus(); }
     }
     function begin-edit(task: TaskRow) {
         root.editing-id = task.id;
+        root.editing-revision = task.revision;
         editor.text = task.title;
         editor.focus();
         editor.select-all();
@@ -82,11 +84,11 @@ export component MainWindow inherits Window {
                     visible: root.editing-id != ""; height: self.visible ? 38px : 0px; spacing: Theme.gap;
                     editor := Entry {
                         name: "Task title"; colors: root.colors; read-only: root.busy; horizontal-stretch: 1;
-                        accepted => { if save.enabled { root.edit(root.editing-id, self.text); } }
+                        accepted => { if save.enabled { root.edit(root.editing-id, root.editing-revision, self.text); } }
                     }
                     save := Action {
                         text: "Save"; colors: root.colors; primary: true; enabled: !root.busy && editor.text != "";
-                        activated => { root.edit(root.editing-id, editor.text); }
+                        activated => { root.edit(root.editing-id, root.editing-revision, editor.text); }
                     }
                     Action { text: "Cancel"; colors: root.colors; outlined: true; enabled: !root.busy; activated => { root.edit-saved(); } }
                 }

@@ -5,7 +5,7 @@ export component AppMenu inherits FocusScope {
     in property <Colors> colors;
     callback show-about();
     private property <bool> opened;
-    height: opened ? 74px : 28px;
+    height: !self.visible ? 0px : opened ? 74px : 28px;
     forward-focus: trigger;
     focus-on-tab-navigation: false;
     key-pressed(e) => {

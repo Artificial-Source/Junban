@@ -63,8 +63,10 @@ export component MainWindow inherits Window {
             }
         }
         panel := Rectangle {
+            width: root.width - rail.width; height: root.height;
             accessible-role: main; accessible-label: root.about ? "About Junban" : "Today";
             VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
                 visible: !root.about;
                 padding: root.width < 650px ? 12px : Theme.page-padding; spacing: Theme.gap;
                 compact-menu := AppMenu { visible: !rail.visible; colors: root.colors; show-about => { root.show-about(); } }
@@ -125,6 +127,7 @@ export component MainWindow inherits Window {
                 if root.has-more: Action { colors: root.colors; text: "Load more tasks"; enabled: !root.busy; outlined: true; activated => { root.load-more(); } }
             }
             VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
                 visible: root.about;
                 padding: Theme.page-padding; spacing: 12px; alignment: start;
                 Text { text: "About Junban"; color: root.colors.ink; font-size: Theme.page-heading; font-weight: 700; }

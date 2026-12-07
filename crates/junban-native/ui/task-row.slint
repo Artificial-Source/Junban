@@ -15,7 +15,7 @@ export component TaskLine inherits Rectangle {
     background: check.hovered || title.hovered ? colors.secondary : transparent;
     accessible-role: list-item; accessible-label: task.title;
     if !task.overdue && task.priority > 0 && task.priority < 4: Rectangle {
-        width: root.task.priority == 3 ? 2px : 3px; background: root.priority-color;
+        x: 0; width: root.task.priority == 3 ? 2px : 3px; background: root.priority-color;
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: root.colors.divider; }
     HorizontalLayout {
@@ -60,7 +60,7 @@ export component TaskLine inherits Rectangle {
                     }
                     Path { width: 11px; height: 11px; viewbox-width: 24; viewbox-height: 24;
                         commands: "M3 6H21V21H3Z M7 3V8 M17 3V8 M3 11H21";
-                        stroke: root.task.overdue ? root.colors.error-text : root.colors.muted; stroke-width: 2px; }
+                        fill: transparent; stroke: root.task.overdue ? root.colors.error-text : root.colors.muted; stroke-width: 2px; }
                     Text { text: root.task.due; font-size: Theme.caption; color: root.task.overdue ? root.colors.error-text : root.colors.muted; accessible-role: none; }
                     if !root.task.overdue && root.task.project != "": Text {
                         text: root.task.project; font-size: Theme.caption; color: root.colors.muted; overflow: elide; accessible-role: none;

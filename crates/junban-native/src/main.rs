@@ -117,16 +117,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && !c.get_busy()
             && !c.get_locked()
         {
-            let _ = c.hide();
+            hide_capture(&c);
         }
     });
     let c = capture.as_weak();
     capture.window().on_close_requested(move || {
-        if c.upgrade().is_some_and(|c| c.get_busy() || c.get_locked()) {
-            CloseRequestResponse::KeepWindowShown
-        } else {
-            CloseRequestResponse::HideWindow
+        if let Some(c) = c.upgrade()
+            && !c.get_busy()
+            && !c.get_locked()
+        {
+            hide_capture(&c);
         }
+        // We already hid it, or we must keep an unconfirmed draft visible.
+        CloseRequestResponse::KeepWindowShown
     });
     // The OS delivers this even while another application has keyboard focus.
     let shortcut = settings
@@ -153,12 +156,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn hide_capture(c: &CaptureWindow) {
+    match c.hide() {
+        Ok(()) => c.set_presented(false),
+        Err(e) => eprintln!("Cannot hide Quick Capture: {e}"),
+    }
+}
+
 fn open_capture(c: &CaptureWindow, context: &AtomicBool, today: bool) {
     // Reopening a partially typed draft must not change its destination.
     if c.get_draft().is_empty() {
         context.store(today, Ordering::Relaxed);
     }
+    c.set_presented(true);
     if let Err(e) = c.show() {
+        c.set_presented(false);
         eprintln!("Cannot open Quick Capture: {e}");
         return;
     }

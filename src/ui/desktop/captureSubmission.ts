@@ -24,7 +24,7 @@ export function captureSubmission(input: string): CaptureSubmission {
         if (
           receipt?.event?.operation_id !== operation ||
           receipt.event.snapshot?.resource_type !== "task" ||
-          !receipt.event.snapshot.task.id
+          !receipt.event.snapshot.task?.id
         ) {
           throw new NetworkError("The task receipt could not be verified.");
         }

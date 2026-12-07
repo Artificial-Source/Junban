@@ -158,14 +158,14 @@ class Owner:
                 return False
         return wait_for("installed profile and authenticated product API", ready)
 
-    def request(self, method, path, body=None, status=200, *, authenticated=True):
+    def request(self, method, path, body=None, status=200, *, authenticated=True, operation_id=None):
         if not path.startswith("/api/v1/"):
             raise ValueError("use the installed public API")
         headers = {"Accept": "application/json"}
         if authenticated:
             headers["Authorization"] = "Bearer " + self._token
         if method != "GET":
-            headers.update({"Origin": self.origin, "Idempotency-Key": str(uuid.uuid4())})
+            headers.update({"Origin": self.origin, "Idempotency-Key": operation_id or str(uuid.uuid4())})
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -298,37 +298,42 @@ def linux_shared_workspace(owner, hosted_title):
             "revision_before_native_input": revision, "revision_after_native_input": page["revision"]}
 
 
-def run_hosted_browser(owner):
-    sys.path.insert(0, str(QA))
-    import access
-
-    hosted_title = "Task entered in the hosted Chromium workspace"
-    native_title = "Task entered in the native GTK workspace"
-    args = {"origin": owner.origin, "token": owner._token,
-            "hostedTitle": hosted_title, "nativeTitle": native_title}
+@contextlib.contextmanager
+def hosted_browser(owner, **options):
+    args = {"origin": owner.origin, "token": owner._token, **options}
     env = {name: value for name, value in os.environ.items() if name not in ("DEBUG", "PWDEBUG")}
     with subprocess.Popen(["node", ROOT / "scripts/desktop-package/hosted-browser.mjs"], cwd=owner.cwd,
                           env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as browser:
         try:
             browser.stdin.write(json.dumps(args) + "\n")
             browser.stdin.close()
-            if browser.stdout.readline().strip() != "hosted-write-committed":
-                raise RuntimeError("real hosted browser did not commit its task")
-            access.observe("Complete task: " + hosted_title)
-            previous = owner.request("GET", "/api/v1/sync-state")["revision"]
-            access.task(native_title)
-            if browser.stdout.readline().strip() != "native-write-visible-in-hosted-browser" or browser.wait(timeout=10) != 0:
-                raise RuntimeError("real hosted browser did not read the native workspace write")
-            after = owner.request("GET", "/api/v1/tasks")
-            if after["revision"] <= previous or any(sum(t["title"] == title for t in after["tasks"]) != 1
-                                                     for title in (hosted_title, native_title)):
-                raise RuntimeError("browser and desktop did not mutate one shared committed stream")
-            return {"hosted_chromium_to_webkit": True, "native_x11_to_hosted_chromium": True,
-                    "revision_before_native_input": previous, "revision_after_native_input": after["revision"]}
+            yield browser
         finally:
             if browser.poll() is None:
                 browser.kill()
                 browser.wait(timeout=10)
+
+
+def run_hosted_browser(owner):
+    sys.path.insert(0, str(QA))
+    import access
+
+    hosted_title = "Task entered in the hosted Chromium workspace"
+    native_title = "Task entered in the native GTK workspace"
+    with hosted_browser(owner, hostedTitle=hosted_title, nativeTitle=native_title) as browser:
+        if browser.stdout.readline().strip() != "hosted-write-committed":
+            raise RuntimeError("real hosted browser did not commit its task")
+        access.observe("Complete task: " + hosted_title)
+        previous = owner.request("GET", "/api/v1/sync-state")["revision"]
+        access.task(native_title)
+        if browser.stdout.readline().strip() != "native-write-visible-in-hosted-browser" or browser.wait(timeout=10) != 0:
+            raise RuntimeError("real hosted browser did not read the native workspace write")
+        after = owner.request("GET", "/api/v1/tasks")
+        if after["revision"] <= previous or any(sum(t["title"] == title for t in after["tasks"]) != 1
+                                                 for title in (hosted_title, native_title)):
+            raise RuntimeError("browser and desktop did not mutate one shared committed stream")
+        return {"hosted_chromium_to_webkit": True, "native_x11_to_hosted_chromium": True,
+                "revision_before_native_input": previous, "revision_after_native_input": after["revision"]}
 
 
 def witness(owner, artifact, revision, title, output):

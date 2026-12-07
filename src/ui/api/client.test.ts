@@ -53,6 +53,7 @@ import {
   undoOperation,
   type SseEvent,
 } from "./client";
+import { applyScheduledBlock } from "./timeblocking";
 
 function setLocation(hash: string, search = "") {
   history.replaceState(null, "", `/today${search}${hash}`);
@@ -1129,6 +1130,37 @@ describe("Phase 3 endpoint request shapes", () => {
     expect(fetchMock.mock.calls[1]![0]).toBe("/api/v1/settings/temporal");
     expect(fetchMock.mock.calls[2]![0]).toBe("/api/v1/stats?from=2026-07-17&to=2026-07-23");
     expect(fetchMock.mock.calls[3]![0]).toBe("/api/v1/motivation/dopamine-menu");
+  });
+
+  it("keeps a reviewed block retryable until the same operation is confirmed", async () => {
+    const id = generateOperationId();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(201, mutationEvent()))
+      .mockResolvedValueOnce(jsonResponse(201, mutationEvent({ operation_id: id })));
+    vi.stubGlobal("fetch", fetchMock);
+    const preview = {
+      revision: 1,
+      event_epoch: "epoch",
+      unplaced_tasks: 0,
+      unplaced_minutes: 0,
+      proposed_blocks: [
+        {
+          task_id: "task",
+          title: "Review",
+          date: "2027-01-15",
+          start: "09:00",
+          end: "10:00",
+          time_zone: "UTC",
+          estimated_minutes: 60,
+        },
+      ],
+    };
+    const apply = () => applyScheduledBlock(preview, 0, id);
+    await expect(apply()).rejects.toBeInstanceOf(NetworkError);
+    await expect(apply()).rejects.toBeInstanceOf(NetworkError);
+    await expect(apply()).resolves.toHaveProperty("event.operation_id", id);
   });
 
   it("creates time blocks and replans with idempotency keys", async () => {

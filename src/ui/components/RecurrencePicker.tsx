@@ -117,6 +117,11 @@ export function RecurrencePicker({
             disabled={busy}
             aria-label="Custom recurrence interval"
             onChange={(e) => setCustomN(Number.parseInt(e.target.value, 10) || 1)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void commit(everyNRule(customN, customUnit));
+            }}
             className="w-12 rounded-md border border-border bg-surface-secondary px-1.5 py-1 text-center text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
           />
           <select

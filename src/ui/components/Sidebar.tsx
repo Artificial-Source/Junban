@@ -22,6 +22,8 @@ import {
   GripVertical,
   Puzzle,
   Keyboard,
+  Star,
+  Pencil,
 } from "lucide-react";
 import {
   routeToPath,
@@ -34,6 +36,7 @@ import { formatShortcutBinding } from "../hooks/useChord";
 import { appHref } from "../lib/routeLocation";
 import type { CatalogResponse, ProjectDto, SavedFilterDto } from "../api/client";
 import { PluginSidebarPanels } from "../plugins/contributions";
+import { useWorkspace } from "../context/WorkspaceContext";
 
 interface NavItem {
   route: AppRoute;
@@ -81,6 +84,16 @@ const AI_NAV_ITEM: NavItem = {
   label: "AI Assistant",
   icon: MessageSquare,
 };
+const FAVORITABLE = [...NAV_ITEMS, ...MORE_NAV_ITEMS, ...TOOL_NAV_ITEMS, AI_NAV_ITEM];
+const OPTIONAL_VIEWS = [
+  "calendar",
+  "completed",
+  "stats",
+  "someday",
+  "cancelled",
+  "matrix",
+  "dopamine-menu",
+];
 const MORE_VIEWS_PREFERENCE = "junban.sidebar.more-views.v1";
 
 function initialMorePreference(): boolean | null {
@@ -109,7 +122,7 @@ interface SidebarProps {
   /** Omit when a real count is unavailable — never pass a fabricated zero. */
   inboxCount?: number;
   todayCount?: number;
-  onOpenProjectModal: () => void;
+  onOpenProjectModal: (project?: ProjectDto) => void;
   /** Render only the immutable Phase 2 visual authority chrome. */
   phase2VisualFixture?: boolean;
   /** Align explicit Phase 3 evidence with the legacy plugin row gutter. */
@@ -146,6 +159,28 @@ export function Sidebar({
 }: SidebarProps) {
   const phase2VisualFixture = __JUNBAN_QA__ && qaPhase2;
   const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
+  const { settings, saveSettings, showToast } = useWorkspace();
+  const [savingView, setSavingView] = useState(false);
+  const filtersVisible = settings?.workflow?.filters_enabled !== false;
+  const visible = (name: string) =>
+    (name !== "filters-labels" || filtersVisible) &&
+    (!OPTIONAL_VIEWS.includes(name) ||
+      !settings?.visible_views ||
+      settings.visible_views.includes(name));
+  const favoriteViews = FAVORITABLE.filter(
+    ({ route }) => visible(route.name) && settings?.favorite_views?.includes(route.name),
+  );
+  async function pin(view: string, favorite: boolean) {
+    if (savingView) return;
+    setSavingView(true);
+    try {
+      await saveSettings({ favorite_view: { view, favorite } });
+    } catch {
+      showToast("error", "Could not update favorite views.");
+    } finally {
+      setSavingView(false);
+    }
+  }
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [morePreference, setMorePreference] = useState(initialMorePreference);
@@ -193,21 +228,29 @@ export function Sidebar({
   );
 
   const savedFilters = useMemo(
-    () => (catalog?.saved_filters ?? []).sort((a, b) => a.sort_order - b.sort_order),
+    () => [...(catalog?.saved_filters ?? [])].sort((a, b) => a.sort_order - b.sort_order),
     [catalog],
   );
 
   // Build a project tree from flat list.
   const projectTree = useMemo(() => {
     const byParent = new Map<string | null, ProjectDto[]>();
+    const active = new Set(projects.map((p) => p.id));
     for (const p of projects) {
-      const parentKey = p.parent_id ?? null;
+      const parentKey = p.parent_id && active.has(p.parent_id) ? p.parent_id : null;
       const list = byParent.get(parentKey) ?? [];
       list.push(p);
       byParent.set(parentKey, list);
     }
     return byParent;
   }, [projects]);
+
+  const progressByProject = useMemo(
+    () => new Map(catalog?.project_progress?.map((p) => [p.project_id, p])),
+    [catalog?.project_progress],
+  );
+  const favoriteProjects = projects.filter((p) => p.favorite);
+  const archivedProjects = catalog?.projects.filter((p) => p.archived) ?? [];
 
   function followRoute(event: MouseEvent<HTMLAnchorElement>, target: NavigateTarget) {
     if (
@@ -224,16 +267,18 @@ export function Sidebar({
     onNavigate(target);
   }
 
-  function renderNavItem(item: NavItem, touch = mobile) {
+  function renderNavItem(item: NavItem, touch = mobile, inFavorites = false) {
     const { route, label, icon: Icon, countKey } = item;
     const isActive = currentView === route.name;
+    const favorite = !!settings?.favorite_views?.includes(route.name);
+    if (!visible(route.name) || (favorite && !inFavorites && !collapsed)) return null;
     const count = countKey
       ? (countMap[countKey] ??
         (phase3VisualFixture ? { inbox: 2, today: 11 }[countKey] : undefined))
       : undefined;
     const legacyGutter = phase3VisualFixture && !collapsed && !touch;
 
-    return (
+    const link = (
       <a
         key={route.name}
         href={appHref(routeToPath(route))}
@@ -271,11 +316,29 @@ export function Sidebar({
         )}
       </a>
     );
+    if (!settings || collapsed || phase2VisualFixture || phase3VisualFixture) return link;
+    const labelAction = favorite ? `Unpin ${label}` : `Pin ${label}`;
+    return (
+      <div key={route.name} className="group/pin flex min-w-0 items-center">
+        {link}
+        <button
+          disabled={savingView}
+          type="button"
+          aria-label={labelAction}
+          title={labelAction}
+          onClick={() => void pin(route.name, !favorite)}
+          className="rounded p-2 text-on-surface-muted hover:text-accent-foreground md:p-1 md:opacity-0 md:group-hover/pin:opacity-100 md:group-focus-within/pin:opacity-100"
+        >
+          <Star size={14} fill={favorite ? "currentColor" : "none"} />
+        </button>
+      </div>
+    );
   }
 
-  function renderProjectNode(project: ProjectDto, depth: number): React.ReactNode {
+  function renderProjectNode(project: ProjectDto, depth: number, shallow = false): React.ReactNode {
     const isActive = currentRoute.name === "project" && currentRoute.projectId === project.id;
-    const children = projectTree.get(project.id) ?? [];
+    const children = shallow ? [] : (projectTree.get(project.id) ?? []);
+    const progress = progressByProject.get(project.id);
     const visualProgress =
       phase3VisualFixture && depth === 0
         ? {
@@ -283,76 +346,117 @@ export function Sidebar({
             Documentation: { count: 6, ratio: 0 },
             Community: { count: 5, ratio: 0 },
           }[project.name]
-        : undefined;
+        : progress && progress.total > 0
+          ? {
+              count: progress.total - progress.completed,
+              ratio: progress.completed / progress.total,
+            }
+          : undefined;
     const route: AppRoute = {
       name: "project",
       projectId: project.id,
-      layout: project.view === "board" || project.view === "calendar" ? project.view : "list",
+      layout:
+        project.view === "board" && settings?.workflow?.board_enabled === false
+          ? "list"
+          : project.view,
     };
 
     return (
       <li key={project.id}>
-        <a
-          href={appHref(routeToPath(route))}
-          onClick={(event) => followRoute(event, route)}
-          aria-label={collapsed ? project.name : undefined}
-          aria-current={isActive ? "page" : undefined}
-          className={`group relative w-full text-left py-1.5 rounded-md text-sm flex items-center transition-colors ${
-            collapsed ? "justify-center px-2" : `gap-2 px-3 ${mobile ? "min-h-11" : ""}`
-          } ${
-            isActive
-              ? "bg-accent-action/10 text-accent-foreground font-medium"
-              : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
-          }`}
-          style={
-            collapsed
-              ? undefined
-              : {
-                  paddingLeft: `${(phase3VisualFixture ? 2.125 : 0.75) + depth * 0.75}rem`,
-                }
-          }
-          title={collapsed ? project.name : undefined}
-        >
-          {phase3VisualFixture && depth === 0 && !collapsed && (
-            <GripVertical
-              aria-hidden="true"
-              size={12}
-              className="absolute left-1 text-on-surface-muted/55"
-            />
-          )}
-          {project.color && (
-            <span
-              aria-hidden="true"
-              className="h-2 w-2 rounded-full flex-shrink-0"
-              style={{ backgroundColor: project.color }}
-            />
-          )}
-          {!collapsed && <span className="flex-1 truncate">{project.name}</span>}
-          {visualProgress && !collapsed && (
-            <span
-              aria-hidden="true"
-              className="absolute -right-3 flex w-[60px] items-center gap-1.5"
-            >
-              <span className="h-1 flex-1 overflow-hidden rounded-full bg-surface-tertiary">
+        <div className="group/project flex min-w-0 items-center">
+          <a
+            href={appHref(routeToPath(route))}
+            onClick={(event) => followRoute(event, route)}
+            aria-label={project.name}
+            aria-current={isActive ? "page" : undefined}
+            className={`group relative min-w-0 flex-1 text-left py-1.5 rounded-md text-sm flex items-center transition-colors ${
+              collapsed ? "justify-center px-2" : `gap-2 px-3 ${mobile ? "min-h-11" : ""}`
+            } ${
+              isActive
+                ? "bg-accent-action/10 text-accent-foreground font-medium"
+                : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
+            }`}
+            style={
+              collapsed
+                ? undefined
+                : {
+                    paddingLeft: `${(phase3VisualFixture ? 2.125 : 0.75) + depth * 0.75}rem`,
+                  }
+            }
+            title={collapsed ? project.name : undefined}
+          >
+            {phase3VisualFixture && depth === 0 && !collapsed && (
+              <GripVertical
+                aria-hidden="true"
+                size={12}
+                className="absolute left-1 text-on-surface-muted/55"
+              />
+            )}
+            {project.icon ? (
+              <span aria-hidden="true" className="max-w-6 truncate">
+                {project.icon}
+              </span>
+            ) : (
+              project.color && (
                 <span
-                  className="block h-full rounded-full bg-accent-action/70"
-                  style={{ width: `${visualProgress.ratio * 100}%` }}
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: project.color }}
                 />
+              )
+            )}
+            {!collapsed && <span className="flex-1 truncate">{project.name}</span>}
+            {visualProgress && !collapsed && (
+              <span
+                role={progress ? "progressbar" : undefined}
+                aria-hidden={progress ? undefined : true}
+                aria-label={progress ? `${project.name} progress` : undefined}
+                aria-valuenow={progress?.completed}
+                aria-valuemin={progress ? 0 : undefined}
+                aria-valuemax={progress?.total}
+                aria-valuetext={
+                  progress ? `${progress.completed} of ${progress.total} completed` : undefined
+                }
+                title={
+                  progress ? `${progress.completed} of ${progress.total} completed` : undefined
+                }
+                className={
+                  phase3VisualFixture
+                    ? "absolute -right-3 flex w-[60px] items-center gap-1.5"
+                    : "flex w-12 shrink-0 items-center gap-1.5"
+                }
+              >
+                <span className="h-1 flex-1 overflow-hidden rounded-full bg-surface-tertiary">
+                  <span
+                    className="block h-full rounded-full bg-accent-action/70"
+                    style={{ width: `${visualProgress.ratio * 100}%` }}
+                  />
+                </span>
+                <span className="w-2 text-right text-xs tabular-nums text-on-surface-muted">
+                  {visualProgress.count}
+                </span>
               </span>
-              <span className="w-2 text-right text-xs tabular-nums text-on-surface-muted">
-                {visualProgress.count}
+            )}
+            {collapsed && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+              >
+                {project.name}
               </span>
-            </span>
-          )}
-          {collapsed && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-on-surface opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+            )}
+          </a>
+          {!shallow && !collapsed && !phase2VisualFixture && !phase3VisualFixture && (
+            <button
+              aria-label={`Edit project ${project.name}`}
+              title="Edit project"
+              onClick={() => onOpenProjectModal(project)}
+              className="rounded p-2 text-on-surface-muted hover:text-on-surface md:p-1 md:opacity-0 md:group-hover/project:opacity-100 md:group-focus-within/project:opacity-100"
             >
-              {project.name}
-            </span>
+              <Pencil size={13} />
+            </button>
           )}
-        </a>
+        </div>
         {children.length > 0 && !collapsed && (
           <ul className="space-y-0.5">
             {children.map((child) => renderProjectNode(child, depth + 1))}
@@ -468,6 +572,23 @@ export function Sidebar({
             </div>
           )}
 
+          {!collapsed && favoriteViews.length > 0 && (
+            <section aria-label="Favorite views" className="mt-5">
+              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                Favorite views
+              </h3>
+              {favoriteViews.map((item) => renderNavItem(item, mobile, true))}
+            </section>
+          )}
+          {!collapsed && favoriteProjects.length > 0 && (
+            <section aria-label="Favorite projects" className="mt-5">
+              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+                Favorites
+              </h3>
+              <ul>{favoriteProjects.map((p) => renderProjectNode(p, 0, true))}</ul>
+            </section>
+          )}
+
           {/* My Projects section */}
           {!collapsed && (
             <div>
@@ -490,7 +611,7 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={onOpenProjectModal}
+                  onClick={() => onOpenProjectModal()}
                   aria-label="New project"
                   title="New project"
                   className={`flex items-center justify-center rounded text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${mobile ? "size-11" : "size-6"}`}
@@ -506,6 +627,24 @@ export function Sidebar({
                     <li className="px-3 py-1 text-xs text-on-surface-muted">No projects yet</li>
                   ) : null}
                 </ul>
+              )}
+              {projectsExpanded && archivedProjects.length > 0 && (
+                <details className="mt-1 px-3 text-xs text-on-surface-muted">
+                  <summary className="cursor-pointer rounded py-1">Archived projects</summary>
+                  <ul>
+                    {archivedProjects.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          className="w-full truncate rounded px-2 py-1.5 text-left hover:bg-surface-tertiary"
+                          aria-label={`Edit archived project ${p.name}`}
+                          onClick={() => onOpenProjectModal(p)}
+                        >
+                          {p.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </div>
           )}
@@ -586,7 +725,7 @@ export function Sidebar({
           {!phase2VisualFixture ? <PluginSidebarPanels collapsed={collapsed} /> : null}
 
           {/* Saved Filters section */}
-          {!collapsed && savedFilters.length > 0 && (
+          {!collapsed && filtersVisible && savedFilters.length > 0 && (
             <div>
               <div className="flex items-center mt-5 mb-1 px-3">
                 <button

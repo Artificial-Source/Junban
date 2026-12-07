@@ -149,8 +149,25 @@ pub(crate) fn list_catalog(connection: &Connection) -> Result<CatalogSnapshot, R
             SavedFilterId::parse(&id).map_err(storage_error)?,
         )?);
     }
+    // At most one count row per project. Do not materialize any task contents.
+    let mut statement = tx.prepare(
+        "SELECT project_id, SUM(status = 'completed'), COUNT(*) FROM tasks
+         WHERE project_id IS NOT NULL AND status != 'cancelled' GROUP BY project_id ORDER BY project_id"
+    ).map_err(storage_error)?;
+    let project_progress = statement
+        .query_map([], |row| {
+            Ok(junban_app::ProjectProgress {
+                project_id: parse_sql(row.get(0)?, ProjectId::parse)?,
+                completed: row.get::<_, i64>(1)?.cast_unsigned(),
+                total: row.get::<_, i64>(2)?.cast_unsigned(),
+            })
+        })
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)?;
     Ok(CatalogSnapshot {
         projects,
+        project_progress,
         sections,
         tags,
         templates,

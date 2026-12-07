@@ -27,6 +27,7 @@ pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn build_provider_client() -> Result<Client, ProviderError> {
     Client::builder()
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .no_proxy()
         .timeout(DEFAULT_REQUEST_TIMEOUT)
         .connect_timeout(DEFAULT_CONNECT_TIMEOUT)

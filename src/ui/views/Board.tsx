@@ -3,7 +3,7 @@
  * Preserves the legacy board presentation with draggable cards and droppable columns.
  * Uses native HTML5 drag-and-drop plus keyboard-operable move controls.
  */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Calendar, GripVertical } from "lucide-react";
 import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
@@ -13,6 +13,8 @@ interface BoardProps {
   project: ProjectDto;
   tasks: TaskDto[];
   sections: SectionDto[];
+  showSections?: boolean;
+  sectionActions?: (section: SectionDto) => ReactNode;
   partial?: boolean;
   onMoveTask: (taskId: string, sectionId: string | null) => Promise<boolean>;
   onToggleTask: (id: string) => Promise<boolean>;
@@ -41,6 +43,8 @@ export function Board({
   project: _project,
   tasks,
   sections,
+  showSections = true,
+  sectionActions,
   partial = false,
   onMoveTask,
   onToggleTask,
@@ -68,7 +72,7 @@ export function Board({
     [draggingId, onMoveTask],
   );
 
-  const unsectioned = tasks.filter((t) => !t.section_id);
+  const unsectioned = showSections ? tasks.filter((t) => !t.section_id) : tasks;
   const hasMoreColumns = sections.length > 0;
   const hintId = useId();
 
@@ -88,7 +92,7 @@ export function Board({
       )}
       <BoardColumn
         columnId="none"
-        title="No Section"
+        title={showSections ? "No Section" : "Tasks"}
         tasks={unsectioned}
         partial={partial}
         columns={columns}
@@ -107,6 +111,7 @@ export function Board({
           key={section.id}
           columnId={section.id}
           title={section.name}
+          actions={sectionActions?.(section)}
           tasks={tasks.filter((t) => t.section_id === section.id)}
           partial={partial}
           columns={columns}
@@ -128,6 +133,7 @@ interface BoardColumnProps {
   columnId: string;
   title: string;
   tasks: TaskDto[];
+  actions?: ReactNode;
   partial: boolean;
   columns: BoardColumnOption[];
   onToggle: (id: string) => Promise<boolean>;
@@ -143,6 +149,7 @@ interface BoardColumnProps {
 function BoardColumn({
   columnId: _columnId,
   title,
+  actions,
   tasks,
   partial,
   columns,
@@ -178,6 +185,7 @@ function BoardColumn({
         {title}
         <span className="ml-2 text-xs font-normal text-on-surface-muted">{tasks.length}</span>
       </h3>
+      {actions}
       <div className="space-y-2 min-h-[40px]">
         {tasks.map((task) => (
           <BoardCard
@@ -299,7 +307,7 @@ function BoardCard({
 
   return (
     <article
-      draggable
+      draggable={columns.length > 1}
       onDragStart={(event) => {
         // WebKit ends a drag with an empty data store before it reaches the column.
         event.dataTransfer.setData("text/junban-task-id", task.id);
@@ -313,39 +321,36 @@ function BoardCard({
     >
       <div className="flex items-start gap-2">
         <div className="relative flex-shrink-0">
-          <button
-            id={`board-move-${task.id}`}
-            ref={triggerRef}
-            type="button"
-            aria-label={`Move task ${task.title}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? menuId : undefined}
-            draggable
-            onDragStart={(e) => {
-              // Keep native pointer drag on the grip; menu is for keyboard/click.
-              e.stopPropagation();
-              onDragStart(task.id);
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (menuOpen) closeMenu(false);
-              else openMenu();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
+          {columns.length > 1 && (
+            <button
+              id={`board-move-${task.id}`}
+              ref={triggerRef}
+              type="button"
+              aria-label={`Move task ${task.title}`}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-controls={menuOpen ? menuId : undefined}
+              draggable
+              onClick={(e) => {
                 e.stopPropagation();
-                openMenu();
-              } else if (e.key === "Escape" && menuOpen) {
-                e.preventDefault();
-                closeMenu();
-              }
-            }}
-            className="flex size-11 cursor-grab items-center justify-center rounded text-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:mt-0.5 md:size-6 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
-          >
-            <GripVertical size={14} aria-hidden="true" />
-          </button>
+                if (menuOpen) closeMenu(false);
+                else openMenu();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openMenu();
+                } else if (e.key === "Escape" && menuOpen) {
+                  e.preventDefault();
+                  closeMenu();
+                }
+              }}
+              className="flex size-11 cursor-grab items-center justify-center rounded text-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:mt-0.5 md:size-6 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+            >
+              <GripVertical size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
         <button
           type="button"

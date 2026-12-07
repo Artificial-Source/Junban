@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   civilTimeToMinutes,
   clampCivilRange,
-  dayCountForMode,
   formatTimeblockingRangeLabel,
   isVirtualOccurrence,
   minutesToCivilTime,
@@ -18,25 +17,28 @@ describe("timeblockingRange", () => {
   it("serializes day and week inclusive civil ranges without UTC drift", () => {
     // Local noon avoids DST edge ambiguity for the Date constructor used by navigation.
     const selected = new Date(2026, 6, 23, 12, 0, 0);
-    expect(timeblockingRequestRange(selected, "day")).toEqual({
+    expect(timeblockingRequestRange(selected, 1)).toEqual({
       from: "2026-07-23",
       to: "2026-07-23",
     });
-    expect(timeblockingRequestRange(selected, "week")).toEqual({
+    expect(timeblockingRequestRange(selected, 7)).toEqual({
       from: "2026-07-23",
       to: "2026-07-29",
     });
-    expect(dayCountForMode("week")).toBe(7);
+    expect(timeblockingRequestRange(new Date(2026, 6, 31, 12), 5)).toEqual({
+      from: "2026-07-31",
+      to: "2026-08-04",
+    });
   });
 
   it("does not shift civil YYYY-MM-DD through UTC when labeling ranges", () => {
     const selected = new Date(2026, 0, 1, 15, 30, 0);
-    const dayLabel = formatTimeblockingRangeLabel(selected, "day");
+    const dayLabel = formatTimeblockingRangeLabel(selected, 1);
     expect(dayLabel).toContain("January");
     expect(dayLabel).toContain("2026");
     expect(dayLabel).toContain("1");
 
-    const week = timeblockingRequestRange(selected, "week");
+    const week = timeblockingRequestRange(selected, 7);
     expect(week.from).toBe("2026-01-01");
     expect(week.to).toBe("2026-01-07");
   });

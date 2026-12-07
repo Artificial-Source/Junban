@@ -430,7 +430,7 @@ test("project paging preserves concurrently moved hidden siblings and reaches la
   try {
     const mobile = await phone.newPage();
     await open(mobile, "/timeblocking");
-    await mobile.getByTestId("auto-schedule-btn").tap();
+    await mobile.getByTestId("add-block-btn").tap();
     const editor = mobile.getByTestId("timeblocking-editor-dialog");
     const selector = editor.getByTestId("editor-task");
     await expect(selector).toBeVisible();

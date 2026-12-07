@@ -193,6 +193,10 @@ pub struct WorkHours {
 }
 
 impl WorkHours {
+    pub const DEFAULT: Self = Self {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+    };
     pub const MINUTES_PER_DAY: u16 = 24 * 60;
 
     pub fn new(start_minute: u16, end_minute: u16) -> Result<Self, ValidationError> {

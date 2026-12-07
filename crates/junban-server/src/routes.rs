@@ -2,6 +2,7 @@
 
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
+pub(crate) mod timeblocking_schedule;
 
 use std::{
     fs, io,
@@ -52,20 +53,21 @@ use crate::dto::{
     CreateAutomationCredentialRequest, CreateCommentRequest, CreateProjectRequest,
     CreateSavedFilterRequest, CreateSectionRequest, CreateTagRequest, CreateTaskRequest,
     CreateTemplateRequest, CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse,
-    DiagnosticsResponse, DopamineMenuResponse, EatTheFrogResponse, EndOfDayResponse,
-    ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse, ImportApplyRequest,
-    ImportPreviewRequest, MaintenanceStatusResponse, MoveTaskRequest, MoveTimeBlockRequest,
-    MutationResponse, NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest,
-    ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest,
-    PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest, PatchTagRequest,
-    PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest, PatchTimeSlotRequest,
-    PrincipalKindDto, PrincipalResponse, ProfileResponse, QuickEntryDto, RecoveryStatusResponse,
-    RelationDto, RelationListResponse, ReorderTasksRequest, ReplaceTimeSlotTasksRequest,
-    ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest, ResizeTimeBlockRequest,
-    RestoreResponse, StatsResponse, SyncStateResponse, TaskActivityDto, TaskActivityResponse,
-    TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto,
-    TemporalSettingsResponse, TextImportDraftDto, TextImportResponse, TimeBlockListResponse,
-    TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse, WeeklyReviewResponse,
+    DiagnosticsResponse, DopamineMenuResponse, DuplicateTaskRequest, EatTheFrogResponse,
+    EndOfDayResponse, ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse,
+    ImportApplyRequest, ImportPreviewRequest, MaintenanceStatusResponse, MoveTaskRequest,
+    MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
+    PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
+    PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
+    PatchTimeSlotRequest, PrincipalKindDto, PrincipalResponse, ProfileResponse, QuickEntryDto,
+    RecoveryStatusResponse, RelationDto, RelationListResponse, ReorderTasksRequest,
+    ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
+    ResizeTimeBlockRequest, RestoreResponse, StatsResponse, SyncStateResponse, TaskActivityDto,
+    TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
+    TaskViewPresetDto, TemporalSettingsResponse, TextImportDraftDto, TextImportResponse,
+    TimeBlockListResponse, TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse,
+    WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
@@ -677,6 +679,43 @@ pub async fn create_task(
     let mutation = state
         .service
         .create_task(operation_id, draft)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok((StatusCode::CREATED, Json(mutation.into())))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/tasks/{task_id}/duplicate",
+    operation_id = "duplicate_task",
+    request_body = DuplicateTaskRequest,
+    params(("task_id" = String, Path, format = Uuid), ("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 404, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn duplicate_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    AxumPath(task_id): AxumPath<String>,
+    headers: HeaderMap,
+    payload: Result<Json<DuplicateTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let source_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
+    let mutation = state
+        .service
+        .duplicate_task(operation_id, source_id, payload.expected_revision)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -1660,19 +1699,21 @@ pub async fn parse_quick_entry_route(
     payload: Result<Json<ParseQuickEntryRequest>, JsonRejection>,
 ) -> Result<Json<QuickEntryDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
-    let as_of_date = server_as_of_date();
-    if payload.include_tokens {
-        let (entry, tokens) =
-            junban_domain::parse_quick_entry_with_tokens(&payload.input, as_of_date)
-                .map_err(|e| validation_error(e, &request_id))?;
-        let mut dto = QuickEntryDto::from(entry);
-        dto.as_of_date = Some(as_of_date);
-        dto.tokens = Some(tokens.into_iter().map(Into::into).collect());
-        return Ok(Json(dto));
-    }
-    let entry = parse_quick_entry(&payload.input, as_of_date)
-        .map_err(|e| validation_error(e, &request_id))?;
-    Ok(Json(entry.into()))
+    let now = ZonedDateTime::now();
+    let (entry, tokens) = if payload.include_tokens {
+        let (entry, tokens) = junban_domain::parse_quick_entry_with_tokens(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, Some(tokens.into_iter().map(Into::into).collect()))
+    } else {
+        let entry = parse_quick_entry(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, None)
+    };
+    let mut dto = QuickEntryDto::from_entry(entry, now.time_zone())
+        .map_err(|error| validation_error(error, &request_id))?;
+    dto.as_of_date = payload.include_tokens.then_some(now.date());
+    dto.tokens = tokens;
+    Ok(Json(dto))
 }
 
 #[utoipa::path(
@@ -2556,6 +2597,16 @@ pub struct MotivationDateQuery {
     pub date: Option<String>,
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FrogQuery {
+    /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
+    pub date: Option<String>,
+    /// Set to `today` to consider only tasks due on or before the selected date.
+    pub scope: Option<String>,
+}
+
 fn require_date_param(
     raw: Option<&str>,
     field: &'static str,
@@ -3053,7 +3104,7 @@ pub async fn get_temporal_settings(
     get,
     path = "/api/v1/motivation/eat-the-frog",
     operation_id = "motivation_eat_the_frog",
-    params(MotivationDateQuery),
+    params(FrogQuery),
     responses(
         (status = 200, body = EatTheFrogResponse),
         (status = 401, body = crate::error::ErrorEnvelope),
@@ -3065,13 +3116,26 @@ pub async fn get_temporal_settings(
 pub async fn motivation_eat_the_frog(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
-    Query(query): Query<MotivationDateQuery>,
+    Query(query): Query<FrogQuery>,
 ) -> Result<Json<EatTheFrogResponse>, ApiError> {
     let (today, zone) = server_planning_clock();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
+    let today_only = match query.scope.as_deref() {
+        None | Some("all") => false,
+        Some("today") => true,
+        Some(_) => {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "scope",
+                    reason: "expected all or today",
+                },
+                &request_id,
+            ));
+        }
+    };
     let page = state
         .service
-        .eat_the_frog(date, &zone)
+        .eat_the_frog(date, &zone, today_only)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(EatTheFrogResponse {
@@ -3599,6 +3663,12 @@ fn validate_persisted_host(
 pub async fn get_diagnostics(State(state): State<ServerState>) -> Json<DiagnosticsResponse> {
     Json(DiagnosticsResponse {
         entries: state.diagnostics.snapshot(),
+        counts: state.service.support_counts().await.ok().map(|counts| {
+            crate::dto::SupportCountsDto {
+                tasks: counts.tasks,
+                plugins: counts.plugins,
+            }
+        }),
     })
 }
 

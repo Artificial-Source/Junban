@@ -43,11 +43,11 @@ export const PROVIDER_HELP: Partial<Record<AiProviderPresetDto, string>> = {
 
 export const ORIGIN_PRIVACY_COPY: Record<string, string> = {
   fixed_cloud_https:
-    "This provider sends prompts and context to a cloud HTTPS endpoint. Secrets stay on the Junban server and are never stored in the browser.",
+    "Prompts and context go to this cloud provider over HTTPS. Junban stores your credential privately and sends it to the provider for authentication, not as chat content.",
   loopback:
     "This provider targets a loopback local server. Traffic stays on this machine when the endpoint is local.",
   operator_custom:
-    "Custom endpoints are operator-authored. Private-network HTTPS is allowed only as an explicit configuration — review the URL before saving.",
+    "Review the custom endpoint before saving. It receives prompts, context and the credential used to authenticate requests. Junban stores that credential privately and does not add it to chat.",
 };
 
 export function defaultSecretKindForProvider(

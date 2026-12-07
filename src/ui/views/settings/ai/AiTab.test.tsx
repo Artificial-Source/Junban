@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiConfigResponse } from "../../../ai/types";
 import { AiTab } from "./AiTab";
+import * as configTransport from "../../../ai/transport/config";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -125,7 +126,7 @@ describe("AiTab", () => {
     expect(container.textContent).toContain("Daily Briefing");
   });
 
-  it("shows base URL only for Custom provider", async () => {
+  it("offers a base URL for Custom but not fixed cloud providers", async () => {
     await mount();
     const select = container.querySelector("#ai-provider") as HTMLSelectElement;
     await act(async () => {
@@ -160,6 +161,49 @@ describe("AiTab", () => {
       await Promise.resolve();
     });
     expect(discoverAiProviderModels).toHaveBeenCalledWith("openai");
+  });
+
+  it("loads only the saved LM Studio model on demand and reports an uncertain unload", async () => {
+    const base = "http://127.0.0.1:1234/v1";
+    const saved = config();
+    Object.assign(saved.ai, {
+      enabled: true,
+      provider: "lm_studio",
+      base_url: base,
+      model: "installed/key",
+    });
+    getAiConfig.mockResolvedValue(saved);
+    listAiProviders.mockResolvedValue({
+      providers: [
+        {
+          id: "lm_studio",
+          display_name: "LM Studio",
+          origin_class: "loopback",
+          default_base_url: base,
+          capabilities: [],
+          credential_required: false,
+        },
+      ],
+    });
+    const change = vi
+      .spyOn(configTransport, "setLocalModelLoaded")
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error("disconnected"));
+    try {
+      await mount();
+      expect(change).not.toHaveBeenCalled();
+      const buttons = Array.from(container.querySelectorAll("button"));
+      await act(async () => buttons.find((b) => b.textContent === "Load model")!.click());
+      expect(container.textContent).toContain("Model loaded.");
+      await act(async () => buttons.find((b) => b.textContent === "Unload model")!.click());
+      expect(container.textContent).toContain("Model state was not confirmed");
+      expect(change.mock.calls.map(([url, model, load]) => [url, model, load])).toEqual([
+        [base, "installed/key", true],
+        [base, "installed/key", false],
+      ]);
+    } finally {
+      change.mockRestore();
+    }
   });
 
   it("exposes accessible labels and live status regions", async () => {

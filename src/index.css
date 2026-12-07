@@ -76,6 +76,26 @@
   }
 }
 
+/* A short, full-screen Settings dialog and its notifications share the available height. */
+@media (max-height: 30rem) {
+  [data-settings-with-toasts] {
+    --settings-notification-height: min(40dvh, 6rem);
+  }
+  [data-settings-with-toasts] .settings-backdrop {
+    padding-bottom: var(--settings-notification-height);
+    background-color: var(--color-surface);
+  }
+  [data-settings-with-toasts] .settings-backdrop > [role="dialog"] {
+    height: 100%;
+  }
+  [data-settings-with-toasts] .toast-stack {
+    bottom: var(--junban-safe-area-bottom);
+    max-height: calc(var(--settings-notification-height) - var(--junban-safe-area-bottom));
+    overflow-y: auto;
+    padding-bottom: 0.5rem;
+  }
+}
+
 /* Unlayered so these system roles override the unlayered built-in theme files. */
 @media (forced-colors: active) {
   :root,
@@ -93,10 +113,37 @@
     --text-color-error: CanvasText;
     --color-accent-action: Highlight;
     --color-accent-action-hover: Highlight;
-    --color-on-accent-action: HighlightText;
+    --color-on-accent-action: CanvasText;
     --color-accent-foreground: LinkText;
     --color-accent-foreground-hover: LinkText;
     --color-focus: Highlight;
+  }
+
+  /* Chromium paints a Canvas backplate behind text, even on inverted fills. */
+  .bg-on-surface,
+  .text-on-accent-action {
+    color: CanvasText;
+    background-color: Canvas;
+  }
+
+  .bg-on-surface,
+  .bg-accent-action.text-on-accent-action {
+    border: 1px solid currentColor;
+  }
+
+  :where(.bg-on-surface) .text-surface {
+    color: inherit;
+  }
+
+  button:is(.text-surface, .text-on-accent, .text-on-accent-action) {
+    color: ButtonText;
+    background-color: ButtonFace;
+    border: 1px solid currentColor;
+
+    &:disabled {
+      color: GrayText;
+      opacity: 1;
+    }
   }
 
   :focus-visible:not(:where(#main-content)) {

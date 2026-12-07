@@ -1,15 +1,22 @@
-# Junban CLI
+# Use Junban from the terminal
 
-Native `junban` client for the Rust authority. CLI and MCP share one session, HTTP executor, and versioned automation catalog. There is no second database path and no detached daemon.
+The CLI works on the same tasks as the app. From the matching source checkout, build it with `cargo build --locked --release -p junban-cli`. Building does not install it on your PATH. Run `./target/release/junban` (`.\target\release\junban.exe` on Windows), or use the installed `junban` command.
 
-## Install and build
+## Find, finish and undo a task
 
-```bash
-cargo build --release -p junban-cli
-# binary: target/release/junban
+Run these from the same directory as the [hosted source setup](setup.md#run-the-hosted-server). **For the default desktop or [managed Linux](setup.md#install-a-managed-browser-workspace-on-linux) workspace, omit `--data-dir ./data` throughout.** On managed Linux use the installed `junban` command. For a different profile use its actual absolute path.
+
+```sh
+./target/release/junban --data-dir ./data status
+./target/release/junban --data-dir ./data task add "Return library books"
+./target/release/junban --data-dir ./data task list --search "Return library books"
+./target/release/junban --data-dir ./data task complete TASK_ID
+./target/release/junban --data-dir ./data task undo OPERATION_ID
 ```
 
-Node is not required at runtime.
+Replace `TASK_ID` with the task ID from the list. For Undo, use the **operation ID** from the completion, not the task ID. `task add` treats the title literally; add `--due-date YYYY-MM-DD` to set a date. Use `--json` for machine-readable results.
+
+In the reference below `junban` stands for that same program. Keep using the same profile. For command help use `junban task --help`.
 
 ## Profile and target selection
 
@@ -23,9 +30,9 @@ Node is not required at runtime.
 Discovery rules:
 
 1. Without `--server`, read the TLS key pin and operator token from the same verified, current-user-owned profile directory. Linked authority files and directories writable by other users are rejected. Verify the pinned loopback key on every connection before sending the token. A matching public health response alone is not proof of ownership.
-2. If no owner is available, start one in-process API-only owner (`LocalApiOwner`) only after acquiring the exclusive profile lock. It shuts down when the command exits. A failed identity check never falls back to sending the operator token over unverified HTTP.
-3. Explicit `--server` never uses the operator token. It requires a credential file, rejects URL userinfo/fragments, requires HTTPS off-loopback, and never follows redirects.
-4. Supplying a credential file via the flag or environment without `--server` is an error; it never selects the operator token.
+2. If no owner is available, try to start an in-process API-only owner. If another process holds the lock, briefly wait for a desktop, server or persistent MCP session to become reachable. A one-shot CLI owner exits with its command and does not accept other clients: they return `profile_busy` without opening SQLite. A failed identity check never falls back to sending the operator token over unverified HTTP.
+3. Explicit `--server` uses the bearer in the supplied file, not automatic operator discovery. Never point it at `access-token` for an assistant. HTTPS is required off loopback; URL userinfo, fragments and redirects are rejected.
+4. For commands that open a session, a credential file requires `--server`. An offline command such as `tools list` doesn't connect or check credentials.
 
 ## Catalog discovery
 
@@ -33,9 +40,9 @@ Discovery rules:
 junban tools list
 junban tools list --scope read
 junban --json tools list
-junban tool call create_task --input '{"title":"Buy milk"}'
-junban tool call create_task --input @./create.json
-junban tool call export_tasks --input '{"format":"json"}' --output ./tasks.json
+junban --data-dir ./data tool call create_task --input '{"title":"Buy milk"}'
+junban --data-dir ./data tool call create_task --input @./create.json
+junban --data-dir ./data tool call export_tasks --input '{"format":"json"}' --output /absolute/private/tasks.json
 ```
 
 `tools list --json` prints:
@@ -52,7 +59,7 @@ Native CSV exports use `tags_json_v2`, a JSON array of tag names, so a comma or 
 
 ## Ergonomic commands
 
-All of these reduce to the shared catalog/session:
+These commands use the shared session. `server recovery status` reads the public recovery status outside the tool catalog.
 
 | Command                                                                               | Notes                                                                                                        |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -66,26 +73,23 @@ All of these reduce to the shared catalog/session:
 | `status`                                                                              | Owner connectivity                                                                                           |
 | `auth create\|list\|revoke`                                                           | Operator credential admin                                                                                    |
 | `server hosts get\|set`                                                               | Host allowlist                                                                                               |
-| `server rotate-token`                                                                 | Writes new operator token to `--write-token` only                                                            |
+| `server rotate-token`                                                                 | Rotates the server's operator token and delivers the new token to `--write-token`                            |
 | `server diagnostics get\|clear`                                                       | Operator diagnostics ring                                                                                    |
 | `server maintenance`                                                                  | Maintenance/restart status                                                                                   |
 | `server recovery status`                                                              | Recovery-mode probe                                                                                          |
 
-`server hosts get` distinguishes the effective allowlist (`hosts`), listener/command-line authorities (`cli_hosts`), and editable hostnames (`custom_hosts`). `server hosts set` replaces **only** the custom list. Enter hostnames, not URLs or `host:port` values; listener authorities stay effective without being copied into that list.
+`server hosts get` separates effective hosts, startup/listener hosts and editable custom names. `server hosts set` replaces the custom names; enter hostnames, not URLs or ports. `--enabled true` or `false` controls custom hosting. `--clear` discards custom names but cannot remove a startup or listener host.
 
-Examples:
+For an exact date or a paged result, use `list_tasks` through `tool call`. For backups and exports choose a new file in a private folder outside the checkout:
 
-```bash
-junban task add "Return library books" --due-date 2030-01-15
-junban --json task list --view today
-junban --json tool call list_tasks --input '{"status":"pending","due_on":"2030-01-15"}'
-junban project add "Finance" --color '#2D6A4F'
-junban plan daily --date 2030-01-15
-junban plan calendar --from 2030-01-14 --to 2030-01-20
-junban plan stats --from 2030-01-14 --to 2030-01-20
-junban data export --format json --output ./tasks.json
-junban data backup --output ./profile.junban-backup
-junban data restore --input ./profile.junban-backup --confirm restore
+```sh
+junban --data-dir ./data --json task list --view today
+junban --data-dir ./data --json tool call list_tasks --input '{"status":"pending","due_on":"2030-01-15"}'
+junban --data-dir ./data project list
+junban --data-dir ./data tag list
+junban --data-dir ./data plan daily
+junban --data-dir ./data data export --format markdown --output /absolute/private/tasks.md
+junban --data-dir ./data data backup --output /absolute/private/profile.junban-backup
 ```
 
 Human mutations print one compact receipt with the event, exact resource ID, revision, and operation ID; lists and planning commands print bounded rows/summaries. Use `--json` for complete typed documents and automation, or generic `tool call` when directly inspecting catalog payloads.
@@ -95,9 +99,9 @@ Human mutations print one compact receipt with the event, exact resource ID, rev
 Preview without writing. Review `warnings` and `drafts`, then copy the returned `content_fingerprint` into `--fingerprint`. Keep the same file bytes and format between the two commands. Preview again after editing the file.
 
 ```bash
-junban --json data import-preview --format markdown --file ./tasks.md
+junban --data-dir ./data --json data import-preview --format markdown --file /absolute/private/tasks.md
 # Set FINGERPRINT to the content_fingerprint from the reviewed JSON response.
-junban data import --format markdown --file ./tasks.md --fingerprint "$FINGERPRINT"
+junban --data-dir ./data data import --format markdown --file /absolute/private/tasks.md --fingerprint "$FINGERPRINT"
 ```
 
 ## JSON and error contract
@@ -138,16 +142,11 @@ Generic `tool call` uses the same `confirm` field inside JSON input when the cat
 
 ## Credentials
 
-```bash
-junban auth create --name agent --scope read --scope write --write-token ./agent.token
-junban auth list
-junban auth revoke <credential-id> --confirm revoke
-```
+Follow [Connect an assistant](mcp.md) to issue, use and revoke a separate read-only credential. The operator issues it outside the assistant. Use a **new file in an existing private folder outside the checkout**; `auth create` never overwrites the file or prints its contents.
 
-Creation writes the one-time secret only to `--write-token` (owner-private, never overwrites). Stdout/JSON never include the raw token. Explicit remote use:
-
-```bash
-junban --server https://junban.example --credential-file ./agent.token --json task list
+```sh
+junban --data-dir ./data auth create --name assistant --scope read --write-token /absolute/private/assistant.token
+junban --server http://127.0.0.1:4219 --credential-file /absolute/private/assistant.token --json task list
 ```
 
 ## Operator rotation, restore, and restart
@@ -161,17 +160,19 @@ junban --server https://junban.example --credential-file ./agent.token --json ta
 
 `data restore` is operator-only, never auto-retried, and returns `restart_required: true` on success. If it returns `restore_outcome_unknown`, do not repeat it blindly: restart Junban and inspect maintenance/recovery status first. After a successful restore, restart the owning server/process before normal traffic.
 
+Before replacing anything, read [Back up or restore your workspace](backup-restore.md). The command is `junban --data-dir ./data data restore --input /absolute/private/profile.junban-backup --confirm restore`. Use the intended destination's data directory.
+
 ## Troubleshooting
 
-| Symptom                          | Likely cause                                                              |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `profile_busy`                   | Another process holds the profile lock without reachable runtime metadata |
-| `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                    |
-| `credential_file_required`       | Explicit `--server` without credential file                               |
-| `confirmation_required`          | Missing destructive `--confirm` value                                     |
-| `output_exists`                  | Download path exists; pass `--overwrite` / `overwrite=true`               |
-| `redirect_rejected`              | Target issued a redirect; bearer is never followed                        |
-| `token_rotation_outcome_unknown` | Rerun rotation with the same output path to replay its durable receipt    |
-| `restore_outcome_unknown`        | Restart and inspect maintenance/recovery status before any retry          |
+| Symptom                          | Likely cause                                                           |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `profile_busy`                   | Another command owns the profile, or its shared owner is not yet ready |
+| `server_cleartext_forbidden`     | Non-loopback `--server` used `http://`                                 |
+| `credential_file_required`       | Explicit `--server` without credential file                            |
+| `confirmation_required`          | Missing destructive `--confirm` value                                  |
+| `output_exists`                  | Download path exists; pass `--overwrite` / `overwrite=true`            |
+| `redirect_rejected`              | Target issued a redirect; bearer is never followed                     |
+| `token_rotation_outcome_unknown` | Rerun rotation with the same output path to replay its durable receipt |
+| `restore_outcome_unknown`        | Restart and inspect maintenance/recovery status before any retry       |
 
 See also [`architecture.md`](architecture.md), [`security.md`](security.md), and [`setup.md`](setup.md).

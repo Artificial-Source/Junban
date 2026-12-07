@@ -1,0 +1,256 @@
+requested_configuration,screen,actual_width,actual_height,actual_theme_class,forced_colors,reduced_motion,observed_or_incomplete
+1440-light-none-no-preference,today,1440,900,,False,False,Overdue
+1440-light-none-no-preference,inbox,1440,900,,False,False,Close task details
+1440-light-none-no-preference,upcoming,1440,900,,False,False,December
+1440-light-none-no-preference,someday,1440,900,,False,False,Close task details
+1440-light-none-no-preference,completed,1440,900,,False,False,"- option ""Website Redesign"" [selected]"
+1440-light-none-no-preference,cancelled,1440,900,,False,False,Close task details
+1440-light-none-no-preference,project-list,1440,900,,False,False,Rename section Drafting
+1440-light-none-no-preference,project-board,1440,900,,False,False,Move Review accessibility audit findings to section
+1440-light-none-no-preference,project-calendar,1440,900,,False,False,Calendar week
+1440-light-none-no-preference,calendar,1440,900,,False,False,Calendar week
+1440-light-none-no-preference,matrix,1440,900,,False,False,Move
+1440-light-none-no-preference,task-page,1440,900,,False,False,reminder
+1440-light-none-no-preference,labels,1440,900,,False,False,Filters & Labels
+1440-light-none-no-preference,saved-filter,1440,900,,False,False,Close task details
+1440-light-none-no-preference,search,1440,900,,False,False,calendar timezone
+1440-light-none-no-preference,stats,1440,900,,False,False,Estimation Accuracy
+1440-light-none-no-preference,quick-wins,1440,900,,False,False,Close task details
+1440-light-none-no-preference,timeblocking,1440,900,,False,False,"""3D"" [pressed]"
+1440-light-none-no-preference,review-plan,1440,900,,False,False,Review Overdue
+1440-light-none-no-preference,review-eod,1440,900,,False,False,Today's Wins
+1440-light-none-no-preference,review-weekly,1440,900,,False,False,Weekly Review
+1440-light-none-no-preference,disabled-chat,1440,900,,False,False,AI Assistant
+1440-light-none-no-preference,essentials,1440,900,,False,False,Confirm before deleting: True → False → toggled back
+1440-light-none-no-preference,appearance,1440,900,reduce-motion,False,False,Reduce animations: False → True → toggled back
+1440-light-none-no-preference,features,1440,900,,False,False,Time estimates: True → False → toggled back
+1440-light-none-no-preference,keyboard,1440,900,,False,False,Cancel
+1440-light-none-no-preference,templates,1440,900,,False,False,"button ""Update"""
+1440-light-none-no-preference,extensions,1440,900,,False,False,Pomodoro
+1440-light-none-no-preference,data,1440,900,,False,False,Backup
+1440-light-none-no-preference,hosted,1440,900,,False,False,alertdialog
+1440-light-none-no-preference,diagnostics,1440,900,,False,False,System information
+1440-light-none-no-preference,ai,1440,900,,False,False,"- option ""OpenAI"" [selected]"
+1440-light-none-no-preference,voice,1440,900,,False,False,Read AI responses aloud: True → False → toggled back
+390-dark-none-reduce,today,390,844,dark,False,True,Overdue
+390-dark-none-reduce,inbox,390,844,dark,False,True,Close task details
+390-dark-none-reduce,upcoming,390,844,dark,False,True,December
+390-dark-none-reduce,someday,390,844,dark,False,True,Close task details
+390-dark-none-reduce,completed,390,844,dark,False,True,"- option ""Website Redesign"" [selected]"
+390-dark-none-reduce,cancelled,390,844,dark,False,True,Close task details
+390-dark-none-reduce,project-list,390,844,dark,False,True,Rename section Drafting
+390-dark-none-reduce,project-board,390,844,dark,False,True,Move Review accessibility audit findings to section
+390-dark-none-reduce,project-calendar,390,844,dark,False,True,Calendar week
+390-dark-none-reduce,calendar,390,844,dark,False,True,Calendar week
+390-dark-none-reduce,matrix,390,844,dark,False,True,Move
+390-dark-none-reduce,task-page,390,844,dark,False,True,reminder
+390-dark-none-reduce,labels,390,844,dark,False,True,Filters & Labels
+390-dark-none-reduce,saved-filter,390,844,dark,False,True,Close task details
+390-dark-none-reduce,search,390,844,dark,False,True,calendar timezone
+390-dark-none-reduce,stats,390,844,dark,False,True,Estimation Accuracy
+390-dark-none-reduce,quick-wins,390,844,dark,False,True,Close task details
+390-dark-none-reduce,timeblocking,390,844,dark,False,True,"""3D"" [pressed]"
+390-dark-none-reduce,review-plan,390,844,dark,False,True,Review Overdue
+390-dark-none-reduce,review-eod,390,844,dark,False,True,Today's Wins
+390-dark-none-reduce,review-weekly,390,844,dark,False,True,Weekly Review
+390-dark-none-reduce,disabled-chat,390,844,dark,False,True,AI Assistant
+390-dark-none-reduce,essentials,390,844,dark,False,True,Confirm before deleting: True → False → toggled back
+390-dark-none-reduce,appearance,390,844,reduce-motion dark,False,True,Reduce animations: False → True → toggled back
+390-dark-none-reduce,features,390,844,dark,False,True,Time estimates: True → False → toggled back
+390-dark-none-reduce,keyboard,390,844,dark,False,True,Cancel
+390-dark-none-reduce,templates,390,844,dark,False,True,"button ""Update"""
+390-dark-none-reduce,extensions,390,844,dark,False,True,Pomodoro
+390-dark-none-reduce,data,390,844,dark,False,True,Backup
+390-dark-none-reduce,hosted,390,844,dark,False,True,alertdialog
+390-dark-none-reduce,diagnostics,390,844,dark,False,True,System information
+390-dark-none-reduce,ai,390,844,dark,False,True,"- option ""OpenAI"" [selected]"
+390-dark-none-reduce,voice,390,844,dark,False,True,Read AI responses aloud: True → False → toggled back
+1440-nord-none-reduce,today,1440,900,nord,False,True,Overdue
+1440-nord-none-reduce,inbox,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,upcoming,1440,900,nord,False,True,December
+1440-nord-none-reduce,someday,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,completed,1440,900,nord,False,True,"- option ""Website Redesign"" [selected]"
+1440-nord-none-reduce,cancelled,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,project-list,1440,900,nord,False,True,Rename section Drafting
+1440-nord-none-reduce,project-board,1440,900,nord,False,True,Move Review accessibility audit findings to section
+1440-nord-none-reduce,project-calendar,1440,900,nord,False,True,Calendar week
+1440-nord-none-reduce,calendar,1440,900,nord,False,True,Calendar week
+1440-nord-none-reduce,matrix,1440,900,nord,False,True,Move
+1440-nord-none-reduce,task-page,1440,900,nord,False,True,reminder
+1440-nord-none-reduce,labels,1440,900,nord,False,True,Filters & Labels
+1440-nord-none-reduce,saved-filter,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,search,1440,900,nord,False,True,calendar timezone
+1440-nord-none-reduce,stats,1440,900,nord,False,True,Estimation Accuracy
+1440-nord-none-reduce,quick-wins,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,timeblocking,1440,900,nord,False,True,"""3D"" [pressed]"
+1440-nord-none-reduce,review-plan,1440,900,nord,False,True,Review Overdue
+1440-nord-none-reduce,review-eod,1440,900,nord,False,True,Today's Wins
+1440-nord-none-reduce,review-weekly,1440,900,nord,False,True,Weekly Review
+1440-nord-none-reduce,disabled-chat,1440,900,nord,False,True,AI Assistant
+1440-nord-none-reduce,essentials,1440,900,nord,False,True,Confirm before deleting: True → False → toggled back
+1440-nord-none-reduce,appearance,1440,900,reduce-motion nord,False,True,Reduce animations: False → True → toggled back
+1440-nord-none-reduce,features,1440,900,nord,False,True,Time estimates: True → False → toggled back
+1440-nord-none-reduce,keyboard,1440,900,nord,False,True,Cancel
+1440-nord-none-reduce,templates,1440,900,nord,False,True,"button ""Update"""
+1440-nord-none-reduce,extensions,1440,900,nord,False,True,Pomodoro
+1440-nord-none-reduce,data,1440,900,nord,False,True,Backup
+1440-nord-none-reduce,hosted,1440,900,nord,False,True,alertdialog
+1440-nord-none-reduce,diagnostics,1440,900,nord,False,True,System information
+1440-nord-none-reduce,ai,1440,900,nord,False,True,"- option ""OpenAI"" [selected]"
+1440-nord-none-reduce,voice,1440,900,nord,False,True,Read AI responses aloud: True → False → toggled back
+390-light-active-reduce,today,390,844,,True,True,Overdue
+390-light-active-reduce,inbox,390,844,,True,True,Close task details
+390-light-active-reduce,upcoming,390,844,,True,True,December
+390-light-active-reduce,someday,390,844,,True,True,Close task details
+390-light-active-reduce,completed,390,844,,True,True,"- option ""Website Redesign"" [selected]"
+390-light-active-reduce,cancelled,390,844,,True,True,Close task details
+390-light-active-reduce,project-list,390,844,,True,True,Rename section Drafting
+390-light-active-reduce,project-board,390,844,,True,True,Move Review accessibility audit findings to section
+390-light-active-reduce,project-calendar,390,844,,True,True,Calendar week
+390-light-active-reduce,calendar,390,844,,True,True,Calendar week
+390-light-active-reduce,matrix,390,844,,True,True,Move
+390-light-active-reduce,task-page,390,844,,True,True,reminder
+390-light-active-reduce,labels,390,844,,True,True,Filters & Labels
+390-light-active-reduce,saved-filter,390,844,,True,True,Close task details
+390-light-active-reduce,search,390,844,,True,True,calendar timezone
+390-light-active-reduce,stats,390,844,,True,True,Estimation Accuracy
+390-light-active-reduce,quick-wins,390,844,,True,True,Close task details
+390-light-active-reduce,timeblocking,390,844,,True,True,"""3D"" [pressed]"
+390-light-active-reduce,review-plan,390,844,,True,True,Review Overdue
+390-light-active-reduce,review-eod,390,844,,True,True,Today's Wins
+390-light-active-reduce,review-weekly,390,844,,True,True,Weekly Review
+390-light-active-reduce,disabled-chat,390,844,,True,True,AI Assistant
+390-light-active-reduce,essentials,390,844,,True,True,Confirm before deleting: True → False → toggled back
+390-light-active-reduce,appearance,390,844,reduce-motion,True,True,Reduce animations: False → True → toggled back
+390-light-active-reduce,features,390,844,,True,True,Time estimates: True → False → toggled back
+390-light-active-reduce,keyboard,390,844,,True,True,Cancel
+390-light-active-reduce,templates,390,844,,True,True,"button ""Update"""
+390-light-active-reduce,extensions,390,844,,True,True,Pomodoro
+390-light-active-reduce,data,390,844,,True,True,Backup
+390-light-active-reduce,hosted,390,844,,True,True,alertdialog
+390-light-active-reduce,diagnostics,390,844,,True,True,System information
+390-light-active-reduce,ai,390,844,,True,True,"- option ""OpenAI"" [selected]"
+390-light-active-reduce,voice,390,844,,True,True,Read AI responses aloud: True → False → toggled back
+1440-dark-active-reduce,today,1440,900,dark,True,True,Overdue
+1440-dark-active-reduce,inbox,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,upcoming,1440,900,dark,True,True,December
+1440-dark-active-reduce,someday,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,completed,1440,900,dark,True,True,"- option ""Website Redesign"" [selected]"
+1440-dark-active-reduce,cancelled,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,project-list,1440,900,dark,True,True,Rename section Drafting
+1440-dark-active-reduce,project-board,1440,900,dark,True,True,Move Review accessibility audit findings to section
+1440-dark-active-reduce,project-calendar,1440,900,dark,True,True,Calendar week
+1440-dark-active-reduce,calendar,1440,900,dark,True,True,Calendar week
+1440-dark-active-reduce,matrix,1440,900,dark,True,True,Move
+1440-dark-active-reduce,task-page,1440,900,dark,True,True,reminder
+1440-dark-active-reduce,labels,1440,900,dark,True,True,Filters & Labels
+1440-dark-active-reduce,saved-filter,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,search,1440,900,dark,True,True,calendar timezone
+1440-dark-active-reduce,stats,1440,900,dark,True,True,Estimation Accuracy
+1440-dark-active-reduce,quick-wins,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,timeblocking,1440,900,dark,True,True,"""3D"" [pressed]"
+1440-dark-active-reduce,review-plan,1440,900,dark,True,True,Review Overdue
+1440-dark-active-reduce,review-eod,1440,900,dark,True,True,Today's Wins
+1440-dark-active-reduce,review-weekly,1440,900,dark,True,True,Weekly Review
+1440-dark-active-reduce,disabled-chat,1440,900,dark,True,True,AI Assistant
+1440-dark-active-reduce,essentials,1440,900,dark,True,True,Confirm before deleting: True → False → toggled back
+1440-dark-active-reduce,appearance,1440,900,reduce-motion dark,True,True,Reduce animations: False → True → toggled back
+1440-dark-active-reduce,features,1440,900,dark,True,True,Time estimates: True → False → toggled back
+1440-dark-active-reduce,keyboard,1440,900,dark,True,True,Cancel
+1440-dark-active-reduce,templates,1440,900,dark,True,True,"button ""Update"""
+1440-dark-active-reduce,extensions,1440,900,dark,True,True,Pomodoro
+1440-dark-active-reduce,data,1440,900,dark,True,True,Backup
+1440-dark-active-reduce,hosted,1440,900,dark,True,True,alertdialog
+1440-dark-active-reduce,diagnostics,1440,900,dark,True,True,System information
+1440-dark-active-reduce,ai,1440,900,dark,True,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+1440-dark-active-reduce,voice,1440,900,dark,True,True,Read AI responses aloud: True → False → toggled back
+390-nord-none-no-preference,today,390,844,nord,False,False,Overdue
+390-nord-none-no-preference,inbox,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,upcoming,390,844,nord,False,False,December
+390-nord-none-no-preference,someday,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,completed,390,844,nord,False,False,"- option ""Website Redesign"" [selected]"
+390-nord-none-no-preference,cancelled,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,project-list,390,844,nord,False,False,Rename section Drafting
+390-nord-none-no-preference,project-board,390,844,nord,False,False,Move Review accessibility audit findings to section
+390-nord-none-no-preference,project-calendar,390,844,nord,False,False,Calendar week
+390-nord-none-no-preference,calendar,390,844,nord,False,False,Calendar week
+390-nord-none-no-preference,matrix,390,844,nord,False,False,Move
+390-nord-none-no-preference,task-page,390,844,nord,False,False,reminder
+390-nord-none-no-preference,labels,390,844,nord,False,False,Filters & Labels
+390-nord-none-no-preference,saved-filter,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,search,390,844,nord,False,False,calendar timezone
+390-nord-none-no-preference,stats,390,844,nord,False,False,Estimation Accuracy
+390-nord-none-no-preference,quick-wins,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,timeblocking,390,844,nord,False,False,"""3D"" [pressed]"
+390-nord-none-no-preference,review-plan,390,844,nord,False,False,Review Overdue
+390-nord-none-no-preference,review-eod,390,844,nord,False,False,Today's Wins
+390-nord-none-no-preference,review-weekly,390,844,nord,False,False,Weekly Review
+390-nord-none-no-preference,disabled-chat,390,844,nord,False,False,AI Assistant
+390-nord-none-no-preference,essentials,390,844,nord,False,False,Confirm before deleting: True → False → toggled back
+390-nord-none-no-preference,appearance,390,844,reduce-motion nord,False,False,Reduce animations: False → True → toggled back
+390-nord-none-no-preference,features,390,844,nord,False,False,Time estimates: True → False → toggled back
+390-nord-none-no-preference,keyboard,390,844,nord,False,False,Cancel
+390-nord-none-no-preference,templates,390,844,nord,False,False,"button ""Update"""
+390-nord-none-no-preference,extensions,390,844,nord,False,False,Pomodoro
+390-nord-none-no-preference,data,390,844,nord,False,False,Backup
+390-nord-none-no-preference,hosted,390,844,nord,False,False,alertdialog
+390-nord-none-no-preference,diagnostics,390,844,nord,False,False,System information
+390-nord-none-no-preference,ai,390,844,nord,False,False,"- option ""OpenAI"" [selected]"
+390-nord-none-no-preference,voice,390,844,nord,False,False,Read AI responses aloud: True → False → toggled back
+1440-light-none-no-preference,saved-filter,1440,900,,False,False,Close task details
+1440-light-none-no-preference,templates,1440,900,,False,False,"button ""Update"""
+1440-light-none-no-preference,quick-add,1440,900,,False,False,Ship feature
+1440-light-none-no-preference,extraction,1440,900,,False,False,Return a book
+1440-light-none-no-preference,row-menu,1440,900,,False,False,menu
+1440-light-none-no-preference,focus,1440,900,,False,False,"dialog ""Focus mode"""
+1440-light-none-no-preference,jar,1440,900,,False,False,Start This Task
+1440-light-none-no-preference,search-overlay,1440,900,,False,False,Search tasks
+390-dark-none-reduce,saved-filter,390,844,dark,False,True,Close task details
+390-dark-none-reduce,templates,390,844,dark,False,True,"button ""Update"""
+390-dark-none-reduce,quick-add,390,844,dark,False,True,Ship feature
+390-dark-none-reduce,extraction,390,844,dark,False,True,Return a book
+390-dark-none-reduce,row-menu,390,844,dark,False,True,menu
+390-dark-none-reduce,focus,390,844,dark,False,True,"dialog ""Focus mode"""
+390-dark-none-reduce,jar,390,844,dark,False,True,Start This Task
+390-dark-none-reduce,search-overlay,390,844,dark,False,True,Search tasks
+390-dark-none-reduce,review-plan,390,844,dark,False,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-dark-none-reduce,review-eod,390,844,dark,False,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-dark-none-reduce,review-weekly,390,844,dark,False,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+1440-nord-none-reduce,saved-filter,1440,900,nord,False,True,Close task details
+1440-nord-none-reduce,templates,1440,900,nord,False,True,"button ""Update"""
+1440-nord-none-reduce,quick-add,1440,900,nord,False,True,Ship feature
+1440-nord-none-reduce,extraction,1440,900,nord,False,True,Return a book
+1440-nord-none-reduce,row-menu,1440,900,nord,False,True,menu
+1440-nord-none-reduce,focus,1440,900,nord,False,True,"dialog ""Focus mode"""
+1440-nord-none-reduce,jar,1440,900,nord,False,True,Start This Task
+1440-nord-none-reduce,search-overlay,1440,900,nord,False,True,Search tasks
+390-light-active-reduce,saved-filter,390,844,,True,True,Close task details
+390-light-active-reduce,templates,390,844,,True,True,"button ""Update"""
+390-light-active-reduce,quick-add,390,844,,True,True,Ship feature
+390-light-active-reduce,extraction,390,844,,True,True,Return a book
+390-light-active-reduce,row-menu,390,844,,True,True,menu
+390-light-active-reduce,focus,390,844,,True,True,"dialog ""Focus mode"""
+390-light-active-reduce,jar,390,844,,True,True,Start This Task
+390-light-active-reduce,search-overlay,390,844,,True,True,Search tasks
+390-light-active-reduce,review-plan,390,844,,True,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-light-active-reduce,review-eod,390,844,,True,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-light-active-reduce,review-weekly,390,844,,True,True,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+1440-dark-active-reduce,saved-filter,1440,900,dark,True,True,Close task details
+1440-dark-active-reduce,templates,1440,900,dark,True,True,"button ""Update"""
+1440-dark-active-reduce,quick-add,1440,900,dark,True,True,Ship feature
+1440-dark-active-reduce,extraction,1440,900,dark,True,True,Return a book
+1440-dark-active-reduce,row-menu,1440,900,dark,True,True,menu
+1440-dark-active-reduce,focus,1440,900,dark,True,True,"dialog ""Focus mode"""
+1440-dark-active-reduce,jar,1440,900,dark,True,True,Start This Task
+1440-dark-active-reduce,search-overlay,1440,900,dark,True,True,Search tasks
+390-nord-none-no-preference,saved-filter,390,844,nord,False,False,Close task details
+390-nord-none-no-preference,templates,390,844,nord,False,False,"button ""Update"""
+390-nord-none-no-preference,quick-add,390,844,nord,False,False,Ship feature
+390-nord-none-no-preference,extraction,390,844,nord,False,False,Return a book
+390-nord-none-no-preference,row-menu,390,844,nord,False,False,menu
+390-nord-none-no-preference,focus,390,844,nord,False,False,"dialog ""Focus mode"""
+390-nord-none-no-preference,jar,390,844,nord,False,False,Start This Task
+390-nord-none-no-preference,search-overlay,390,844,nord,False,False,Search tasks
+390-nord-none-no-preference,review-plan,390,844,nord,False,False,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-nord-none-no-preference,review-eod,390,844,nord,False,False,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.
+390-nord-none-no-preference,review-weekly,390,844,nord,False,False,INCOMPLETE: locator.waitFor: Timeout 2500ms exceeded.

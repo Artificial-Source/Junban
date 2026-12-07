@@ -1,6 +1,6 @@
 # AI and voice
 
-Optional cloud AI chat and browser-local or cloud speech for the hosted Junban server. Both subsystems are **off by default**, load lazily, and never require Node at runtime. Desktop packaging and plugins are out of scope here.
+You can use Junban without AI or voice. Both are off by default. Before turning one on, choose where its requests will go: your own computer or a provider you trust.
 
 Related: [`architecture.md`](architecture.md) (crate and runtime boundaries), [`security.md`](security.md) (profile secrets and HTTP posture), [`cli.md`](cli.md) / [`mcp.md`](mcp.md) (automation catalog — AI chat routes are operator browser/API surfaces, not catalog tools).
 
@@ -21,6 +21,10 @@ Feature flags under Settings → **Features** control other product surfaces onl
 2. Choose a provider, base URL (if applicable), and model. Set any optional instructions, planning energy (1–5), daily briefing, and voice-transcription auto-send preference.
 3. Save and check the confirmed provider and destination. Unsaved settings do not configure chat or speech.
 4. If the provider needs a credential, enter it for that confirmed configuration. Keys are submitted to the server and never shown again.
+
+**Using LM Studio on this computer?** Start LM Studio yourself and save its loopback address in Settings → AI. Choose an already installed model there and explicitly load it when you want to use it. Unload it when you're finished. These controls are not downloads and do not start a cloud provider.
+
+**Just turning notes into tasks?** Use **Extract tasks from text** instead of chat. Paste your notes, edit the proposed tasks, select the ones to keep and choose their project. Cancel to leave the workspace unchanged, or create just the selected tasks. No provider is needed.
 
 ### Supported chat providers
 
@@ -51,13 +55,13 @@ All provider base URLs reject URL userinfo, query strings, and fragments. Model 
 
 ### Credentials and privacy
 
-- Raw provider and speech secrets live only in the profile-private file `ai-secrets.json` (owner-only on Unix). Settings store a random **credential id**, never the secret.
+- Junban saves chat and speech keys in the profile's private `ai-secrets.json` file. Settings hold an ID rather than a copy of the key. When a request needs authentication, Junban sends the key to the provider you chose.
 - A credential write names the exact destination last confirmed by the server. For chat this is the provider and stored `base_url` (which may be null); for speech it is the STT or TTS provider. A mismatch returns `409 credential_destination_changed` without replacing the existing binding. Reload the settings and review the destination before entering the key again.
 - Config and chat APIs return presence metadata only (`present: true/false`). Secrets are never logged, returned in errors, written into SQLite events/receipts, or included in complete backups.
 - Rotating the Junban operator token closes AI response streams opened with the old token, including history replays. An active provider run is cancelled as on disconnect.
 - Restore clears AI enablement and credential bindings from settings and does not read or write `ai-secrets.json`. Re-enter keys after restore if you still need cloud AI or cloud speech.
 - At most 32 private AI secrets per profile; each value is capped at 8 KiB.
-- Cloud providers send prompts and assembled task context to that provider’s endpoint. Loopback providers keep traffic on the machine when the endpoint is local. Custom HTTPS is operator-authored — review the URL before saving.
+- Sending a first message can send pending task titles, priorities and due dates, project names and today's block titles/times along with the selected task, conversation, memories and instructions. Approval gates changes, not these reads. Review the destination **before sending**. A loopback endpoint is on the computer running Junban; a cloud or other remote endpoint is not.
 
 ## Use AI chat
 
@@ -78,10 +82,10 @@ Chat, configuration, credentials, sessions, memories, approvals, and response ac
 
 The server advertises a fixed registry of task/planning tools (create/update/complete tasks, projects, tags, reminders, planning summaries, memories, timeblocking, and related reads). Exactly one tool call is accepted per model round.
 
-| Effect                | Behavior                                                                                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Read**              | Runs immediately. Returns a bounded trusted result envelope (no receipts, tokens, or raw provider/transport errors).                                                                  |
-| **Approval required** | Streams a proposal bound to `approval_id` + `action_hash`. The hash covers the canonical tool name and canonical JSON arguments. Nothing mutates until you **Approve** or **Reject**. |
+| Effect                | Behavior                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Read**              | Runs immediately. Returns a bounded trusted result envelope (no receipts, tokens, or raw provider/transport errors).                                   |
+| **Approval required** | Shows a proposal for a specific action and arguments. **Approve** applies that workspace change. **Reject** records your decision without applying it. |
 
 Approvals:
 
@@ -121,7 +125,7 @@ Open **Settings → Voice**.
 | Grace period        | 500–3000 ms (default 1000)     | Silence window before hands-free ends an utterance |
 | Microphone          | Browser device picker          | Stored only as a local device id preference        |
 
-Cloud speech help text in the UI: credentials stay server-side and audio for cloud providers is sent through the Junban server (`POST /api/v1/voice/transcriptions`, `POST /api/v1/voice/speech`). Browser speech may use a browser-vendor cloud service and the system default microphone unless you grant permission and pick a device.
+With cloud transcription, Junban sends your audio to the speech-to-text provider you chose. With cloud text-to-speech, it sends the text to the provider that makes the audio. Junban stores the key privately on the server and sends it to that provider to authenticate the request. Browser speech is separate: your browser may use its vendor's cloud service and the system default microphone.
 
 Switching away from a cloud provider that still has a stored credential prompts confirmation and removes that binding before the new provider is saved.
 
@@ -165,7 +169,7 @@ Browser UI ──HTTP/SSE──► junban-server ──► junban-app ──► 
 
 - `junban-ai` is constructed on demand when confirmed AI or cloud speech needs it. Idle default startup does not open provider HTTP clients or load local engines.
 - Tool mutations always go through application use cases; the model never writes SQLite directly.
-- Node/pnpm build the frontend only. Production serves static assets from the Rust server.
+- Production serves static assets from Rust and does not launch Node. Development tools and optional TypeScript guest builds use Node.
 
 ## Troubleshooting
 
@@ -185,17 +189,14 @@ Browser UI ──HTTP/SSE──► junban-server ──► junban-app ──► 
 
 ## Privacy and egress summary
 
-| Data                                         | Leaves the machine?                                                                 |
-| -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Task/planning context in AI chat             | Yes, to the configured chat provider endpoint when AI runs                          |
-| Provider API keys                            | No (server-private file; used only as upstream auth)                                |
-| Cloud STT audio / TTS text                   | Yes, via Junban server to OpenAI, Groq, or Inworld when cloud speech is enabled     |
-| Browser speech audio                         | Depends on the browser vendor implementation                                        |
-| Local Whisper/Kokoro/Piper audio and weights | No provider egress after the one-time pinned Hugging Face download you consented to |
-| Automation CLI/MCP traffic                   | Separate scoped credentials; does not expose AI secret bytes or chat SSE            |
+- **Chat:** the selected provider receives your prompt and task context. Use a trusted loopback provider if you want these to stay on the Junban computer.
+- **Keys:** Junban stores keys privately and sends authentication to the selected provider. Chat responses and backups do not contain the saved keys.
+- **Cloud speech:** when enabled, audio for transcription and text for speech go through Junban to the configured provider.
+- **Browser speech:** whether audio leaves the device depends on the browser. Local Whisper/Kokoro/Piper speech runs on the device after you consent to the model download.
+- **External assistants:** the CLI and MCP can use a scoped credential or verified local operator connection. Neither returns AI keys. An assistant may send the tasks it reads to its own provider.
 
 ## Related operator docs
 
-- [`setup.md`](setup.md) — toolchain and `pnpm check` (includes local-voice asset checks)
+- [Install and open Junban](setup.md) · [Contributor checks](../CONTRIBUTING.md)
 - [`performance.md`](performance.md) — hosted memory measurement (AI disabled by default in matched baselines)
 - [`accessibility.md`](accessibility.md) — UI accessibility expectations

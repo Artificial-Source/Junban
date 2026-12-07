@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { formatTimestampTime } from "../lib/dates";
@@ -25,6 +26,7 @@ function formatTime(isoStr: string): string {
 }
 
 export function Completed({ onSelectTask }: CompletedProps) {
+  const menuProps = useTaskMenu();
   const { catalog } = useWorkspace();
   const [filterProjectId, setFilterProjectId] = useState<string | null>(null);
   const query = useViewTasks({
@@ -95,11 +97,18 @@ export function Completed({ onSelectTask }: CompletedProps) {
                   return (
                     <div
                       key={task.id}
+                      data-task-focus-control
+                      data-task-id={task.id}
+                      aria-keyshortcuts="Shift+F10"
+                      {...menuProps(task)}
                       role="button"
                       tabIndex={0}
-                      onClick={() => onSelectTask(task.id)}
+                      onClick={(e) => {
+                        e.currentTarget.focus();
+                        onSelectTask(task.id);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           onSelectTask(task.id);
                         }

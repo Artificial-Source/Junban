@@ -119,6 +119,9 @@ it("leaves native editing, selection and composition alone and drops a chord on 
       <>
         <input />
         <p>A task title</p>
+        <div role="dialog">
+          <button type="button">Choose date</button>
+        </div>
         <ChordIndicator chord={chord} />
       </>
     );
@@ -133,6 +136,9 @@ it("leaves native editing, selection and composition alone and drops a chord on 
   try {
     act(() => root.render(<Probe enabled />));
     const editor = host.querySelector("input")!;
+    const dialogButton = host.querySelector("[role=dialog] button")!;
+    expect(press(dialogButton, "g")).toBe(false);
+    expect(press(dialogButton, "a", { ctrlKey: true })).toBe(false);
     expect(press(window, "g")).toBe(true);
     expect(host.textContent).toContain("g…");
     act(() => editor.focus());

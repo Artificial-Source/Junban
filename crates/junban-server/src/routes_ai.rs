@@ -642,6 +642,47 @@ pub struct CancelAiRunResponse {
     pub status: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtractPreviewRequest {
+    pub text: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ExtractedTaskPreview {
+    pub title: String,
+    pub priority: Option<u8>,
+}
+
+#[utoipa::path(post, path = "/api/v1/tasks/extract-preview", operation_id = "preview_extracted_tasks",
+    request_body = ExtractPreviewRequest, responses((status = 200, body = Vec<ExtractedTaskPreview>),
+        (status = 400, body = crate::error::ErrorEnvelope), (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope), (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, description = "Too many action items (too_many_actions)", body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
+pub async fn preview_extracted_tasks(
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<ExtractPreviewRequest>, JsonRejection>,
+) -> Result<Json<Vec<ExtractedTaskPreview>>, ApiError> {
+    let body = extract_json_with_limit(payload, &request_id, MAX_AI_RESPONSE_BODY_BYTES)?;
+    let tasks: Vec<_> = crate::ai_tool_registry::extract_note_tasks(&body.text)
+        .take(junban_domain::MAX_BULK_IDS + 1)
+        .map(|(title, priority)| ExtractedTaskPreview {
+            title: title.to_owned(),
+            priority,
+        })
+        .collect();
+    if tasks.len() > junban_domain::MAX_BULK_IDS {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_many_actions",
+            "Paste a smaller group of action items",
+            false,
+            &request_id,
+        ));
+    }
+    Ok(Json(tasks))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/ai/providers",
@@ -1042,6 +1083,67 @@ pub async fn discover_ai_provider_models(
             })
             .collect(),
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalModelActionRequest {
+    pub expected_base_url: String,
+    pub model: String,
+    pub load: bool,
+}
+
+#[utoipa::path(post, path = "/api/v1/ai/providers/lm_studio/model-action",
+    operation_id = "lm_studio_model_action", request_body = LocalModelActionRequest,
+    responses((status = 204, description = "Model state confirmed"), (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 400, body = crate::error::ErrorEnvelope), (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope), (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)),
+    security(("bearer_auth" = [])))]
+pub async fn lm_studio_model_action(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<LocalModelActionRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let body = extract_json_with_limit(payload, &request_id, 4 * 1024)?;
+    let serial = state.ai_reconfigure.lock().await;
+    let ai = state
+        .service
+        .get_settings()
+        .await
+        .map_err(|e| ApiError::from_app(e, &request_id))?
+        .ai;
+    if !ai.enabled
+        || ai.provider != Some(ProviderPreset::LmStudio)
+        || ai.base_url.as_ref().map(ProviderBaseUrl::as_str)
+            != Some(body.expected_base_url.as_str())
+        || ai.model.as_ref().map(AiModelId::as_str) != Some(body.model.as_str())
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "model_action_stale",
+            "Save and confirm the LM Studio destination and model first",
+            false,
+            &request_id,
+        ));
+    }
+    let endpoint = junban_ai::ProviderEndpoint::resolve(
+        descriptor(ProviderPreset::LmStudio),
+        Some(&body.expected_base_url),
+        None,
+    )
+    .map_err(|e| provider_error(e, &request_id))?;
+    let model = junban_ai::ModelId::new(body.model).map_err(|e| provider_error(e, &request_id))?;
+    let guard = state
+        .ai_runtime()
+        .admit_run(AiRunId::new(), 1)
+        .map_err(|e| runtime_error(e, &request_id))?;
+    drop(serial);
+    guard.set_lm_studio_loaded(&endpoint, &model, body.load).await.map_err(|_| ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE, "model_action_unconfirmed",
+        "Model state was not confirmed. Check the installed model and its instances in LM Studio.", false, &request_id
+    ))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

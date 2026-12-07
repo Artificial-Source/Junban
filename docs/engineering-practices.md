@@ -35,7 +35,7 @@ Cite and re-read these pages; this document summarizes how they apply here:
 ## Frontend and Node boundary
 
 - Preserve the approved React design unless the user explicitly approves a visible change.
-- Use Node/pnpm only to develop, test, and build the frontend.
+- Node/pnpm are build-time tools for the frontend, repository checks and optional TypeScript plugin authoring; they are not a release runtime.
 - Never introduce a shipped Node backend, sidecar, or plugin process.
 
 ## Review selection
@@ -58,7 +58,7 @@ Apply these when changing Rust modules. Prefer official sources over folklore or
 
 There is **no arbitrary file or LoC ceiling**. A god module or type is one that mixes ownership or authority domains, or that creates demonstrated navigation, review, or compile pain—not a file that merely grew while staying cohesive.
 
-Split by coherent ownership. Keep items private by default and expose `pub(crate)` only at real crate boundaries. Do not invent speculative traits, facade layers, or micro-crates to chase size metrics. Exhaustive registries, executors, and domain authorities may stay large when they remain one ownership boundary.
+Split by coherent ownership. Keep items private by default. Use `pub(crate)` for sharing within a crate; expose a public item or re-export when another crate actually needs it. Do not invent speculative traits, facade layers, or micro-crates to chase size metrics. Exhaustive registries, executors, and domain authorities may stay large when they remain one ownership boundary.
 
 ### Lint and review posture
 

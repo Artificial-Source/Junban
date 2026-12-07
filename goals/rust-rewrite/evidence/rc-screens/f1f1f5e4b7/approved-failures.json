@@ -1,0 +1,74 @@
+{
+  "source": "f1f1f5e4b7f51a5cbe2365a411f87ec34ac89f43",
+  "raw_playwright_sha256": "5109803d964f4f9192519f445b6c4a831a29d44b02c9c6c65a49230bb0c8fd4a",
+  "stats": {
+    "startTime": "2026-12-03T13:39:17.731Z",
+    "duration": 197838.798,
+    "expected": 119,
+    "skipped": 1,
+    "unexpected": 6,
+    "flaky": 0
+  },
+  "failures": [
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 427,
+      "title": "a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'Plan My Day' }) resolved to 2 elements:"
+    },
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 442,
+      "title": "a11y: End of Day dialog name, focus containment, shell inert, keyboard controls",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'End of Day' }) resolved to 2 elements:"
+    },
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 455,
+      "title": "a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'Weekly Review' }) resolved to 2 elements:"
+    },
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 485,
+      "title": "axe: Plan My Day open dialog has no serious/critical violations",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'Plan My Day' }) resolved to 2 elements:"
+    },
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 495,
+      "title": "axe: End of Day open dialog has no serious/critical violations",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'End of Day' }) resolved to 2 elements:"
+    },
+    {
+      "group": "approved/axe",
+      "file": "axe.spec.ts",
+      "line": 503,
+      "title": "axe: Weekly Review open dialog has no serious/critical violations",
+      "result": [
+        "failed"
+      ],
+      "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'Weekly Review' }) resolved to 2 elements:"
+    }
+  ]
+}

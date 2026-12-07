@@ -778,5 +778,8 @@ test("visual phase-3: timeblocking-week-desktop-dark", async ({ page }) => {
   });
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("timeblocking-week-desktop-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["release-candidate", "timeblocking-week-desktop-dark.png"],
+    SCREENSHOT_OPTS,
+  );
 });

@@ -1,0 +1,289 @@
+attempt,configuration,requested_width,actual_width,actual_height,os_high_contrast,os_reduced_motion,screen,focus_after,actual_observation
+main,1200-light,1200,1200,800,False,False,today,button Overdue,Today
+main,1200-light,1200,1200,800,False,False,inbox,entry Task,Typed then cleared inline draft
+main,1200-light,1200,1200,800,False,False,upcoming,button Overdue,Upcoming
+main,1200-light,1200,1200,800,False,False,someday,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,completed,table cell Bookshop,Completed
+main,1200-light,1200,1200,800,False,False,cancelled,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,project-board,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,project-list,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,project-calendar,button Next week,Calendar week
+main,1200-light,1200,1200,800,False,False,calendar,button Next week,Calendar week
+main,1200-light,1200,1200,800,False,False,matrix,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,filters,button Filters & Labels,Receipts
+main,1200-light,1200,1200,800,False,False,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,1200-light,1200,1200,800,False,False,task-page,entry Task title,Wrap the atlas
+main,1200-light,1200,1200,800,False,False,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,1200-light,1200,1200,800,False,False,stats,landmark ,Estimation Accuracy
+main,1200-light,1200,1200,800,False,False,quick-wins,entry Task title,Close task details
+main,1200-light,1200,1200,800,False,False,jar,button Shake Again,Start This Task
+main,1200-light,1200,1200,800,False,False,focus,,Skip to next task
+main,1200-light,1200,1200,800,False,False,search,combo box Search tasks,Wrap the atlas
+main,1200-light,1200,1200,800,False,False,timeblocking,,5D
+main,1200-light,1200,1200,800,False,False,schedule-preview,button Cancel,Schedule preview
+main,1200-light,1200,1200,800,False,False,new-project,entry Name,New Project
+main,1200-light,1200,1200,800,False,False,quick-add,entry Task,QUICK ADD
+main,1200-light,1200,1200,800,False,False,extraction,entry Meeting notes or other text,Extract tasks from text
+main,1200-light,1200,1200,800,False,False,plan,,Review Overdue
+main,1200-light,1200,1200,800,False,False,eod,,Today's Wins
+main,1200-light,1200,1200,800,False,False,weekly,button Close,Weekly Review
+main,1200-light,1200,1200,800,False,False,disabled-chat,,AI Assistant
+main,1200-light,1200,1200,800,False,False,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,1200-light,1200,1200,800,False,False,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,1200-light,1200,1200,800,False,False,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,1200-light,1200,1200,800,False,False,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,1200-light,1200,1200,800,False,False,templates,button New Template,Focused New Template (button)
+main,1200-light,1200,1200,800,False,False,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,1200-light,1200,1200,800,False,False,plugin-detail,button Install,Install
+main,1200-light,1200,1200,800,False,False,data,,Check a backup…
+main,1200-light,1200,1200,800,False,False,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,1200-light,1200,1200,800,False,False,diagnostics,button Copy report,Focused Copy report (button)
+main,1200-light,1200,1200,800,False,False,about,unknown Open source credits,About Junban
+main,1200-light,1200,1200,800,False,False,ai,combo box Provider,Focused Provider (combo box)
+main,1200-light,1200,1200,800,False,False,voice,combo box STT Provider,Focused STT Provider (combo box)
+main,800-dark,390,800,844,False,True,today,button Overdue,Today
+main,800-dark,390,800,844,False,True,inbox,entry Task,Typed then cleared inline draft
+main,800-dark,390,800,844,False,True,upcoming,button Overdue,Upcoming
+main,800-dark,390,800,844,False,True,someday,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,completed,table cell Bookshop,Completed
+main,800-dark,390,800,844,False,True,cancelled,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,project-board,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,project-list,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,project-calendar,button Next week,Calendar week
+main,800-dark,390,800,844,False,True,calendar,button Next week,Calendar week
+main,800-dark,390,800,844,False,True,matrix,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,filters,button Filters & Labels,Receipts
+main,800-dark,390,800,844,False,True,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,800-dark,390,800,844,False,True,task-page,entry Task title,Wrap the atlas
+main,800-dark,390,800,844,False,True,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,800-dark,390,800,844,False,True,stats,landmark ,Estimation Accuracy
+main,800-dark,390,800,844,False,True,quick-wins,entry Task title,Close task details
+main,800-dark,390,800,844,False,True,jar,button Shake Again,Start This Task
+main,800-dark,390,800,844,False,True,focus,button Exit focus mode,Skip to next task
+main,800-dark,390,800,844,False,True,search,combo box Search tasks,Wrap the atlas
+main,800-dark,390,800,844,False,True,timeblocking,toggle button 3D,5D
+main,800-dark,390,800,844,False,True,schedule-preview,button Cancel,Schedule preview
+main,800-dark,390,800,844,False,True,new-project,entry Name,New Project
+main,800-dark,390,800,844,False,True,quick-add,entry Task,QUICK ADD
+main,800-dark,390,800,844,False,True,extraction,entry Meeting notes or other text,Extract tasks from text
+main,800-dark,390,800,844,False,True,plan,button Next,Review Overdue
+main,800-dark,390,800,844,False,True,eod,,Today's Wins
+main,800-dark,390,800,844,False,True,weekly,button Close,Weekly Review
+main,800-dark,390,800,844,False,True,disabled-chat,,AI Assistant
+main,800-dark,390,800,844,False,True,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,800-dark,390,800,844,False,True,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,800-dark,390,800,844,False,True,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,800-dark,390,800,844,False,True,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,800-dark,390,800,844,False,True,templates,button New Template,Focused New Template (button)
+main,800-dark,390,800,844,False,True,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,800-dark,390,800,844,False,True,plugin-detail,button Install,Install
+main,800-dark,390,800,844,False,True,data,,Check a backup…
+main,800-dark,390,800,844,False,True,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,800-dark,390,800,844,False,True,diagnostics,button Copy report,Focused Copy report (button)
+main,800-dark,390,800,844,False,True,about,unknown Open source credits,About Junban
+main,800-dark,390,800,844,False,True,ai,combo box Provider,Focused Provider (combo box)
+main,800-dark,390,800,844,False,True,voice,combo box STT Provider,Focused STT Provider (combo box)
+main,1200-nord,1200,1200,800,False,True,today,button Overdue,Today
+main,1200-nord,1200,1200,800,False,True,inbox,entry Task,Typed then cleared inline draft
+main,1200-nord,1200,1200,800,False,True,upcoming,button Overdue,Upcoming
+main,1200-nord,1200,1200,800,False,True,someday,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,completed,table cell Bookshop,Completed
+main,1200-nord,1200,1200,800,False,True,cancelled,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,project-board,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,project-list,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,project-calendar,button Next week,Calendar week
+main,1200-nord,1200,1200,800,False,True,calendar,button Next week,Calendar week
+main,1200-nord,1200,1200,800,False,True,matrix,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,filters,button Filters & Labels,Receipts
+main,1200-nord,1200,1200,800,False,True,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,1200-nord,1200,1200,800,False,True,task-page,entry Task title,Wrap the atlas
+main,1200-nord,1200,1200,800,False,True,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,1200-nord,1200,1200,800,False,True,stats,landmark ,Estimation Accuracy
+main,1200-nord,1200,1200,800,False,True,quick-wins,entry Task title,Close task details
+main,1200-nord,1200,1200,800,False,True,jar,button Shake Again,Start This Task
+main,1200-nord,1200,1200,800,False,True,focus,button Exit focus mode,Skip to next task
+main,1200-nord,1200,1200,800,False,True,search,combo box Search tasks,Wrap the atlas
+main,1200-nord,1200,1200,800,False,True,timeblocking,toggle button 3D,5D
+main,1200-nord,1200,1200,800,False,True,schedule-preview,button Cancel,Schedule preview
+main,1200-nord,1200,1200,800,False,True,new-project,entry Name,New Project
+main,1200-nord,1200,1200,800,False,True,quick-add,entry Task,QUICK ADD
+main,1200-nord,1200,1200,800,False,True,extraction,entry Meeting notes or other text,Extract tasks from text
+main,1200-nord,1200,1200,800,False,True,plan,,Review Overdue
+main,1200-nord,1200,1200,800,False,True,eod,,Today's Wins
+main,1200-nord,1200,1200,800,False,True,weekly,button Close,Weekly Review
+main,1200-nord,1200,1200,800,False,True,disabled-chat,,AI Assistant
+main,1200-nord,1200,1200,800,False,True,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,1200-nord,1200,1200,800,False,True,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,1200-nord,1200,1200,800,False,True,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,1200-nord,1200,1200,800,False,True,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,1200-nord,1200,1200,800,False,True,templates,button New Template,Focused New Template (button)
+main,1200-nord,1200,1200,800,False,True,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,1200-nord,1200,1200,800,False,True,plugin-detail,button Install,Install
+main,1200-nord,1200,1200,800,False,True,data,,Check a backup…
+main,1200-nord,1200,1200,800,False,True,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,1200-nord,1200,1200,800,False,True,diagnostics,button Copy report,Focused Copy report (button)
+main,1200-nord,1200,1200,800,False,True,about,unknown Open source credits,About Junban
+main,1200-nord,1200,1200,800,False,True,ai,combo box Provider,Focused Provider (combo box)
+main,1200-nord,1200,1200,800,False,True,voice,combo box STT Provider,Focused STT Provider (combo box)
+main,800-light,390,800,844,True,True,today,button Overdue,Today
+main,800-light,390,800,844,True,True,inbox,entry Task,Typed then cleared inline draft
+main,800-light,390,800,844,True,True,upcoming,button Overdue,Upcoming
+main,800-light,390,800,844,True,True,someday,entry Task title,Close task details
+main,800-light,390,800,844,True,True,completed,table cell Bookshop,Completed
+main,800-light,390,800,844,True,True,cancelled,entry Task title,Close task details
+main,800-light,390,800,844,True,True,project-board,entry Task title,Close task details
+main,800-light,390,800,844,True,True,project-list,entry Task title,Close task details
+main,800-light,390,800,844,True,True,project-calendar,button Next week,Calendar week
+main,800-light,390,800,844,True,True,calendar,button Next week,Calendar week
+main,800-light,390,800,844,True,True,matrix,entry Task title,Close task details
+main,800-light,390,800,844,True,True,filters,button Filters & Labels,Receipts
+main,800-light,390,800,844,True,True,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,800-light,390,800,844,True,True,task-page,entry Task title,Wrap the atlas
+main,800-light,390,800,844,True,True,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,800-light,390,800,844,True,True,stats,landmark ,Estimation Accuracy
+main,800-light,390,800,844,True,True,quick-wins,entry Task title,Close task details
+main,800-light,390,800,844,True,True,jar,button Shake Again,Start This Task
+main,800-light,390,800,844,True,True,focus,button Exit focus mode,Skip to next task
+main,800-light,390,800,844,True,True,search,combo box Search tasks,Wrap the atlas
+main,800-light,390,800,844,True,True,timeblocking,toggle button 3D,5D
+main,800-light,390,800,844,True,True,schedule-preview,button Cancel,Schedule preview
+main,800-light,390,800,844,True,True,new-project,entry Name,New Project
+main,800-light,390,800,844,True,True,quick-add,entry Task,QUICK ADD
+main,800-light,390,800,844,True,True,extraction,entry Meeting notes or other text,Extract tasks from text
+main,800-light,390,800,844,True,True,plan,,Review Overdue
+main,800-light,390,800,844,True,True,eod,button Next,Today's Wins
+main,800-light,390,800,844,True,True,weekly,button Close,Weekly Review
+main,800-light,390,800,844,True,True,disabled-chat,,AI Assistant
+main,800-light,390,800,844,True,True,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,800-light,390,800,844,True,True,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,800-light,390,800,844,True,True,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,800-light,390,800,844,True,True,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,800-light,390,800,844,True,True,templates,button New Template,Focused New Template (button)
+main,800-light,390,800,844,True,True,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,800-light,390,800,844,True,True,plugin-detail,button Install,Install
+main,800-light,390,800,844,True,True,data,,Check a backup…
+main,800-light,390,800,844,True,True,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,800-light,390,800,844,True,True,diagnostics,button Copy report,Focused Copy report (button)
+main,800-light,390,800,844,True,True,about,unknown Open source credits,About Junban
+main,800-light,390,800,844,True,True,ai,combo box Provider,Focused Provider (combo box)
+main,800-light,390,800,844,True,True,voice,combo box STT Provider,Focused STT Provider (combo box)
+main,1200-dark,1200,1200,800,True,True,today,button Overdue,Today
+main,1200-dark,1200,1200,800,True,True,inbox,entry Task,Typed then cleared inline draft
+main,1200-dark,1200,1200,800,True,True,upcoming,button Overdue,Upcoming
+main,1200-dark,1200,1200,800,True,True,someday,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,completed,table cell Bookshop,Completed
+main,1200-dark,1200,1200,800,True,True,cancelled,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,project-board,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,project-list,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,project-calendar,button Next week,Calendar week
+main,1200-dark,1200,1200,800,True,True,calendar,button Next week,Calendar week
+main,1200-dark,1200,1200,800,True,True,matrix,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,filters,button Filters & Labels,Receipts
+main,1200-dark,1200,1200,800,True,True,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,1200-dark,1200,1200,800,True,True,task-page,entry Task title,Wrap the atlas
+main,1200-dark,1200,1200,800,True,True,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,1200-dark,1200,1200,800,True,True,stats,landmark ,Estimation Accuracy
+main,1200-dark,1200,1200,800,True,True,quick-wins,entry Task title,Close task details
+main,1200-dark,1200,1200,800,True,True,jar,button Shake Again,Start This Task
+main,1200-dark,1200,1200,800,True,True,focus,button Exit focus mode,Skip to next task
+main,1200-dark,1200,1200,800,True,True,search,combo box Search tasks,Wrap the atlas
+main,1200-dark,1200,1200,800,True,True,timeblocking,toggle button 3D,5D
+main,1200-dark,1200,1200,800,True,True,schedule-preview,button Cancel,Schedule preview
+main,1200-dark,1200,1200,800,True,True,new-project,entry Name,New Project
+main,1200-dark,1200,1200,800,True,True,quick-add,entry Task,QUICK ADD
+main,1200-dark,1200,1200,800,True,True,extraction,entry Meeting notes or other text,Extract tasks from text
+main,1200-dark,1200,1200,800,True,True,plan,,Review Overdue
+main,1200-dark,1200,1200,800,True,True,eod,button Next,Today's Wins
+main,1200-dark,1200,1200,800,True,True,weekly,button Close,Weekly Review
+main,1200-dark,1200,1200,800,True,True,disabled-chat,,AI Assistant
+main,1200-dark,1200,1200,800,True,True,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,1200-dark,1200,1200,800,True,True,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,1200-dark,1200,1200,800,True,True,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,1200-dark,1200,1200,800,True,True,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,1200-dark,1200,1200,800,True,True,templates,button New Template,Focused New Template (button)
+main,1200-dark,1200,1200,800,True,True,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,1200-dark,1200,1200,800,True,True,plugin-detail,button Install,Install
+main,1200-dark,1200,1200,800,True,True,data,,Check a backup…
+main,1200-dark,1200,1200,800,True,True,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,1200-dark,1200,1200,800,True,True,diagnostics,button Copy report,Focused Copy report (button)
+main,1200-dark,1200,1200,800,True,True,about,unknown Open source credits,About Junban
+main,1200-dark,1200,1200,800,True,True,ai,combo box Provider,Focused Provider (combo box)
+main,1200-dark,1200,1200,800,True,True,voice,combo box STT Provider,Focused STT Provider (combo box)
+main,800-nord,390,800,844,False,False,today,button Overdue,Today
+main,800-nord,390,800,844,False,False,inbox,entry Task,Typed then cleared inline draft
+main,800-nord,390,800,844,False,False,upcoming,button Overdue,Upcoming
+main,800-nord,390,800,844,False,False,someday,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,completed,table cell Bookshop,Completed
+main,800-nord,390,800,844,False,False,cancelled,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,project-board,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,project-list,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,project-calendar,button Next week,Calendar week
+main,800-nord,390,800,844,False,False,calendar,button Next week,Calendar week
+main,800-nord,390,800,844,False,False,matrix,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,filters,button Filters & Labels,Receipts
+main,800-nord,390,800,844,False,False,saved-filter,button Filters & Labels,"INCOMPLETE: control ('button', 'Urgent reading')"
+main,800-nord,390,800,844,False,False,task-page,entry Task title,Wrap the atlas
+main,800-nord,390,800,844,False,False,task-menu,menu item Edit,Task actions: Wrap the atlas
+main,800-nord,390,800,844,False,False,stats,landmark ,Estimation Accuracy
+main,800-nord,390,800,844,False,False,quick-wins,entry Task title,Close task details
+main,800-nord,390,800,844,False,False,jar,button Shake Again,Start This Task
+main,800-nord,390,800,844,False,False,focus,button Exit focus mode,Skip to next task
+main,800-nord,390,800,844,False,False,search,combo box Search tasks,Wrap the atlas
+main,800-nord,390,800,844,False,False,timeblocking,toggle button 3D,5D
+main,800-nord,390,800,844,False,False,schedule-preview,button Cancel,Schedule preview
+main,800-nord,390,800,844,False,False,new-project,entry Name,New Project
+main,800-nord,390,800,844,False,False,quick-add,entry Task,QUICK ADD
+main,800-nord,390,800,844,False,False,extraction,entry Meeting notes or other text,Extract tasks from text
+main,800-nord,390,800,844,False,False,plan,,Review Overdue
+main,800-nord,390,800,844,False,False,eod,,Today's Wins
+main,800-nord,390,800,844,False,False,weekly,button Close,Weekly Review
+main,800-nord,390,800,844,False,False,disabled-chat,,AI Assistant
+main,800-nord,390,800,844,False,False,essentials,check box Confirm before deleting,Focused Confirm before deleting (check box)
+main,800-nord,390,800,844,False,False,appearance,check box Reduce animations,Focused Reduce animations (check box)
+main,800-nord,390,800,844,False,False,features,check box Enable sound effects,Focused Enable sound effects (check box)
+main,800-nord,390,800,844,False,False,keyboard,toggle button Edit,Focused Edit (toggle button)
+main,800-nord,390,800,844,False,False,templates,button New Template,Focused New Template (button)
+main,800-nord,390,800,844,False,False,extensions,button Browse Community Plugins,Focused Browse Community Plugins (button)
+main,800-nord,390,800,844,False,False,plugin-detail,button Install,Install
+main,800-nord,390,800,844,False,False,data,,Check a backup…
+main,800-nord,390,800,844,False,False,hosted,check box Hosted web access,Focused Hosted web access (check box)
+main,800-nord,390,800,844,False,False,diagnostics,button Copy report,Focused Copy report (button)
+main,800-nord,390,800,844,False,False,about,unknown Open source credits,About Junban
+main,800-nord,390,800,844,False,False,ai,combo box Provider,Focused Provider (combo box)
+main,800-nord,390,800,844,False,False,voice,combo box STT Provider,Focused STT Provider (combo box)
+saved-filter and optional setup,1200-light,1200,1200,800,False,False,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,1200-light,1200,1200,800,False,False,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,1200-light,1200,1200,800,False,False,enabled-timer,,"INCOMPLETE: No Tab path to ('button', 'Review permissions'); focus []"
+saved-filter and optional setup,800-dark,390,800,844,False,True,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,800-dark,390,800,844,False,True,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,800-dark,390,800,844,False,True,enabled-timer,button Browse Community Plugins,"INCOMPLETE: control ('dialog', 'Command palette')"
+saved-filter and optional setup,1200-nord,1200,1200,800,False,True,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,1200-nord,1200,1200,800,False,True,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,1200-nord,1200,1200,800,False,True,enabled-timer,,Started and paused signed timer from installed view
+saved-filter and optional setup,800-light,390,800,844,True,True,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,800-light,390,800,844,True,True,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,800-light,390,800,844,True,True,enabled-timer,,Started and paused signed timer from installed view
+saved-filter and optional setup,1200-dark,1200,1200,800,True,True,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,1200-dark,1200,1200,800,True,True,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,1200-dark,1200,1200,800,True,True,enabled-timer,,Started and paused signed timer from installed view
+saved-filter and optional setup,800-nord,390,800,844,False,False,saved-filter,landmark ,Urgent reading
+saved-filter and optional setup,800-nord,390,800,844,False,False,enabled-chat,table cell OpenRouter,"INCOMPLETE: No Tab path to (None, 'Base URL'); focus ['table cell', 'OpenRouter']"
+saved-filter and optional setup,800-nord,390,800,844,False,False,enabled-timer,,Started and paused signed timer from installed view
+instrumented post-install,1200-light,1200,1200,800,False,False,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,1200-light,1200,1200,800,False,False,enabled-timer,,INCOMPLETE: Review permissions unreachable after Install; actual Tab sequence recorded
+instrumented post-install,800-dark,390,800,844,False,True,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,800-dark,390,800,844,False,True,enabled-timer,,Started and paused signed timer from installed view
+instrumented post-install,1200-nord,1200,1200,800,False,True,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,1200-nord,1200,1200,800,False,True,enabled-timer,,Started and paused signed timer from installed view
+instrumented post-install,800-light,390,800,844,True,True,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,800-light,390,800,844,True,True,enabled-timer,,Started and paused signed timer from installed view
+instrumented post-install,1200-dark,1200,1200,800,True,True,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,1200-dark,1200,1200,800,True,True,enabled-timer,,Started and paused signed timer from installed view
+instrumented post-install,800-nord,390,800,844,False,False,enabled-chat,entry Message,"INCOMPLETE: control ('button', 'Show chat history')"
+instrumented post-install,800-nord,390,800,844,False,False,enabled-timer,,Started and paused signed timer from installed view
+confirmed WebKit chat-history role,1200-light,1200,1200,800,False,False,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history
+confirmed WebKit chat-history role,800-dark,390,800,844,False,True,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history
+confirmed WebKit chat-history role,1200-nord,1200,1200,800,False,True,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history
+confirmed WebKit chat-history role,800-light,390,800,844,True,True,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history
+confirmed WebKit chat-history role,1200-dark,1200,1200,800,True,True,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history
+confirmed WebKit chat-history role,800-nord,390,800,844,False,False,enabled-chat,toggle button Show chat history,Loopback reply visible; opened and closed chat history

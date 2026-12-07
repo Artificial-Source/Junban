@@ -3,7 +3,8 @@
  * Lazy-loaded only when the AI settings route is selected.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { setLocalModelLoaded } from "../../../ai/transport/config";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { SettingsStatusBanner } from "../settingsComponents";
 import { primaryButtonClass, secondaryButtonClass } from "../settingsHelpers";
@@ -63,7 +64,7 @@ export function AiTab() {
     );
   }
 
-  const showBaseUrl = aiDraft.provider === "custom";
+  const showBaseUrl = aiDraft.provider === "custom" || aiDraft.provider === "lm_studio";
   const showDropdown = discoveredModels.length > 0 && !useCustomModel;
   const credentialReady = canEditCredential("ai_provider");
   const credentialPresent = credentialReady && Boolean(confirmed.credentials.ai_provider?.present);
@@ -156,6 +157,11 @@ export function AiTab() {
               <p className="text-xs text-on-surface-muted">
                 {ORIGIN_PRIVACY_COPY[selectedProvider.origin_class] ??
                   ORIGIN_PRIVACY_COPY.fixed_cloud_https}
+              </p>
+              <p className="text-xs text-on-surface-muted">
+                When you send a message, this provider receives chat history, instructions, explicit
+                memories, the focused task, and a short snapshot of pending tasks, related projects
+                and today’s schedule.
               </p>
               <p className="text-xs text-on-surface-muted">
                 Capabilities: {capabilityLabels(selectedProvider.capabilities)}
@@ -257,6 +263,18 @@ export function AiTab() {
                     {modelsError}
                   </p>
                 )}
+                {aiDraft.provider === "lm_studio" &&
+                  aiDraft.enabled &&
+                  !dirty &&
+                  !saving &&
+                  confirmed.ai.base_url &&
+                  confirmed.ai.model && (
+                    <LocalModelControls
+                      key={JSON.stringify([confirmed.ai.base_url, confirmed.ai.model])}
+                      baseUrl={confirmed.ai.base_url}
+                      model={confirmed.ai.model}
+                    />
+                  )}
               </div>
 
               {showBaseUrl && (
@@ -276,7 +294,9 @@ export function AiTab() {
                     className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
                   />
                   <p className="mt-1 text-xs text-on-surface-muted">
-                    HTTPS anywhere or loopback HTTP only. No credentials in the URL.
+                    {aiDraft.provider === "lm_studio"
+                      ? "Use the loopback URL of your running LM Studio server."
+                      : "HTTPS anywhere or loopback HTTP only. No credentials in the URL."}
                   </p>
                 </div>
               )}
@@ -425,6 +445,70 @@ export function AiTab() {
         onCancel={() => setConfirmProviderSwitch(false)}
       />
     </>
+  );
+}
+
+function LocalModelControls({ baseUrl, model }: { baseUrl: string; model: string }) {
+  const active = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => () => active.current?.abort(), []);
+  async function change(load: boolean) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setMessage(load ? "Loading model…" : "Unloading model…");
+    try {
+      await setLocalModelLoaded(baseUrl, model, load, controller.signal);
+      setMessage(load ? "Model loaded." : "Model unloaded.");
+    } catch {
+      setMessage(
+        "Model state was not confirmed. Check the model in LM Studio before trying again.",
+      );
+    } finally {
+      active.current = null;
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <p className="text-xs text-on-surface-muted">
+        Manage the installed model on {baseUrl}. This does not download a model or start LM Studio.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={secondaryButtonClass(busy)}
+          disabled={busy}
+          onClick={() => void change(true)}
+        >
+          Load model
+        </button>
+        <button
+          type="button"
+          className={secondaryButtonClass(busy)}
+          disabled={busy}
+          onClick={() => void change(false)}
+        >
+          Unload model
+        </button>
+        {busy && (
+          <button
+            type="button"
+            className="text-sm underline"
+            onClick={() => active.current?.abort()}
+          >
+            Stop waiting
+          </button>
+        )}
+      </div>
+      {message && (
+        <p role="status" className="text-xs text-on-surface-muted">
+          {message}
+        </p>
+      )}
+    </div>
   );
 }
 

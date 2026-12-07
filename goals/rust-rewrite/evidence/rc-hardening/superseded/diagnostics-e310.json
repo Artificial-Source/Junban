@@ -1,0 +1,17 @@
+{
+  "source": "e310cfaa14a96057c06046b8e5f12cedb3d83ce3",
+  "report_sha256": "42f58e3210be8db789f76868d8d83a3ed65116aaba1ba943693a976cac7127e2",
+  "results": {
+    "expected": 27,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  },
+  "failed": [
+    {
+      "file": "rc-diagnostics.spec.ts",
+      "line": 12,
+      "title": "copies a private support report manually and clears retained errors across reloads"
+    }
+  ]
+}

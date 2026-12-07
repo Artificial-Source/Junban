@@ -19,7 +19,7 @@ docs/             Canonical documentation
 goals/            Live plans and evidence
 ```
 
-Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `junban-storage`, and `junban-server`. The React client consumes only the generated HTTP contract; later surfaces reuse these same application boundaries.
+The React client uses generated HTTP types through a handwritten API client. Desktop uses that same HTTP path for workspace data and a native bridge for window, clipboard and other OS actions.
 
 ## Crate boundaries
 
@@ -34,6 +34,7 @@ Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `j
 | `junban-ai`          | Optional lazy chat/speech provider clients (no default-startup construct)                                                                                  |
 | `junban-plugin-sdk`  | Exact WIT, source/runtime manifests, JBP1/JRI1 trust, artifact tooling, capability/dependency inspection, and private protocol contracts; no runtime owner |
 | `junban-plugin-host` | Adjacent on-demand Wasmtime child with selective linking, bounded multi-plugin runtime ownership, typed callbacks, deadlines, and cleanup                  |
+| `junban-desktop`     | Thin Tauri shell in `src-tauri/`; starts the same owner in-process and handles native windows, tray and OS integration                                     |
 
 Rules:
 
@@ -56,7 +57,7 @@ The desktop's embedded startup window can show Retry or Quit before any listener
 
 Authenticated requests resolve a principal after Host/origin checks: the operator bearer, a desktop-only launch bearer restricted to its exact loopback authority (no raw token rotation or credential administration), or a hashed automation credential with exact scopes `read`, `write`, and/or `data`. Route authorization is centralized and runs before body materialization and maintenance admission. Automation credentials live in private `automation-credentials.json` (not SQLite); operator-only routes cover token rotation, hostname policy, credential admin, restore/recovery mutations, diagnostics, and reminder delivery control-plane.
 
-One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) WAL auto-checkpoint bound (below SQLite's 1000-page default) so commit-path checkpoints stay small. There is no pool.
+One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands through a bounded eight-command queue and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) auto-checkpoint. There is no pool.
 
 Tasks, projects, sections, tags, templates, comments, directed relations and saved filters share one workspace. A global revision orders task activity and durable events. A mutation commits its complete effect, canonical-request receipt, activity summary, revision and event together; bulk and cascade work is capped at 500 affected tasks. The SQLite worker signals live subscribers after the successful outer commit and before replying, even if the requester has disconnected. A rollback or an exact replay publishes nothing. Replays return the original bytes and generated IDs; reusing an operation ID for a different canonical request conflicts. Supported task operations retain bounded before/post material for undo.
 
@@ -70,7 +71,7 @@ Reminder delivery uses one process-global Tokio wake coordinator and an authenti
 
 ## Durable AI response authority
 
-AI chat uses ordinary schema-v6 session/message/run rows. Daily briefing durably reserves only one assistant streaming message carrying the server-local `briefing_date`; a partial unique expression index permits at most one streaming/completed briefing for a profile date while failed/cancelled attempts remain history. Provider context adds one ephemeral server-owned user instruction with the exact date, read-only `plan_my_day`-first/no-apply language, and confirmed default energy when configured. No scheduler table or durable synthetic user message is involved.
+AI chat uses session, message and run tables introduced in schema 6; the current profile schema is 7. A daily briefing reserves one assistant streaming message carrying the owner's `briefing_date`. Only one streaming/completed briefing is allowed per profile date; failed/cancelled attempts remain history. An ephemeral instruction supplies that date, the saved energy preference and a read-only planning request. No scheduler table or durable synthetic user message is involved.
 
 Edit, retry, and regenerate are typed suffix rewrites. Basic chat and typed actions share the same provider/configuration/context/credential preflight under the AI reconfiguration admission mutex before one storage transaction preserves the exact prefix, rejects an active suffix, tombstones removed run IDs for the 30-day receipt horizon, deletes the suffix, appends one completed user plus streaming assistant/run seed, and recomputes quotas. Invalidation session IDs are historical metadata independent of live session deletion and expire only with their receipt horizon. The setup task owns the response sender, SSE permit, mutex, request, and runtime admission through commit, so a dropped handler still terminalizes its durable run without cancelling unrelated runs. Exact terminal retries replay the retained seed and SSE transcript without provider setup or egress.
 

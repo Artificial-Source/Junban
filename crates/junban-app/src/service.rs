@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use junban_domain::{
     AiApprovalId, AiCredentialId, AiMemory, AiMemoryId, AiMessage, AiMessageId, AiRunId,
     AiRunState, AiSecretMetadata, AiSession, AiSessionId, AiToolApproval, AppSettings,
@@ -38,8 +38,9 @@ use crate::{
     SelectAiMemoriesRequest, SetAiApprovalStatusRequest, StagedFile, StatsPage, SyncState,
     TagDraft, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply,
     TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
-    UpdateAiMemoryRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest, WeeklyReviewPage,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
+    TimeblockingRangeQuery, UpdateAiMemoryRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest,
+    WeeklyReviewPage,
 };
 
 /// Cursor page size used when collecting multi-page task reads.
@@ -62,9 +63,10 @@ fn expand_timeblocking_range(
     page: TimeblockingRangePage,
     from: Date,
     to: Date,
+    include: &impl Fn(&junban_domain::CivilTimeRange, Date) -> bool,
 ) -> Result<TimeblockingRangePage, AppError> {
-    let blocks = expand_time_blocks(page.blocks, from, to)?;
-    let slots = expand_time_slots(page.slots, from, to)?;
+    let blocks = expand_time_blocks(page.blocks, from, to, include)?;
+    let slots = expand_time_slots(page.slots, from, to, include)?;
     let total = blocks.len().saturating_add(slots.len());
     if total > MAX_TIMEBLOCK_RANGE_ITEMS {
         return Err(AppError::ResultLimitExceeded);
@@ -80,18 +82,25 @@ fn expand_time_blocks(
     owners: Vec<TimeBlock>,
     from: Date,
     to: Date,
+    include: &impl Fn(&junban_domain::CivilTimeRange, Date) -> bool,
 ) -> Result<Vec<TimeBlock>, AppError> {
     let mut out = Vec::new();
     for owner in owners {
         match owner.recurrence_rule.as_ref() {
             None => {
-                if owner.range.date >= from && owner.range.date <= to {
+                if owner.range.date >= from
+                    && owner.range.date <= to
+                    && include(&owner.range, owner.range.date)
+                {
                     out.push(owner);
                 }
             }
             Some(rule) => {
                 let dates = civil_occurrences_in_range(rule, owner.range.date, from, to)?;
                 for date in dates {
+                    if !include(&owner.range, date) {
+                        continue;
+                    }
                     if date == owner.range.date {
                         out.push(owner.clone());
                     } else {
@@ -118,18 +127,25 @@ fn expand_time_slots(
     owners: Vec<TimeSlot>,
     from: Date,
     to: Date,
+    include: &impl Fn(&junban_domain::CivilTimeRange, Date) -> bool,
 ) -> Result<Vec<TimeSlot>, AppError> {
     let mut out = Vec::new();
     for owner in owners {
         match owner.recurrence_rule.as_ref() {
             None => {
-                if owner.range.date >= from && owner.range.date <= to {
+                if owner.range.date >= from
+                    && owner.range.date <= to
+                    && include(&owner.range, owner.range.date)
+                {
                     out.push(owner);
                 }
             }
             Some(rule) => {
                 let dates = civil_occurrences_in_range(rule, owner.range.date, from, to)?;
                 for date in dates {
+                    if !include(&owner.range, date) {
+                        continue;
+                    }
                     if date == owner.range.date {
                         out.push(owner.clone());
                     } else {
@@ -186,6 +202,18 @@ where
     ) -> Result<CommittedMutation, AppError> {
         self.repository
             .create_task(operation_id, TaskId::new(), draft, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
+    pub async fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+    ) -> Result<CommittedMutation, AppError> {
+        self.repository
+            .duplicate_task(operation_id, source_id, expected_revision, Timestamp::now())
             .await
             .map_err(AppError::from)
     }
@@ -391,6 +419,10 @@ where
 
     pub async fn list_catalog(&self) -> Result<CatalogSnapshot, AppError> {
         self.repository.list_catalog().await.map_err(Into::into)
+    }
+
+    pub async fn support_counts(&self) -> Result<crate::SupportCounts, AppError> {
+        self.repository.support_counts().await.map_err(Into::into)
     }
 
     /// Bounded project page (`limit` clamped into `1..=MAX_BULK_IDS`).
@@ -985,7 +1017,60 @@ where
             .repository
             .list_timeblocking_range(TimeblockingRangeQuery { from, to })
             .await?;
-        expand_timeblocking_range(page, from, to)
+        expand_timeblocking_range(page, from, to, &|_, _| true)
+    }
+
+    /// Filter occurrences to one owner day before enforcing its result limit. The
+    /// source window crosses the date line; no neighboring day's rows consume capacity.
+    pub async fn list_schedule_day(
+        &self,
+        date: Date,
+        zone: &TimeZone,
+    ) -> Result<TimeblockingRangePage, AppError> {
+        let query = TimeblockingRangeQuery {
+            from: date.saturating_sub(2.days()),
+            to: date.saturating_add(2.days()),
+        };
+        let mut cursor = TimeblockingOwnerCursor::default();
+        let mut revision = None;
+        let mut blocks = Vec::new();
+        let mut slots = Vec::new();
+        loop {
+            let page = self
+                .repository
+                .read_timeblocking_owners(query, Some(cursor))
+                .await?;
+            if revision
+                .replace(page.revision)
+                .is_some_and(|prior| prior != page.revision)
+            {
+                return Err(AppError::Conflict);
+            }
+            let last = page.blocks.len() < TimeblockingOwnerCursor::PAGE_SIZE
+                && page.slots.len() < TimeblockingOwnerCursor::PAGE_SIZE;
+            if let Some(block) = page.blocks.last() {
+                cursor.block = Some(block.id);
+            }
+            if let Some(slot) = page.slots.last() {
+                cursor.slot = Some(slot.id);
+            }
+            let expanded =
+                expand_timeblocking_range(page, query.from, query.to, &|range, occurrence| {
+                    range.occurs_on_day(occurrence, date, zone)
+                })?;
+            blocks.extend(expanded.blocks);
+            slots.extend(expanded.slots);
+            if blocks.len() + slots.len() > MAX_TIMEBLOCK_RANGE_ITEMS {
+                return Err(AppError::ResultLimitExceeded);
+            }
+            if last {
+                return Ok(TimeblockingRangePage {
+                    blocks,
+                    slots,
+                    revision: expanded.revision,
+                });
+            }
+        }
     }
 
     pub async fn create_time_block(
@@ -2036,12 +2121,16 @@ where
         &self,
         date: Date,
         zone: &TimeZone,
+        today_only: bool,
     ) -> Result<EatTheFrogPage, AppError> {
         // Feature visibility is UI-owned; always compute the selection from analysis tasks.
         let as_of = TaskListAsOf::for_local_date(date, zone)?;
-        let collected = self
-            .load_analysis_tasks(as_of, AnalysisTaskScope::Dreaded)
-            .await?;
+        let scope = if today_only {
+            AnalysisTaskScope::DreadedDueThroughToday
+        } else {
+            AnalysisTaskScope::Dreaded
+        };
+        let collected = self.load_analysis_tasks(as_of, scope).await?;
         let task = select_eat_the_frog(&collected.tasks)
             .and_then(|id| collected.tasks.into_iter().find(|task| task.id == id));
         Ok(EatTheFrogPage {
@@ -2801,6 +2890,15 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("create")
         }
+        fn duplicate_task(
+            &self,
+            _: OperationId,
+            _: TaskId,
+            _: u64,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("duplicate")
+        }
         fn get_task(&self, _: TaskId) -> crate::RepositoryFuture<'_, Task> {
             self.calls.lock().unwrap().push("get");
             Box::pin(async { Err(RepositoryError::NotFound) })
@@ -2940,6 +3038,7 @@ mod tests {
             Box::pin(async {
                 Ok(CatalogSnapshot {
                     projects: Vec::new(),
+                    project_progress: Vec::new(),
                     sections: Vec::new(),
                     tags: Vec::new(),
                     templates: Vec::new(),
@@ -2947,6 +3046,9 @@ mod tests {
                     revision: 0,
                 })
             })
+        }
+        fn support_counts(&self) -> crate::RepositoryFuture<'_, crate::SupportCounts> {
+            Box::pin(async { Err(RepositoryError::Storage("no stored profile".into())) })
         }
         fn list_projects_bounded(
             &self,
@@ -3320,12 +3422,23 @@ mod tests {
             self.calls.lock().unwrap().push("next_reminder_wake_at");
             Box::pin(async { Ok(None) })
         }
-        fn list_timeblocking_range(
+        fn read_timeblocking_owners(
             &self,
             _: TimeblockingRangeQuery,
+            cursor: Option<TimeblockingOwnerCursor>,
         ) -> crate::RepositoryFuture<'_, TimeblockingRangePage> {
             self.calls.lock().unwrap().push("list_timeblocking_range");
-            let page = self.timeblocking_page.lock().unwrap().clone();
+            let mut page = self.timeblocking_page.lock().unwrap().clone();
+            if let Some(cursor) = cursor {
+                page.blocks
+                    .retain(|b| cursor.block.is_none_or(|id| b.id > id));
+                page.slots
+                    .retain(|s| cursor.slot.is_none_or(|id| s.id > id));
+                page.blocks.sort_by_key(|b| b.id);
+                page.blocks.truncate(TimeblockingOwnerCursor::PAGE_SIZE);
+                page.slots.sort_by_key(|s| s.id);
+                page.slots.truncate(TimeblockingOwnerCursor::PAGE_SIZE);
+            }
             Box::pin(async move { Ok(page) })
         }
         fn create_time_block(

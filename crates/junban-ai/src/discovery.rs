@@ -38,6 +38,16 @@ pub async fn discover_models(
 ) -> Result<Vec<DiscoveredModel>, ProviderError> {
     run.check_live()?;
     let descriptor = endpoint.descriptor;
+    if descriptor.preset == crate::ProviderPreset::LmStudio {
+        match crate::lm_studio::discover(factory, endpoint, run).await {
+            Ok(models) if !models.is_empty() => return Ok(models),
+            Err(error @ (ProviderError::Invalid { .. } | ProviderError::Cancelled)) => {
+                return Err(error);
+            }
+            // Older LM Studio versions expose only the OpenAI-compatible list.
+            _ => {}
+        }
+    }
     if !descriptor
         .capabilities
         .contains(ProviderCapability::ModelDiscovery)
@@ -126,7 +136,7 @@ async fn discover_once(
     parse_models_body_for_request(&text, descriptor, active_secret)
 }
 
-async fn read_success_body_bounded(
+pub(crate) async fn read_success_body_bounded(
     mut response: reqwest::Response,
     run: &RunCancel,
 ) -> Result<String, ProviderError> {

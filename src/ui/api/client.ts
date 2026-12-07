@@ -32,6 +32,7 @@ import type {
   DiagnosticsResponse,
   DopamineMenuResponse,
   DownloadArtifact,
+  DuplicateTaskRequest,
   EatTheFrogResponse,
   EndOfDayResponse,
   ErrorEnvelope,
@@ -749,6 +750,20 @@ export async function createTask(
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
+export async function duplicateTask(
+  taskId: string,
+  body: DuplicateTaskRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation(`/api/v1/tasks/${taskId}/duplicate`, {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
+}
+
 export async function patchTask(
   taskId: string,
   body: PatchTaskRequest,
@@ -1072,16 +1087,16 @@ export async function getStats(params: StatsParams): Promise<StatsResponse> {
   return getJson<StatsResponse>(`/api/v1/stats${toSimpleQuery(params)}`);
 }
 
-export async function getNudges(): Promise<NudgesResponse> {
-  return getJson<NudgesResponse>("/api/v1/nudges");
+export async function getNudges(signal?: AbortSignal): Promise<NudgesResponse> {
+  return getJson<NudgesResponse>("/api/v1/nudges", { signal });
 }
 
 export async function getDopamineMenu(): Promise<DopamineMenuResponse> {
   return getJson<DopamineMenuResponse>("/api/v1/motivation/dopamine-menu");
 }
 
-export async function getEatTheFrog(): Promise<EatTheFrogResponse> {
-  return getJson<EatTheFrogResponse>("/api/v1/motivation/eat-the-frog");
+export async function getEatTheFrog(params?: { scope: "today" }): Promise<EatTheFrogResponse> {
+  return getJson<EatTheFrogResponse>(`/api/v1/motivation/eat-the-frog${toSimpleQuery(params)}`);
 }
 
 export async function getTaskJar(): Promise<TaskJarResponse> {
@@ -1101,8 +1116,14 @@ export async function listTimeBlocks(
 export async function createTimeBlock(
   body: CreateTimeBlockRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/time-blocks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/time-blocks", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function patchTimeBlock(

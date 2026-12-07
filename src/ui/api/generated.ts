@@ -132,6 +132,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/ai/providers/lm_studio/model-action": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["lm_studio_model_action"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/ai/providers/{provider}/models": {
     parameters: {
       query?: never;
@@ -1492,6 +1508,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/extract-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["preview_extracted_tasks"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/reorder": {
     parameters: {
       query?: never;
@@ -1582,6 +1614,22 @@ export interface paths {
     get?: never;
     put?: never;
     post: operations["complete_task"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/tasks/{task_id}/duplicate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["duplicate_task"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1820,6 +1868,22 @@ export interface paths {
       cookie?: never;
     };
     get: operations["preview_replan_time_blocks"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/time-blocks/schedule-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["preview_schedule"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2283,11 +2347,16 @@ export interface components {
       appearance: components["schemas"]["AppearanceSettingsDto"];
       capture_shortcut: components["schemas"]["CaptureShortcutDto"];
       date_time: components["schemas"]["DateTimeSettingsDto"];
+      favorite_views: string[];
       features: components["schemas"]["FeatureSettingsDto"];
+      frog_morning_only: boolean;
       keyboard_shortcuts: components["schemas"]["KeyboardShortcutDto"][];
       notifications: components["schemas"]["NotificationSettingsDto"];
       planning: components["schemas"]["PlanningSettingsDto"];
       task_defaults: components["schemas"]["TaskDefaultsDto"];
+      timeblocking: components["schemas"]["TimeblockingSettingsDto"];
+      visible_views: string[];
+      workflow: components["schemas"]["WorkflowSettingsDto"];
     };
     AppearanceSettingsDto: {
       accent: string;
@@ -2421,6 +2490,8 @@ export interface components {
       enabled: boolean;
     };
     CatalogResponse: {
+      /** @description Direct project totals (pending plus completed); absent projects have zero tasks. */
+      project_progress: components["schemas"]["ProjectProgressDto"][];
       projects: components["schemas"]["ProjectDto"][];
       /** Format: int64 */
       revision: number;
@@ -2625,6 +2696,11 @@ export interface components {
       date: string;
       /** @description Civil wall-clock time `HH:MM[:SS]`. */
       end: string;
+      /**
+       * Format: int64
+       * @description Reject creation if the schedule changed since the reviewed preview.
+       */
+      expected_schedule_revision?: number | null;
       locked?: boolean;
       recurrence_rule?: string | null;
       /** Format: uuid */
@@ -2703,6 +2779,13 @@ export interface components {
     DiagnosticSeverity: "info" | "warning" | "error";
     /** @description Bounded diagnostic ring snapshot. */
     DiagnosticsResponse: {
+      /** @description Omitted if the store is unavailable; diagnostic entries remain readable. */
+      counts?: {
+        /** Format: int64 */
+        plugins: number;
+        /** Format: int64 */
+        tasks: number;
+      } | null;
       entries: components["schemas"]["DiagnosticEntry"][];
     };
     DiscoveredModelDto: {
@@ -2715,6 +2798,13 @@ export interface components {
       revision: number;
       task_ids: string[];
       tasks: components["schemas"]["TaskDto"][];
+    };
+    DuplicateTaskRequest: {
+      /**
+       * Format: int64
+       * @description Revision of the source task shown to the user.
+       */
+      expected_revision: number;
     };
     EatTheFrogResponse: {
       /** Format: int64 */
@@ -2763,6 +2853,18 @@ export interface components {
     ExportTasksQuery: {
       /** @description One of `json`, `csv`, or `markdown`. */
       format: string;
+    };
+    ExtractPreviewRequest: {
+      text: string;
+    };
+    ExtractedTaskPreview: {
+      /** Format: int32 */
+      priority?: number | null;
+      title: string;
+    };
+    FavoriteViewPatchDto: {
+      favorite: boolean;
+      view: string;
     };
     FeatureSettingsDto: {
       daily_planning_enabled: boolean;
@@ -2870,6 +2972,11 @@ export interface components {
       /** @description Civil wall-clock time `HH:MM[:SS]`. */
       time: string;
       time_zone: string;
+    };
+    LocalModelActionRequest: {
+      expected_base_url: string;
+      load: boolean;
+      model: string;
     };
     /** @description Process-wide maintenance barrier snapshot. */
     MaintenanceStatusResponse: {
@@ -3030,11 +3137,18 @@ export interface components {
     PatchSettingsRequest: {
       appearance?: components["schemas"]["AppearanceSettingsDto"] | null;
       date_time?: components["schemas"]["DateTimeSettingsDto"] | null;
+      favorite_view?: components["schemas"]["FavoriteViewPatchDto"] | null;
       features?: components["schemas"]["FeatureSettingsDto"] | null;
+      fields?: components["schemas"]["SettingsFieldsDto"] | null;
+      frog_morning_only?: boolean | null;
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;
       notifications?: components["schemas"]["NotificationSettingsDto"] | null;
       planning?: components["schemas"]["PlanningSettingsDto"] | null;
       task_defaults?: components["schemas"]["TaskDefaultsDto"] | null;
+      timeblocking?: components["schemas"]["TimeblockingPatchDto"] | null;
+      /** @description Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu. */
+      visible_views?: string[] | null;
+      workflow?: components["schemas"]["WorkflowPatchDto"] | null;
     };
     PatchTagRequest: {
       /** @description Six-digit RGB color, for example `#2D6A4F`. */
@@ -3514,8 +3628,26 @@ export interface components {
       updated_at: string;
       view: components["schemas"]["ProjectViewDto"];
     };
+    ProjectProgressDto: {
+      /** Format: int64 */
+      completed: number;
+      /** Format: uuid */
+      project_id: string;
+      /** Format: int64 */
+      total: number;
+    };
     /** @enum {string} */
     ProjectViewDto: "list" | "board" | "calendar";
+    ProposedScheduleBlock: {
+      date: string;
+      end: string;
+      /** Format: int32 */
+      estimated_minutes: number;
+      start: string;
+      task_id: string;
+      time_zone: string;
+      title: string;
+    };
     /** @enum {string} */
     ProviderCapabilityDto:
       | "chat_streaming"
@@ -3554,6 +3686,7 @@ export interface components {
       dread?: number | null;
       /** Format: date */
       due_date?: string | null;
+      due_time?: components["schemas"]["LocalDueTimeDto"] | null;
       /** Format: int32 */
       estimated_minutes?: number | null;
       /** Format: int32 */
@@ -3866,6 +3999,19 @@ export interface components {
       /** Format: date-time */
       updated_at: string;
     };
+    SchedulePreviewResponse: {
+      event_epoch: string;
+      proposed_blocks: components["schemas"]["ProposedScheduleBlock"][];
+      /** Format: int64 */
+      revision: number;
+      /** Format: int64 */
+      unplaced_minutes: number;
+      /**
+       * Format: int64
+       * @description Eligible tasks with no proposed block, excluding partial placements.
+       */
+      unplaced_tasks: number;
+    };
     SectionDto: {
       collapsed: boolean;
       /** Format: date-time */
@@ -3884,6 +4030,18 @@ export interface components {
       /** Format: int64 */
       package_generation: number;
       value: components["schemas"]["PluginSettingValueDto"];
+    };
+    SettingsFieldsDto: {
+      accent?: string | null;
+      eat_the_frog_enabled?: boolean | null;
+      /** @description Replace which rules are enabled, preserving their thresholds. */
+      enabled_nudges?: components["schemas"]["NudgeRuleKindDto"][] | null;
+      nudges_enabled?: boolean | null;
+      theme?: components["schemas"]["ThemeDto"] | null;
+      /** Format: int32 */
+      work_end_minute?: number | null;
+      /** Format: int32 */
+      work_start_minute?: number | null;
     };
     SettleReminderDeliveredRequest: {
       channel: components["schemas"]["ReminderChannelDto"];
@@ -4133,6 +4291,8 @@ export interface components {
       /** Format: date */
       date: string;
       end: string;
+      /** Format: date-time */
+      end_at?: string | null;
       /** Format: uuid */
       id: string;
       locked: boolean;
@@ -4146,6 +4306,12 @@ export interface components {
       /** Format: uuid */
       slot_id?: string | null;
       start: string;
+      /**
+       * Format: date-time
+       * @description Resolved occurrence bounds for countdowns. Civil fields remain editable
+       *     when a historical zone is unavailable or the DST-adjusted range collapses.
+       */
+      start_at?: string | null;
       /** Format: uuid */
       task_id?: string | null;
       time_zone: string;
@@ -4189,6 +4355,34 @@ export interface components {
       /** Format: int64 */
       revision: number;
       time_slots: components["schemas"]["TimeSlotDto"][];
+    };
+    TimeblockingPatchDto: {
+      /** Format: int32 */
+      columns?: number | null;
+      /**
+       * Format: int32
+       * @description Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+       */
+      default_duration_minutes?: number | null;
+      /**
+       * Format: int32
+       * @description Grid spacing in minutes: 15, 30 or 60.
+       */
+      grid_interval_minutes?: number | null;
+    };
+    TimeblockingSettingsDto: {
+      /** Format: int32 */
+      columns: number;
+      /**
+       * Format: int32
+       * @description Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+       */
+      default_duration_minutes: number;
+      /**
+       * Format: int32
+       * @description Grid spacing in minutes: 15, 30 or 60.
+       */
+      grid_interval_minutes: number;
     };
     /** @description One-time response after a successful access-token rotation. */
     TokenRotationResponse: {
@@ -4322,6 +4516,24 @@ export interface components {
       end_minute: number;
       /** Format: int32 */
       start_minute: number;
+    };
+    WorkflowPatchDto: {
+      board_enabled?: boolean | null;
+      chords_enabled?: boolean | null;
+      comments_enabled?: boolean | null;
+      deadlines_enabled?: boolean | null;
+      duration_enabled?: boolean | null;
+      filters_enabled?: boolean | null;
+      sections_enabled?: boolean | null;
+    };
+    WorkflowSettingsDto: {
+      board_enabled: boolean;
+      chords_enabled: boolean;
+      comments_enabled: boolean;
+      deadlines_enabled: boolean;
+      duration_enabled: boolean;
+      filters_enabled: boolean;
+      sections_enabled: boolean;
     };
   };
   responses: never;
@@ -5308,6 +5520,76 @@ export interface operations {
         };
       };
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  lm_studio_model_action: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LocalModelActionRequest"];
+      };
+    };
+    responses: {
+      /** @description Model state confirmed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -7654,6 +7936,8 @@ export interface operations {
       query?: {
         /** @description Civil date (`YYYY-MM-DD`). Defaults to server-local today. */
         date?: string;
+        /** @description Set to `today` to consider only tasks due on or before the selected date. */
+        scope?: string;
       };
       header?: never;
       path?: never;
@@ -11524,6 +11808,70 @@ export interface operations {
       };
     };
   };
+  preview_extracted_tasks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExtractPreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExtractedTaskPreview"][];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too many action items (too_many_actions) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   reorder_tasks: {
     parameters: {
       query?: never;
@@ -12091,6 +12439,97 @@ export interface operations {
         };
       };
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  duplicate_task: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path: {
+        task_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DuplicateTaskRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MutationResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -13399,6 +13838,83 @@ export interface operations {
         };
       };
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  preview_schedule: {
+    parameters: {
+      query: {
+        date: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SchedulePreviewResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };

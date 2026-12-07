@@ -59,7 +59,8 @@ use junban_app::{
     SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile,
     SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
     TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
+    TimeblockingRangeQuery,
 };
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
@@ -1801,6 +1802,23 @@ impl Repository for SqliteRepository {
             }
         )
     }
+    fn duplicate_task(
+        &self,
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            DuplicateTask {
+                operation_id,
+                source_id,
+                expected_revision,
+                now
+            }
+        )
+    }
     fn get_task(&self, task_id: TaskId) -> RepositoryFuture<'_, Task> {
         mut_cmd!(self, GetTask { task_id })
     }
@@ -1971,6 +1989,9 @@ impl Repository for SqliteRepository {
     }
     fn list_catalog(&self) -> RepositoryFuture<'_, CatalogSnapshot> {
         self.request(Command::ListCatalog)
+    }
+    fn support_counts(&self) -> RepositoryFuture<'_, junban_app::SupportCounts> {
+        self.request(Command::SupportCounts)
     }
     fn list_projects_bounded(&self, limit: u32) -> RepositoryFuture<'_, ProjectListPage> {
         mut_cmd!(self, ListProjectsBounded { limit })
@@ -2595,11 +2616,12 @@ impl Repository for SqliteRepository {
     fn next_reminder_wake_at(&self) -> RepositoryFuture<'_, Option<Timestamp>> {
         mut_cmd!(self, NextReminderWakeAt {})
     }
-    fn list_timeblocking_range(
+    fn read_timeblocking_owners(
         &self,
         query: TimeblockingRangeQuery,
+        cursor: Option<TimeblockingOwnerCursor>,
     ) -> RepositoryFuture<'_, TimeblockingRangePage> {
-        mut_cmd!(self, ListTimeblockingRange { query })
+        mut_cmd!(self, ListTimeblockingRange { query, cursor })
     }
     fn create_time_block(
         &self,
@@ -3327,6 +3349,13 @@ enum Command {
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    DuplicateTask {
+        operation_id: OperationId,
+        source_id: TaskId,
+        expected_revision: u64,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     GetTask {
         task_id: TaskId,
         reply: oneshot::Sender<Result<Task, RepositoryError>>,
@@ -3404,6 +3433,7 @@ enum Command {
         reply: oneshot::Sender<Result<TaskListPage, RepositoryError>>,
     },
     ListCatalog(oneshot::Sender<Result<CatalogSnapshot, RepositoryError>>),
+    SupportCounts(oneshot::Sender<Result<junban_app::SupportCounts, RepositoryError>>),
     ListProjectsBounded {
         limit: u32,
         reply: oneshot::Sender<Result<ProjectListPage, RepositoryError>>,
@@ -3678,6 +3708,7 @@ enum Command {
     },
     ListTimeblockingRange {
         query: TimeblockingRangeQuery,
+        cursor: Option<TimeblockingOwnerCursor>,
         reply: oneshot::Sender<Result<TimeblockingRangePage, RepositoryError>>,
     },
     CreateTimeBlock {
@@ -4044,6 +4075,21 @@ fn run_worker(
                     now,
                 ));
             }
+            Command::DuplicateTask {
+                operation_id,
+                source_id,
+                expected_revision,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::duplicate_task(
+                    connection,
+                    operation_id,
+                    source_id,
+                    expected_revision,
+                    now,
+                ));
+            }
             Command::GetTask { task_id, reply } => {
                 let _ = reply.send(task_ops::get_task(connection, task_id));
             }
@@ -4196,6 +4242,19 @@ fn run_worker(
             }
             Command::ListCatalog(reply) => {
                 let _ = reply.send(catalog_ops::list_catalog(connection));
+            }
+            Command::SupportCounts(reply) => {
+                let counts = connection.query_row(
+                    "SELECT (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM plugins)",
+                    [],
+                    |row| {
+                        Ok(junban_app::SupportCounts {
+                            tasks: row.get::<_, i64>(0)?.cast_unsigned(),
+                            plugins: row.get::<_, i64>(1)?.cast_unsigned(),
+                        })
+                    },
+                );
+                let _ = reply.send(counts.map_err(rows::storage_error));
             }
             Command::ListProjectsBounded { limit, reply } => {
                 let _ = reply.send(catalog_ops::list_projects_bounded(connection, limit));
@@ -4710,8 +4769,14 @@ fn run_worker(
             Command::NextReminderWakeAt { reply } => {
                 let _ = reply.send(reminder_ops::next_reminder_wake_at(connection));
             }
-            Command::ListTimeblockingRange { query, reply } => {
-                let _ = reply.send(timeblock_ops::list_timeblocking_range(connection, query));
+            Command::ListTimeblockingRange {
+                query,
+                cursor,
+                reply,
+            } => {
+                let _ = reply.send(timeblock_ops::list_timeblocking_range(
+                    connection, query, cursor,
+                ));
             }
             Command::CreateTimeBlock {
                 operation_id,

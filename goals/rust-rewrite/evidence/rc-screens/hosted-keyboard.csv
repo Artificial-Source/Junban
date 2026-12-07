@@ -1,0 +1,235 @@
+width,height,theme,forced_colors,reduced_motion,screen,result_route,keyboard_observation,document_overflow
+1440,900,light,False,False,today,/today,Overdue,False
+1440,900,light,False,False,inbox,/inbox,Close task details,False
+1440,900,light,False,False,upcoming,/upcoming,December,False
+1440,900,light,False,False,someday,/someday,Close task details,False
+1440,900,light,False,False,completed,/completed,"- option ""Website Redesign"" [selected]",False
+1440,900,light,False,False,cancelled,/cancelled,Close task details,False
+1440,900,light,False,False,project-list,/projects/:id,Rename section Drafting,False
+1440,900,light,False,False,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+1440,900,light,False,False,project-calendar,/projects/:id/calendar,Calendar week,False
+1440,900,light,False,False,calendar,/calendar,Calendar week,False
+1440,900,light,False,False,matrix,/matrix,Move,False
+1440,900,light,False,False,task-page,/tasks/:id,reminder,False
+1440,900,light,False,False,labels,/filters,Filters & Labels,False
+1440,900,light,False,False,saved-filter,/filters/saved/:id,Close task details,False
+1440,900,light,False,False,search,/search,calendar timezone,False
+1440,900,light,False,False,stats,/stats,Estimation Accuracy,False
+1440,900,light,False,False,quick-wins,/dopamine-menu,Close task details,False
+1440,900,light,False,False,timeblocking,/timeblocking,"""3D"" [pressed]",False
+1440,900,light,False,False,review-plan,/today,"- dialog ""Review Overdue"":",False
+1440,900,light,False,False,review-eod,/today,"- dialog ""Today's Wins"":",False
+1440,900,light,False,False,review-weekly,/today,"- dialog ""Weekly Review"":",False
+1440,900,light,False,False,disabled-chat,/settings/ai,AI Assistant,False
+1440,900,light,False,False,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+1440,900,light,False,False,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+1440,900,light,False,False,features,/settings/features,Time estimates: True → False → toggled back,False
+1440,900,light,False,False,keyboard,/settings/keyboard,Cancel,False
+1440,900,light,False,False,templates,/settings/templates,"button ""Update""",False
+1440,900,light,False,False,extensions,/settings/plugins,Pomodoro,False
+1440,900,light,False,False,data,/settings/data,Backup,False
+1440,900,light,False,False,hosted,/settings/hosted,alertdialog,False
+1440,900,light,False,False,diagnostics,/settings/diagnostics,System information,False
+1440,900,light,False,False,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+1440,900,light,False,False,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+390,844,dark,False,True,today,/today,Overdue,False
+390,844,dark,False,True,inbox,/inbox,Close task details,False
+390,844,dark,False,True,upcoming,/upcoming,December,False
+390,844,dark,False,True,someday,/someday,Close task details,False
+390,844,dark,False,True,completed,/completed,"- option ""Website Redesign"" [selected]",False
+390,844,dark,False,True,cancelled,/cancelled,Close task details,False
+390,844,dark,False,True,project-list,/projects/:id,Rename section Drafting,False
+390,844,dark,False,True,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+390,844,dark,False,True,project-calendar,/projects/:id/calendar,Calendar week,False
+390,844,dark,False,True,calendar,/calendar,Calendar week,False
+390,844,dark,False,True,matrix,/matrix,Move,False
+390,844,dark,False,True,task-page,/tasks/:id,reminder,False
+390,844,dark,False,True,labels,/filters,Filters & Labels,False
+390,844,dark,False,True,saved-filter,/filters/saved/:id,Close task details,False
+390,844,dark,False,True,search,/search,calendar timezone,False
+390,844,dark,False,True,stats,/stats,Estimation Accuracy,False
+390,844,dark,False,True,quick-wins,/dopamine-menu,Close task details,False
+390,844,dark,False,True,timeblocking,/timeblocking,"""3D"" [pressed]",False
+390,844,dark,False,True,review-plan,/today,Review Overdue,False
+390,844,dark,False,True,review-eod,/today,"- dialog ""Today's Wins"":",False
+390,844,dark,False,True,review-weekly,/today,Weekly Review,False
+390,844,dark,False,True,disabled-chat,/settings/ai,AI Assistant,False
+390,844,dark,False,True,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+390,844,dark,False,True,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+390,844,dark,False,True,features,/settings/features,Time estimates: True → False → toggled back,False
+390,844,dark,False,True,keyboard,/settings/keyboard,Cancel,False
+390,844,dark,False,True,templates,/settings/templates,"button ""Update""",False
+390,844,dark,False,True,extensions,/settings/plugins,Pomodoro,False
+390,844,dark,False,True,data,/settings/data,Backup,False
+390,844,dark,False,True,hosted,/settings/hosted,alertdialog,False
+390,844,dark,False,True,diagnostics,/settings/diagnostics,System information,False
+390,844,dark,False,True,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+390,844,dark,False,True,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+1440,900,nord,False,True,today,/today,Overdue,False
+1440,900,nord,False,True,inbox,/inbox,Close task details,False
+1440,900,nord,False,True,upcoming,/upcoming,December,False
+1440,900,nord,False,True,someday,/someday,Close task details,False
+1440,900,nord,False,True,completed,/completed,"- option ""Website Redesign"" [selected]",False
+1440,900,nord,False,True,cancelled,/cancelled,Close task details,False
+1440,900,nord,False,True,project-list,/projects/:id,Rename section Drafting,False
+1440,900,nord,False,True,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+1440,900,nord,False,True,project-calendar,/projects/:id/calendar,Calendar week,False
+1440,900,nord,False,True,calendar,/calendar,Calendar week,False
+1440,900,nord,False,True,matrix,/matrix,Move,False
+1440,900,nord,False,True,task-page,/tasks/:id,reminder,False
+1440,900,nord,False,True,labels,/filters,Filters & Labels,False
+1440,900,nord,False,True,saved-filter,/filters/saved/:id,Close task details,False
+1440,900,nord,False,True,search,/search,calendar timezone,False
+1440,900,nord,False,True,stats,/stats,Estimation Accuracy,False
+1440,900,nord,False,True,quick-wins,/dopamine-menu,Close task details,False
+1440,900,nord,False,True,timeblocking,/timeblocking,"""3D"" [pressed]",False
+1440,900,nord,False,True,review-plan,/today,"- dialog ""Review Overdue"":",False
+1440,900,nord,False,True,review-eod,/today,"- dialog ""Today's Wins"":",False
+1440,900,nord,False,True,review-weekly,/today,"- dialog ""Weekly Review"":",False
+1440,900,nord,False,True,disabled-chat,/settings/ai,AI Assistant,False
+1440,900,nord,False,True,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+1440,900,nord,False,True,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+1440,900,nord,False,True,features,/settings/features,Time estimates: True → False → toggled back,False
+1440,900,nord,False,True,keyboard,/settings/keyboard,Cancel,False
+1440,900,nord,False,True,templates,/settings/templates,"button ""Update""",False
+1440,900,nord,False,True,extensions,/settings/plugins,Pomodoro,False
+1440,900,nord,False,True,data,/settings/data,Backup,False
+1440,900,nord,False,True,hosted,/settings/hosted,alertdialog,False
+1440,900,nord,False,True,diagnostics,/settings/diagnostics,System information,False
+1440,900,nord,False,True,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+1440,900,nord,False,True,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+390,844,light,True,True,today,/today,Overdue,False
+390,844,light,True,True,inbox,/inbox,Close task details,False
+390,844,light,True,True,upcoming,/upcoming,December,False
+390,844,light,True,True,someday,/someday,Close task details,False
+390,844,light,True,True,completed,/completed,"- option ""Website Redesign"" [selected]",False
+390,844,light,True,True,cancelled,/cancelled,Close task details,False
+390,844,light,True,True,project-list,/projects/:id,Rename section Drafting,False
+390,844,light,True,True,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+390,844,light,True,True,project-calendar,/projects/:id/calendar,Calendar week,False
+390,844,light,True,True,calendar,/calendar,Calendar week,False
+390,844,light,True,True,matrix,/matrix,Move,False
+390,844,light,True,True,task-page,/tasks/:id,reminder,False
+390,844,light,True,True,labels,/filters,Filters & Labels,False
+390,844,light,True,True,saved-filter,/filters/saved/:id,Close task details,False
+390,844,light,True,True,search,/search,calendar timezone,False
+390,844,light,True,True,stats,/stats,Estimation Accuracy,False
+390,844,light,True,True,quick-wins,/dopamine-menu,Close task details,False
+390,844,light,True,True,timeblocking,/timeblocking,"""3D"" [pressed]",False
+390,844,light,True,True,review-plan,/today,"- dialog ""Review Overdue"":",False
+390,844,light,True,True,review-eod,/today,Today's Wins,False
+390,844,light,True,True,review-weekly,/today,"- dialog ""Weekly Review"":",False
+390,844,light,True,True,disabled-chat,/settings/ai,AI Assistant,False
+390,844,light,True,True,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+390,844,light,True,True,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+390,844,light,True,True,features,/settings/features,Time estimates: True → False → toggled back,False
+390,844,light,True,True,keyboard,/settings/keyboard,Cancel,False
+390,844,light,True,True,templates,/settings/templates,"button ""Update""",False
+390,844,light,True,True,extensions,/settings/plugins,Pomodoro,False
+390,844,light,True,True,data,/settings/data,Backup,False
+390,844,light,True,True,hosted,/settings/hosted,alertdialog,False
+390,844,light,True,True,diagnostics,/settings/diagnostics,System information,False
+390,844,light,True,True,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+390,844,light,True,True,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+1440,900,dark,True,True,today,/today,Overdue,False
+1440,900,dark,True,True,inbox,/inbox,Close task details,False
+1440,900,dark,True,True,upcoming,/upcoming,December,False
+1440,900,dark,True,True,someday,/someday,Close task details,False
+1440,900,dark,True,True,completed,/completed,"- option ""Website Redesign"" [selected]",False
+1440,900,dark,True,True,cancelled,/cancelled,Close task details,False
+1440,900,dark,True,True,project-list,/projects/:id,Rename section Drafting,False
+1440,900,dark,True,True,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+1440,900,dark,True,True,project-calendar,/projects/:id/calendar,Calendar week,False
+1440,900,dark,True,True,calendar,/calendar,Calendar week,False
+1440,900,dark,True,True,matrix,/matrix,Move,False
+1440,900,dark,True,True,task-page,/tasks/:id,reminder,False
+1440,900,dark,True,True,labels,/filters,Filters & Labels,False
+1440,900,dark,True,True,saved-filter,/filters/saved/:id,Close task details,False
+1440,900,dark,True,True,search,/search,calendar timezone,False
+1440,900,dark,True,True,stats,/stats,Estimation Accuracy,False
+1440,900,dark,True,True,quick-wins,/dopamine-menu,Close task details,False
+1440,900,dark,True,True,timeblocking,/timeblocking,"""3D"" [pressed]",False
+1440,900,dark,True,True,review-plan,/today,"- dialog ""Review Overdue"":",False
+1440,900,dark,True,True,review-eod,/today,"- dialog ""Today's Wins"":",False
+1440,900,dark,True,True,review-weekly,/today,"- dialog ""Weekly Review"":",False
+1440,900,dark,True,True,disabled-chat,/settings/ai,AI Assistant,False
+1440,900,dark,True,True,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+1440,900,dark,True,True,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+1440,900,dark,True,True,features,/settings/features,Time estimates: True → False → toggled back,False
+1440,900,dark,True,True,keyboard,/settings/keyboard,Cancel,False
+1440,900,dark,True,True,templates,/settings/templates,"button ""Update""",False
+1440,900,dark,True,True,extensions,/settings/plugins,Pomodoro,False
+1440,900,dark,True,True,data,/settings/data,Backup,False
+1440,900,dark,True,True,hosted,/settings/hosted,alertdialog,False
+1440,900,dark,True,True,diagnostics,/settings/diagnostics,System information,False
+1440,900,dark,True,True,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+1440,900,dark,True,True,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+390,844,nord,False,False,today,/today,Overdue,False
+390,844,nord,False,False,inbox,/inbox,Close task details,False
+390,844,nord,False,False,upcoming,/upcoming,December,False
+390,844,nord,False,False,someday,/someday,Close task details,False
+390,844,nord,False,False,completed,/completed,"- option ""Website Redesign"" [selected]",False
+390,844,nord,False,False,cancelled,/cancelled,Close task details,False
+390,844,nord,False,False,project-list,/projects/:id,Rename section Drafting,False
+390,844,nord,False,False,project-board,/projects/:id/board,Move Review accessibility audit findings to section,False
+390,844,nord,False,False,project-calendar,/projects/:id/calendar,Calendar week,False
+390,844,nord,False,False,calendar,/calendar,Calendar week,False
+390,844,nord,False,False,matrix,/matrix,Move,False
+390,844,nord,False,False,task-page,/tasks/:id,reminder,False
+390,844,nord,False,False,labels,/filters,Filters & Labels,False
+390,844,nord,False,False,saved-filter,/filters/saved/:id,Close task details,False
+390,844,nord,False,False,search,/search,calendar timezone,False
+390,844,nord,False,False,stats,/stats,Estimation Accuracy,False
+390,844,nord,False,False,quick-wins,/dopamine-menu,Close task details,False
+390,844,nord,False,False,timeblocking,/timeblocking,"""3D"" [pressed]",False
+390,844,nord,False,False,review-plan,/today,"- dialog ""Review Overdue"":",False
+390,844,nord,False,False,review-eod,/today,"- dialog ""Today's Wins"":",False
+390,844,nord,False,False,review-weekly,/today,"- dialog ""Weekly Review"":",False
+390,844,nord,False,False,disabled-chat,/settings/ai,AI Assistant,False
+390,844,nord,False,False,essentials,/settings/essentials,Confirm before deleting: True → False → toggled back,False
+390,844,nord,False,False,appearance,/settings/appearance,Reduce animations: False → True → toggled back,False
+390,844,nord,False,False,features,/settings/features,Time estimates: True → False → toggled back,False
+390,844,nord,False,False,keyboard,/settings/keyboard,Cancel,False
+390,844,nord,False,False,templates,/settings/templates,"button ""Update""",False
+390,844,nord,False,False,extensions,/settings/plugins,Pomodoro,False
+390,844,nord,False,False,data,/settings/data,Backup,False
+390,844,nord,False,False,hosted,/settings/hosted,alertdialog,False
+390,844,nord,False,False,diagnostics,/settings/diagnostics,System information,False
+390,844,nord,False,False,ai,/settings/ai,"- option ""OpenAI"" [selected]",False
+390,844,nord,False,False,voice,/settings/voice,Read AI responses aloud: True → False → toggled back,False
+1440,900,light,False,False,quick-add,/today,Ship feature,False
+1440,900,light,False,False,extraction,/today,Return a book,False
+1440,900,light,False,False,row-menu,/inbox,menu,False
+1440,900,light,False,False,focus,/today,"dialog ""Focus mode""",False
+1440,900,light,False,False,jar,/dopamine-menu,Start This Task,False
+1440,900,light,False,False,search-overlay,/today,Search tasks,False
+390,844,dark,False,True,quick-add,/today,Ship feature,False
+390,844,dark,False,True,extraction,/today,Return a book,False
+390,844,dark,False,True,row-menu,/inbox,menu,False
+390,844,dark,False,True,focus,/today,"dialog ""Focus mode""",False
+390,844,dark,False,True,jar,/dopamine-menu,Start This Task,False
+390,844,dark,False,True,search-overlay,/today,Search tasks,False
+1440,900,nord,False,True,quick-add,/today,Ship feature,False
+1440,900,nord,False,True,extraction,/today,Return a book,False
+1440,900,nord,False,True,row-menu,/inbox,menu,False
+1440,900,nord,False,True,focus,/today,"dialog ""Focus mode""",False
+1440,900,nord,False,True,jar,/dopamine-menu,Start This Task,False
+1440,900,nord,False,True,search-overlay,/today,Search tasks,False
+390,844,light,True,True,quick-add,/today,Ship feature,False
+390,844,light,True,True,extraction,/today,Return a book,False
+390,844,light,True,True,row-menu,/inbox,menu,False
+390,844,light,True,True,focus,/today,"dialog ""Focus mode""",False
+390,844,light,True,True,jar,/dopamine-menu,Start This Task,False
+390,844,light,True,True,search-overlay,/today,Search tasks,False
+1440,900,dark,True,True,quick-add,/today,Ship feature,False
+1440,900,dark,True,True,extraction,/today,Return a book,False
+1440,900,dark,True,True,row-menu,/inbox,menu,False
+1440,900,dark,True,True,focus,/today,"dialog ""Focus mode""",False
+1440,900,dark,True,True,jar,/dopamine-menu,Start This Task,False
+1440,900,dark,True,True,search-overlay,/today,Search tasks,False
+390,844,nord,False,False,quick-add,/today,Ship feature,False
+390,844,nord,False,False,extraction,/today,Return a book,False
+390,844,nord,False,False,row-menu,/inbox,menu,False
+390,844,nord,False,False,focus,/today,"dialog ""Focus mode""",False
+390,844,nord,False,False,jar,/dopamine-menu,Start This Task,False
+390,844,nord,False,False,search-overlay,/today,Search tasks,False

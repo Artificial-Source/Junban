@@ -39,19 +39,19 @@ pub use plugin_delivery::*;
 pub use plugin_event::*;
 pub use plugin_query::*;
 pub use plugin_resync::*;
-pub use ports::{Repository, RepositoryFuture, SyncState};
+pub use ports::{Repository, RepositoryFuture, SupportCounts, SyncState};
 pub use requests::{
     ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, AnalysisTaskScope, AppSettings, BulkAction,
     BulkSchedule, BulkTagChange, CalendarTasksPage, CatalogSnapshot, ClaimRemindersRequest,
     CollectedTasks, CommentPatch, DailyPlanPage, DismissReminder, DopamineMenuPage, EatTheFrogPage,
     EndOfDayPage, ExportFormat, ImportApplyRequest, ImportPreviewRequest, MarkOwnerLostReminders,
     MoveTarget, NudgesPage, OrderAnchor, ProjectDraft, ProjectListPage, ProjectPatch,
-    ReminderLeaseRequest, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
-    RescheduleReminder, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
-    SettingsPatch, SettleReminderDelivered, SettleReminderFailed, StatsPage, TagDraft, TagListPage,
-    TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft,
-    TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch,
-    TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery, TransferApply, TransferFormat,
-    TransferPreview, WeeklyReviewPage,
+    ProjectProgress, ReminderLeaseRequest, ReorderScope, ReplanPastBlocksAction,
+    ReplanPastBlocksPreview, RescheduleReminder, SavedFilterDraft, SavedFilterPatch, SectionDraft,
+    SectionPatch, SettingsPatch, SettleReminderDelivered, SettleReminderFailed, StatsPage,
+    TagDraft, TagListPage, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
+    TimeblockingRangeQuery, TransferApply, TransferFormat, TransferPreview, WeeklyReviewPage,
 };
 pub use service::{EventSink, JunbanService};

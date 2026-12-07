@@ -1,0 +1,101 @@
+{
+  "source": "19095e143b78c5c89053cf3e447154288e13fd23",
+  "raw_sha256": "c72957923ac7a0606f8a6de1bd90c98ca970aec92f59f9e4850399c44bd3709e",
+  "observed": {
+    "accepted": true,
+    "authoritative": true,
+    "binaries": {
+      "cli": {
+        "path_name": "junban",
+        "sha256": "70dabc2f14848e259b0c9ead781ce5c20dabc6e356145f97e6655c2784aafacc",
+        "size_bytes": 45854456
+      },
+      "mcp": {
+        "path_name": "junban-mcp",
+        "sha256": "80d8a44eeb212c5d627dcd15b5a84ce18dc3e8eb751f3738a0a58b32476f1f3b",
+        "size_bytes": 47159672
+      },
+      "server": {
+        "path_name": "junban-server",
+        "sha256": "bbdefec43fb9c3566ecea450669edfbf7b202e7b006aa88fb57ad16f41bcf4a7",
+        "size_bytes": 44126968
+      }
+    },
+    "commit": "19095e143b78c5c89053cf3e447154288e13fd23",
+    "corpus": "phase5-17-revision-v1",
+    "cross_surface_digest_match": true,
+    "evidence_phase": "current",
+    "generated_at": "2026-12-03T11:10:42Z",
+    "mismatch": null,
+    "protocol": "junban-conformance-v1",
+    "protocol_version": 1,
+    "reference_digest": "f953840d00548712f92c4f817ea993317b80577157fc1a33d0a03b8b338e846f",
+    "schema_version": 7,
+    "surfaces": {
+      "cli_local": {
+        "accepted": true,
+        "assertions": {
+          "backup_ok": true,
+          "cleanup_ok": true,
+          "corpus_ok": true,
+          "errors_ok": true,
+          "events_ok": true,
+          "exports_ok": true,
+          "final_revision_ok": true,
+          "no_secret_leak": true
+        },
+        "digest": "f953840d00548712f92c4f817ea993317b80577157fc1a33d0a03b8b338e846f",
+        "duration_ms": 3848.055,
+        "error": null
+      },
+      "cli_remote": {
+        "accepted": true,
+        "assertions": {
+          "backup_ok": true,
+          "cleanup_ok": true,
+          "corpus_ok": true,
+          "errors_ok": true,
+          "events_ok": true,
+          "exports_ok": true,
+          "final_revision_ok": true,
+          "no_secret_leak": true
+        },
+        "digest": "f953840d00548712f92c4f817ea993317b80577157fc1a33d0a03b8b338e846f",
+        "duration_ms": 1140.84,
+        "error": null
+      },
+      "http": {
+        "accepted": true,
+        "assertions": {
+          "backup_ok": true,
+          "cleanup_ok": true,
+          "corpus_ok": true,
+          "errors_ok": true,
+          "events_ok": true,
+          "exports_ok": true,
+          "final_revision_ok": true,
+          "no_secret_leak": true
+        },
+        "digest": "f953840d00548712f92c4f817ea993317b80577157fc1a33d0a03b8b338e846f",
+        "duration_ms": 207.902,
+        "error": null
+      },
+      "mcp": {
+        "accepted": true,
+        "assertions": {
+          "backup_ok": true,
+          "cleanup_ok": true,
+          "corpus_ok": true,
+          "errors_ok": true,
+          "events_ok": true,
+          "exports_ok": true,
+          "final_revision_ok": true,
+          "no_secret_leak": true
+        },
+        "digest": "f953840d00548712f92c4f817ea993317b80577157fc1a33d0a03b8b338e846f",
+        "duration_ms": 226.287,
+        "error": null
+      }
+    }
+  }
+}

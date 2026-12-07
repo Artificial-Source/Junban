@@ -16,6 +16,7 @@ export type TaskFilterDto = Schemas["TaskFilterDto"];
 export type LocalDueTimeDto = Schemas["LocalDueTimeDto"];
 
 export type CreateTaskRequest = Schemas["CreateTaskRequest"];
+export type DuplicateTaskRequest = Schemas["DuplicateTaskRequest"];
 export type PatchTaskRequest = Schemas["PatchTaskRequest"];
 export type MoveTaskRequest = Schemas["MoveTaskRequest"];
 export type ReorderTasksRequest = Schemas["ReorderTasksRequest"];
@@ -27,6 +28,7 @@ export type OrderAnchorDto = Schemas["OrderAnchorDto"];
 
 export type CatalogResponse = Schemas["CatalogResponse"];
 export type ProjectDto = Schemas["ProjectDto"];
+export type ProjectProgressDto = Schemas["ProjectProgressDto"];
 export type SectionDto = Schemas["SectionDto"];
 export type TagDto = Schemas["TagDto"];
 export type TemplateDto = Schemas["TemplateDto"];
@@ -171,6 +173,8 @@ export type DateTimeSettingsDto = Schemas["DateTimeSettingsDto"];
 export type TaskDefaultsDto = Schemas["TaskDefaultsDto"];
 export type NotificationSettingsDto = Schemas["NotificationSettingsDto"];
 export type FeatureSettingsDto = Schemas["FeatureSettingsDto"];
+export type WorkflowSettingsDto = Schemas["WorkflowSettingsDto"];
+export type TimeblockingSettingsDto = Schemas["TimeblockingSettingsDto"];
 export type PlanningSettingsDto = Schemas["PlanningSettingsDto"];
 export type KeyboardShortcutDto = Schemas["KeyboardShortcutDto"];
 export type NudgeRuleSettingsDto = Schemas["NudgeRuleSettingsDto"];

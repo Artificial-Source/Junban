@@ -5,6 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse } from "../api/client";
 import type { AppRoute, NavigateTarget, View } from "../hooks/useRouting";
 
+const prefs = vi.hoisted(() => ({
+  favorite_views: [] as string[],
+  visible_views: undefined as string[] | undefined,
+  workflow: { filters_enabled: true },
+}));
+vi.mock("../context/WorkspaceContext", () => ({
+  useWorkspace: () => ({ settings: prefs, saveSettings: vi.fn(), showToast: vi.fn() }),
+}));
+
 vi.mock("../plugins/contributions", () => ({
   PluginSidebarPanels: ({ collapsed = false }: { collapsed?: boolean }) =>
     collapsed
@@ -22,6 +31,7 @@ import { Sidebar } from "./Sidebar";
 
 const catalog: CatalogResponse = {
   projects: [],
+  project_progress: [],
   sections: [],
   tags: [],
   templates: [],
@@ -53,6 +63,7 @@ describe("Sidebar", () => {
     collapsed?: boolean;
     pristine?: boolean;
     onToggleCollapsed?: () => void;
+    catalog?: CatalogResponse;
     reviewActions?: ComponentProps<typeof Sidebar>["reviewActions"];
   }) {
     act(() => {
@@ -67,13 +78,55 @@ describe("Sidebar", () => {
           onToggleCollapsed: options?.onToggleCollapsed ?? (() => {}),
           pristine: options?.pristine,
           reviewActions: options?.reviewActions,
-          catalog,
+          catalog: options?.catalog ?? catalog,
           onOpenProjectModal: () => {},
           phase2VisualFixture: options?.phase2VisualFixture ?? false,
         }),
       );
     });
   }
+
+  it("hides disabled views even when pinned, without hiding core navigation", () => {
+    prefs.visible_views = [];
+    prefs.favorite_views = ["matrix", "filters-labels"];
+    prefs.workflow.filters_enabled = false;
+    try {
+      render();
+      expect(container.querySelector('a[href="/matrix"]')).toBeNull();
+      expect(container.querySelector('a[href="/filters"]')).toBeNull();
+      expect(container.querySelector('a[aria-current="page"]')?.textContent).toContain("Today");
+      expect(container.querySelector('a[href="/timeblocking"]')).not.toBeNull();
+    } finally {
+      prefs.visible_views = undefined;
+      prefs.favorite_views = [];
+      prefs.workflow.filters_enabled = true;
+    }
+  });
+
+  it("shows pending count and completed fraction from the latest catalog, not project names", () => {
+    const project = {
+      id: "s",
+      name: "Signals",
+      color: "#305581",
+      favorite: false,
+      archived: false,
+      view: "list" as const,
+      created_at: "",
+      updated_at: "",
+      sort_order: 0,
+    };
+    const snapshot = { ...catalog, projects: [project] };
+    render({
+      catalog: { ...snapshot, project_progress: [{ project_id: "s", completed: 0, total: 2 }] },
+    });
+    expect(container.querySelector('[role="progressbar"]')?.textContent?.trim()).toBe("2");
+    render({
+      catalog: { ...snapshot, project_progress: [{ project_id: "s", completed: 1, total: 2 }] },
+    });
+    const bar = container.querySelector('[role="progressbar"]');
+    expect(bar?.getAttribute("aria-valuetext")).toBe("1 of 2 completed");
+    expect(bar?.textContent?.trim()).toBe("1");
+  });
 
   it("uses Phase 2 chrome only when the explicit fixture prop is enabled", () => {
     render({ phase2VisualFixture: false });

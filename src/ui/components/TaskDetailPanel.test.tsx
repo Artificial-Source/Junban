@@ -2,7 +2,10 @@ import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NetworkError, type MutationResponse, type TaskDto } from "../api/client";
+import type { CommentDto } from "../api/types";
 import { TaskDetailPanel } from "./TaskDetailPanel";
+import { TaskContextMenu } from "./TaskContextMenu";
+import { appPathname } from "../lib/routeLocation";
 import { buildTaskPatch, draftFromTask, localDateTimeInputFromInstant } from "./taskDraft";
 import { FormDraftProvider } from "../context/FormDrafts";
 import type { MutationOperation } from "../hooks/useMutations";
@@ -49,6 +52,9 @@ const deleteComment = vi.fn();
 const rescheduleReminder = vi.fn();
 const dismissReminder = vi.fn();
 const listTaskReminders = vi.fn();
+let commentsEnabled: boolean;
+let comments: CommentDto[];
+let sectionsEnabled: boolean;
 let mutationAttempt: number;
 let operations: Record<string, MutationOperation>;
 
@@ -68,9 +74,19 @@ vi.mock("../hooks/useTaskMutations", () => ({
 
 vi.mock("../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
+    settings: {
+      task_defaults: { confirm_before_delete: true },
+      features: { focus_mode_enabled: false },
+      workflow: {
+        comments_enabled: commentsEnabled,
+        sections_enabled: sectionsEnabled,
+        duration_enabled: true,
+        deadlines_enabled: true,
+      },
+    },
     catalog: {
       projects: [],
-      sections: [],
+      sections: [{ id: "section", project_id: "project", name: "Joinery" }],
       tags: [],
       templates: [],
       saved_filters: [],
@@ -78,6 +94,7 @@ vi.mock("../context/WorkspaceContext", () => ({
     },
     getMutationScope: () => "same-workspace",
     mutationOperations: operations,
+    showToast: vi.fn(),
     forgetMutation: vi.fn(),
     refreshTaskViews: vi.fn().mockResolvedValue(undefined),
     submitMutation: async (mutate: (op: string, epoch: string) => Promise<MutationResponse>) => {
@@ -108,7 +125,7 @@ let mockBlockedBy: Array<{ from_task_id: string; to_task_id: string; kind: strin
 
 vi.mock("../hooks/useTaskDetail", () => ({
   useComments: () => ({
-    comments: [],
+    comments,
     loading: "ready",
     reload: (...args: unknown[]) => reloadComments(...args),
   }),
@@ -219,6 +236,9 @@ beforeEach(() => {
   root = createRoot(container);
   mockBlocks = [];
   mockBlockedBy = [];
+  commentsEnabled = true;
+  comments = [];
+  sectionsEnabled = true;
   mutationAttempt = 0;
   operations = {};
   patchTask.mockReset().mockResolvedValue(mutationOk());
@@ -332,7 +352,135 @@ describe("buildTaskPatch", () => {
   });
 });
 
+it("copies a desktop task link that the hash router can follow without credentials", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+  // jsdom has a dialog element but no modal methods.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const previous = location.href;
+  try {
+    history.replaceState(null, "", "/?private=1#/inbox");
+    const task = makeTask();
+    render(
+      <TaskContextMenu
+        target={{ task, opener: container, x: 0, y: 0 }}
+        onClose={() => {}}
+        onEdit={() => {}}
+        onProject={() => {}}
+      />,
+    );
+    await act(async () => button("Copy link").click());
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/#/tasks/${task.id}`);
+    const openTask = vi.fn();
+    const link = writeText.mock.calls[0][0];
+    render(
+      <TaskDetailPanel
+        task={makeTask({ id: "other", description: `[Original task](${link})` })}
+        onClose={() => {}}
+        onOpenFullPage={openTask}
+      />,
+    );
+    await act(() => vi.dynamicImportSettled());
+    const anchor = container.querySelector<HTMLAnchorElement>("a")!;
+    expect(anchor.textContent).toBe("Original task");
+    act(() => anchor.click());
+    expect(openTask).toHaveBeenCalledWith(task.id);
+    history.replaceState(null, "", writeText.mock.calls[0][0]);
+    expect(appPathname()).toBe(`/tasks/${task.id}`);
+  } finally {
+    render(<></>);
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    history.replaceState(null, "", previous);
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("TaskDetailPanel", () => {
+  it("keeps comment and subtask drafts when following a task link", async () => {
+    const target = "22222222-2222-4222-8222-222222222222";
+    const task = makeTask({ description: `[Read the plan](${location.origin}/#/tasks/${target})` });
+    const openTask = vi.fn();
+    render(<TaskDetailPanel task={task} onClose={() => {}} onOpenFullPage={openTask} />);
+    await act(() => vi.dynamicImportSettled());
+    const link = container.querySelector<HTMLAnchorElement>("a")!;
+    for (const field of [
+      container.querySelector<HTMLInputElement>('input[placeholder="Add a comment…"]')!,
+      container.querySelector<HTMLInputElement>("#new-subtask-title")!,
+    ]) {
+      act(() => setInputValue(field, "Check the measurements"));
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      act(() => {
+        link.dispatchEvent(click);
+      });
+      expect(click.defaultPrevented).toBe(true);
+      expect(openTask).not.toHaveBeenCalled();
+      expect(field.value).toBe("Check the measurements");
+      act(() => setInputValue(field, ""));
+    }
+    act(() => link.click());
+    expect(openTask).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
+  it("lets the user recover or discard comment drafts hidden by another client", () => {
+    const task = makeTask();
+    comments = [
+      {
+        id: "comment",
+        task_id: task.id,
+        content: "Old cut list",
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+      },
+    ];
+    const next = vi.fn();
+    const open = () => render(<TaskDetailPanel task={task} onClose={() => {}} onNext={next} />);
+    open();
+    act(() => button("Edit").click());
+    act(() => setInputValue(container.querySelector("textarea")!, "Revised cut list"));
+    act(() =>
+      setInputValue(
+        container.querySelector('input[placeholder="Add a comment…"]')!,
+        "Keep the measurements",
+      ),
+    );
+    commentsEnabled = false;
+    open();
+    expect(container.textContent).toContain("Keep the measurements");
+    expect(container.textContent).toContain("Revised cut list");
+    comments = [];
+    commentsEnabled = true;
+    open();
+    expect(
+      container.querySelector<HTMLInputElement>('input[placeholder="Add a comment…"]')?.value,
+    ).toBe("Keep the measurements");
+    expect(container.textContent).toContain("Revised cut list");
+    act(() => button("Discard comment draft").click());
+    commentsEnabled = false;
+    open();
+    act(() => button("Discard comment draft").click());
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Next task"]')!.click());
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("hides the section selector and breadcrumb without clearing the stored section", () => {
+    const task = makeTask({ project_id: "project", section_id: "section" });
+    const open = () => render(<TaskDetailPanel task={task} onClose={() => {}} />);
+    sectionsEnabled = false;
+    open();
+    expect(container.querySelector("#task-section")).toBeNull();
+    expect(container.textContent).not.toContain("Joinery");
+    sectionsEnabled = true;
+    open();
+    expect(container.querySelector<HTMLSelectElement>("#task-section")?.value).toBe("section");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
   it("keeps an unsaved title after visiting many other tasks and reverting their edits", () => {
     const open = (id: string) =>
       render(<TaskDetailPanel key={id} page task={makeTask({ id })} onClose={() => {}} />);
@@ -834,7 +982,7 @@ describe("TaskDetailPanel", () => {
     expect(container.textContent).toMatch(/Weekly/);
     expect(container.textContent).toMatch(/2h/);
 
-    // The retained legacy chevrons are visibly present but truthfully unavailable.
+    // A task opened without a list has no adjacent rows.
     expect(
       (container.querySelector('button[aria-label="Previous task"]') as HTMLButtonElement).disabled,
     ).toBe(true);

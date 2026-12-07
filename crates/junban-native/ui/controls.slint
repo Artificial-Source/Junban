@@ -34,7 +34,7 @@ export component Action inherits Pressable {
     in property <bool> outlined;
     in property <bool> leading;
     accessible-label: text;
-    min-width: label.preferred-width + 32px; height: 38px;
+    min-width: label.preferred-width + (root.leading ? 54px : 32px); height: 38px; horizontal-stretch: 0;
     Rectangle {
         border-width: root.outlined ? 1px : 0px; border-color: root.colors.border;
         border-radius: Theme.field-radius;
@@ -42,7 +42,7 @@ export component Action inherits Pressable {
                     root.hovered && root.enabled ? root.colors.tertiary : transparent;
         opacity: root.enabled ? 1 : 0.5;
         label := Text {
-            x: 16px; width: parent.width - 32px; text: root.text;
+            x: root.leading ? 38px : 16px; width: parent.width - self.x - 16px; text: root.text;
             font-size: Theme.body; font-weight: 500; vertical-alignment: center;
             horizontal-alignment: root.leading ? left : center;
             color: root.primary ? root.colors.on-action : root.colors.ink;

@@ -230,7 +230,7 @@ test("capture before main replays lost tag and task receipts exactly once and ke
       attempts.push({ operation: req.headers()["idempotency-key"], body: req.postData() ?? "" });
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      if (attempts.length < 3) await route.abort("failed");
+      if (attempts.length === 1) await route.abort("failed");
       else await route.fulfill({ response });
     });
   }
@@ -251,6 +251,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(input).toHaveValue(draft);
   await expect(input).not.toBeEditable();
+  expect(tagAttempts).toHaveLength(1);
+  expect(taskAttempts).toHaveLength(0);
   await input.press("Escape");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(1);
   await setTheme("light");
@@ -258,10 +260,15 @@ test("capture before main replays lost tag and task receipts exactly once and ke
   await expect(input).toBeFocused();
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   await expect(input).toHaveValue(draft);
+  expect(tagAttempts).toHaveLength(1);
+  expect(taskAttempts).toHaveLength(0);
   await input.press("Enter");
-  await expect.poll(() => taskAttempts.length).toBe(2);
+  await expect.poll(() => taskAttempts.length).toBe(1);
+  await expect(page.getByText("Save not confirmed. Retry to finish this task.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
   await expect(input).toHaveValue(draft);
+  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
+  expect(taskAttempts).toHaveLength(1);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(input).toHaveValue("");
   await expect.poll(() => commands(page, "desktop_hide_capture")).toHaveLength(2);
@@ -275,8 +282,8 @@ test("capture before main replays lost tag and task receipts exactly once and ke
 
   expect(parseCount).toBe(1);
   expect(firstDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  expect(tagAttempts).toEqual(Array(3).fill(tagAttempts[0]));
-  expect(taskAttempts).toEqual(Array(3).fill(taskAttempts[0]));
+  expect(tagAttempts).toEqual([tagAttempts[0], tagAttempts[0]]);
+  expect(taskAttempts).toEqual([taskAttempts[0], taskAttempts[0]]);
   expect(tagAttempts[0].operation).not.toEqual(taskAttempts[0].operation);
   const catalog = (await (
     await request.get(`${server.baseUrl}/api/v1/catalog`, { headers: auth() })
@@ -471,17 +478,17 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   const download = await downloadPromise;
   const bytes = await readFile(await download.path());
   expect(bytes.length).toBeGreaterThan(0);
-  await expect(page.getByText("Saved junban (1).junban-backup to Downloads.")).toHaveCount(0);
+  await expect(page.getByText("Saved to Downloads: junban (1).junban-backup")).toHaveCount(0);
   const requests = await commands(page, "desktop_bind_download");
   expect(requests[0]).toMatchObject({
     filename: "junban.junban-backup",
     url: expect.stringMatching(/^blob:http:\/\/127\.0\.0\.1:/),
   });
   await page.evaluate(() => window.__desktopTest.finish());
-  await expect(page.getByText("Saved junban (1).junban-backup to Downloads.")).toBeVisible();
+  await expect(page.getByText("Saved to Downloads: junban (1).junban-backup")).toBeVisible();
   await add("Task created after backup");
   const fileChooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Restore backup…" }).click();
+  await page.getByRole("button", { name: "Restore a backup…" }).click();
   await (
     await fileChooser
   ).setFiles({
@@ -491,9 +498,10 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   });
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("complete.junban-backup");
-  await dialog.getByRole("button", { name: "Restore backup", exact: true }).click();
+  await dialog.getByRole("button", { name: "Replace tasks and settings", exact: true }).click();
   const restart = page.getByRole("button", { name: "Restart Junban", exact: true });
   await expect(restart).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Restore complete.");
   await expect.poll(() => commands(page, "desktop_restart")).toHaveLength(0);
   await restart.click();
   await expect.poll(() => commands(page, "desktop_restart")).toHaveLength(1);
@@ -503,6 +511,37 @@ test("complete backup bytes are downloaded, picked, restored and reopened via th
   await page.reload();
   await expect(page.getByText("Original backup task", { exact: true })).toBeVisible();
   await expect(page.getByText("Task created after backup", { exact: true })).toHaveCount(0);
+});
+
+test("a lost restore reply requires a restart without announcing success", async ({
+  page,
+  request,
+}) => {
+  await wireNativeBoundary(page);
+  const backup = await request.get(`${server.baseUrl}/api/v1/backup`, { headers: auth() });
+  expect(backup.ok()).toBe(true);
+  await page.route("**/api/v1/backup/restore", async (route) => {
+    // Let the disposable owner commit the restore, then lose only the reply.
+    const restored = await route.fetch();
+    expect(restored.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await page.goto(`${server.baseUrl}/#/settings/data`);
+  const fileChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Restore a backup…" }).click();
+  await (
+    await fileChooser
+  ).setFiles({
+    name: "original.junban-backup",
+    mimeType: "application/octet-stream",
+    buffer: await backup.body(),
+  });
+  await page.getByRole("button", { name: "Replace tasks and settings", exact: true }).click();
+  const gate = page.getByRole("main");
+  await expect(gate.getByRole("button", { name: "Restart Junban", exact: true })).toBeVisible();
+  await expect(gate).toContainText(/couldn.t confirm/i);
+  await expect(gate).not.toContainText(/backup was restored|restore complete/i);
+  expect(await commands(page, "desktop_restart")).toHaveLength(0);
 });
 
 test("the desktop titlebar follows the theme and reads window state from named native controls", async ({

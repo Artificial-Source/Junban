@@ -25,9 +25,9 @@ use tower::ServiceExt;
 use super::{
     HOST, TEST_CONTEXT_SEQUENCE, TOKEN, TestContext, authenticated, bearer,
     create_automation_via_api, create_task_payload, default_voice_config, json, operation_header,
-    request, response_bytes,
+    read_sse_chunk, reopen_test_context, request, response_bytes, task_id_from,
 };
-use crate::routes::recovery::restore_failure_after_quiescence;
+use crate::routes::recovery::{BackupValidationCheckpoint, restore_failure_after_quiescence};
 use crate::{
     MAX_BODY_BYTES, RecoveryRestoreCheckpoint, RecoveryRestoreStage, RecoveryState, RequestId,
     recovery_router,
@@ -57,12 +57,249 @@ impl Stream for HeldBodyStream {
     }
 }
 
+const VALIDATE: &str = "/api/v1/backup/validate";
+
+fn validation_upload(body: Body) -> axum::http::Request<Body> {
+    authenticated(Method::POST, VALIDATE)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(body)
+        .unwrap()
+}
+
+async fn download_backup(context: &TestContext) -> Vec<u8> {
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/backup")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response_bytes(response).await
+}
+
 #[tokio::test]
-async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
+async fn backup_validate_keeps_the_live_profile_and_stream_unchanged() {
+    let donor = TestContext::new();
+    let source = create_task_payload(&donor, json!({ "title": "In the backup only" })).await;
+    let backup = download_backup(&donor).await;
+
+    let target = TestContext::new();
+    let sentinel = create_task_payload(&target, json!({ "title": "Keep this live task" })).await;
+    #[cfg(feature = "plugin-sdk")]
+    let (plugin_policy, runtime) = {
+        let changed = target
+            .request(
+                operation_header(authenticated(
+                    Method::PUT,
+                    "/api/v1/plugins/community-policy",
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"enabled":true}"#))
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(changed.status(), StatusCode::OK);
+        (
+            json(
+                target
+                    .request(
+                        authenticated(Method::GET, "/api/v1/plugins/community-policy")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await,
+            )
+            .await,
+            target.state.plugin_runtime.snapshot().await.unwrap(),
+        )
+    };
+    let get = |path: &str| {
+        authenticated(Method::GET, path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let sync_before = json(target.request(get("/api/v1/sync-state")).await).await;
+    let recovery_before = json(target.request(get("/api/v1/recovery/status")).await).await;
+    let maintenance_before = json(target.request(get("/api/v1/maintenance/status")).await).await;
+    let sentinel_path = format!("/api/v1/tasks/{}", task_id_from(&sentinel));
+    let source_path = format!("/api/v1/tasks/{}", task_id_from(&source));
+    let sentinel_before = json(target.request(get(&sentinel_path)).await).await;
+
+    let cursor = sync_before["revision"].as_u64().unwrap();
+    let stream = target.request(get(&target.event_uri(cursor).await)).await;
+    assert_eq!(stream.status(), StatusCode::OK);
+    let mut stream = stream.into_body();
+    target.wait_until_forwarders(1).await;
+
+    let checked = target.request(validation_upload(Body::from(backup))).await;
+    assert_eq!(checked.status(), StatusCode::NO_CONTENT);
+    assert!(response_bytes(checked).await.is_empty());
+    assert_eq!(staged_file_count(&target.directory.join("profile")), 0);
+    assert_eq!(
+        json(target.request(get("/api/v1/sync-state")).await).await,
+        sync_before
+    );
+    assert_eq!(
+        json(target.request(get("/api/v1/recovery/status")).await).await,
+        recovery_before
+    );
+    assert_eq!(
+        json(target.request(get("/api/v1/maintenance/status")).await).await,
+        maintenance_before
+    );
+    assert_eq!(
+        json(target.request(get(&sentinel_path)).await).await,
+        sentinel_before
+    );
+    assert_eq!(
+        target.request(get(&source_path)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    #[cfg(feature = "plugin-sdk")]
+    {
+        assert_eq!(
+            json(
+                target
+                    .request(get("/api/v1/plugins/community-policy"))
+                    .await,
+            )
+            .await,
+            plugin_policy,
+        );
+        assert_eq!(
+            target.state.plugin_runtime.snapshot().await.unwrap(),
+            runtime
+        );
+    }
+
+    create_task_payload(&target, json!({ "title": "Delivered on the same stream" })).await;
+    let frame = read_sse_chunk(&mut stream, Duration::from_secs(2)).await;
+    assert!(frame.contains("Delivered on the same stream"), "{frame}");
+    assert!(frame.contains(&format!("id: {}", cursor + 1)), "{frame}");
+    drop(stream);
+    target.wait_until_forwarders(0).await;
+}
+
+#[tokio::test]
+async fn backup_validate_requires_operator_octet_stream_and_normal_admission() {
     let context = TestContext::new();
+    let (_, scoped, _) = create_automation_via_api(&context, &["read", "write", "data"]).await;
+    for (request, status, code) in [
+        (
+            request(Method::POST, VALIDATE).body(Body::empty()).unwrap(),
+            StatusCode::UNAUTHORIZED,
+            "authentication_required",
+        ),
+        (
+            bearer(Method::POST, VALIDATE, &scoped)
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::empty())
+                .unwrap(),
+            StatusCode::FORBIDDEN,
+            "operator_required",
+        ),
+        (
+            authenticated(Method::POST, VALIDATE)
+                .body(Body::empty())
+                .unwrap(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        (
+            authenticated(Method::POST, VALIDATE)
+                .header(header::CONTENT_TYPE, "multipart/form-data; boundary=junban")
+                .body(Body::empty())
+                .unwrap(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        (
+            authenticated(Method::POST, VALIDATE)
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header(
+                    header::CONTENT_LENGTH,
+                    (crate::MAX_BACKUP_BODY_BYTES + 1).to_string(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+        ),
+    ] {
+        let response = context.request(request).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(json(response).await["error"]["code"], code);
+        assert_eq!(staged_file_count(&context.directory.join("profile")), 0);
+    }
+
+    assert!(context.state.maintenance().enter_maintenance());
+    let response = context.request(validation_upload(Body::empty())).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json(response).await["error"]["code"], "maintenance_mode");
+
+    let owner = RecoveryOwner::open(context.directory.join("recovery")).unwrap();
+    let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
+    let response = recovery_router(state, context.directory.join("web"))
+        .oneshot(validation_upload(Body::empty()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json(response).await["error"]["code"], "recovery_mode");
+}
+
+#[tokio::test]
+async fn backup_validate_cancelled_response_keeps_slot_until_candidate_cleanup() {
+    let context = TestContext::new();
+    let profile_dir = context.directory.join("profile");
+    let backup = Bytes::from(download_backup(&context).await);
+    let checkpoint = BackupValidationCheckpoint::default();
+    let mut upload = validation_upload(Body::from(backup.clone()));
+    upload.extensions_mut().insert(checkpoint.clone());
+    let waiter = tokio::spawn(context.app.clone().oneshot(upload));
+    tokio::time::timeout(Duration::from_secs(2), checkpoint.reached.notified())
+        .await
+        .expect("backup validation worker must own a prepared candidate");
+    assert_eq!(staged_file_count(&profile_dir), 1);
+
+    waiter.abort();
+    assert!(matches!(waiter.await, Err(error) if error.is_cancelled()));
+    let response = context
+        .request(validation_upload(Body::from(backup.clone())))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "staged_artifact_conflict"
+    );
+    assert_eq!(staged_file_count(&profile_dir), 1);
+    assert!(context.state.maintenance().is_normal());
+
+    checkpoint.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let response = context
+                .request(validation_upload(Body::from(backup.clone())))
+                .await;
+            if response.status() == StatusCode::NO_CONTENT {
+                break;
+            }
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancelled response must not strand the artifact slot");
+    assert_eq!(staged_file_count(&profile_dir), 0);
+}
+
+#[tokio::test]
+async fn large_backup_checks_without_cutover_and_restores_on_a_separate_profile() {
+    let donor = TestContext::new();
+    let original = create_task_payload(&donor, json!({ "title": "Backed-up task" })).await;
     for index in 0..64 {
         create_task_payload(
-            &context,
+            &donor,
             json!({
                 "title": format!("backup task {index}"),
                 "description": "x".repeat(10_000),
@@ -70,18 +307,35 @@ async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
         )
         .await;
     }
-    let backup_response = context
-        .request(
-            authenticated(Method::GET, "/api/v1/backup")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-    assert_eq!(backup_response.status(), StatusCode::OK);
-    let backup = response_bytes(backup_response).await;
+    let backup = download_backup(&donor).await;
     assert!(backup.len() > MAX_BODY_BYTES);
 
-    let restored = context
+    let backup = Bytes::from(backup);
+    let mut target = TestContext::new();
+    let sentinel = create_task_payload(&target, json!({ "title": "Keep until restore" })).await;
+    let original_path = format!("/api/v1/tasks/{}", task_id_from(&original));
+    let sentinel_path = format!("/api/v1/tasks/{}", task_id_from(&sentinel));
+    let get = |path: &str| {
+        authenticated(Method::GET, path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let before = target.state.service.get_sync_state().await.unwrap();
+    let checked = target
+        .request(validation_upload(Body::from(backup.clone())))
+        .await;
+    assert_eq!(checked.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        target.request(get(&sentinel_path)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        target.request(get(&original_path)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(target.state.service.get_sync_state().await.unwrap(), before);
+
+    let restored = target
         .request(
             authenticated(Method::POST, "/api/v1/backup/restore")
                 .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -90,7 +344,31 @@ async fn generated_backup_restore_streams_above_the_ordinary_body_ceiling() {
         )
         .await;
     assert_eq!(restored.status(), StatusCode::OK);
-    assert!(context.state.maintenance().restart_required());
+    assert_eq!(json(restored).await, json!({ "restart_required": true }));
+    assert_eq!(staged_file_count(&target.directory.join("profile")), 0);
+    assert_eq!(
+        target.request(get(&original_path)).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let directory = target.directory.clone();
+    target.preserve_directory = true;
+    drop(target);
+    let reopened = reopen_test_context(directory);
+    let after = reopened.state.service.get_sync_state().await.unwrap();
+    assert_ne!(after.event_epoch, before.event_epoch);
+    assert_eq!(
+        reopened.request(get(&original_path)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        reopened.request(get(&sentinel_path)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        donor.request(get(&original_path)).await.status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -118,6 +396,7 @@ async fn held_download_rejects_other_staged_operations_without_creating_files() 
         authenticated(Method::POST, "/api/v1/backup/restore")
             .body(Body::from("must-not-be-staged"))
             .unwrap(),
+        validation_upload(Body::from("must-not-be-staged")),
     ] {
         let response = context.request(request).await;
         assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -143,6 +422,59 @@ async fn held_download_rejects_other_staged_operations_without_creating_files() 
 }
 
 #[tokio::test]
+async fn backup_validate_disconnected_upload_releases_staging() {
+    use tokio::{
+        io::AsyncWriteExt,
+        net::{TcpListener, TcpStream},
+    };
+    use tokio_util::sync::CancellationToken;
+
+    let context = TestContext::new();
+    let profile = context.directory.join("profile");
+    let backup = download_backup(&context).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let stop = CancellationToken::new();
+    let listener = tokio::spawn(crate::serve_http(
+        listener,
+        context.app.clone(),
+        stop.clone(),
+        |socket| std::future::ready(Ok(socket)),
+    ));
+    client.write_all(format!(
+        "POST {VALIDATE} HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\nJNBK",
+        backup.len()
+    ).as_bytes()).await.unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while staged_file_count(&profile) != 1 {
+        assert!(Instant::now() < deadline, "upload never entered staging");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let response = context
+        .request(validation_upload(Body::from(backup.clone())))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    drop(client);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while staged_file_count(&profile) != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "disconnected upload was not cleaned up"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.cancel();
+    listener.await.unwrap().unwrap();
+    let valid = context.request(validation_upload(Body::from(backup))).await;
+    assert_eq!(valid.status(), StatusCode::NO_CONTENT);
+    assert_eq!(staged_file_count(&profile), 0);
+}
+
+#[tokio::test]
 async fn held_restore_upload_rejects_staged_operations_and_cleans_up_on_cancel() {
     let context = TestContext::new();
     let profile_dir = context.directory.join("profile");
@@ -162,7 +494,7 @@ async fn held_restore_upload_rejects_staged_operations_and_cleans_up_on_cancel()
 
     let deadline = Instant::now() + Duration::from_secs(1);
     while staged_file_count(&profile_dir) != 1 {
-        assert!(Instant::now() < deadline, "restore upload was not staged");
+        assert!(Instant::now() < deadline, "backup upload was not staged");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let response = context
@@ -690,6 +1022,7 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
     let mut bad_magic = backup.clone();
     bad_magic[0] ^= 0xff;
     let mut bad_version = backup.clone();
+    let truncated = backup[..backup.len() - 1].to_vec();
     bad_version[4..6].copy_from_slice(&99_u16.to_le_bytes());
     let mut bad_hash = backup.clone();
     *bad_hash.last_mut().unwrap() ^= 0xff;
@@ -719,25 +1052,36 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
         hostile_rows.push(frame_backup_envelope(&hostile_manifest, &hostile_payload).unwrap());
     }
 
-    let mut candidates = vec![bad_magic, bad_version, bad_hash];
+    let mut candidates = vec![Vec::new(), bad_magic, truncated, bad_version, bad_hash];
     candidates.extend(hostile_rows);
-    for candidate in candidates {
-        let response = context
-            .request(
-                authenticated(Method::POST, "/api/v1/backup/restore")
-                    .header(header::CONTENT_TYPE, "application/octet-stream")
-                    .body(Body::from(candidate))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(context.state.maintenance().is_normal());
-        assert_eq!(
-            context.state.service.get_sync_state().await.unwrap(),
-            sync_before,
-            "invalid preflight must not rotate the live epoch or revision"
-        );
-        context.wait_until_forwarders(1).await;
+    for (case, candidate) in candidates.into_iter().map(Bytes::from).enumerate() {
+        for path in [VALIDATE, "/api/v1/backup/restore"] {
+            let response = context
+                .request(
+                    authenticated(Method::POST, path)
+                        .header(header::CONTENT_TYPE, "application/octet-stream")
+                        .body(Body::from(candidate.clone()))
+                        .unwrap(),
+                )
+                .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{path} rejected fixture {case}"
+            );
+            assert_eq!(
+                staged_file_count(&context.directory.join("profile")),
+                0,
+                "{path} left staging files for rejected fixture {case}"
+            );
+            assert!(context.state.maintenance().is_normal());
+            assert_eq!(
+                context.state.service.get_sync_state().await.unwrap(),
+                sync_before,
+                "invalid preflight must not rotate the live epoch or revision"
+            );
+            context.wait_until_forwarders(1).await;
+        }
     }
 
     drop(stream);

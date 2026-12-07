@@ -4,7 +4,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use junban_app::PluginQueryRepository;
+use junban_app::{
+    BulkAction, PluginQueryRepository, Repository, SettingsPatch, TaskPatch, TemporalContext,
+};
+use junban_domain::{OperationId, RecurrenceRule, TaskDraft, TaskId, TaskTitle, WeekStart};
 use junban_plugin_sdk::{
     CallbackFence,
     private_body_types::{CatalogQuery, TaskQuery},
@@ -970,4 +973,419 @@ async fn profile_secret_file_is_created_lazily_by_first_ordinary_query() {
         .unwrap();
     assert!(page.items.is_empty());
     assert!(secret_path.exists());
+}
+
+fn completion_window(from: &str, before: &str) -> Option<CompletionWindow> {
+    Some(CompletionWindow {
+        from: from.into(),
+        before: before.into(),
+    })
+}
+
+fn assert_completion_summary(summary: CompletionSummary, expected: (&str, &str, &str, u32)) {
+    assert_eq!(
+        (
+            summary.as_of_date.as_str(),
+            summary.from.as_str(),
+            summary.before.as_str(),
+            summary.count,
+        ),
+        expected
+    );
+}
+
+fn completion_reader(directory: &TempDir) -> Connection {
+    Connection::open_with_flags(
+        directory.path().join(crate::DATABASE_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap()
+}
+
+async fn create_completion_task(repo: &crate::SqliteRepository, draft: TaskDraft) -> TaskId {
+    let id = TaskId::new();
+    repo.create_task(
+        OperationId::new(),
+        id,
+        draft,
+        "2025-12-01T12:00:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    id
+}
+
+fn completion_draft(title: &str) -> TaskDraft {
+    TaskDraft::new(TaskTitle::new(title).unwrap())
+}
+
+async fn complete_at(
+    repo: &crate::SqliteRepository,
+    id: TaskId,
+    instant: &str,
+    zone: &TimeZone,
+) -> junban_app::CommittedMutation {
+    let instant = instant.parse().unwrap();
+    let temporal = TemporalContext::new(zone.to_datetime(instant).date(), zone.clone());
+    repo.complete_task(OperationId::new(), id, instant, temporal)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn completion_count_reads_preexisting_rows_through_repository_without_cursor_keys() {
+    let directory = TempDir::new();
+    {
+        // This completion predates any plugin installation or enablement.
+        let owner = crate::ProfileOwner::open(directory.path()).unwrap();
+        let repo = owner.repository();
+        let id = create_completion_task(&repo, completion_draft("Preexisting")).await;
+        complete_at(&repo, id, "2026-01-05T12:00:00Z", &TimeZone::UTC).await;
+    }
+    let owner = crate::ProfileOwner::open(directory.path()).unwrap();
+    let summary = owner
+        .repository()
+        .count_completed(completion_window("2026-01-04", "2026-01-07"))
+        .await
+        .unwrap();
+    assert_eq!(summary.count, 1);
+    assert!(
+        !directory
+            .path()
+            .join(junban_domain::AI_SECRETS_FILE)
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn completion_count_tracks_core_mutations_not_activity_or_edit_timestamps() {
+    let directory = TempDir::new();
+    let owner = crate::ProfileOwner::open(directory.path()).unwrap();
+    let repo = owner.repository();
+    let reader = completion_reader(&directory);
+    let zone = TimeZone::UTC;
+    let now = "2026-01-15T12:00:00Z".parse().unwrap();
+    let count = |from, before| {
+        count_completed_at(&reader, completion_window(from, before), now, &zone)
+            .unwrap()
+            .count
+    };
+    let week = || count("2026-01-04", "2026-01-11");
+    let next_week = || count("2026-01-11", "2026-01-18");
+
+    let earlier = create_completion_task(&repo, completion_draft("Prior week")).await;
+    complete_at(&repo, earlier, "2026-01-02T12:00:00Z", &zone).await;
+    let direct = create_completion_task(&repo, completion_draft("Direct")).await;
+    complete_at(&repo, direct, "2026-01-05T12:00:00Z", &zone).await;
+    assert_eq!(week(), 1);
+    assert_eq!(count("2025-12-28", "2026-01-04"), 1);
+
+    let parent = create_completion_task(&repo, completion_draft("Parent")).await;
+    let mut child = completion_draft("Child");
+    child.parent_id = Some(parent);
+    let child = create_completion_task(&repo, child).await;
+    let mut cancelled = completion_draft("Cancelled child");
+    cancelled.parent_id = Some(parent);
+    let cancelled = create_completion_task(&repo, cancelled).await;
+    repo.cancel_task(
+        OperationId::new(),
+        cancelled,
+        "2026-01-06T10:00:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let cascade = complete_at(&repo, parent, "2026-01-06T12:00:00Z", &zone).await;
+    assert!(cascade.event.affected.task_ids.contains(&child));
+    assert_eq!(week(), 3);
+
+    let first = create_completion_task(&repo, completion_draft("Bulk 1")).await;
+    let second = create_completion_task(&repo, completion_draft("Bulk 2")).await;
+    let bulk = OperationId::new();
+    let bulk_instant: Timestamp = "2026-01-07T12:00:00Z".parse().unwrap();
+    repo.bulk_tasks(
+        bulk,
+        vec![first, second],
+        BulkAction::Complete,
+        bulk_instant,
+        TemporalContext::new(zone.to_datetime(bulk_instant).date(), zone.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(week(), 5);
+
+    let mut recurring = completion_draft("Repeats");
+    recurring.recurrence_rule = Some(RecurrenceRule::new("daily").unwrap());
+    recurring.due_date = Some("2026-01-08".parse().unwrap());
+    let source = create_completion_task(&repo, recurring).await;
+    let completion = complete_at(&repo, source, "2026-01-08T12:00:00Z", &zone).await;
+    let successor = completion
+        .event
+        .affected
+        .task_ids
+        .iter()
+        .copied()
+        .find(|id| *id != source)
+        .unwrap();
+    let successor = repo.get_task(successor).await.unwrap();
+    assert_eq!(successor.recurrence_source_id, Some(source));
+    assert_eq!(successor.status, junban_domain::TaskStatus::Pending);
+    assert_eq!(week(), 6);
+
+    let edited_at = "2026-01-12T10:00:00Z".parse().unwrap();
+    repo.patch_task(
+        OperationId::new(),
+        direct,
+        TaskPatch {
+            title: Some(TaskTitle::new("Edited later").unwrap()),
+            ..TaskPatch::default()
+        },
+        edited_at,
+    )
+    .await
+    .unwrap();
+    let edited = repo.get_task(direct).await.unwrap();
+    assert_eq!(edited.updated_at, edited_at);
+    assert_eq!(
+        edited.completed_at,
+        Some("2026-01-05T12:00:00Z".parse().unwrap())
+    );
+    assert_eq!(week(), 6);
+    assert_eq!(next_week(), 0);
+
+    let undo = OperationId::new();
+    repo.undo(bulk, undo, "2026-01-12T12:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(week(), 4);
+    repo.undo(
+        undo,
+        OperationId::new(),
+        "2026-01-13T12:00:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.get_task(first).await.unwrap().completed_at,
+        Some(bulk_instant)
+    );
+    assert_eq!(week(), 6);
+    assert_eq!(next_week(), 0);
+
+    let uncompleted_at = "2026-01-14T10:00:00Z".parse().unwrap();
+    repo.uncomplete_task(
+        OperationId::new(),
+        earlier,
+        uncompleted_at,
+        TemporalContext::new(zone.to_datetime(uncompleted_at).date(), zone.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(count("2025-12-28", "2026-01-04"), 0);
+    complete_at(&repo, earlier, "2026-01-14T12:00:00Z", &zone).await;
+    assert_eq!(count("2025-12-28", "2026-01-04"), 0);
+    assert_eq!(next_week(), 1);
+    repo.delete_task(OperationId::new(), earlier, now)
+        .await
+        .unwrap();
+    assert_eq!(next_week(), 0);
+}
+
+#[tokio::test]
+async fn completion_count_uses_owner_week_and_civil_midnights_across_dst_and_years() {
+    let directory = TempDir::new();
+    let owner = crate::ProfileOwner::open(directory.path()).unwrap();
+    let repo = owner.repository();
+    let reader = completion_reader(&directory);
+    let zone = TimeZone::get("America/New_York").unwrap();
+    for (title, instant) in [
+        ("Before spring day", "2026-03-08T04:59:59.999999999Z"),
+        ("Spring start", "2026-03-08T05:00:00Z"),
+        (
+            "Last instant of 23-hour day",
+            "2026-03-09T03:59:59.999999999Z",
+        ),
+        ("Spring exclusive end", "2026-03-09T04:00:00Z"),
+        ("Before fall day", "2026-11-01T03:59:59.999999999Z"),
+        ("Fall repeated first hour", "2026-11-01T05:30:00Z"),
+        ("Fall repeated second hour", "2026-11-01T06:30:00Z"),
+        (
+            "Last instant of 25-hour day",
+            "2026-11-02T04:59:59.999999999Z",
+        ),
+        ("Fall exclusive end", "2026-11-02T05:00:00Z"),
+        (
+            "Before year rollover week",
+            "2026-12-27T04:59:59.999999999Z",
+        ),
+        ("Year rollover week start", "2026-12-27T05:00:00Z"),
+    ] {
+        let id = create_completion_task(&repo, completion_draft(title)).await;
+        complete_at(&repo, id, instant, &zone).await;
+    }
+    let summary = |window, now: &str| {
+        count_completed_at(&reader, window, now.parse().unwrap(), &zone).unwrap()
+    };
+    assert_completion_summary(
+        summary(
+            completion_window("2026-03-08", "2026-03-09"),
+            "2026-03-16T03:30:00Z",
+        ),
+        ("2026-03-15", "2026-03-08", "2026-03-09", 2),
+    );
+    assert_eq!(
+        summary(
+            completion_window("2026-03-06", "2026-03-11"),
+            "2026-03-16T03:30:00Z"
+        )
+        .daily,
+        [0, 1, 2, 1, 0]
+    );
+    assert_completion_summary(
+        summary(
+            completion_window("2026-11-01", "2026-11-02"),
+            "2026-11-02T05:00:00Z",
+        ),
+        ("2026-11-02", "2026-11-01", "2026-11-02", 3),
+    );
+    assert_completion_summary(
+        summary(None, "2027-01-01T00:15:00Z"),
+        ("2026-12-31", "2026-12-27", "2027-01-03", 1),
+    );
+    assert_completion_summary(
+        summary(None, "2026-03-16T03:30:00Z"),
+        ("2026-03-15", "2026-03-15", "2026-03-22", 0),
+    );
+    let mut date_time = repo.get_settings().await.unwrap().date_time;
+    date_time.week_start = WeekStart::Monday;
+    repo.patch_settings(
+        OperationId::new(),
+        SettingsPatch {
+            date_time: Some(date_time),
+            ..SettingsPatch::default()
+        },
+        "2026-03-16T03:30:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_completion_summary(
+        summary(None, "2026-03-16T03:30:00Z"),
+        ("2026-03-15", "2026-03-09", "2026-03-16", 1),
+    );
+}
+
+#[test]
+fn completion_count_validates_canonical_dates_and_half_open_window_length() {
+    let fixture = Fixture::new();
+    let now = "2026-03-01T12:00:00Z".parse().unwrap();
+    let count = |from, before| {
+        count_completed_at(
+            &fixture.connection,
+            completion_window(from, before),
+            now,
+            &TimeZone::UTC,
+        )
+    };
+    for (from, before) in [
+        ("", "2026-03-01"),
+        ("2026-2-01", "2026-03-01"),
+        ("20260201", "2026-03-01"),
+        ("2026-02-29", "2026-03-01"),
+        ("2026-02-01", "2026-03-01T00:00:00Z"),
+        ("2026-03-01", "2026-03-01"),
+        ("2026-03-02", "2026-03-01"),
+        ("2026-01-31", "2026-03-04"),
+    ] {
+        assert_eq!(
+            count(from, before).unwrap_err(),
+            PluginQueryError::InvalidInput
+        );
+    }
+    for (from, before) in [
+        ("2026-01-31", "2026-03-03"),
+        ("2024-02-29", "2024-03-01"),
+        ("9999-12-30", "9999-12-31"),
+    ] {
+        assert_completion_summary(
+            count(from, before).unwrap(),
+            ("2026-03-01", from, before, 0),
+        );
+    }
+}
+
+#[test]
+fn completion_count_seeks_completed_rows_and_refuses_over_budget_even_without_matches() {
+    let fixture = Fixture::new();
+    let plan: String = fixture
+        .connection
+        .query_row(
+            &format!("EXPLAIN QUERY PLAN {COMPLETION_QUERY_SQL}"),
+            [COMPLETION_QUERY_LIMIT],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        plan.starts_with("SEARCH tasks USING INDEX idx_tasks_status"),
+        "{plan}"
+    );
+    fixture
+        .connection
+        .execute(
+            "WITH RECURSIVE seed(n) AS (
+                VALUES (1) UNION ALL SELECT n + 1 FROM seed WHERE n < ?1
+             )
+             INSERT INTO tasks(id,title,status,completed_at,created_at,updated_at,revision)
+             SELECT printf('10000000-0000-4000-8000-%012x', n),'Past','completed',
+                    '2026-01-15T12:00:00Z','2026-01-01T12:00:00Z','2026-01-15T12:00:00Z',1
+             FROM seed",
+            [COMPLETION_QUERY_LIMIT - 1],
+        )
+        .unwrap();
+    let count = |from, before| {
+        count_completed_at(
+            &fixture.connection,
+            completion_window(from, before),
+            "2026-03-01T12:00:00Z".parse().unwrap(),
+            &TimeZone::UTC,
+        )
+    };
+    assert_eq!(count("2026-01-15", "2026-01-16").unwrap().count, 20_000);
+    assert_eq!(count("2026-03-01", "2026-03-02").unwrap().count, 0);
+    fixture.insert_task(&TaskSeed {
+        status: "completed",
+        ..basic_task("00000000-0000-0000-0000-000000000001")
+    });
+    assert_eq!(
+        count("2026-03-01", "2026-03-02").unwrap_err(),
+        PluginQueryError::OperationTooLarge
+    );
+}
+
+#[test]
+fn completion_count_fails_closed_on_invalid_persisted_completion() {
+    let fixture = Fixture::new();
+    fixture.insert_task(&TaskSeed {
+        status: "completed",
+        ..basic_task("00000000-0000-0000-0000-000000000001")
+    });
+    fixture.insert_task(&TaskSeed {
+        status: "completed",
+        ..basic_task("00000000-0000-0000-0000-000000000002")
+    });
+    fixture
+        .connection
+        .execute(
+            "UPDATE tasks SET completed_at = 'invalid' WHERE id = '00000000-0000-0000-0000-000000000002'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        count_completed_at(
+            &fixture.connection,
+            completion_window("2026-01-01", "2026-01-31"),
+            "2026-01-15T12:00:00Z".parse().unwrap(),
+            &TimeZone::UTC,
+        )
+        .unwrap_err(),
+        PluginQueryError::Unavailable
+    );
 }

@@ -32,6 +32,16 @@ async function authenticate(page: Page): Promise<void> {
   await page.waitForSelector("h1", { timeout: 5000 });
 }
 
+const connectionInstruction = "Open the connection link from the person running Junban.";
+const taskEntry = (page: Page) =>
+  page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
+
+async function addPlainTask(page: Page, title: string) {
+  const entry = taskEntry(page);
+  await entry.fill(title);
+  await entry.press("Enter");
+}
+
 test("fragment token is saved, URL token parts are scrubbed, and reload stays authenticated", async ({
   page,
 }) => {
@@ -64,7 +74,7 @@ test("rejects malformed and query-only tokens while immediately scrubbing URL to
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/today?view=compact&access_token=ignored${fragment}`);
 
-    await expect(page.getByText("No access token found")).toBeVisible();
+    await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
     expect(page.url()).toContain("?view=compact");
     expect(page.url()).not.toContain("access_token");
     expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token"))).toBeNull();
@@ -75,20 +85,20 @@ test("rejects malformed and query-only tokens while immediately scrubbing URL to
 test("no-token state shows connection screen", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
   // Should show the connection screen, not the app
-  await expect(page.locator("text=No access token found")).toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
   // Should not show the app shell (no task input)
-  await expect(page.getByPlaceholder("Add a task for today...")).not.toBeVisible();
+  await expect(taskEntry(page)).not.toBeVisible();
 });
 
 test("same-page connection fragment authenticates without a forced reload", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
-  await expect(page.getByText("No access token found")).toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
 
   await page.evaluate((token) => {
     window.location.hash = `access_token=${encodeURIComponent(token)}`;
   }, server.token);
 
-  await expect(page.getByPlaceholder("Add a task for today...")).toBeVisible();
+  await expect(taskEntry(page)).toBeVisible();
   expect(page.url()).not.toContain("access_token");
   expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token"))).toBe(
     server.token,
@@ -99,8 +109,7 @@ test("authenticated CRUD: create, edit, complete, uncomplete, delete", async ({ 
   await authenticate(page);
 
   // Create a task
-  await page.getByPlaceholder("Add a task for today...").fill("E2E test task");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "E2E test task");
   await expect(page.getByText("E2E test task")).toBeVisible({ timeout: 5000 });
 
   // Open the task detail panel
@@ -146,8 +155,7 @@ test("nullable due-date clearing", async ({ page }) => {
   await authenticate(page);
 
   // Create a task with a due date (it gets today's date by default from Today view)
-  await page.getByPlaceholder("Add a task for today...").fill("Due date clear test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Due date clear test");
   await expect(page.getByText("Due date clear test")).toBeVisible({ timeout: 5000 });
 
   // Open detail panel and clear due date
@@ -177,8 +185,7 @@ test("completion reversal works", async ({ page }) => {
   await authenticate(page);
 
   // Create a task
-  await page.getByPlaceholder("Add a task for today...").fill("Reversal test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Reversal test");
   await expect(page.getByText("Reversal test")).toBeVisible({ timeout: 5000 });
 
   // Open detail panel to complete (detail panel stays open after toggle)
@@ -252,7 +259,7 @@ test("idempotent transport retry: same operation ID does not duplicate", async (
 test("unauthorized API calls return 401", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
   // No token — should show connection screen
-  await expect(page.locator("text=No access token found")).toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
 
   // Direct API call without auth should fail
   const response = await page.evaluate(async (url) => {
@@ -294,12 +301,7 @@ test("cross-tab SSE convergence covers create, update, completion reversal, and 
   await page1.waitForSelector("h1");
   await page2.waitForSelector("h1");
 
-  await page1
-    .getByPlaceholder('Add a task... (e.g., "buy milk tomorrow p1 #groceries")')
-    .fill("Cross-tab convergence test");
-  await page1
-    .getByPlaceholder('Add a task... (e.g., "buy milk tomorrow p1 #groceries")')
-    .press("Enter");
+  await addPlainTask(page1, "Cross-tab convergence test");
   await expect(page2.getByText("Cross-tab convergence test")).toBeVisible({ timeout: 10000 });
 
   await page1.getByRole("button", { name: "Edit task: Cross-tab convergence test" }).click();
@@ -338,8 +340,7 @@ test("optimized server restart retains task state for an authenticated reload", 
   page,
 }) => {
   await authenticate(page);
-  await page.getByPlaceholder("Add a task for today...").fill("Restart persistence test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Restart persistence test");
   await expect(page.getByText("Restart persistence test")).toBeVisible();
 
   await server.restart();
@@ -475,7 +476,7 @@ test("board move control is keyboard-operable across sections (P2-FE-008)", asyn
 
 test("templates are owned and created from Settings (P4-UI-004)", async ({ page }) => {
   await authenticate(page);
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();
   await settings.getByRole("button", { name: /Templates/ }).click();
@@ -491,12 +492,11 @@ test("templates are owned and created from Settings (P4-UI-004)", async ({ page 
 
 test("confirmed density changes task-row spacing (P4-UI-R1)", async ({ page }) => {
   await authenticate(page);
-  await page.getByPlaceholder("Add a task for today...").fill("Density test task");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Density test task");
   const row = page.locator("[data-density-row]").first();
   await expect(row).toBeVisible();
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /Appearance/ }).click();
 
@@ -678,7 +678,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
 
   // Plan My Day
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const plan = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
   await expect(plan).toBeVisible();
   await expect(plan.getByText("Review Overdue")).toBeVisible();
@@ -691,7 +691,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(plan).toBeHidden();
 
   // End of Day
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const eod = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
   await expect(eod).toBeVisible();
   await expect(eod.getByText("Today's Wins")).toBeVisible();
@@ -700,7 +700,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(eod).toBeHidden();
 
   // Weekly Review
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   const weekly = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
   await expect(weekly).toBeVisible();
   await expect(page.locator('[data-testid="summary-stats"]')).toBeVisible();

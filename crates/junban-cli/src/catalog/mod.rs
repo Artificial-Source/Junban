@@ -36,6 +36,9 @@ const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "health",
     "events",
     "reminder_events",
+    // UI-only backup rehearsal and recurrence projection.
+    "validate_backup",
+    "preview_task_recurrence",
     // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
     "get_principal",
     // Reminder delivery control plane (operator process ownership, not user automation).
@@ -355,6 +358,9 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
 
         let mut input_schema = openapi::build_input_schema(&doc, operation, meta.wrapper)?;
         wrappers::apply_wrapper_to_schema(&mut input_schema, meta.wrapper, meta.confirm_value)?;
+        if let Some(examples) = input_examples(operation_id) {
+            input_schema["examples"] = examples;
+        }
         if !matches!(input_schema.get("type"), Some(Value::String(kind)) if kind == "object") {
             return Err(format!(
                 "tool input schema for '{operation_id}' must be a JSON object schema"
@@ -443,6 +449,33 @@ fn leak_str_slice(values: Vec<String>) -> &'static [&'static str] {
     Box::leak(leaked.into_boxed_slice())
 }
 
+/// Examples use the flattened automation inputs, not HTTP paths or request bodies alone.
+fn input_examples(operation_id: &str) -> Option<Value> {
+    const TASK_ID: &str = "00000000-0000-4000-8000-000000000001";
+    Some(match operation_id {
+        "list_tasks" => json!([
+            {"status": "pending", "due_on": "2030-01-15"},
+            {"status": "pending", "overdue": true}
+        ]),
+        "create_task" => json!([{
+            "title": "Water the office plants",
+            "due_date": "2030-01-14",
+            "recurrence_rule": "every 2 weeks"
+        }]),
+        "bulk_tasks" => json!([{
+            "task_ids": [TASK_ID],
+            "action": {"type": "schedule", "schedule": {"due_date": "2030-01-16"}}
+        }]),
+        "create_project" => json!([{"name": "Finance", "color": "#2D6A4F"}]),
+        "create_tag" => json!([{"name": "tax", "color": "#2D6A4F"}]),
+        "reschedule_reminder" => json!([{
+            "task_id": TASK_ID, "remind_at": "2030-01-16T10:00:00Z"
+        }]),
+        "list_time_slots" => json!([{"date": "2030-01-15"}]),
+        _ => return None,
+    })
+}
+
 struct InventoryMeta {
     description: &'static str,
     kind: ToolKind,
@@ -506,18 +539,32 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
 
     Some(match operation_id {
         // Tasks
-        "list_tasks" => read("List tasks with optional view, filters, sort, and cursor"),
-        "get_task" => read("Get one task by exact ID"),
-        "create_task" => mutation("Create a task", false, false),
-        "patch_task" => mutation("Patch a task by exact ID", false, false),
-        "complete_task" => mutation_no_body("Mark a task complete", false, false),
+        "list_tasks" => read(
+            "List or search tasks. Today includes pending tasks due on or before the owner's civil date (as_of_date). For just one due date, use due_on; use overdue:true for pending tasks due before today. Status accepts pending, completed, cancelled, or a comma-separated combination; omitted adds no filter beyond the view. Resolve exact task IDs from the results. Pass next_cursor as cursor with the same filters and sort until it is absent or null; gather all matching IDs before mutating.",
+        ),
+        "get_task" => read("Get one task by exact UUID from a prior task read."),
+        "create_task" => mutation(
+            "Create a task, optionally starting on a first due_date (YYYY-MM-DD). For a relative date such as next Monday, use the owner's as_of_date from list_tasks or junban://today to calculate it. For repeats use Junban recurrence_rule strings such as weekly, weekdays, or every 2 weeks, not iCalendar RRULE.",
+            false,
+            false,
+        ),
+        "patch_task" => mutation(
+            "Edit fields on one task by exact UUID. If provided, tag_ids replaces the full set; to add or remove tags without replacing other tags, use the tag action of bulk_tasks.",
+            false,
+            false,
+        ),
+        "complete_task" => mutation_no_body(
+            "Complete a task and its pending subtasks. Completing a recurring task can also create its next occurrence.",
+            false,
+            false,
+        ),
         "uncomplete_task" => {
             mutation_no_body("Reverse a task completion when possible", false, false)
         }
         "cancel_task" => mutation_no_body("Cancel a task", false, false),
         "reopen_task" => mutation_no_body("Reopen a cancelled task", false, false),
         "delete_task" => InventoryMeta {
-            description: "Delete a task by exact ID",
+            description: "Delete the task with this exact ID and all its subtasks, including their associated task data. Inspect the subtree before confirming.",
             kind: Mut,
             timeout_class: Mutation,
             destructive: true,
@@ -529,13 +576,13 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             confirm_value: Some("delete"),
         },
         "move_task" => mutation(
-            "Move a task to another project, section, or parent",
+            "Move a task to another project, section, or parent. Look up exact task and destination UUIDs first.",
             false,
             false,
         ),
         "reorder_tasks" => mutation("Reorder tasks within a scope", false, false),
         "bulk_tasks" => InventoryMeta {
-            description: "Apply one bulk action to many tasks",
+            description: "Apply one action to up to 500 unique task UUIDs. Collect all matching IDs before writing, split into bounded batches, and verify the results. Delete also removes all subtasks of the selected tasks and requires confirm=\"delete\"; inspect their subtrees first. Complete also completes pending subtasks and can create the next occurrence of a recurring task. Use action.type=\"schedule\" with action.schedule.due_date to change due dates, not reminders. Use action.type=\"tag\" with action.change.add/remove for tag membership changes.",
             kind: Mut,
             timeout_class: Mutation,
             destructive: true,
@@ -551,8 +598,14 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         }
 
         // Organization / catalog
-        "get_catalog" => read("List projects, sections, tags, templates, and saved filters"),
-        "create_project" => mutation("Create a project", false, false),
+        "get_catalog" => read(
+            "List projects, sections, tags, templates, and saved filters. Resolve names to exact UUIDs before writing; use junban://projects or junban://tags when you only need those lists in MCP.",
+        ),
+        "create_project" => mutation(
+            "Create a project with a #RRGGBB color such as #2D6A4F.",
+            false,
+            false,
+        ),
         "patch_project" => mutation("Patch a project by exact ID", false, false),
         "delete_project" => InventoryMeta {
             description: "Delete a project by exact ID",
@@ -580,7 +633,11 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             confirm_value: Some("delete"),
             never_retry: false,
         },
-        "create_tag" => mutation("Create a tag", false, false),
+        "create_tag" => mutation(
+            "Create a tag with a #RRGGBB color such as #2D6A4F.",
+            false,
+            false,
+        ),
         "patch_tag" => mutation("Patch a tag by exact ID", false, false),
         "delete_tag" => InventoryMeta {
             description: "Delete a tag by exact ID",
@@ -662,7 +719,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
         // Reminders (user-facing only)
         "list_task_reminders" => read("List reminders for a task"),
         "reschedule_reminder" => mutation(
-            "Set a reminder for a task, or replace/snooze its existing reminder. Does not change the task's due date.",
+            "Set a reminder for a pending task, including its first reminder, or replace/snooze the existing one. Use an RFC 3339 instant with an offset or Z. Does not change the task's due date.",
             false,
             false,
         ),
@@ -708,7 +765,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             confirm_value: Some("delete"),
             ..mutation("Apply a time-block replan", true, false)
         },
-        "list_time_slots" => read("List time slots in a civil date range"),
+        "list_time_slots" => read(
+            "List time slots for one civil date (YYYY-MM-DD); omit date for the owner's today. Each slot's task_ids are in their current order.",
+        ),
         "create_time_slot" => mutation("Create a time slot", false, false),
         "patch_time_slot" => mutation("Patch a time slot by exact ID", false, false),
         "delete_time_slot" => InventoryMeta {
@@ -724,19 +783,25 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             never_retry: false,
         },
         "append_time_slot_task" => mutation("Append a task to a time slot", false, false),
-        "replace_time_slot_tasks" => mutation("Replace time-slot task membership", false, false),
+        "replace_time_slot_tasks" => mutation(
+            "Reorder all existing tasks in one slot. Send every current task UUID exactly once in task_ids. Use append_time_slot_task or remove_time_slot_task to change membership.",
+            false,
+            false,
+        ),
         "remove_time_slot_task" => mutation_no_body("Remove a task from a time slot", false, false),
 
         // Settings / sync / profile
         "get_settings" => read("Get typed application settings"),
         "patch_settings" => mutation("Patch typed application settings", false, false),
-        "get_temporal_settings" => read("Get temporal settings used by planning clocks"),
+        "get_temporal_settings" => read(
+            "Get the owner's time zone and other planning settings. For the current civil date use as_of_date from list_tasks or junban://today.",
+        ),
         "get_sync_state" => read("Get sync revision state"),
         "get_profile" => read("Get profile summary metadata"),
 
         // Data plane
         "preview_import" => InventoryMeta {
-            description: "Preview a JSON, CSV, or Markdown import without writing",
+            description: "Preview a JSON, CSV, Markdown, or Todoist JSON import without writing. Review the warnings and use content_fingerprint when applying the same content.",
             kind: Read,
             timeout_class: StagedData,
             destructive: false,
@@ -748,7 +813,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             confirm_value: None,
         },
         "apply_import" => InventoryMeta {
-            description: "Apply a previously previewed import by fingerprint",
+            description: "Apply a previously previewed import. Pass the preview's content_fingerprint as fingerprint with the exact same content bytes and format. If the file changes, preview it again.",
             kind: Mut,
             timeout_class: StagedData,
             destructive: false,

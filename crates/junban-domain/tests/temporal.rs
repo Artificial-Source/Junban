@@ -117,6 +117,98 @@ fn no_due_uses_sampled_completion_only() {
 }
 
 #[test]
+fn recurrence_preview_follows_the_real_anchor_and_proposed_schedule() {
+    use jiff::Timestamp;
+    use junban_domain::{Task, TaskTitle};
+
+    let mut task = Task::new(
+        TaskId::new(),
+        TaskTitle::new("Renew subscription").unwrap(),
+        Some(date(2026, 2, 28)),
+        Timestamp::UNIX_EPOCH,
+        1,
+    );
+    task.recurrence_rule = Some(rule("monthly"));
+    task.recurrence_anchor_day = Some(MonthlyAnchorDay::new(31).unwrap());
+    let as_of = date(2026, 6, 1);
+    let preview = |rule_name, due_date, due_time| {
+        task.preview_recurrence(rule(rule_name), due_date, due_time, as_of)
+            .unwrap()
+    };
+    assert_eq!(
+        preview("monthly", task.due_date, None).map(|next| next.due_date),
+        [date(2026, 3, 31), date(2026, 4, 30), date(2026, 5, 31)]
+    );
+    assert_eq!(
+        preview("monthly", Some(date(2026, 3, 29)), None).map(|next| next.due_date),
+        [date(2026, 4, 29), date(2026, 5, 29), date(2026, 6, 29)]
+    );
+    assert_eq!(
+        preview("weekly", None, None).map(|next| next.due_date),
+        [date(2026, 6, 8), date(2026, 6, 15), date(2026, 6, 22)]
+    );
+    assert_eq!(task.recurrence_anchor_day.unwrap().get(), 31);
+}
+
+#[test]
+fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
+    use jiff::Timestamp;
+    use junban_domain::{Task, TaskTitle};
+
+    let mut task = Task::new(
+        TaskId::new(),
+        TaskTitle::new("Annual review").unwrap(),
+        Some(date(2025, 3, 1)),
+        Timestamp::UNIX_EPOCH,
+        1,
+    );
+    task.recurrence_rule = Some(rule("yearly"));
+    task.recurrence_anchor_day = Some(MonthlyAnchorDay::new(29).unwrap());
+    let as_of = date(2026, 6, 1);
+    let leap = task
+        .preview_recurrence(rule("yearly"), task.due_date, None, as_of)
+        .unwrap();
+    assert_eq!(
+        leap.map(|next| next.due_date),
+        [date(2026, 3, 1), date(2027, 3, 1), date(2028, 2, 29)]
+    );
+
+    for (from, hour, expected) in [
+        (
+            date(2026, 3, 7),
+            2,
+            [
+                "2026-03-08T07:30:00Z",
+                "2026-03-09T06:30:00Z",
+                "2026-03-10T06:30:00Z",
+            ],
+        ),
+        (
+            date(2026, 10, 31),
+            1,
+            [
+                "2026-11-01T05:30:00Z",
+                "2026-11-02T06:30:00Z",
+                "2026-11-03T06:30:00Z",
+            ],
+        ),
+    ] {
+        let result = task
+            .preview_recurrence(
+                rule("daily"),
+                Some(from),
+                Some(timed(hour, 30, "America/New_York")),
+                as_of,
+            )
+            .unwrap();
+        assert_eq!(
+            result.map(|next| next.due_instant.unwrap().to_string()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn weekdays_matrix() {
     let cases = [
         (date(2026, 3, 2), date(2026, 3, 3)), // Mon -> Tue

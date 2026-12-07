@@ -36,7 +36,7 @@ pub use component::{
     RUST_WASI_ABI_SHA256, RUST_WASI_BASELINE, WIT_SOURCE, capability_for_import, inspect_component,
     inspect_component_for_runtime, inspect_component_reader,
 };
-pub use error::SdkError;
+pub use error::{HostImportError, SdkError};
 pub use graph::{
     DependencyLock, GraphError, IncompatibleDependency, InstalledPackage, MissingDependency,
     ValidatedGraph, validate_dependency_graph, validate_dependency_locks,

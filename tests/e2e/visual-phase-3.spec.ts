@@ -630,7 +630,10 @@ test("visual phase-3: calendar-month-mobile-light", async ({ page }) => {
   ).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("calendar-month-mobile-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "calendar-month-mobile-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 4: Matrix — desktop Nord ──────────────────────────────────────────
@@ -653,7 +656,7 @@ test("visual phase-3: plan-my-day-desktop-light", async ({ page }) => {
   await openView(page, "/today?visual-fixture=phase-3", "light");
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await dismissNudges(page);
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByText("Review Overdue")).toBeVisible();
@@ -666,7 +669,7 @@ test("visual phase-3: end-of-day-desktop-dark", async ({ page }) => {
   await openView(page, "/today?visual-fixture=phase-3", "dark");
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await dismissNudges(page);
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByText("Today's Wins")).toBeVisible();
@@ -679,7 +682,7 @@ test("visual phase-3: weekly-review-desktop-light", async ({ page }) => {
   await openView(page, "/today?visual-fixture=phase-3", "light");
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await dismissNudges(page);
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   await expect(page.getByText("Weekly Review").first()).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('[data-testid="summary-stats"]')).toBeVisible();
   await settle(page);
@@ -745,7 +748,10 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
     timeout: 10_000,
   });
   await settle(page);
-  await expect(page).toHaveScreenshot("stats-smart-nudge-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "stats-smart-nudge-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 11: Timeblocking Day with slots — desktop light ───────────────────

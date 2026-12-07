@@ -1,0 +1,32 @@
+{
+  "name": "junban-starter-command",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.13.1",
+    "npm": "11.18.0"
+  },
+  "scripts": {
+    "bindings": "jco guest-types wit -n starter-command -o generated --strict --quiet",
+    "check": "npm run bindings && tsc --project tsconfig.json",
+    "build": "npm run check && jco componentize src/plugin.ts --wit wit -n starter-command --disable all -o starter-command.wasm",
+    "inspect": "jco wit starter-command.wasm"
+  },
+  "devDependencies": {
+    "@bytecodealliance/componentize-js": "0.24.0",
+    "@bytecodealliance/jco": "1.42.0",
+    "typescript": "6.0.3"
+  },
+  "overrides": {
+    "@bytecodealliance/weval": {
+      "tar": "8.0.3"
+    },
+    "@bytecodealliance/jco-std": {
+      "minimatch": "11.0.9"
+    },
+    "@bytecodealliance/jco": {
+      "@bytecodealliance/componentize-js": "$@bytecodealliance/componentize-js"
+    }
+  }
+}

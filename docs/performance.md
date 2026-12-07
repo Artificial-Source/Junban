@@ -357,6 +357,81 @@ The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed pr
 
 Measure five independent launches of the same installed, optimized Linux package with a fixed dataset, viewport, scale, compositor, WebKitGTK version and cache policy. Keep the driver and build jobs out of the measurement. Record monotonic time from process spawn to first authenticated render with initial data; validate that checkpoint with a working input. Record PSS there and after a deterministic task add/read and settle interval. For each checkpoint retain `/proc/<pid>/smaps_rollup` PSS and process identity for the desktop owner and all attributable WebKit content, network and GPU helpers, including reparented ones. Convert the reported KiB to bytes before summing. Record sample bytes, median and range; do not substitute summed RSS, tray-only memory, or a browser-free run. Capture stays unopened for both checkpoints.
 
+## Matched product surface measurements
+
+The [measured base/product comparison](../goals/rust-rewrite/evidence/product-measurements/summary.md)
+includes the transfer, DOM, discovery and hosted cgroup deltas and links to their raw samples.
+
+Compare the accepted desktop base with the clean composed product revision. Check out both exact
+revisions and use the repository's pinned Node, pnpm, and Rust toolchains. Build each checkout
+independently with `pnpm install --frozen-lockfile`, `pnpm build`, and
+`cargo build --locked --release -p junban-server -p junban-mcp -p junban-cli -p junban-plugin-host`. Run `pnpm check:release-graph` on
+both release trees. Never substitute `build:qa` for a production measurement.
+
+On Linux, run the paired collector from a checkout containing it, with Playwright Chromium
+installed. Pass the base and candidate source directories; their release artifacts must be in
+`dist/` and `target/release/`. Use an unused output path outside the source tree.
+
+```bash
+node scripts/measure-product-costs.mjs "$base" "$candidate" "$evidence/product-costs.json"
+```
+
+Use `--smoke` before the checkout arguments for one sample per side to exercise collector plumbing.
+A same-checkout smoke is allowed; it never substitutes for the matched observation.
+
+The collector alternates revisions across three fresh loopback owners each. It distinguishes:
+
+- **Build graph:** Vite's `index.html` static import closure (HTML, scripts, CSS and manifest
+  assets) versus dynamic-only reachable files. Sizes are exact uncompressed bytes and the sum of
+  gzip level 9 per file, not a prediction of HTTP encoding. The standalone desktop capture entry
+  is not the main entry. Voice workers, engines and binary artifacts are also counted separately;
+  that inventory can overlap the dynamic closure and is not added to it.
+- **Browser transfer and idle activity:** Chromium's completed encoded response bytes, with static
+  and API traffic separated, for cold unauthenticated connection, cold authenticated Today (three
+  tasks) and opening empty Quick Add on that same Today page without typing. Disable the HTTP
+  cache for these checkpoints. Observe one second after the visible landmark and loaded fonts;
+  report open event streams separately rather than summing an indefinitely open connection.
+  Requests for lazy code, workers, provider/voice APIs and guest execution, plus direct owner
+  children, are observations for that window, not proof that no in-process object was constructed.
+- **Task row DOM:** Count rendered rows and elements in a 201-task project, first with 100 rows, then
+  with 200 after the real `Load more tasks` control. Report row subtrees separately from the main
+  and whole document totals.
+- **MCP discovery:** A fresh optimized attached stdio process after `initialize`, after the first
+  scoped `tools/list` and after each of ten more identical lists. Both sides use the same disposable
+  read/write credential. Report Linux PID `VmRSS` and actual stdout JSON-RPC frame byte counts
+  including line endings. PID RSS is not total host memory, and the hosted server is not included.
+
+For **hosted memory**, run the separate frozen protocol in each artifact's own source checkout,
+with no browser or MCP process. Do not use the quick workload for a budget verdict.
+
+```bash
+(cd "$base" && python3 scripts/bench-hosted-server.py --mode phase1 --output "$evidence/hosted-base.json")
+(cd "$candidate" && python3 scripts/bench-hosted-server.py --mode phase1 --output "$evidence/hosted-candidate.json")
+```
+
+Keep raw harness output private. To project the raw results onto the fields needed for a public
+matched comparison, run this for each raw JSON:
+
+```bash
+jq '{
+  revision: .host.git_commit, dirty: .host.git_dirty,
+  host: (.host | {os, cpu_model, cpu_count, rustc_version}),
+  server: (.binary | {sha256, size_bytes}), protocol, evidence_status,
+  samples: [.samples[] | {
+    sample_index, cleanup_success,
+    warm_bytes: .warm.cgroup_current_bytes, peak_bytes: .warm.cgroup_peak_bytes
+  }],
+  summary: (.summary | {warm_cgroup_mib, warm_cgroup_peak_mib, budget_passed})
+}' "$raw_hosted_json"
+```
+
+Keep the five-sample warm median, maximum warm/current and maximum peak for each revision and the
+pass/fail verdict. Exclude credentials, request bodies and local profile paths from published
+evidence. Apply the frozen regression rule to median growth; the 24/32 MiB ceilings remain absolute.
+Do not compare this cgroup figure to MCP PID RSS, browser RSS, or Linux desktop whole-tree PSS.
+Run builds and measurements one at a time on an otherwise idle host; concurrent builds or
+benchmark runs would make the memory and timing samples incomparable.
+
 ## Measurement rules
 
 - Optimized release binaries are authoritative. Development servers are not.

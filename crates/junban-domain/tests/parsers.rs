@@ -28,6 +28,53 @@ fn quick_entry_iso_and_relative_dates() {
 }
 
 #[test]
+fn quick_entry_preview_spans_cover_every_consumed_word_in_utf16() {
+    use junban_domain::{QuickEntryField::*, parse_quick_entry_with_tokens};
+
+    let input = "  🗓️ Read P1 p3 #work #WORK \\@home today next\tWed! ";
+    let (entry, tokens) = parse_quick_entry_with_tokens(input, fixed_today()).unwrap();
+    assert_eq!(entry, parse_quick_entry(input, fixed_today()).unwrap());
+    assert_eq!(entry.title.as_str(), "🗓️ Read @home");
+    assert_eq!(entry.due_date, Some(date(2026, 7, 22)));
+    let utf16: Vec<_> = input.encode_utf16().collect();
+    let spans: Vec<_> = tokens
+        .iter()
+        .map(|token| {
+            (
+                token.field,
+                String::from_utf16(&utf16[usize::from(token.start)..usize::from(token.end)])
+                    .unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            (Priority, "P1".into()),
+            (Priority, "p3".into()),
+            (TagNames, "#work".into()),
+            (TagNames, "#WORK".into()),
+            (DueDate, "today".into()),
+            (DueDate, "next\tWed!".into()),
+        ],
+    );
+    assert_eq!((tokens[0].start, tokens[0].end), (11, 13));
+}
+
+#[test]
+fn quick_entry_literal_corrections_preserve_other_metadata() {
+    let kept_someday = parse_quick_entry(r"Review tomorrow \someday", fixed_today()).unwrap();
+    assert_eq!(kept_someday.title.as_str(), "Review someday");
+    assert_eq!(kept_someday.due_date, Some(date(2026, 7, 16)));
+    assert!(!kept_someday.someday);
+
+    let kept_tag = parse_quick_entry(r"Review next \#work Wed", fixed_today()).unwrap();
+    assert_eq!(kept_tag.title.as_str(), "Review #work");
+    assert_eq!(kept_tag.due_date, Some(date(2026, 7, 22)));
+    assert!(kept_tag.tag_names.is_empty());
+}
+
+#[test]
 fn quick_entry_weekday_matrix_loop() {
     let today = fixed_today();
     assert_eq!(today.weekday(), Weekday::Wednesday);

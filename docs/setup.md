@@ -106,7 +106,7 @@ Build the frontend first, then start the Rust server:
 
 ```bash
 pnpm build
-cargo run --locked -p junban-server -- \
+cargo run --locked --bin junban-server -- \
   --data-dir ./data \
   --web-dir ./dist
 ```
@@ -140,7 +140,17 @@ junban auth revoke <credential-id> --confirm revoke
 
 `junban-mcp` is a persistent stdio server that exposes tools, resources, and prompts over the same session and automation catalog. Stdout is MCP frames only.
 
-Run `cargo run --locked -p junban-server -- --help` for the complete small configuration surface.
+Run `cargo run --locked --bin junban-server -- --help` for the complete configuration reference.
+
+### Make and check a backup
+
+Open **Settings → Data → Create backup** and keep the `.junban-backup` file private. It can contain notes and chat as well as tasks, settings, and plugin data. It excludes credentials, diagnostics, and plugin files; keep the plugin files separately. In a browser, look in your browser’s downloads.
+
+Choose **Check a backup…**, then select the downloaded file. Junban runs the same preparation as a restore on the computer running Junban, then discards the prepared copy. A check doesn’t change your live profile or require a restart. It checks compatibility with the running version, not with older or future versions.
+
+The check requires an operator connection and a normally running Junban; it’s not available to scoped automation credentials or in recovery mode.
+
+Use **Restore a backup…** only when you want to replace your current tasks and settings. You’ll be asked to confirm before uploading. Junban checks the file again before replacing anything and requires a restart after replacement. To rehearse the replacement itself, use a separate disposable profile. After a restore, review your plugins before turning them on again. If a restore result is unclear, check whether Junban needs a restart and inspect your tasks before trying again.
 
 ### Upgrading or repairing a profile
 

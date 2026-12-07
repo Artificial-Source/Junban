@@ -16,7 +16,7 @@ use wit_parser::{
 
 use crate::{
     authority::{IMPORT_AUTHORITIES, import_authority},
-    error::{Result, SdkError},
+    error::{HostImportError, Result, SdkError},
     manifest::{Capability, Permission, RuntimeManifest, RuntimeProfile},
     package::COMPONENT_BYTES_MAX,
     permission::permission_set_hash,
@@ -74,6 +74,10 @@ pub const RUST_WASI_ABI_SHA256: &[(&str, &str)] = &[
     ),
 ];
 pub const WIT_SOURCE: &str = include_str!("../wit/plugin.wit");
+const CANONICAL_WIT: &str = concat!(
+    include_str!("../wit/plugin.wit"),
+    include_str!("../wit/history.wit")
+);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ComponentInspection {
@@ -504,9 +508,7 @@ fn check_outer_externs(payload: &Payload<'_>) -> Result<()> {
                 }
                 let name = import.name.name;
                 if import_authority(name).is_none() && !RUST_WASI_BASELINE.contains(&name) {
-                    return Err(SdkError::ComponentAuthority {
-                        field: "unknown import",
-                    });
+                    return Err(HostImportError::missing_interface(name).into());
                 }
             }
         }
@@ -543,9 +545,8 @@ fn validate_imports(
             wasi.push(import.as_str());
             continue;
         }
-        let authority = import_authority(import).ok_or(SdkError::ComponentAuthority {
-            field: "unknown import",
-        })?;
+        let authority =
+            import_authority(import).ok_or_else(|| HostImportError::missing_interface(import))?;
         if authority
             .capability
             .is_some_and(|capability| !capabilities.contains(&capability))
@@ -577,7 +578,7 @@ static CANONICAL_ABI: LazyLock<Result<CanonicalAbi>> =
     LazyLock::new(|| {
         let mut resolve = Resolve::default();
         let package = resolve
-            .push_str("junban-plugin.wit", WIT_SOURCE)
+            .push_str("junban-plugin.wit", CANONICAL_WIT)
             .map_err(|_| SdkError::ComponentAuthority {
                 field: "embedded WIT",
             })?;
@@ -611,50 +612,63 @@ fn expected_wasi_fingerprint(name: &str) -> Result<Option<[u8; 32]>> {
 fn validate_junban_import(
     resolve: &Resolve,
     actual: InterfaceId,
-    contract: &CanonicalAbi,
+    contract: &'static CanonicalAbi,
     expected: InterfaceId,
     budget: &mut AbiBudget,
 ) -> Result<()> {
     let actual = &resolve.interfaces[actual];
     let expected = &contract.resolve.interfaces[expected];
     let package = &contract.resolve.packages[contract.package].name;
-    let invalid = SdkError::ComponentAuthority {
-        field: "import ABI",
-    };
-    if actual.functions.len() > expected.functions.len()
-        || actual.types.len() > expected.types.len()
-    {
-        return Err(invalid);
-    }
+    // For mismatches, name only the canonical contract, not guest signatures.
+    let interface = expected.name.as_deref().unwrap_or("Junban");
+    let invalid = |member, reason| HostImportError::incompatible(interface, member, reason).into();
     // Optimizers can remove unused methods and their type exports. Binding to
     // the interface name does not permit extra members or structural lookalikes.
     for (name, function) in &actual.functions {
+        // Look up the member before traversing its guest-provided signature.
+        let (member, canonical) = expected
+            .functions
+            .get_key_value(name)
+            .ok_or_else(|| HostImportError::missing_member(interface, name))?;
         let mut fingerprint = AbiFingerprint::new(budget, Some(package));
         fingerprint.text(name)?;
-        let canonical = expected
-            .functions
-            .get(name)
-            .ok_or_else(|| invalid.clone())?;
-        fingerprint.function(resolve, function)?;
+        fingerprint
+            .function(resolve, function)
+            .map_err(|error| match error {
+                SdkError::ComponentAuthority {
+                    field: "import ABI",
+                } => invalid(member.as_str(), "wrong nominal type owner"),
+                other => other,
+            })?;
         let actual = fingerprint.finish();
         let mut fingerprint = AbiFingerprint::new(budget, Some(package));
         fingerprint.text(name)?;
         fingerprint.function(&contract.resolve, canonical)?;
         if actual != fingerprint.finish() {
-            return Err(invalid);
+            return Err(invalid(member.as_str(), "wrong function signature"));
         }
     }
     for (name, id) in &actual.types {
+        let (member, &canonical) = expected
+            .types
+            .get_key_value(name)
+            .ok_or_else(|| HostImportError::missing_member(interface, name))?;
         let mut fingerprint = AbiFingerprint::new(budget, Some(package));
         fingerprint.text(name)?;
-        let canonical = *expected.types.get(name).ok_or_else(|| invalid.clone())?;
-        fingerprint.ty(resolve, Type::Id(*id), 0)?;
+        fingerprint
+            .ty(resolve, Type::Id(*id), 0)
+            .map_err(|error| match error {
+                SdkError::ComponentAuthority {
+                    field: "import ABI",
+                } => invalid(member.as_str(), "wrong nominal type owner"),
+                other => other,
+            })?;
         let actual = fingerprint.finish();
         let mut fingerprint = AbiFingerprint::new(budget, Some(package));
         fingerprint.text(name)?;
         fingerprint.ty(&contract.resolve, Type::Id(canonical), 0)?;
         if actual != fingerprint.finish() {
-            return Err(invalid);
+            return Err(invalid(member.as_str(), "wrong type definition"));
         }
     }
     Ok(())
@@ -1127,12 +1141,29 @@ mod tests {
             if valid {
                 assert_eq!(inspected, Ok(()));
             } else {
-                assert_eq!(
+                assert!(matches!(
                     inspected,
-                    Err(SdkError::ComponentAuthority { field: "import ABI" }),
-                );
+                    Err(SdkError::HostImport(_))
+                ));
             }
         }
+    }
+
+    #[test]
+    fn author_diagnostic_names_the_canonical_function_not_untrusted_types() {
+        let contract = CANONICAL_ABI.as_ref().unwrap();
+        let expected = contract.resolve.packages[contract.package].interfaces["host-completions"];
+        let mut resolve = Resolve::default();
+        let source = CANONICAL_WIT.replace("window: option<completion-window>", "window: string");
+        let package = resolve.push_str("wrong-signature.wit", &source).unwrap();
+        let actual = resolve.packages[package].interfaces["host-completions"];
+        let error =
+            validate_junban_import(&resolve, actual, contract, expected, &mut AbiBudget::new())
+                .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "component import `host-completions/count-completed`: wrong function signature"
+        );
     }
 
     #[test]

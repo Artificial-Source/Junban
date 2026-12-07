@@ -31,7 +31,7 @@ def picture(args, label, window='Junban'):
 
 def settings(tab):
     if ui.find('Close settings', role='push button') is None:
-        ui.click('Settings', role='push button')
+        ui.click('Settings', role='link')
     ui.click(tab, role='push button')
 
 
@@ -93,7 +93,8 @@ def appearance_pairs(args, evidence):
         shots[name + '_main'] = picture(args, 'main-' + name.lower())
         tray.menu('Quick Capture')
         window = ui.until('capture after tray action', lambda: ui.windows('Junban Quick Capture'))[0]
-        ui.observe('Task', role='entry')
+        frame = ui.observe('Junban Quick Capture', role='frame')
+        ui.observe('Task', role='entry', root=frame)
         shots[name + '_capture'] = dict(**picture(args, 'capture-' + name.lower(), 'Junban Quick Capture'),
                                         geometry=ui.out('xdotool', 'getwindowgeometry', '--shell', window))
         bounds = dict(line.split('=', 1) for line in shots[name + '_capture']['geometry'].splitlines())
@@ -222,7 +223,7 @@ def backup_restore(args, evidence, guard, owner, *, hidden=False):
     ui.click('Close settings', role='push button')
     ui.task('After backup pomelo')
     settings('Data')
-    picker_button = ui.observe('Restore backup…', role='push button', onscreen=False)
+    picker_button = ui.observe('Restore a backup…', role='push button', onscreen=False)
     require(picker_button.grab_focus(), 'could not focus native file-picker trigger')
     ui.key('Return')
     chooser = ui.observe(role='file chooser')
@@ -231,8 +232,8 @@ def backup_restore(args, evidence, guard, owner, *, hidden=False):
     ui.click_node(ui.observe('Downloads', root=chooser))
     ui.click_node(ui.observe(path.name, root=chooser))
     ui.click_node(ui.observe('Open', role='push button', root=chooser))
-    ui.observe('Restore complete backup?')
-    ui.click('Restore backup', role='push button')
+    ui.observe('Restore a backup?')
+    ui.click('Replace tasks and settings', role='push button')
     ui.click('Restart Junban', role='push button')
     def replacement():
         item = runtime(DATA())

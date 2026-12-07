@@ -1,0 +1,72 @@
+import { Colors, Theme } from "theme.slint";
+import { Pressable } from "controls.slint";
+
+export struct TaskRow {
+    id: string, title: string, due: string, project: string, tags: string, priority: int, overdue: bool,
+}
+
+export component TaskLine inherits Rectangle {
+    in property <TaskRow> task;
+    in property <Colors> colors;
+    in property <bool> busy;
+    callback complete(); callback edit(); callback focused();
+    private property <color> priority-color: task.priority == 1 ? colors.p1 : task.priority == 2 ? colors.p2 : task.priority == 3 ? colors.p3 : colors.p4;
+    height: task.overdue ? 64px : 55px;
+    background: check.hovered || title.hovered ? colors.secondary : transparent;
+    accessible-role: list-item; accessible-label: task.title;
+    if !task.overdue && task.priority > 0 && task.priority < 4: Rectangle {
+        width: root.task.priority == 3 ? 2px : 3px; background: root.priority-color;
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: root.colors.divider; }
+    HorizontalLayout {
+        padding-left: Theme.row-pad-x; padding-right: Theme.row-pad-x;
+        padding-top: root.task.overdue ? 12px : Theme.row-pad-y;
+        padding-bottom: root.task.overdue ? 12px : Theme.row-pad-y;
+        spacing: root.task.overdue ? 12px : Theme.gap;
+        if !root.task.overdue: Rectangle { width: Theme.check-size; }
+        check := Pressable {
+            width: root.task.overdue ? 24px : Theme.check-size; height: self.width;
+            colors: root.colors; enabled: !root.busy;
+            accessible-role: checkbox; accessible-checked: false; accessible-checkable: true;
+            accessible-label: "Complete task: " + root.task.title;
+            activated => { root.complete(); }
+            changed has-focus => { if self.has-focus { root.focused(); } }
+            Rectangle {
+                border-width: 2px; border-radius: self.width / 2;
+                border-color: root.task.overdue ? root.colors.muted.with-alpha(0.3) : root.colors.action;
+                background: check.hovered ? root.colors.action.with-alpha(0.1) : transparent;
+                if !root.task.overdue && root.task.priority > 0: Rectangle {
+                    width: Theme.priority-dot; height: self.width; border-radius: self.width / 2;
+                    background: root.priority-color;
+                }
+            }
+        }
+        title := Pressable {
+            colors: root.colors; enabled: !root.busy; horizontal-stretch: 1;
+            accessible-label: "Edit title: " + root.task.title;
+            accessible-description: root.task.due + " " + root.task.project + " " + root.task.tags;
+            activated => { root.edit(); }
+            changed has-focus => { if self.has-focus { root.focused(); } }
+            VerticalLayout {
+                alignment: center; spacing: 2px;
+                Text { text: root.task.title; font-size: Theme.body; color: root.colors.ink; overflow: elide; accessible-role: none; }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    if !root.task.overdue && root.task.tags != "": Rectangle {
+                        width: min(chip.preferred-width + 12px, root.width * 0.4); height: 18px;
+                        border-radius: Theme.chip-radius; border-width: 1px; border-color: root.colors.border; background: root.colors.tertiary;
+                        chip := Text { x: 6px; width: parent.width - 12px; text: root.task.tags; font-family: Theme.mono;
+                            font-size: Theme.caption; color: root.colors.subdued; vertical-alignment: center; overflow: elide; accessible-role: none; }
+                    }
+                    Path { width: 11px; height: 11px; viewbox-width: 24; viewbox-height: 24;
+                        commands: "M3 6H21V21H3Z M7 3V8 M17 3V8 M3 11H21";
+                        stroke: root.task.overdue ? root.colors.error-text : root.colors.muted; stroke-width: 2px; }
+                    Text { text: root.task.due; font-size: Theme.caption; color: root.task.overdue ? root.colors.error-text : root.colors.muted; accessible-role: none; }
+                    if !root.task.overdue && root.task.project != "": Text {
+                        text: root.task.project; font-size: Theme.caption; color: root.colors.muted; overflow: elide; accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}

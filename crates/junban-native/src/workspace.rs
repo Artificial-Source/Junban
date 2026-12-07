@@ -61,7 +61,9 @@ impl Workspace {
     ) -> Result<(Vec<TaskRow>, String), CliError> {
         let list = session.call_tool("list_tasks", json!({"view":"today", "status":"pending", "cursor": if more {self.cursor.as_deref()} else {None}, "limit":100})).await?;
         let page: Page = serde_json::from_value(list.value).map_err(decode)?;
-        let catalog: Catalog = session.get_json_authenticated("/api/v1/catalog").await?;
+        let catalog: Catalog =
+            serde_json::from_value(session.call_tool("get_catalog", json!({})).await?.value)
+                .map_err(decode)?;
         self.cursor = page.next_cursor;
         let names = |items: Vec<Named>| {
             items
@@ -176,8 +178,13 @@ pub async fn serve(
         let mutation = state.change(&mut session, cmd).await;
         let saved = saving && mutation.is_ok();
         let edited = editing && mutation.is_ok();
+        let stale = editing
+            && mutation
+                .as_ref()
+                .is_err_and(|e| matches!(e.code(), "conflict" | "not_found"));
         let rows = match mutation {
             Ok(()) => state.page(&mut session, more).await,
+            Err(_) if stale => state.page(&mut session, false).await,
             Err(e) => Err(e),
         };
         let (next, undo, locked) = (
@@ -202,7 +209,7 @@ pub async fn serve(
                 if saved {
                     c.set_draft("".into());
                     c.set_status("".into());
-                    let _ = c.hide();
+                    crate::hide_capture(&c);
                 }
                 match rows {
                     Ok((mut rows, heading)) => {
@@ -214,7 +221,9 @@ pub async fn serve(
                         // Keep the owner's list order within each section, also across pages.
                         rows.sort_by_key(|row| !row.overdue);
                         m.set_tasks(Rc::new(VecModel::from(rows)).into());
-                        m.set_status("".into());
+                        m.set_status(if stale {
+                            "This task changed. Your draft is still open; cancel and reopen the current task to edit it."
+                        } else { "" }.into());
                     }
                     Err(e) => {
                         if saving && !saved {

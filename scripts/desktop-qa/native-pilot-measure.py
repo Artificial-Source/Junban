@@ -107,7 +107,11 @@ def calibrate(w, out, arm):
         low, high = patch.convert("L").getextrema()
         if high - low > 50:
             patch.save(out / f"{arm}-glyph.png")
-            return {"title": task, "glyph": " ".join(w["text"] for w in line), "relative": [x, y, right - x, bottom - y]}
+            return {
+                "title": task,
+                "glyph": " ".join(w["text"] for w in line),
+                "relative": [x, y, right - x, bottom - y],
+            }
     raise RuntimeError(f"No independently legible task glyph for {task!r}")
 
 
@@ -243,7 +247,7 @@ def typeable(arm, index, owner, hold):
                 )
             finally:
                 if hold:
-                    hold()
+                    hold(sent)
             assert int(command("xdotool", "getwindowpid", capture)) == owner, (
                 "capture belongs to a different application process"
             )
@@ -300,7 +304,8 @@ def measure(a):
     # No previous window or persistent XDG application cache is carried into a launch.
     calibration = {}
     reference = {}
-    for i in range(a.start, a.start + a.pairs + int(a.mode == "launch")):
+    measure_windows = a.mode in ("launch", "capture")
+    for i in range(a.start, a.start + a.pairs + int(measure_windows)):
         for arm, binary in [("desktop", a.desktop), ("native", a.native)]:
             assert linux.digest(binary) == hashes[arm]
             with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
@@ -315,7 +320,7 @@ def measure(a):
                         w = window("Junban")
                         pid = receipt["pid"]
                         start = receipt["spawn_ns"]
-                        if a.mode == "launch" and arm not in calibration:
+                        if measure_windows and arm not in calibration:
                             time.sleep(2)
                             calibration[arm] = calibrate(w, a.output, arm)
                             reference[arm] = Image.open(a.output / f"{arm}-glyph.png").convert(
@@ -332,7 +337,7 @@ def measure(a):
                             "display": os.environ["DISPLAY"],
                             "bounds": bounds(w),
                         }
-                        if a.mode == "launch":
+                        if measure_windows:
                             seen, gap = painted(w, calibration[arm], reference[arm])
                             sample.update(
                                 task_paint_ms=(seen - start) / 1e6, max_pixel_poll_gap_ms=gap
@@ -344,12 +349,16 @@ def measure(a):
                             time.sleep(max(0, 10 - (NS() - seen) / 1e9))
                             sample["main"] = memory(guard.pid, pid, arm)
 
-                            def both():
-                                time.sleep(10)
+                            def both(foreground_ns):
+                                # A lost first key can take four seconds to prove. Never
+                                # give that arm four extra seconds of memory settling.
+                                time.sleep(max(0, 10 - (NS() - foreground_ns) / 1e9))
+                                sample["capture_snapshot_start_ms"] = (NS() - foreground_ns) / 1e6
                                 sample["capture"] = memory(guard.pid, pid, arm)
+                                sample["capture_snapshot_end_ms"] = (NS() - foreground_ns) / 1e6
 
                             sample["activations"] = []
-                            for j in range(4):
+                            for j in range(4 if a.mode == "launch" else 1):
                                 try:
                                     attempt = typeable(arm, j, pid, both if j == 0 else None)
                                 except TimeoutError as error:
@@ -404,7 +413,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--profile-hash", required=True)
     parser.add_argument("--baseline-revision", required=True)
-    parser.add_argument("--mode", choices=("launch", "idle", "scroll"), required=True)
+    parser.add_argument("--mode", choices=("launch", "capture", "idle", "scroll"), required=True)
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--start", type=int, default=0)
     measure(parser.parse_args())

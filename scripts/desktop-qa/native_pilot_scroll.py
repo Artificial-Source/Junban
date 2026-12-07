@@ -36,8 +36,13 @@ def scroll(window, root, ticks):
     while node is not None and node.get_role_name() != "application":
         if node.get_component_iface() is not None:
             bounds = node.get_extents(Atspi.CoordType.SCREEN)
-            ancestry.append({"role": node.get_role_name(), "name": node.get_name()[:80],
-                             "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
+            ancestry.append(
+                {
+                    "role": node.get_role_name(),
+                    "name": node.get_name()[:80],
+                    "bounds": [bounds.x, bounds.y, bounds.width, bounds.height],
+                }
+            )
         node = node.get_parent()
     x = min(max(20, rect.x + rect.width + 5), 3350)
     y = 700

@@ -2,7 +2,7 @@ import { Colors, Theme } from "theme.slint";
 import { Pressable } from "controls.slint";
 
 export struct TaskRow {
-    id: string, title: string, due: string, project: string, tags: string, priority: int, overdue: bool,
+    id: string, revision: string, title: string, due: string, project: string, tags: string, priority: int, overdue: bool,
 }
 
 export component TaskLine inherits Rectangle {

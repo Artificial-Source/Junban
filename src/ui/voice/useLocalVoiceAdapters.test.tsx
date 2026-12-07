@@ -166,6 +166,21 @@ describe("useLocalVoiceAdapters", () => {
     expect(latest?.localStt).toBeNull();
   });
 
+  it("keeps a retired local voice unavailable until Browser is explicitly selected", async () => {
+    localStorage.setItem(
+      LOCAL_VOICE_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ version: 1, stt: "browser", tts: "piper-en_US-ljspeech-medium" }),
+    );
+    resetLocalVoicePreferencesSnapshot();
+    await render({ settings: browserSettings });
+    expect(latest?.localTts?.status).toBe("unavailable");
+    expect(createLocalTtsAdapter).not.toHaveBeenCalled();
+    await act(async () => {
+      writeLocalVoicePreferences({ version: 1, stt: "browser", tts: "browser" });
+    });
+    expect(latest?.localTts).toBeNull();
+  });
+
   it("constructs adapters only for explicit local preference under browser provider", async () => {
     const sttOwner = mockSttOwner();
     const ttsOwner = mockTtsOwner();

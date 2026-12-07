@@ -1,7 +1,7 @@
 /**
  * Browser/cloud voice types, bounds, and local-adapter seams.
  *
- * Local Whisper/Kokoro/Piper adapters are injected later; this wave defines the
+ * Local Whisper/Kokoro adapters are injected later; this wave defines the
  * interfaces only and completes browser/cloud behavior without them.
  */
 
@@ -130,7 +130,7 @@ export type LocalSttAdapter = {
 
 /**
  * Injected by the AI-route local adapter hook after explicit local preference
- * selection. Controllers must not import Kokoro/Piper here.
+ * selection. Controllers must not import Kokoro here.
  */
 export type LocalTtsAdapter = {
   readonly status: LocalAdapterStatus;

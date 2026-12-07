@@ -63,12 +63,9 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:release-graph && pnpm contract:check && pnpm check:docs && pnpm check:runtime-boundary && pnpm check:local-voice-assets && pnpm check:phase6-legacy-visual && pnpm check:phase7-legacy-visual && pnpm check:phase7-plugin-artifacts && pnpm check:phase7-slice2e"
   },
   "dependencies": {
-    "@diffusionstudio/piper-wasm": "1.0.0",
     "@huggingface/transformers": "4.3.2",
-    "@mintplex-labs/piper-tts-web": "1.0.5",
     "@ricky0123/vad-web": "0.0.31",
     "@tauri-apps/api": "2.13.0",
-    "kokoro-js": "1.2.1",
     "lucide-react": "1.80.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

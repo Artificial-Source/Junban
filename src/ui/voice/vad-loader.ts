@@ -3,7 +3,7 @@
  *
  * Uses the same same-origin worklet/model/ORT asset URLs as
  * `local/engines/load-vad.ts`, but does not import `same-origin-assets.ts`
- * (which also references Whisper/Kokoro/Piper ORT paths and would pull those
+ * (which also references Whisper/Kokoro ORT paths and would pull those
  * into the AI chat graph). Engine packages stay dynamic-only.
  *
  * ORT 1.22+ needs both the content-hashed `.mjs` glue and `.wasm` binary;

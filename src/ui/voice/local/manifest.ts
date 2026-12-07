@@ -29,15 +29,10 @@ function hfFile(
 
 const WHISPER_REPO = "onnx-community/whisper-tiny.en";
 const WHISPER_REVISION = "2575352d61be1bf7225cf8f8b268a4678025fc58";
-const WHISPER_ENGINE_VERSION = "@huggingface/transformers@4.3.2";
+const TRANSFORMERS_ENGINE_VERSION = "@huggingface/transformers@4.3.2";
 
 const KOKORO_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX";
 const KOKORO_REVISION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231";
-const KOKORO_ENGINE_VERSION = "kokoro-js@1.2.1";
-
-const PIPER_REPO = "rhasspy/piper-voices";
-const PIPER_REVISION = "9f967d15e9ccdf43078586d1476ee70f314401bd";
-const PIPER_ENGINE_VERSION = "@mintplex-labs/piper-tts-web@1.0.5";
 
 const WHISPER_TINY_EN_Q4: LocalVoicePackage = {
   id: "whisper-tiny.en-q4",
@@ -45,7 +40,7 @@ const WHISPER_TINY_EN_Q4: LocalVoicePackage = {
   displayName: "Whisper tiny.en (q4)",
   repo: WHISPER_REPO,
   revision: WHISPER_REVISION,
-  engineVersion: WHISPER_ENGINE_VERSION,
+  engineVersion: TRANSFORMERS_ENGINE_VERSION,
   cacheKey: `junban-local-voice/whisper-tiny.en-q4/${WHISPER_REVISION}`,
   license: "OpenAI-Whisper-MIT",
   files: [
@@ -146,7 +141,7 @@ const KOKORO_Q8: LocalVoicePackage = {
   displayName: "Kokoro 82M v1.0 (q8)",
   repo: KOKORO_REPO,
   revision: KOKORO_REVISION,
-  engineVersion: KOKORO_ENGINE_VERSION,
+  engineVersion: TRANSFORMERS_ENGINE_VERSION,
   cacheKey: `junban-local-voice/kokoro-82m-v1-q8/${KOKORO_REVISION}`,
   license: "Apache-2.0",
   files: [
@@ -193,54 +188,10 @@ const KOKORO_Q8: LocalVoicePackage = {
   ],
 };
 
-// English female default with permissive model + source-data terms (LJ Speech
-// public domain per MODEL_CARD). HFC was rejected: its MODEL_CARD records a
-// CC-BY-NC-SA-4.0 source-data condition unsuitable for silent MIT packaging.
-const PIPER_LJSPEECH_MEDIUM: LocalVoicePackage = {
-  id: "piper-en_US-ljspeech-medium",
-  engine: "piper",
-  displayName: "Piper en_US LJ Speech Female (medium)",
-  repo: PIPER_REPO,
-  revision: PIPER_REVISION,
-  engineVersion: PIPER_ENGINE_VERSION,
-  cacheKey: `junban-local-voice/piper-en_US-ljspeech-medium/${PIPER_REVISION}`,
-  license: "MIT",
-  files: [
-    hfFile(
-      PIPER_REPO,
-      PIPER_REVISION,
-      "en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx",
-      63531379,
-      "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22",
-      "MIT",
-    ),
-    hfFile(
-      PIPER_REPO,
-      PIPER_REVISION,
-      "en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json",
-      4972,
-      "141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860",
-      "MIT",
-    ),
-    hfFile(
-      PIPER_REPO,
-      PIPER_REVISION,
-      "en/en_US/ljspeech/medium/MODEL_CARD",
-      517,
-      "fbee1529c89d36b3fe76d7e9f3f832dce17f44900a52d76a9bda735654766b4d",
-      "public-domain",
-    ),
-  ],
-};
-
 /** Frozen production manifest. Do not mutate at runtime. */
 export const LOCAL_VOICE_MANIFEST: LocalVoiceManifest = Object.freeze({
   version: 1 as const,
-  packages: Object.freeze([
-    Object.freeze(WHISPER_TINY_EN_Q4),
-    Object.freeze(KOKORO_Q8),
-    Object.freeze(PIPER_LJSPEECH_MEDIUM),
-  ]),
+  packages: Object.freeze([Object.freeze(WHISPER_TINY_EN_Q4), Object.freeze(KOKORO_Q8)]),
 });
 
 const ALLOWED_LICENSES = new Set([
@@ -388,7 +339,7 @@ function parsePackage(value: unknown, seenIds: Set<string>): LocalVoicePackage {
   seenIds.add(id);
 
   const engine = assertString(value.engine, "package.engine");
-  if (engine !== "whisper" && engine !== "kokoro" && engine !== "piper") {
+  if (engine !== "whisper" && engine !== "kokoro") {
     throw new Error(`Local voice manifest invalid: unknown engine ${engine}`);
   }
   const displayName = assertString(value.displayName, "package.displayName");

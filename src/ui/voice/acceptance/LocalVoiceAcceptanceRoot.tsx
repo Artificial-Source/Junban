@@ -61,9 +61,9 @@ export function LocalVoiceAcceptanceRoot() {
       <header>
         <h1 className="text-xl font-semibold">Phase 6 local-voice acceptance</h1>
         <p className="mt-1 text-sm text-on-surface-muted">
-          Opt-in harness only. Downloads hash-pinned Whisper, Kokoro, and Piper weights after
-          explicit run, executes real inference, and records cleanup evidence. Not linked from
-          ordinary navigation.
+          Opt-in harness only. Downloads hash-pinned Whisper and Kokoro weights after explicit run,
+          executes real inference, and records cleanup evidence. Not linked from ordinary
+          navigation.
         </p>
       </header>
 

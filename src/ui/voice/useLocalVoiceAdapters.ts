@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { isCloudStt, isCloudTts } from "./voice-capabilities";
+import { isCloudStt } from "./voice-capabilities";
 import {
   isLocalSttPackageId,
   isLocalTtsPackageId,
@@ -77,15 +77,9 @@ export function useLocalVoiceAdapters(
       ? prefs.stt
       : null;
 
-  const wantTtsPackage =
-    enabled &&
-    settings &&
-    settings.tts_enabled &&
-    settings.tts_provider === "browser" &&
-    !isCloudTts(settings) &&
-    isLocalTtsPackageId(prefs.tts)
-      ? prefs.tts
-      : null;
+  const requestedTts =
+    enabled && settings?.tts_enabled && settings.tts_provider === "browser" ? prefs.tts : "browser";
+  const wantTtsPackage = isLocalTtsPackageId(requestedTts) ? requestedTts : null;
 
   const [sttStatus, setSttStatus] = useState<LocalAdapterStatus | null>(
     wantSttPackage ? "loading" : null,
@@ -197,7 +191,13 @@ export function useLocalVoiceAdapters(
 
   return useMemo(() => {
     const sttBridge = sttRef.current;
-    const ttsBridge = ttsRef.current;
+    const ttsBridge = wantTtsPackage ? ttsRef.current : null;
+    const selectedTtsStatus =
+      requestedTts === "unavailable"
+        ? "unavailable"
+        : wantTtsPackage
+          ? (ttsStatus ?? "loading")
+          : null;
 
     const localStt: LocalSttAdapter | null = wantSttPackage
       ? {
@@ -214,10 +214,10 @@ export function useLocalVoiceAdapters(
         }
       : null;
 
-    const localTts: LocalTtsAdapter | null = wantTtsPackage
+    const localTts: LocalTtsAdapter | null = selectedTtsStatus
       ? {
           get status() {
-            return ttsBridge?.status ?? ttsStatus ?? "loading";
+            return ttsBridge?.status ?? selectedTtsStatus;
           },
           speak: (text, opts) => {
             if (!ttsBridge) {
@@ -234,9 +234,9 @@ export function useLocalVoiceAdapters(
       localStt,
       localTts,
       sttStatus: wantSttPackage ? (sttStatus ?? "loading") : null,
-      ttsStatus: wantTtsPackage ? (ttsStatus ?? "loading") : null,
+      ttsStatus: selectedTtsStatus,
     };
-  }, [wantSttPackage, wantTtsPackage, sttStatus, ttsStatus]);
+  }, [wantSttPackage, wantTtsPackage, requestedTts, sttStatus, ttsStatus]);
 }
 
 function voiceErrorUnsupported(): Error {

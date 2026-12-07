@@ -976,6 +976,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 - Real TypeScript plugins through `componentize-js` carry a JavaScript-engine memory cost. They must load lazily and be measured separately.
 - Arbitrary React plugin rendering conflicts with a capability-limited portable package model. Declarative host-rendered plugin UI is the safe replacement.
 - One database authority is easy for web and desktop but needs deliberate CLI/MCP ownership behavior.
+- [Windows storage CI](https://github.com/Artificial-Source/Junban/actions/runs/47903032655/job/146920653447) reported a locked database during an exact plugin retry. Supported clients share one storage worker; the test deliberately used two writers. Holding terminalization at commit reproduced `SQLITE_BUSY` at the retry's `BEGIN IMMEDIATE` after 2.503 s, not a deferred lock upgrade. The four competing-writer tests now synchronize at actual SQLite lock contention rather than assume a scheduler deadline. Production locking and its 2.5 s busy timeout are unchanged.
 - AI provider APIs and local voice tooling change quickly; implementation must verify current official contracts rather than port old adapters blindly.
 - The most likely way to lose the memory benefit is eager initialization or dependency aggregation. Per-phase release-memory evidence is therefore part of correctness, not optional optimization.
 - Phase 0: the official Vite React-TS template already prefers Oxlint over ESLint, which keeps the frontend toolchain smaller without a custom lint stack.

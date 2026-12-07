@@ -36,6 +36,11 @@ impl CaptureIdle {
     }
 }
 
+/// Safety follows work owned by the retiring capture: a confirmed receipt, no draft,
+/// and no in-flight request. Main is never touched and need not be idle for safety.
+/// Any known native voice session or download blocks retirement, wherever it started;
+/// unknown fetches inside main belong to its separate renderer. Independently, `arm`
+/// retains capture once main has opened because that workload missed the memory gate.
 fn workspace_quiet(voice: Option<Instant>, transfers: &downloads::Downloads) -> bool {
     voice.is_none() && !transfers.in_use()
 }
@@ -117,10 +122,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn active_voice_and_downloads_each_prevent_retirement() {
+    fn a_known_active_main_voice_session_keeps_capture_resident() {
+        let transfers = downloads::Downloads::default();
+        assert!(!workspace_quiet(Some(Instant::now()), &transfers));
+    }
+
+    #[test]
+    fn a_known_native_download_keeps_capture_resident() {
         let mut transfers = downloads::Downloads::default();
         assert!(workspace_quiet(None, &transfers));
-        assert!(!workspace_quiet(Some(Instant::now()), &transfers));
         transfers.prepare("junban.junban-backup".into()).unwrap();
         assert!(!workspace_quiet(None, &transfers));
     }

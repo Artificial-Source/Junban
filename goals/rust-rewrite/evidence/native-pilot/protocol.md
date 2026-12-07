@@ -18,6 +18,8 @@ Use `scripts/desktop-qa/x11-session.sh` and `scripts/desktop-qa/native-pilot-mea
 - **Idle:** With Today loaded and settled, measure CPU ticks across the complete product tree for 600 seconds, including wait-accounted child CPU but not the external observer. Preserve process start identities when sampling. Do not extrapolate a shorter interval.
 - **Scroll:** Use a private 3840×2160 display **and** a verified fullscreen client of those dimensions. Send identical five-second alternating wheel bursts through XTest; sample actual list pixels independently and report whole-product CPU as a fraction of one core, visible-change intervals and observer gaps. The optical intervals are not hardware presentation timestamps. If scrolling does not continue across the recorded intervals or the sampler cannot distinguish the distributions, mark frame comparison inconclusive, never pass. Real 4K smoothness remains an owner check.
 
+For scrolling, compare the median of the five per-launch p95 optical frame gaps and retain the worst gap for each trial. Every 250 ms interval must show motion and every run must use the full 4K client. Treat an apparent difference within the observer's timing resolution as inconclusive. For idle and scroll CPU, report all five observations: a median must not hide a run above the ceiling.
+
 The thresholds are ≤80 MB main, ≤10 MB added capture, ≤500 ms first-task median, ≤150 ms shortcut p95, ≤0.2 CPU-s/600 s idle, and ≤50% of one core for 4K scrolling with no frame regression. Stop rather than widening a threshold if settled median exceeds 120 MB, first-task median exceeds 1 s, or a required GPU renderer would exceed 120 MB.
 
 ## Non-automated decisions

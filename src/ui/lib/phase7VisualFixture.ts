@@ -1,5 +1,5 @@
 /**
- * Explicit Phase 7 visual fixture gate.
+ * Explicit visual fixture gate.
  * Activated only by `visual-fixture=phase-7` + allowlisted `scene` id.
  */
 

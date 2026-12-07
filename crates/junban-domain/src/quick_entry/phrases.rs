@@ -1,3 +1,6 @@
+//! Recognize explicit task metadata inside capture text without treating every
+//! word of the title as a scheduling instruction.
+
 use std::str::SplitWhitespace;
 
 use super::{

@@ -1,3 +1,5 @@
+// Keep the prepared draft until its operation is confirmed, including when the response is lost.
+
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus } from "lucide-react";

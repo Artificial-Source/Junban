@@ -1,3 +1,5 @@
+// Keep native commands separate from workspace data, which travels over HTTP even on desktop.
+
 import type { CaptureShortcutDto } from "../api/types";
 
 export type DesktopStatus = {

@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import tomllib
+import zlib
 from pathlib import Path
 
 from install import ROOT, TARGETS, artifact_in
@@ -188,6 +189,25 @@ def web_packages(inventory, root, archive, graph, ids):
         inventory.relate(ids[entry['file']], 'GENERATED_FROM', node)
 
 
+def verify_web_encoding(path, identity, digest):
+    # A gzip variant must be exactly one complete member encoding this sibling,
+    # not an independently supplied script, truncated stream or concatenated file.
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    sha = hashlib.sha256()
+    remaining = identity.stat().st_size
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(16384), b''):
+            try:
+                data = decoder.decompress(chunk, remaining + 1)
+            except zlib.error as error:
+                raise ScanError('invalid compressed renderer asset') from error
+            remaining -= len(data)
+            require(remaining >= 0 and not decoder.unused_data, 'unexpected compressed renderer bytes')
+            sha.update(data)
+    require(decoder.eof and remaining == 0 and sha.hexdigest() == digest,
+            'compressed renderer asset differs from identity')
+
+
 def renderer_graph(inventory, root, archive, receipt):
     dist = root/'dist'
     assets = asset_manifest(dist)
@@ -195,13 +215,21 @@ def renderer_graph(inventory, root, archive, receipt):
     ids = {}
     public = set(command('git', 'ls-files', '--', 'public/', cwd=root).splitlines())
     for name, digest in assets.items():
+        encoded = re.fullmatch(r'(assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]+\.(?:js|css))\.gz', name)
+        if encoded:
+            identity = encoded[1]
+            require(identity in ids, 'compressed renderer asset lacks identity')
+            verify_web_encoding(dist/name, dist/identity, assets[identity])
         # Never serialize a Vite module ID (can contain an absolute build path).
         valid = (name in ('index.html', 'capture.html', '.vite/manifest.json')
                  or re.fullmatch(r'assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]+\.[A-Za-z0-9]+', name)
+                 or encoded
                  or f'public/{name}' in public)
         require(valid, 'unexpected production asset name')
         ids[name] = inventory.file('dist/' + name, dist/name, digest)
         inventory.relate(archive, 'CONTAINS', ids[name])
+        if encoded:
+            inventory.relate(ids[name], 'GENERATED_FROM', ids[identity])
     graph = json.loads((dist/'.vite/manifest.json').read_bytes())
     roots = {key for key, entry in graph.items() if entry.get('isEntry')}
     web_packages(inventory, root, archive, graph, ids)

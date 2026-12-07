@@ -181,7 +181,7 @@ impl RunCancel {
         self.token.cancel();
     }
 
-    /// Return [`ProviderError::Cancelled`] when this handle is no longer live.
+    /// Return [`crate::ProviderError::Cancelled`] when this handle is no longer live.
     pub fn check_live(&self) -> Result<(), crate::error::ProviderError> {
         if self.is_live() {
             Ok(())

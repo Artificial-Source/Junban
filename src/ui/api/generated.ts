@@ -7484,6 +7484,8 @@ export interface operations {
       query: {
         since?: number;
         event_epoch: string;
+        /** @description live multiplexes workspace and control events; snapshot returns one finite page and current control cursors */
+        browser?: string;
       };
       header?: {
         "Last-Event-ID"?: number | null;

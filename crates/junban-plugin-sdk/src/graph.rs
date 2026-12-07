@@ -1,3 +1,6 @@
+//! Resolve a bounded dependency graph from installed versions and lock decisions
+//! before the runtime attempts activation.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use semver::{Version, VersionReq};

@@ -513,7 +513,7 @@ impl AiRuntimeSupervisor {
     ///
     /// Duplicate identities and the concurrent ceiling fail closed. Admission,
     /// runtime creation, and insertion of `(run_id, generation)` share the same
-    /// mutex as [`Self::begin_reconfigure`] and [`Self::begin_permanent_drain`].
+    /// mutex as reconfiguration and [`Self::begin_permanent_drain`].
     pub fn admit_run(
         self: &Arc<Self>,
         run_id: AiRunId,

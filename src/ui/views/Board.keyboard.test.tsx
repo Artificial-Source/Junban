@@ -4,6 +4,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 import type { ProjectDto, SectionDto, TaskDto } from "../api/client";
 import { Board, boardColumnOptions } from "./Board";
 
@@ -168,4 +169,45 @@ describe("Board keyboard move menu (P2-FE-008)", () => {
 
     expect(onMoveTask).toHaveBeenCalledWith("task-1", null);
   });
+});
+
+it("does not move a cancelled drag's card when unrelated text is dropped on a column", () => {
+  const onMoveTask = vi.fn(async () => true);
+  render(
+    <Board
+      project={project}
+      tasks={[makeTask()]}
+      sections={sections}
+      onMoveTask={onMoveTask}
+      onToggleTask={async () => true}
+      onSelectTask={() => {}}
+      selectedTaskId={null}
+    />,
+  );
+  const grip = screen.getByRole("button", { name: "Move task Card task" });
+  const lane = screen.getByRole("region", { name: "Doing board column" });
+  // jsdom lacks DataTransfer. Keep payloads separate just as native drag sessions do.
+  const transfer = (entries: [string, string][] = []) => {
+    const data = new Map(entries);
+    return {
+      get types() {
+        return [...data.keys()];
+      },
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    };
+  };
+  const cancelled = transfer();
+  fireEvent.dragStart(grip, { dataTransfer: cancelled });
+  fireEvent.dragEnd(grip, { dataTransfer: cancelled });
+  const text = transfer([["text/plain", "paste this note"]]);
+  fireEvent.dragOver(lane, { dataTransfer: text });
+  fireEvent.drop(lane, { dataTransfer: text });
+  expect(onMoveTask).not.toHaveBeenCalled();
+
+  const next = transfer();
+  fireEvent.dragStart(grip, { dataTransfer: next });
+  fireEvent.dragOver(lane, { dataTransfer: next });
+  fireEvent.drop(lane, { dataTransfer: next });
+  expect(onMoveTask.mock.calls).toEqual([["task-1", "sec-b"]]);
 });

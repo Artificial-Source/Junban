@@ -1,7 +1,7 @@
 //! Streaming and unary transport helpers for provider responses.
 //!
-//! Used by adapters and the Wave 0/2/3e contract suites. Redirect refusal, body
-//! bounds, generation-fence checks, and family-specific normalization live here.
+//! Redirect refusal, body bounds and generation checks apply across adapters.
+//! Each wire family normalizes its own responses before delivery to the caller.
 //!
 //! Incremental SSE/JSON consumers deliver each [`NormalizedStreamEvent`] through
 //! an async sink as soon as a frame normalizes. Collecting helpers are thin

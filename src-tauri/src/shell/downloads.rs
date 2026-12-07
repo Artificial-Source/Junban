@@ -1,3 +1,6 @@
+//! Bind a prepared filename to one webview download and publish completed
+//! private staging data without replacing an existing destination.
+
 use std::{
     fs, io,
     path::{Path, PathBuf},

@@ -1,3 +1,6 @@
+//! Run component instances in limited stores and correlate callbacks with the
+//! active invocation; guest code does not receive direct workspace access.
+
 use std::{
     collections::BTreeMap,
     sync::{Arc, Condvar, Mutex, mpsc},

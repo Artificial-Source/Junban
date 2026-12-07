@@ -1,6 +1,6 @@
 /**
  * Onboarding StepAI — legacy-parity presentation for the AI choice step.
- * Used by the onboarding flow and the Phase 6 immutable visual scene.
+ * Used by the onboarding flow and the immutable visual scene.
  */
 
 import { Bot } from "lucide-react";

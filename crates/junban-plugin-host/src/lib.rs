@@ -1,6 +1,10 @@
+//! Isolated child endpoint for the owner’s private plugin protocol. Wasmtime
+//! stays here; durable workspace operations go back through the parent.
+
 #![forbid(unsafe_code)]
 
 mod bindings;
+/// Generated conversions between private protocol types and child WIT bindings.
 mod generated_body_adapters;
 mod runtime;
 mod transfer_bounds;

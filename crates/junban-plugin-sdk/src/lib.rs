@@ -1,3 +1,6 @@
+//! Portable plugin contracts shared by the owner, child host and author tools.
+//! Inspecting a package does not execute it or grant its requested permissions.
+
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "artifact-cli")]
@@ -12,6 +15,7 @@ mod manifest;
 mod package;
 mod permission;
 mod private_body;
+/// Generated WIT-shaped private protocol types shared by the owner and child.
 pub mod private_body_types;
 mod protocol;
 mod protocol_io;

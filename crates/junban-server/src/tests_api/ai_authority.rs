@@ -1,3 +1,5 @@
+//! Exercise provider and run authority at the real HTTP boundary with local fixtures.
+
 use axum::response::IntoResponse;
 use junban_ai::{ProviderEndpoint, ProviderPreset, SecretString, descriptor};
 use junban_domain::{AiMessageStatus, AiSessionId};

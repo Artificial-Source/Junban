@@ -1254,7 +1254,7 @@ where
             .map_err(AppError::from)
     }
 
-    /// Page through `list_tasks` at [`TASK_COLLECT_PAGE_SIZE`] under one sampled `as_of`.
+    /// Read bounded pages of tasks using the same sampled `as_of` for every page.
     ///
     /// Stops cleanly when the final page is short. Fails with
     /// [`AppError::ResultLimitExceeded`] before returning when more than `cap`

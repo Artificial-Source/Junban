@@ -458,6 +458,7 @@ describe("mutation transport retries", () => {
   });
 
   it("leaves the authenticated event stream unbounded by the ordinary request timeout", async () => {
+    grantLiveReader();
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -655,8 +656,17 @@ describe("endpoint request shapes", () => {
   });
 });
 
+function grantLiveReader() {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_name: string, _options: unknown, run: (lock: object) => Promise<void>) => run({}),
+    },
+  });
+}
+
 describe("event stream lifecycle", () => {
   beforeEach(() => {
+    grantLiveReader();
     sessionStorage.clear();
     storeToken("test-token");
   });
@@ -986,6 +996,89 @@ describe("event stream lifecycle", () => {
     expect(onCommit).toHaveBeenCalledWith(unknownEvent, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(onTerminal).not.toHaveBeenCalled();
     cleanup();
+  });
+
+  it("finishes a follower response before an event handler needs its connection for a read", async () => {
+    vi.stubGlobal("navigator", {}); // No Web Locks: every tab must use finite pages.
+    let releaseSlot!: () => void;
+    const available = new Promise<void>((resolve) => {
+      releaseSlot = resolve;
+    });
+    let sent = false;
+    const event = mutationEvent().event;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent) {
+            controller.close();
+            releaseSlot();
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        if (url.includes("browser=snapshot"))
+          return new Response(body, {
+            headers: {
+              "Content-Type": "text/event-stream",
+              "x-junban-page": "end",
+              "x-junban-instance": "owner",
+            },
+          });
+        throw new Error("An unbounded subscription is not available");
+      }),
+    );
+    const applied = vi.fn();
+    const stop = subscribeToEvents(
+      async ({ data }) => {
+        await available;
+        applied(data.operation_id);
+      },
+      vi.fn(),
+      vi.fn(),
+    );
+    try {
+      await vi.waitFor(() => expect(applied).toHaveBeenCalledWith(event.operation_id));
+    } finally {
+      stop();
+      releaseSlot();
+    }
+  });
+
+  it("drops the old response on credential replacement and resyncs using the new bearer", async () => {
+    const cancelled = vi.fn();
+    const onResync = vi.fn();
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        calls.push(new Headers(init.headers).get("Authorization")!);
+        return new Response(new ReadableStream({ cancel: cancelled }), {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }),
+    );
+    const stop = subscribeToEvents(vi.fn(), vi.fn(), vi.fn(), 0, onResync);
+    try {
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token"]));
+      storeToken("replacement");
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token", "Bearer replacement"]));
+      expect(cancelled).toHaveBeenCalledTimes(1);
+      expect(onResync).toHaveBeenCalledWith(
+        { tasks: true, catalog: true, settings: true },
+        "stream_restarted",
+      );
+    } finally {
+      stop();
+    }
   });
 });
 

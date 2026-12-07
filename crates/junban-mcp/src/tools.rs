@@ -167,7 +167,7 @@ pub fn plan_authorized_tool(name: &str, input: Value) -> Result<RequestPlan, Cli
     let tool = catalog()
         .get(name)
         .ok_or_else(|| CliError::usage("unknown_tool", format!("unknown tool '{name}'")))?;
-    plan_tool_call(tool, input)
+    plan_tool_call(&tool.execution, input)
 }
 
 /// Reject oversized complete MCP tool-result wire bodies.

@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
@@ -57,8 +58,44 @@ function junbanBinaryAssetUrls(): Plugin {
   };
 }
 
+// Keep compression off the serving path. Hashed URLs still have an identity
+// representation for clients that don't advertise gzip.
+function compressedWebAssets(): Plugin {
+  return {
+    name: "junban-compressed-web-assets",
+    apply: (_, { command, mode }) => command === "build" && mode !== "qa",
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        // Walk only static entry imports, not optional voice/AI workers or lazy views.
+        const startup = new Set(
+          Object.values(bundle)
+            .filter((file) => file.type === "chunk" && file.isEntry)
+            .map((file) => file.fileName),
+        );
+        for (const name of startup) {
+          const file = bundle[name];
+          if (!file) continue;
+          if (file.type === "chunk") {
+            for (const dependency of file.imports) startup.add(dependency);
+            for (const css of file.viteMetadata?.importedCss ?? []) startup.add(css);
+          }
+          if (!/\.(js|css)$/.test(name)) continue;
+          const source = file.type === "chunk" ? file.code : file.source;
+          if (source.length < 1024) continue;
+          this.emitFile({
+            type: "asset",
+            fileName: `${file.fileName}.gz`,
+            source: gzipSync(source),
+          });
+        }
+      },
+    },
+  };
+}
+
 export const sharedViteConfig = defineConfig({
-  plugins: [react(), tailwindcss(), junbanBinaryAssetUrls()],
+  plugins: [react(), tailwindcss(), junbanBinaryAssetUrls(), compressedWebAssets()],
   resolve: {
     alias: {
       "@junban/ort-vad-wasm": ortVadWasm,

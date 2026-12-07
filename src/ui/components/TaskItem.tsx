@@ -1,5 +1,5 @@
 /**
- * Phase 2 TaskItem with priority indicator, tags, project badge, multiselect, and drag handle.
+ * TaskItem with priority indicator, tags, project badge, multiselect, and drag handle.
  * Preserves the legacy row layout, checkbox pattern, and hover actions.
  */
 import { useState } from "react";

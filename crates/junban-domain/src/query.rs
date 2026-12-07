@@ -1,6 +1,6 @@
 //! Task query shapes and the handwritten saved-filter text parser.
 //!
-//! # Filter vocabulary (Phase 2)
+//! # Filter vocabulary
 //!
 //! Tokens are whitespace-separated. Recognized clauses become typed filter
 //! fields; unknown ordinary words join the residual `search` string.

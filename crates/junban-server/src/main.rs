@@ -1,3 +1,6 @@
+//! Hosted entry point: bind the shared owner and drain it on process shutdown.
+//! Desktop and automation reuse the library rather than spawning this binary.
+
 use clap::Parser;
 use junban_server::{HostedConfig, HostedOwner, default_profile_dir};
 use std::{net::SocketAddr, path::PathBuf};

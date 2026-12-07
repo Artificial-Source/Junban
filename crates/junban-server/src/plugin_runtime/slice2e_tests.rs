@@ -1,4 +1,4 @@
-//! Non-shipped Phase 7 Slice 2E production-composition and resource harness.
+//! Non-shipped production-composition and resource harness.
 //!
 //! The Python runner opts these ordinary (non-ignored) tests into real release-host
 //! execution with absolute fixture paths. Ordinary workspace tests retain the

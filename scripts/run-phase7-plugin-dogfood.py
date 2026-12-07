@@ -592,6 +592,7 @@ class ProductServer:
         os.chmod(self.profile, 0o700)
         stderr_handle = self.stderr_path.open("wb")
         try:
+            self.spawn_started_ns = time.perf_counter_ns()
             self.process = subprocess.Popen(
                 [
                     str(self.server_path),

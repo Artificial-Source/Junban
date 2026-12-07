@@ -1,6 +1,6 @@
 //! Direct application-service executor for validated AI tool actions.
 //!
-//! Wave 3f.1 executes only through existing `JunbanService` methods. Mutations
+//! Tools execute through existing `JunbanService` methods. Mutations
 //! require a caller-supplied server-owned root `OperationId`. Composite actions
 //! derive deterministic child operation IDs from that root for exact replay.
 

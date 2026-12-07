@@ -1,5 +1,5 @@
 /**
- * Query-scoped Phase 6 visual scene harness.
+ * Query-scoped visual scene harness.
  * Renders allowlisted scenes through current components with fixture props only.
  * Activated solely by visual-fixture=phase-6&scene=<id>.
  */

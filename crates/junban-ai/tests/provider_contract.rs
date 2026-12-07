@@ -1,4 +1,4 @@
-//! Wave 0 provider-contract spike tests against a deterministic loopback mock.
+//! Provider-contract spike tests against a deterministic loopback mock.
 
 use std::net::SocketAddr;
 use std::sync::Arc;

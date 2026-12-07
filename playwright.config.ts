@@ -17,7 +17,7 @@ export default defineConfig({
     {
       name: "functional",
       testMatch:
-        /(?:functional|workspace-quality|product-(?:shell|backup|capture|planning|plugin-author)|rc-[\w-]+)\.spec\.ts$/,
+        /(?:functional|workspace-quality|product-(?:shell|backup|capture|planning|plugin-author|recovery|live)|rc-[\w-]+)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },
@@ -27,7 +27,7 @@ export default defineConfig({
       ? [
           {
             name: "product-webkit",
-            testMatch: /product-(?:shell|backup|capture|planning)\.spec\.ts$/,
+            testMatch: /product-(?:shell|backup|capture|planning|recovery|live)\.spec\.ts$/,
             use: { ...devices["Desktop Safari"], reducedMotion: "reduce" as const },
           },
         ]

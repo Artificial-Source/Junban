@@ -1,4 +1,4 @@
-//! Wave 2 provider-runtime fixture tests.
+//! Provider-runtime fixture tests.
 //!
 //! Credentials used here are synthetic fixtures only and must never appear in
 //! assertion messages, panic text, or formatted errors.

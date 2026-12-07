@@ -1,4 +1,4 @@
-//! Explicit request and result shapes for Phase 2 use cases.
+//! Request and result shapes shared by use cases and their repository implementations.
 
 use std::collections::HashMap;
 

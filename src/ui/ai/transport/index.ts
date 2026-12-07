@@ -1,5 +1,5 @@
 /**
- * Typed Wave 3 AI HTTP transport (endpoint-family modules).
+ * Typed AI HTTP transport (endpoint-family modules).
  *
  * Streaming uses authenticated fetch (never EventSource), retains caller
  * operation ids across same-action retries, and never auto-replays POSTs after

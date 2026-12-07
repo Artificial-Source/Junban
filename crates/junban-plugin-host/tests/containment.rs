@@ -1,3 +1,6 @@
+//! Drive real guest stores in the child to check that limits and cancellation
+//! contain one invocation without granting more host capabilities.
+
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc;

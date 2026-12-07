@@ -375,7 +375,7 @@ impl fmt::Display for IconText {
 /// Opaque recurrence rule string in the canonical grammar.
 ///
 /// Accepted forms: `daily`, `weekly`, `monthly`, `yearly`, `weekdays`, or
-/// `every N day(s)|week(s)`. Occurrence generation lives in [`crate::recurrence`].
+/// `every N day(s)|week(s)`. Use [`crate::next_occurrence`] to apply a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RecurrenceRule(String);

@@ -91,7 +91,7 @@ Approvals:
 
 - Bind the exact tool action to the run/session/generation identity.
 - Expire after a short durable lifetime (five minutes).
-- On approve, dispatch goes through the same `AppService` mutation path as the rest of the product (one transaction, event, and receipt per commit where applicable).
+- On approval, tools dispatch through the same [`JunbanService`](../crates/junban-app/src/service.rs) mutation path as other clients. Each committed workspace change has its own event and receipt.
 - On reject, a stable rejection result is recorded on the turn; no mutation runs.
 - Startup recovers a bounded set of interrupted dispatching approvals without re-running arbitrary provider work.
 

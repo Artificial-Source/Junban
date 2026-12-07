@@ -1,5 +1,5 @@
 /**
- * Machine-readable Phase 6 Wave 5 local-voice acceptance report.
+ * Machine-readable local-voice acceptance report.
  * No secrets, tokens, raw model bytes, or provider credentials.
  */
 

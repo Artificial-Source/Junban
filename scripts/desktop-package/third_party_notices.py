@@ -147,10 +147,18 @@ def cargo_texts(pkg):
         revision = json.loads((directory / ".cargo_vcs_info.json").read_bytes())["git"]["sha1"]
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError(f"Missing source revision for {name}")
-    for file in REPO_TEXTS[repo].split():
+    files = REPO_TEXTS[repo]
+    if repo == "madsmtm/objc2" and revision in {
+        # The older Apple bindings ship the full MIT grant as LICENSE.txt, not the later SPDX summary.
+        "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+        "5237cbf081d04ef75a1f6a207b4018e7c1ae7438",
+        "e282618be4c3a3b9542957e0c8540e9588472ce8",
+    }:
+        files = "LICENSE.txt"
+    for file in files.split():
         url = f"https://raw.githubusercontent.com/{repo}/{revision}/{file}"
         texts[url] = upstream(url)
-    if repo == "madsmtm/objc2":
+    if repo == "madsmtm/objc2" and files == "LICENSE.md":
         texts["MIT permission text (referenced by upstream LICENSE.md)"] = permission("MIT")
     return texts
 

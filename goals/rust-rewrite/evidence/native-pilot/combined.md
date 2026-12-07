@@ -1,6 +1,8 @@
-# Native desktop pilot: combined build
+# Native desktop pilot: final measurements
 
 **Do not adopt the native pilot.** The final measured executable passed memory and startup targets, but two of five 4K scrolling trials exceeded 50% of one core. The earlier executable independently missed the same threshold. The matched campaigns below are separate; no number was moved between binaries.
+
+The pilot-only branch is based directly on `main`. It does **not** include tray eviction. The shipped Tauri Quick Capture form uses the same atomic Rust submission as the pilot; its focus, window lifetime and tray behavior remain those of `main`. The earlier stacked tests below are retained as historical evidence, not as features of this branch.
 
 ## Final executable (`7d4e007e`)
 
@@ -55,7 +57,7 @@ All ten [idle observations](measurements/combined/idle.json) cover full 600-seco
 
 [4K scroll receipts](measurements/combined/scroll.json): the five native CPU trials used **50.3435**, 48.9558, 49.9193, 49.5349 and 49.3965% of one core. The five installed trials used 136.4822, 136.6763, 136.6879, 136.8474 and 135.9436%. Every trial received 300 wheel pulses over five seconds. All 250 ms bins contained visible changes (≥7 on installed, ≥13 on native). Neither the 66.89 → 30.23 ms worst observed gap nor a faster optical observer is a physical frame-time measurement. Next experiment: test Slint's GPU renderer (FemtoVG or Skia) against the same 4K, memory and launch gates, not just scrolling.
 
-## Shared owner and tray correctness
+## Historical checks on the earlier stacked branch
 
 On the combined product revision, the two atomic storage tests passed: a lost-reply replay across midnight and a renamed tag returned the original task and supported undo; a late insertion failure left no new tag or receipt. Discovered-owner native capture returned identical data through the CLI and HTTP API. A conflicting native edit retained its initial revision. The production renderer passed all three receipt/draft cases: lost reply and one confirmed replay with one persisted task and tag; a committed response delayed until a later presentation; and recovered draft requiring explicit submit. Only a confirmed receipt clears the submitted draft; only a still-current presentation may hide and arm retirement. The independent reviewer signed these results and the complete cargo-deny pass. Regenerated notices SHA-256 `e806f63a443854c580027c8b2fe20f335fe46627332adf449d1723696b2f268d`.
 

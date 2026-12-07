@@ -63,4 +63,4 @@ If the pilot continues, test Slint's GPU renderer (FemtoVG or Skia) against the 
 
 ### Correctness on the measured candidate
 
-Real-owner regressions passed for a replay across midnight after a tag rename, subsequent undo, and transaction rollback on a late insert failure. A separately discovered owner returned identical native-captured task data through the CLI and hosted API; stale title edits retained their original revision. The production React renderer also passed lost-reply replay and recovered-draft tests. These checks do not substitute for the combined tray-eviction regression or five-platform CI.
+Real-owner regressions passed for a replay across midnight after a tag rename, subsequent undo, and transaction rollback on a late insert failure. A separately discovered owner returned identical native-captured task data through the CLI and hosted API; stale title edits retained their original revision. The production React renderer also passed lost-reply replay and recovered-draft tests. Five-platform CI is a separate gate. Tray eviction is not included in the pilot-only branch.

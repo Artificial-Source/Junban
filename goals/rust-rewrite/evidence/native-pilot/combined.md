@@ -1,6 +1,30 @@
 # Native desktop pilot: combined build
 
-**Do not adopt this build.** In one of five 4K trials it used 50.34% of a CPU core, above the 50% limit. A lower median does not cancel the failed trial. The software renderer ran without a GPU. The stop thresholds for main memory and startup were not reached.
+**Do not adopt the native pilot.** The final measured executable passed memory and startup targets, but two of five 4K scrolling trials exceeded 50% of one core. The earlier executable independently missed the same threshold. The matched campaigns below are separate; no number was moved between binaries.
+
+## Final executable (`7d4e007e`)
+
+The final change to linked Rust source (`c9251802e4511e55498855599feea97a660f76bb`) documents the existing HTTP 413 response for capture. Its release executable SHA-256 is `7d4e007e229b3fc226a05e28aeeac66ff731ea47fdfbc8ab73a0d6e679f82c68`. The [one-pair sanity run](measurements/schema/sanity.json) found native 41.76 MB / 115.09 ms, outside the previous executable's 47.19–47.80 MB / 108.38–114.34 ms spread. It was not scored. Fresh campaigns used the same installed package, same private-session protocol, same 240-task profile and five alternating launches per arm.
+
+| Gate                                                |          Installed desktop |                    Final native | Result                                           |
+| --------------------------------------------------- | -------------------------: | ------------------------------: | ------------------------------------------------ |
+| Main PSS, median                                    |                  334.05 MB |                        41.58 MB | Pass (≤80 MB)                                    |
+| Capture, median paired increase                     |                  +58.62 MB |                        +0.34 MB | Pass (≤10 MB)                                    |
+| First real task painted, median                     |                2,669.04 ms |                       111.58 ms | Pass (≤500 ms)                                   |
+| Shortcut to first character                         | 5/20 misses, no finite p95 |             20/20, 70.17 ms p95 | Pass (≤150 ms)                                   |
+| Idle CPU per full 600-second interval               |            0.39–0.45 CPU-s |                 0.17–0.19 CPU-s | Pass (every native trial ≤0.20 CPU-s)            |
+| 4K scrolling CPU, % of one core                     |             135.74% median | 49.76% median; **50.54% worst** | **Fail** (every trial ≤50%)                      |
+| Observed change interval, median of per-launch p95s |                   45.93 ms |                        20.26 ms | No optical regression; not physical frame timing |
+
+[Launch](measurements/schema/launch.json) and [fixed-deadline capture receipts](measurements/schema/capture.json) include per-process PSS and all input outcomes. The calibrated first task is visible in both [desktop](measurements/schema/desktop-glyph.png) and [native](measurements/schema/native-glyph.png) pixels. Capture snapshots started 10,000.062–10,000.102 ms from observed foreground, irrespective of key confirmation. In decimal MB, main anonymous/file/shared medians were 161.94/166.59/5.25 desktop vs 9.40/30.24/1.92 native. With capture open in the separate paired campaign they were 207.84/178.72/5.77 vs 9.42/30.33/2.11.
+
+The [final idle receipt](measurements/schema/idle.json) contains ten fresh processes in one uninterrupted private session. Installed CPU-seconds were 0.45, 0.44, 0.41, 0.39 and 0.45; native 0.19, 0.18, 0.17, 0.18 and 0.18. Each interval lasted at least 600 seconds. Earlier interrupted sessions contributed no samples. The independent reviewer verified the process ticks and signed the measured gates, including the strict 4K failure.
+
+Each [scroll trial](measurements/schema/scroll.json) moved the list in every 250 ms interval. Native used 49.5222%, 49.7575%, 49.1579%, **50.5388%** and **50.3716%** of one core; installed used 134.5685%, 135.7390%, 135.1435%, 135.9040% and 136.4310%. No sample was discarded. The next experiment is a GPU renderer comparison (FemtoVG or Skia) under the same 4K, memory and launch gates.
+
+## Earlier combined executable (`da490b99`)
+
+In one of five 4K trials this executable used 50.34% of a CPU core, above the 50% limit. The software renderer ran without a GPU; no memory or startup stop threshold tripped.
 
 Product source: `6ce719935068a14ac77d2976ba6e740b20791247`, including the tray change and the advisory-corrected dependency graph. Release binary SHA-256 `da490b99fbf17858f677c0084847836674a4f5ff5a68e7292624085a5197ab92`. Reference: installed Linux desktop from `184e57d40509bb5a85507be59aacf91a703d542a`, package `beaf5145b3a3c288e0840bace8b238e6ac99cfcaa6f84b4ff70c20cf001e23bb`. See the [protocol](protocol.md) and [original candidate and redraw diagnostic](results.md). The initial combined-build sanity pair was outside the original range on both arms (main PSS 336.88 → 47.40 MB, paint 2,615.36 → 108.19 ms). None of that pair's samples contributes to the table below.
 

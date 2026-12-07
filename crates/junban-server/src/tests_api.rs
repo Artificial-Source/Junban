@@ -5,12 +5,9 @@ use std::{
     env, fs,
     net::SocketAddr,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     task::Context,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -62,7 +59,6 @@ mod recovery;
 mod voice_api_tests;
 
 const HOST: &str = "127.0.0.1:4219";
-static TEST_CONTEXT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const TOKEN: &str = "test-token-that-is-never-written-to-runtime-metadata";
 
 struct TestContext {
@@ -90,15 +86,7 @@ impl Drop for TestDirectoryCleanup {
 
 impl TestContext {
     fn new() -> Self {
-        let directory = env::temp_dir().join(format!(
-            "junban-server-test-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
+        let directory = crate::temp_dir::unique_temp("server");
         let web_dir = directory.join("web");
         fs::create_dir_all(web_dir.join("assets")).unwrap();
         fs::write(web_dir.join("index.html"), "<main>Junban shell</main>").unwrap();

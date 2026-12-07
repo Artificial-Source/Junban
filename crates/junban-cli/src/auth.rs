@@ -294,24 +294,24 @@ pub fn parse_expires_at(raw: &str) -> Result<Timestamp, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_dir::unique_temp as temp_root;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_root(label: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "junban-auth-unit-{label}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+    #[test]
+    fn same_label_test_profiles_keep_their_files_separate() {
+        let first = temp_root("same-label");
+        let second = temp_root("same-label");
+        fs::write(first.join("fixture"), b"first").unwrap();
+        fs::write(second.join("fixture"), b"second").unwrap();
+        assert_eq!(fs::read(first.join("fixture")).unwrap(), b"first");
+        fs::remove_dir_all(first).unwrap();
+        assert_eq!(fs::read(second.join("fixture")).unwrap(), b"second");
+        fs::remove_dir_all(second).unwrap();
     }
 
     #[test]
     fn parent_sync_failure_retains_complete_unregistered_secret() {
         let root = temp_root("sync-failure");
-        fs::create_dir_all(&root).unwrap();
         let path = root.join("credential.token");
         let error = write_token_file_exclusive_with(&path, "fixture-secret", |destination| {
             assert_eq!(destination, path.as_path());
@@ -332,7 +332,6 @@ mod tests {
 
         for (index, mode) in [0o755, 0o2775].into_iter().enumerate() {
             let root = temp_root(&format!("parent-mode-{index}"));
-            fs::create_dir_all(&root).unwrap();
             fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
 
             let success = root.join("success.token");
@@ -360,7 +359,6 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let root = temp_root("new-parent");
-        fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         let parent = root.join("intermediate").join("private");
         let path = parent.join("credential.token");

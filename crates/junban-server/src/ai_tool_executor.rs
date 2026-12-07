@@ -2850,7 +2850,6 @@ mod tests {
         fs,
         path::PathBuf,
         sync::{Arc, Mutex},
-        time::{SystemTime, UNIX_EPOCH},
     };
 
     use jiff::civil::date;
@@ -2873,16 +2872,7 @@ mod tests {
     }
 
     fn temp_profile() -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "junban-wave3f1-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        path
+        crate::temp_dir::unique_temp("ai-tool")
     }
 
     fn op() -> OperationId {

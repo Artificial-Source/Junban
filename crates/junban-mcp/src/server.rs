@@ -659,11 +659,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancel_during_principal_discovery_releases_promptly() {
-        let root = std::env::temp_dir().join(format!(
-            "junban-mcp-cancel-principal-{}-{}",
-            std::process::id(),
-            Instant::now().elapsed().as_nanos()
-        ));
+        let root = crate::temp_dir::unique_temp("cancel-principal");
         let profile = root.join("profile");
         write_operator_token(&profile);
 

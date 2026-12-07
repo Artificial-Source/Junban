@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use junban_server::{LocalApiOwner, TOKEN_FILE, mint_automation_token};
@@ -14,16 +14,9 @@ use uuid::Uuid;
 
 const LOCK_FILE: &str = "profile.lock";
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-mcp-wave3-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 fn write_operator_token(profile: &Path) {
     junban_storage::ensure_private_dir(profile).unwrap();

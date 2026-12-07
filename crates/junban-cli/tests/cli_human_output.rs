@@ -2,24 +2,16 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use junban_server::TOKEN_FILE;
 use serde_json::Value;
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-cli-human-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 /// 64-hex operator token. Randomized so fixtures cannot be grepped as constants.
 fn random_token() -> String {

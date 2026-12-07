@@ -2,25 +2,16 @@
 
 use std::{
     fs,
-    path::PathBuf,
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use junban_server::TOKEN_FILE;
 use junban_storage::ProfileOwner;
 use serde_json::Value;
 
-fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "junban-cli-bin-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+#[path = "../../../tests/support/temp_dir.rs"]
+mod temp_dir;
+use temp_dir::unique_temp;
 
 fn write_token(profile: &std::path::Path) {
     junban_storage::ensure_private_dir(profile).unwrap();

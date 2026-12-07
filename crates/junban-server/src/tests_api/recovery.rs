@@ -2,12 +2,12 @@
 
 use std::{
     convert::Infallible,
-    env, fs,
+    fs,
     path::Path,
     pin::Pin,
     sync::atomic::Ordering,
     task::{Context, Poll},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -23,9 +23,9 @@ use junban_storage::{OpenError, ProfileOwner, RecoveryOwner};
 use tower::ServiceExt;
 
 use super::{
-    HOST, TEST_CONTEXT_SEQUENCE, TOKEN, TestContext, authenticated, bearer,
-    create_automation_via_api, create_task_payload, default_voice_config, json, operation_header,
-    read_sse_chunk, request, response_bytes, task_id_from,
+    HOST, TOKEN, TestContext, authenticated, bearer, create_automation_via_api,
+    create_task_payload, default_voice_config, json, operation_header, read_sse_chunk, request,
+    response_bytes, task_id_from,
 };
 use crate::routes::recovery::{BackupValidationCheckpoint, restore_failure_after_quiescence};
 use crate::{
@@ -742,15 +742,7 @@ async fn restore_forwarder_timeout_is_fail_closed_without_cutover() {
 fn recovery_state_does_not_own_ai_runtime() {
     // RecoveryState fields are intentionally AI-free; constructing recovery mode must not
     // pull a supervisor through ServerState.
-    let directory = env::temp_dir().join(format!(
-        "junban-recovery-ai-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&directory).unwrap();
+    let directory = crate::temp_dir::unique_temp("recovery-ai");
     let owner = RecoveryOwner::open(&directory).unwrap();
     let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
     // Compile-time/ownership proof: RecoveryState has no ai_runtime accessor. Runtime
@@ -1114,11 +1106,7 @@ async fn invalid_backup_preflight_keeps_maintenance_and_active_streams_untouched
 
 #[tokio::test]
 async fn recovery_router_is_lock_retaining_minimal_authenticated_and_restart_only() {
-    let directory = env::temp_dir().join(format!(
-        "junban-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
+    let directory = crate::temp_dir::unique_temp("recovery");
     let donor_dir = directory.join("donor");
     let donor = ProfileOwner::open(&donor_dir).unwrap();
     let backup = donor.repository().create_backup().await.unwrap();
@@ -1449,12 +1437,7 @@ async fn assert_cancelled_recovery_preserves_single_winner(stage: RecoveryRestor
 
 #[test]
 fn future_schema_profile_can_transfer_its_lock_to_recovery_owner() {
-    let directory = env::temp_dir().join(format!(
-        "junban-future-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&directory).unwrap();
+    let directory = crate::temp_dir::unique_temp("future-recovery");
     let connection = rusqlite::Connection::open(directory.join("junban.sqlite3")).unwrap();
     connection
         .execute_batch(
@@ -1483,11 +1466,7 @@ fn future_schema_profile_can_transfer_its_lock_to_recovery_owner() {
 
 #[test]
 fn database_file_open_failure_can_transfer_its_lock_to_recovery_owner() {
-    let directory = env::temp_dir().join(format!(
-        "junban-open-recovery-test-{}-{}",
-        std::process::id(),
-        TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
+    let directory = crate::temp_dir::unique_temp("open-recovery");
     fs::create_dir_all(directory.join("junban.sqlite3")).unwrap();
     assert!(matches!(
         ProfileOwner::open(&directory),

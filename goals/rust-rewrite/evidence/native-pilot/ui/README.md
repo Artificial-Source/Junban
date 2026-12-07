@@ -2,10 +2,10 @@
 
 Each pair shows the existing React interface on the **left** and the Slint pilot on the **right**, at original pixel size. Open the PNGs at 100% to compare text, focus outlines and task rows. The pictures are inputs to the owner's design decision, not an assertion of visual parity.
 
-| Screen | Light | Dark | Client area per side |
-| --- | --- | --- | --- |
-| Today | [Light](today-light.png) | [Dark](today-dark.png) | 1200 × 800 |
-| Quick Capture | [Light](capture-light.png) | [Dark](capture-dark.png) | 680 × 140 |
+| Screen        | Light                      | Dark                     | Client area per side |
+| ------------- | -------------------------- | ------------------------ | -------------------- |
+| Today         | [Light](today-light.png)   | [Dark](today-dark.png)   | 1200 × 800           |
+| Quick Capture | [Light](capture-light.png) | [Dark](capture-dark.png) | 680 × 140            |
 
 For both screens together, open the [light comparison](combined-light.png) or [dark comparison](combined-dark.png).
 
@@ -21,13 +21,13 @@ The pilot deliberately implements two screens. Today opens Quick Capture from **
 
 ## What the private checks established
 
-| Check | Result |
-| --- | --- |
-| Controls and actions | No unnamed focusable/actionable nodes in ten AT-SPI snapshots covering Today, Capture, open menu, About and editing. Keyboard alone and separate AT-SPI `Action`/`EditableText` calls added, edited, completed and undid tasks. CLI and hosted API returned identical complete documents for both created tasks. |
-| Hidden capture | Before opening, after Escape, after a window-manager close, and after an acknowledged add, the hidden input and actions were unavailable. An unsent draft reopened intact with usable text focus. Slint may leave an empty, inactive frame on the bus. |
-| Concurrent title edit | After another client changed the title and a new capture refreshed the list, Save did not overwrite the newer stored title or discard the unsaved draft. Keyboard focus returned to a visible Add task control on Cancel at both 1200px and 620px. |
-| Text input | Private IBus Cangjie showed the [composition candidate](ime-preedit.png). Space [committed 日](ime-committed.png) without submitting; a separate Enter submitted the task. Keyboard editing changed `Proof שלום` to `Proof שלם`, confirmed by the owner API. The pilot adds no motion to these transitions; keyboard row focus scrolls into view instantly. |
-| Display scale | At 1×, Today was 1200×800 and Capture 680×140 at (380, 430). At 2×, Today was 2400×1600 and Capture 1360×280 at (760, 860), using actual 192-DPI X11 settings. The [native field accepted typing](native-capture-2x.png) at the same physical dimensions as the [packaged React field](react-capture-2x.png). The 1200px Today list measured 896px wide instead of 300px before the fix. |
+| Check                 | Result                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Controls and actions  | No unnamed focusable/actionable nodes in ten AT-SPI snapshots covering Today, Capture, open menu, About and editing. Keyboard alone and separate AT-SPI `Action`/`EditableText` calls added, edited, completed and undid tasks. CLI and hosted API returned identical complete documents for both created tasks.                                                                         |
+| Hidden capture        | Before opening, after Escape, after a window-manager close, and after an acknowledged add, the hidden input and actions were unavailable. An unsent draft reopened intact with usable text focus. Slint may leave an empty, inactive frame on the bus.                                                                                                                                   |
+| Concurrent title edit | After another client changed the title and a new capture refreshed the list, Save did not overwrite the newer stored title or discard the unsaved draft. Keyboard focus returned to a visible Add task control on Cancel at both 1200px and 620px.                                                                                                                                       |
+| Text input            | Private IBus Cangjie showed the [composition candidate](ime-preedit.png). Space [committed 日](ime-committed.png) without submitting; a separate Enter submitted the task. Keyboard editing changed `Proof שלום` to `Proof שלם`, confirmed by the owner API. The pilot adds no motion to these transitions; keyboard row focus scrolls into view instantly.                              |
+| Display scale         | At 1×, Today was 1200×800 and Capture 680×140 at (380, 430). At 2×, Today was 2400×1600 and Capture 1360×280 at (760, 860), using actual 192-DPI X11 settings. The [native field accepted typing](native-capture-2x.png) at the same physical dimensions as the [packaged React field](react-capture-2x.png). The 1200px Today list measured 896px wide instead of 300px before the fix. |
 
 The [structured observations](observations.json) include roles, names, actions, readbacks, display bounds and image digests. These are Linux automation results, not a screen-reader user study or approval for release.
 

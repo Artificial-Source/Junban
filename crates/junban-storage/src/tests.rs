@@ -98,11 +98,11 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repo = owner.repository();
     let op = operation();
-    let before = now().to_zoned(TimeZone::UTC);
+    let before = now().to_zoned_datetime(TimeZone::UTC);
     let after = "2026-07-29T10:00:00Z"
         .parse::<Timestamp>()
         .unwrap()
-        .to_zoned(TimeZone::UTC);
+        .to_zoned_datetime(TimeZone::UTC);
     let input = "Review proposal #followup today";
     let first = repo
         .capture_task(op, input.into(), false, before)
@@ -151,7 +151,7 @@ async fn rejected_capture_does_not_leave_a_tag_or_poison_the_receipt() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repo = owner.repository();
-    let clock = now().to_zoned(TimeZone::UTC);
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
     let db = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'injected task failure'); END").unwrap();
     let op = operation();

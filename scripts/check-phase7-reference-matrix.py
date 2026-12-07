@@ -31,9 +31,11 @@ REFERENCES = ROOT / "plugins/reference"
 RESULT_VERSION = 1
 NODE_NAMES = {"node", "node.exe"}
 TIMEOUT = 30.0
+# The exact references run against shipped host APIs, not either desktop frontend.
+DESKTOP_EXCLUDES = ("--exclude", "junban-desktop", "--exclude", "junban-native")
 BUILD_COMMANDS = (
     ("cargo", "clean", "--release"),
-    ("cargo", "build", "--locked", "--release", "--workspace", "--exclude", "junban-desktop", "--all-features"),
+    ("cargo", "build", "--locked", "--release", "--workspace", *DESKTOP_EXCLUDES, "--all-features"),
     ("pnpm", "build"),
 )
 RUST_REFERENCES = (
@@ -616,7 +618,7 @@ def self_check() -> None:
         raise AssertionError("runtime Node name authority drifted")
     if len(RUST_REFERENCES) != 2 or BUILD_COMMANDS != (
         ("cargo", "clean", "--release"),
-        ("cargo", "build", "--locked", "--release", "--workspace", "--exclude", "junban-desktop", "--all-features"),
+        ("cargo", "build", "--locked", "--release", "--workspace", *DESKTOP_EXCLUDES, "--all-features"),
         ("pnpm", "build"),
     ):
         raise AssertionError("reference matrix build plan drifted")

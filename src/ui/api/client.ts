@@ -1658,18 +1658,16 @@ export function subscribeToEvents(
         const { epoch, revision } = checkpoint;
         release = await tryLiveReader();
         if (session.aborted) continue;
-        const requestSignal = release
-          ? session
-          : AbortSignal.any([session, AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS)]);
         const browser = release ? "live" : "snapshot";
         const query = new URLSearchParams({ event_epoch: epoch, since: String(revision), browser });
         const response = await rawFetch(
           `/api/v1/events?${query}`,
           {
             headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
-            signal: requestSignal,
+            signal: session,
           },
-          { timeoutMs: null },
+          // With no consume callback, rawFetch clears the deadline at headers.
+          { timeoutMs: release ? null : DEFAULT_REQUEST_TIMEOUT_MS },
         );
         if (session.aborted) {
           void response.body?.cancel().catch(() => undefined);
@@ -1687,6 +1685,8 @@ export function subscribeToEvents(
               return;
             }
             resetAttempted = true;
+            // Only a failed authoritative resample or a second 409 is terminal.
+            checkpoint = null;
             checkpoint = await sample(session, "event_reset_required");
             continue;
           }
@@ -1764,14 +1764,15 @@ export function subscribeToEvents(
           const batch: EventFrame[] | null = release ? null : [];
           await readEventFrames(
             response.body,
-            requestSignal,
+            session,
             batch
               ? (frame) => {
                   batch.push(frame);
                 }
               : applyFrame,
+            batch ? DEFAULT_REQUEST_TIMEOUT_MS : undefined,
           );
-          requestSignal.throwIfAborted();
+          session.throwIfAborted();
           if (batch) {
             for (const frame of batch) {
               if (session.aborted) break;
@@ -1792,7 +1793,7 @@ export function subscribeToEvents(
           stop("authentication", "Event stream authentication failed.");
           return;
         }
-        if (resetAttempted) {
+        if (resetAttempted && !checkpoint) {
           stop("protocol", "Event stream reset could not converge.");
           return;
         }
@@ -1830,19 +1831,35 @@ async function readEventFrames(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   onFrame: (frame: EventFrame) => void | Promise<void>,
+  idleTimeoutMs?: number,
 ) {
   const reader = body.getReader();
   const cancel = () => {
     void reader.cancel().catch(() => undefined);
   };
   signal.addEventListener("abort", cancel, { once: true });
+  let idleTimer: number | undefined;
+  let stalled = false;
+  const armIdleTimer =
+    idleTimeoutMs === undefined
+      ? undefined
+      : () => {
+          clearTimeout(idleTimer);
+          idleTimer = window.setTimeout(() => {
+            stalled = true;
+            cancel();
+          }, idleTimeoutMs);
+        };
   const decoder = new TextDecoder();
   let pending = "";
   let frame: EventFrame = { id: "", event: "", data: "" };
   try {
+    armIdleTimer?.();
     while (!signal.aborted) {
       const { done, value } = await reader.read();
+      if (stalled) throw new NetworkError("Event page stalled");
       if (done || signal.aborted) return;
+      if (value.byteLength > 0) armIdleTimer?.();
       const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
       pending = lines.pop() ?? "";
       for (const raw of lines) {
@@ -1862,6 +1879,7 @@ async function readEventFrames(
       }
     }
   } finally {
+    clearTimeout(idleTimer);
     signal.removeEventListener("abort", cancel);
     cancel();
     reader.releaseLock();

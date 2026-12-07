@@ -772,9 +772,15 @@ pub struct CaptureTaskRequest {
     post, path = "/api/v1/tasks/capture", operation_id = "capture_task",
     request_body = CaptureTaskRequest,
     params(("Idempotency-Key" = String, Header, format = Uuid)),
-    responses((status = 201, body = MutationResponse), (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
     security(("bearer_auth" = []))
 )]
 pub async fn capture_task(

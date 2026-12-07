@@ -15,6 +15,7 @@ export component CaptureWindow inherits Window {
     background: colors.surface; default-font-family: Theme.sans;
     forward-focus: input;
     FocusScope {
+        focus-on-tab-navigation: false;
         forward-focus: input;
         key-pressed(e) => {
             if e.text == Key.Escape && !input.composing && !root.busy && !root.locked {
@@ -39,11 +40,12 @@ export component CaptureWindow inherits Window {
                 spacing: Theme.gap;
                 input := Entry {
                     horizontal-stretch: 1; colors: root.colors; name: "Task";
-                    placeholder: "Quick capture... (e.g., \"buy milk today #groceries\")";
+                    placeholder: "Quick capture... (e.g., \"buy milk tomorrow p1 #groceries\")";
                     read-only: root.busy || root.locked; text <=> root.draft;
                     accepted => { if add.enabled { root.submit(root.draft); } }
                 }
                 add := Action {
+                    width: self.min-width;
                     colors: root.colors; primary: true; text: root.busy ? "Saving…" : root.locked ? "Retry" : "Add task";
                     enabled: !root.busy && !root.draft.is-empty;
                     activated => { root.submit(root.draft); }

@@ -10,14 +10,14 @@ On `6ef737b`, [`views.rs:217–225,336–348`](../../../../../src-tauri/src/shel
 
 Each row is 20 activations per build. The shortcut started at a separate focused synthetic GTK entry. The NativePilot probe sent one character to the seat immediately after the OS reported capture foreground, then read both fields using AT-SPI. **Focus** is shortcut → visibly foreground (median / nearest-rank p95, ms): this is potential exposure to the previous app. **Typeable** is shortcut → first character observed by AT-SPI (p95, ms), an upper bound, not time-to-paint. A dash means it never appeared within four seconds. All 240 post-focus injections left the previous field empty.
 
-| Display / case | Lost: shipped → wait for editor | Focus: shipped → wait for editor | Typeable: shipped → wait for editor |
-|---|---:|---:|---:|
-| X11 warm | 0 → 0 | 31.9/34.9 → 21.0/25.0 | 41.7 → 31.0 |
-| X11 cold first | 20 → 0 | 62.5/78.0 → 301.7/322.0 | — → 461.4 |
-| X11 recreated | 20 → 0 | 42.3/46.4 → 296.3/304.0 | — → 443.9 |
-| Wayland warm | 0 → 0 | 65.6/67.3 → 66.0/67.6 | 76.8 → 76.3 |
-| Wayland cold first | 20 → 0 | 90.3/92.5 → 336.5/345.3 | — → 488.4 |
-| Wayland recreated | 20 → 0 | 80.4/84.2 → 333.8/341.9 | — → 484.8 |
+| Display / case     | Lost: shipped → wait for editor | Focus: shipped → wait for editor | Typeable: shipped → wait for editor |
+| ------------------ | ------------------------------: | -------------------------------: | ----------------------------------: |
+| X11 warm           |                           0 → 0 |            31.9/34.9 → 21.0/25.0 |                         41.7 → 31.0 |
+| X11 cold first     |                          20 → 0 |          62.5/78.0 → 301.7/322.0 |                           — → 461.4 |
+| X11 recreated      |                          20 → 0 |          42.3/46.4 → 296.3/304.0 |                           — → 443.9 |
+| Wayland warm       |                           0 → 0 |            65.6/67.3 → 66.0/67.6 |                         76.8 → 76.3 |
+| Wayland cold first |                          20 → 0 |          90.3/92.5 → 336.5/345.3 |                           — → 488.4 |
+| Wayland recreated  |                          20 → 0 |          80.4/84.2 → 333.8/341.9 |                           — → 484.8 |
 
 Private Xvfb/Openbox used the registered global shortcut. Private headless Sway used a compositor binding for the installed `junban-desktop --quick-capture`, a persistent synthetic keyboard, no Xwayland or physical input. Every cold activation used a fresh owner, a copy of the same 240-task persona, and an open Today page. Warm used a resident hidden capture; recreated used the same `--hidden` owner without a main window, destroying the capture webview on hide to model the idle-release boundary. The timing runs had no logging instrumentation. No shortcut on either display can take input away from the current foreground app before compositor focus changes.
 
@@ -54,9 +54,9 @@ The private Wayland secondary process took **60.5–62.7 ms** from executable la
 
 The second candidate shipped the labeled, autofocus `#capture-draft` in the parsed HTML. `hydrateRoot` adopted the static tree; the component checked the input's object identity and initialized its draft from the live value rather than replacing the field. No JavaScript keyboard buffer, injected events, native focus changes or delayed presentation. The native executable was byte-identical to the original; the updated production web assets were packaged into a `.deb`, installed and verified (`803ad18eddb2b6d06ce392ca8c90bd6fef7f26fd94250a83610e45ce599b18fa`). Command: `JUNBAN_HEAVY_MEM=8G "$H" bash static-trial.sh` (`pnpm build`, `pnpm check:release-graph`, private dpkg install, `session.sh {x11,wayland} static 20`).
 
-| Cold first open | Lost, shipped → static input | Shortcut→focus p50/p95, ms | Typeable p95 |
-|---|---:|---:|---:|
-| X11 | 20/20 → 20/20 | 62.5/78.0 → 60.8/82.8 | Not observed in either arm |
-| Wayland | 20/20 → 20/20 | 90.3/92.5 → 88.4/92.8 | Not observed in either arm |
+| Cold first open | Lost, shipped → static input | Shortcut→focus p50/p95, ms |               Typeable p95 |
+| --------------- | ---------------------------: | -------------------------: | -------------------------: |
+| X11             |                20/20 → 20/20 |      62.5/78.0 → 60.8/82.8 | Not observed in either arm |
+| Wayland         |                20/20 → 20/20 |      90.3/92.5 → 88.4/92.8 | Not observed in either arm |
 
 Exposure changed by less than 5 ms at p95, but **no first key was rescued**. Earlier HTML parsing cannot receive keys delivered before navigation commits. Do not ship either experiment; `type_on_capture_focus` remains an explicit known-failing opt-in. No Windows or macOS runtime files change.

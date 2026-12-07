@@ -3,7 +3,8 @@ import { Action, Entry, Pressable } from "controls.slint";
 
 export component CaptureWindow inherits Window {
     title: "Quick Capture"; no-frame: true;
-    preferred-width: 680px; preferred-height: 140px; min-width: 340px; min-height: 140px;
+    // Match the desktop's fixed logical size; a hidden window's preferred size is not a constraint.
+    width: 680px; height: 140px;
     in-out property <string> draft;
     in property <string> status;
     in property <bool> busy;

@@ -759,6 +759,40 @@ pub async fn create_task(
     Ok((StatusCode::CREATED, Json(mutation.into())))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureTaskRequest {
+    pub input: String,
+    /// An otherwise unscheduled task created from Today belongs on the owner's current day.
+    #[serde(default)]
+    pub today_default: bool,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/tasks/capture", operation_id = "capture_task",
+    request_body = CaptureTaskRequest,
+    params(("Idempotency-Key" = String, Header, format = Uuid)),
+    responses((status = 201, body = MutationResponse), (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)),
+    security(("bearer_auth" = []))
+)]
+pub async fn capture_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<CaptureTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let op = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let receipt = state
+        .service
+        .capture_task(op, payload.input, payload.today_default)
+        .await
+        .map_err(|e| ApiError::from_app(e, &request_id))?;
+    Ok((StatusCode::CREATED, Json(receipt.into())))
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/tasks/{task_id}/duplicate",

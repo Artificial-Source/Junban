@@ -1,0 +1,52 @@
+name: Native desktop pilot
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  launch:
+    name: Launch native window (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev xvfb xauth xdotool dbus-x11
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native-pilot
+      - name: Build on the target CPU
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+          cargo build --locked --release -p junban-native
+      - name: Prepare private Windows ARM desktop
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
+      - name: Observe the mapped application window
+        shell: bash
+        run: |
+          prefix=(python3)
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run -a dbus-run-session -- python3); fi
+          if [[ '${{ matrix.target }}' == aarch64-pc-windows-msvc ]]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
+          fi
+          "${prefix[@]}" scripts/desktop-qa/native-pilot-smoke.py

@@ -49,6 +49,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     /// Subscribe to newly durable commits. A sink is live only while its owner holds a strong reference.
     fn subscribe_to_commits(&self, sink: std::sync::Weak<dyn crate::EventSink>);
 
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
+
     fn create_task(
         &self,
         operation_id: OperationId,

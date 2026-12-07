@@ -8,6 +8,7 @@ export component CaptureWindow inherits Window {
     in property <string> status;
     in property <bool> busy;
     in property <bool> locked;
+    in property <bool> presented;
     in property <bool> dark;
     private property <Colors> colors: Theme.colors(dark);
     callback submit(string); callback dismiss();
@@ -15,6 +16,7 @@ export component CaptureWindow inherits Window {
     background: colors.surface; default-font-family: Theme.sans;
     forward-focus: input;
     FocusScope {
+        visible: root.presented;
         focus-on-tab-navigation: false;
         forward-focus: input;
         key-pressed(e) => {

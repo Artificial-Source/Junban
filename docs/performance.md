@@ -34,17 +34,19 @@ cargo build --locked --release -p junban-server
 
 ### Authoritative five-sample run
 
+The benchmark also prints its raw JSON to standard output. These commands keep it out of shared terminal or CI logs; inspect the file in your private results directory.
+
 ```bash
 python3 scripts/bench-hosted-server.py \
   --server target/release/junban-server \
   --web-dir dist \
-  --output "$results/hosted.json"
+  --output "$results/hosted.json" > /dev/null
 ```
 
 Or:
 
 ```bash
-pnpm run bench:hosted-server --output "$results/hosted.json"
+pnpm run bench:hosted-server --output "$results/hosted.json" > /dev/null
 ```
 
 Fixed protocol knobs (not CLI-configurable beyond `--mode` / `--quick`):

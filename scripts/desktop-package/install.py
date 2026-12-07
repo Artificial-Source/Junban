@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from scan import ScanError, Scanner, asset_manifest, binary_info, command, external_archive, hash_file
+from third_party_sources import verify_distribution
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {
@@ -188,6 +189,7 @@ def validate(target, artifact, evidence, *, inspect_only=False, fresh_dist=None,
             notice = tauri_dir / "MPL-SOURCES.txt"
             ensure_bytes(notice, dist.parent / notice.name)
             fresh = asset_manifest(fresh_dist or ROOT / "dist")
+            verify_distribution(fresh)
             if asset_manifest(dist) != fresh:
                 raise ScanError("packaged web assets do not match the fresh production dist")
             expected = {}

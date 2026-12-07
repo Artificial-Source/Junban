@@ -13,7 +13,7 @@ import {
   shouldPatchTaskFromEvent,
   taskFromCommittedEvent,
 } from "../api/client";
-import { nextStateFromRevisionSnapshot, RefreshCoalescer, stableQueryKey } from "./liveQuery";
+import { RefreshCoalescer, stableQueryKey } from "./liveQuery";
 
 export type { TaskDto, TaskListParams };
 
@@ -31,52 +31,6 @@ export function formatQueryError(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
   return "An unexpected error occurred";
-}
-
-/**
- * Choose whether an authoritative list snapshot may replace local state.
- * Equal revisions are allowed so a snapshot can confirm a mutation at the same head.
- */
-export function nextStateFromListSnapshot(
-  currentRevision: number,
-  snapshot: { revision: number; tasks: TaskDto[]; as_of_date: string; next_cursor?: string | null },
-): {
-  revision: number;
-  tasks: TaskDto[];
-  as_of_date: string;
-  next_cursor: string | null;
-} | null {
-  const next = nextStateFromRevisionSnapshot(currentRevision, {
-    revision: snapshot.revision,
-    value: snapshot,
-  });
-  if (!next) return null;
-  return {
-    revision: next.value.revision,
-    tasks: next.value.tasks,
-    as_of_date: next.value.as_of_date,
-    next_cursor: next.value.next_cursor ?? null,
-  };
-}
-
-/** Insert or replace a task by id so duplicate create/update deliveries stay idempotent. */
-export function upsertTaskById(tasks: TaskDto[], task: TaskDto): TaskDto[] {
-  const index = tasks.findIndex((candidate) => candidate.id === task.id);
-  if (index === -1) {
-    return [...tasks, task];
-  }
-  if (tasks[index] === task) {
-    return tasks;
-  }
-  const next = tasks.slice();
-  next[index] = task;
-  return next;
-}
-
-/** Remove a task by id; no-op when the id is already absent. */
-export function removeTaskById(tasks: TaskDto[], taskId: string): TaskDto[] {
-  const next = tasks.filter((task) => task.id !== taskId);
-  return next.length === tasks.length ? tasks : next;
 }
 
 export function removeTasksByIds(tasks: TaskDto[], taskIds: string[] | undefined): TaskDto[] {
@@ -173,11 +127,10 @@ export function applyTaskEventToList(
     return { tasks, revision: event.revision, needsRefresh: true };
   }
 
-  return {
-    tasks: upsertTaskById(tasks, task),
-    revision: event.revision,
-    needsRefresh: false,
-  };
+  if (tasks[index] === task) return { tasks, revision: event.revision, needsRefresh: false };
+  const next = tasks.slice();
+  next[index] = task;
+  return { tasks: next, revision: event.revision, needsRefresh: false };
 }
 
 export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
@@ -185,7 +138,6 @@ export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
   loadMore: () => Promise<void>;
   applyEvent: (event: CommittedEventDto, provisional?: boolean) => void | Promise<void>;
   requestResync: (resetEpoch?: boolean) => Promise<void>;
-  replaceTasks: (tasks: TaskDto[], revision: number) => void;
 } {
   const key = stableQueryKey(params as Record<string, unknown> | undefined);
   const scope = useMemo(
@@ -343,22 +295,12 @@ export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
     [publish, reload, requestResync, scope],
   );
 
-  const replaceTasks = useCallback(
-    (tasks: TaskDto[], revision: number) => {
-      if (revision < scope.state.revision) return;
-      scope.loaded = true;
-      publish({ tasks, revision });
-    },
-    [publish, scope],
-  );
-
   return {
     ...(rendered.scope === scope ? rendered.state : scope.state),
     reload,
     loadMore,
     applyEvent,
     requestResync,
-    replaceTasks,
   };
 }
 

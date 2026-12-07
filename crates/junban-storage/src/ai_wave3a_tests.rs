@@ -3,9 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use jiff::{Timestamp, ToSpan};
@@ -27,20 +25,7 @@ use junban_domain::{
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AiSecretStore, ProfileOwner, SqliteRepository};
-
-fn temp_profile() -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "junban-wave3a-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&path).unwrap();
-    path
-}
+use crate::{AiSecretStore, ProfileOwner, SqliteRepository, temp_profile};
 
 fn op() -> OperationId {
     OperationId::parse(&Uuid::new_v4().to_string()).unwrap()
@@ -149,6 +134,7 @@ async fn service_ai_session_publishes_once_and_receipt_replay_does_not() {
         .query_row("SELECT COUNT(*) FROM ai_sessions", [], |row| row.get(0))
         .unwrap();
     assert_eq!(session_count, 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -230,6 +216,7 @@ async fn create_ai_session_exact_retry_survives_reopen_and_rejects_mismatched_ti
         .query_row("SELECT id FROM ai_sessions", [], |row| row.get(0))
         .unwrap();
     assert_eq!(stored_id, original_id);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -310,6 +297,7 @@ async fn create_ai_memory_exact_retry_survives_reopen_and_rejects_mismatched_con
         .query_row("SELECT id FROM ai_memories", [], |row| row.get(0))
         .unwrap();
     assert_eq!(stored_id, original_id);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -706,6 +694,7 @@ async fn finish_ai_response_is_one_atomic_replayable_service_mutation() {
         )
         .unwrap();
     assert_eq!(terminal_receipts, 1);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -921,6 +910,7 @@ async fn approval_propose_consume_and_run_state_use_wave1_atomics_through_servic
         .query_row("SELECT COUNT(*) FROM operation_undo", [], |row| row.get(0))
         .unwrap();
     assert_eq!(undo_count, 0);
+    drop(connection);
     fs::remove_dir_all(profile).unwrap();
 }
 

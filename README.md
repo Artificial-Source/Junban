@@ -10,8 +10,10 @@ Junban is a task planner that keeps your tasks on the computer running it. Captu
 
 Already have a desktop package from the maintainer? Follow the [installation guide](docs/setup.md#open-a-desktop-package). To try the published source in a browser instead, build it with Rust **1.100.0**, Node.js **26.13.1** and pnpm **12.23.0**. Running it doesn't require Node.
 
+The clone below selects the default branch, `main`. To review a pull request, check out its exact revision before running `pnpm install`.
+
 ```sh
-git clone --branch wave-4-product https://github.com/Artificial-Source/Junban.git
+git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 pnpm install --frozen-lockfile
 pnpm build
@@ -53,4 +55,6 @@ On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](ht
 
 ## Join the project
 
-Junban is [MIT licensed](LICENSE). Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.
+Junban's own code is [MIT licensed](LICENSE). Third-party code and assets retain their own licenses; the [distribution review](goals/rust-rewrite/evidence/audit-closeout.md#open-before-release-bundled-speech-assets) remains open.
+
+Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.

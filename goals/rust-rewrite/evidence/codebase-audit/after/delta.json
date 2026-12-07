@@ -1,0 +1,20 @@
+{
+  "before": "78c6d1614525d5c13230d1bcec749b79f71ada15",
+  "after": "7658f13cf17b3db3e5867de58e5cbf9fe10cfd1c",
+  "loc_delta": {
+    "generated": 0,
+    "production": -464,
+    "test": -677,
+    "tooling": 59
+  },
+  "rust_loc_delta": {
+    "generated": 0,
+    "production": -8,
+    "test": -11,
+    "tooling": 0
+  },
+  "timing_delta_seconds": {
+    "compile_ns": -0.064858977,
+    "test_ns": -0.004522573
+  }
+}

@@ -153,7 +153,7 @@ def build_references() -> dict[str, Any]:
         }
 
     typescript = REFERENCES / "import-typescript"
-    # The signed guest has its own reproducible Node/npm toolchain, independent of React.
+    # Guest checks use their own Node/npm versions, independent of React.
     guest_path = os.environ.get("JUNBAN_REFERENCE_JS_PATH")
     run(["npm", "ci"], cwd=typescript, timeout=1200, path=guest_path)
     checked = run(["npm", "run", "check"], cwd=typescript, timeout=1200, capture=True, path=guest_path)

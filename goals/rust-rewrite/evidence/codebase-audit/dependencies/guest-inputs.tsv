@@ -1,0 +1,664 @@
+isolated project	name	version	license	boundary
+crates_junban-plugin-sdk_consumers_slice2e-rust	anyhow	1.0.104	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	bitflags	2.13.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	equivalent	1.0.2	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	foldhash	0.1.5	Zlib	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	hashbrown	0.15.5	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	hashbrown	0.17.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	heck	0.5.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	id-arena	2.3.0	MIT/Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	indexmap	2.14.0	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	itoa	1.0.18	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	junban-plugin-sdk-slice2e-consumer	0.0.0	MIT	local guest; compiled code and generated bindings
+crates_junban-plugin-sdk_consumers_slice2e-rust	leb128fmt	0.1.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	log	0.4.33	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	memchr	2.8.3	Unlicense OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	prettyplease	0.2.37	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	proc-macro2	1.0.107	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	quote	1.0.47	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	semver	1.0.28	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	serde	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	serde_core	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	serde_derive	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	serde_json	1.0.151	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	syn	2.0.119	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	syn	3.0.3	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	unicode-ident	1.0.24	(MIT OR Apache-2.0) AND Unicode-3.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	unicode-xid	0.2.6	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	target runtime support; macros expand into guest
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_slice2e-rust	zmij	1.0.23	MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	anyhow	1.0.105	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	bitflags	2.13.2	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	equivalent	1.0.3	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	foldhash	0.1.5	Zlib	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	hashbrown	0.15.5	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	hashbrown	0.17.2	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	heck	0.5.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	id-arena	2.3.0	MIT/Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	indexmap	2.14.2	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	itoa	1.0.19	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	junban-starter-panel	0.1.0	MIT	local guest; compiled code and generated bindings
+plugins_templates_rust	leb128fmt	0.1.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	log	0.4.35	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	memchr	2.8.3	Unlicense OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	prettyplease	0.2.37	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	proc-macro2	1.0.107	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	quote	1.0.47	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	semver	1.0.28	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	serde	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	serde_core	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	serde_derive	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	serde_json	1.0.154	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	syn	2.0.119	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	syn	3.0.10	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	unicode-ident	1.0.27	(MIT OR Apache-2.0) AND Unicode-3.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	unicode-xid	0.2.6	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	target runtime support; macros expand into guest
+plugins_templates_rust	wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_rust	zmij	1.0.23	MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	anyhow	1.0.104	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	bitflags	2.13.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	equivalent	1.0.2	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	foldhash	0.1.5	Zlib	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	hashbrown	0.15.5	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	hashbrown	0.17.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	heck	0.5.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	id-arena	2.3.0	MIT/Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	indexmap	2.14.0	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	itoa	1.0.18	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	junban-reference-automation	0.1.0	MIT	local guest; compiled code and generated bindings
+plugins_reference_automation-rust	leb128fmt	0.1.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	log	0.4.33	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	memchr	2.8.3	Unlicense OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	prettyplease	0.2.37	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	proc-macro2	1.0.107	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	quote	1.0.47	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	semver	1.0.28	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	serde	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	serde_core	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	serde_derive	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	serde_json	1.0.151	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	syn	2.0.119	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	syn	3.0.3	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	unicode-ident	1.0.24	(MIT OR Apache-2.0) AND Unicode-3.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	unicode-xid	0.2.6	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	target runtime support; macros expand into guest
+plugins_reference_automation-rust	wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_automation-rust	zmij	1.0.23	MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	anyhow	1.0.104	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	bitflags	2.13.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	equivalent	1.0.2	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	foldhash	0.1.5	Zlib	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	hashbrown	0.15.5	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	hashbrown	0.17.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	heck	0.5.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	id-arena	2.3.0	MIT/Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	indexmap	2.14.0	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	itoa	1.0.18	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	junban-plugin-sdk-rust-consumer	0.0.0	MIT	local guest; compiled code and generated bindings
+crates_junban-plugin-sdk_consumers_rust	leb128fmt	0.1.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	log	0.4.33	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	memchr	2.8.3	Unlicense OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	prettyplease	0.2.37	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	proc-macro2	1.0.107	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	quote	1.0.47	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	semver	1.0.28	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	serde	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	serde_core	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	serde_derive	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	serde_json	1.0.151	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	syn	2.0.119	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	syn	3.0.3	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	unicode-ident	1.0.24	(MIT OR Apache-2.0) AND Unicode-3.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	unicode-xid	0.2.6	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	target runtime support; macros expand into guest
+crates_junban-plugin-sdk_consumers_rust	wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+crates_junban-plugin-sdk_consumers_rust	zmij	1.0.23	MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	anyhow	1.0.104	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	bitflags	2.13.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	equivalent	1.0.2	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	foldhash	0.1.5	Zlib	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	hashbrown	0.15.5	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	hashbrown	0.17.1	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	heck	0.5.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	id-arena	2.3.0	MIT/Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	indexmap	2.14.0	Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	itoa	1.0.18	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	junban-reference-pomodoro	0.1.0	MIT	local guest; compiled code and generated bindings
+plugins_reference_pomodoro-rust	leb128fmt	0.1.0	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	log	0.4.33	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	memchr	2.8.3	Unlicense OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	prettyplease	0.2.37	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	proc-macro2	1.0.107	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	quote	1.0.47	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	semver	1.0.28	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	serde	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	serde_core	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	serde_derive	1.0.229	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	serde_json	1.0.151	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	syn	2.0.119	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	syn	3.0.3	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	unicode-ident	1.0.24	(MIT OR Apache-2.0) AND Unicode-3.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	unicode-xid	0.2.6	MIT OR Apache-2.0	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	target runtime support; macros expand into guest
+plugins_reference_pomodoro-rust	wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	host build/proc-macro dependency; no separate guest library
+plugins_reference_pomodoro-rust	zmij	1.0.23	MIT	host build/proc-macro dependency; no separate guest library
+plugins_templates_typescript	junban-starter-command	0.1.0	none declared	local author input
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-darwin-arm64	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-darwin-x64	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-linux-arm64-gnu	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-linux-arm64-musl	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-linux-x64-gnu	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-linux-x64-musl	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-win32-arm64-msvc	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@andreiltd/componentize-qjs-binding-win32-x64-msvc	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@bytecodealliance/componentize-js	0.24.0	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+plugins_templates_typescript	@bytecodealliance/componentize-js	0.19.3	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+plugins_templates_typescript	@oxc-parser/binding-android-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-darwin-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-darwin-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-freebsd-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm-gnueabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm-musleabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-riscv64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-s390x-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-x64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-x64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-win32-arm64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-win32-x64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-project/types	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	oxc-parser	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@bytecodealliance/jco	1.42.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-darwin-arm64	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-darwin-x64	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-linux-arm64-gnu	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-linux-arm64-musl	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-linux-x64-gnu	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-linux-x64-musl	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-win32-arm64-msvc	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-node-fs-win32-x64-msvc	0.3.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-transpile	0.24.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/preview2-shim	0.31.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/jco-std	0.11.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/preview2-shim	0.31.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	typescript	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@bytecodealliance/preview2-shim	0.29.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/preview3-shim	0.14.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/preview2-shim	0.31.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/weval	0.5.1	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-darwin-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-darwin-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-linux-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-linux-s390x	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-linux-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@bytecodealliance/wizer-win32-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_templates_typescript	@emnapi/core	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/runtime	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/wasi-threads	2.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@isaacs/nonrecursive-glob-match	1.1.0	BlueOak-1.0.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-android-arm-eabi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-android-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-darwin-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-darwin-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-freebsd-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-arm-gnueabihf	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-arm64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-arm64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-ppc64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-riscv64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-s390x-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-x64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-linux-x64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-wasm32-wasi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-win32-arm64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-win32-ia32-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/lzma-win32-x64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/wasm-runtime	1.2.7	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@noble/hashes	1.8.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-android-arm-eabi	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-android-arm64	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-darwin-arm64	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-darwin-x64	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-freebsd-x64	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-arm-gnueabihf	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-arm-musleabihf	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-arm64-gnu	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-arm64-musl	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-ppc64-gnu	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-riscv64-gnu	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-riscv64-musl	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-s390x-gnu	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-x64-gnu	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-linux-x64-musl	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-openharmony-arm64	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-win32-arm64-msvc	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-win32-ia32-msvc	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-minify/binding-win32-x64-msvc	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-android-arm-eabi	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-android-arm64	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-darwin-arm64	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-darwin-x64	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-freebsd-x64	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm-gnueabihf	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm-musleabihf	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm64-gnu	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-arm64-musl	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-ppc64-gnu	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-riscv64-gnu	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-riscv64-musl	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-s390x-gnu	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-x64-gnu	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-linux-x64-musl	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-openharmony-arm64	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-wasm32-wasi	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/core	1.11.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/runtime	1.11.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/wasi-threads	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/wasm-runtime	0.2.12	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-win32-arm64-msvc	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-win32-ia32-msvc	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-parser/binding-win32-x64-msvc	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-project/types	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-android-arm-eabi	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-android-arm64	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-darwin-arm64	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-darwin-x64	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-freebsd-x64	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-arm-gnueabihf	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-arm64-gnu	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-arm64-musl	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-ppc64-gnu	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-s390x-gnu	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-x64-gnu	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-linux-x64-musl	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-openharmony-arm64	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-wasm32-wasi	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/core	2.0.0-beta.2	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@emnapi/runtime	2.0.0-beta.2	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@napi-rs/wasm-runtime	1.2.6	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-win32-arm64-msvc	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/binding-win32-x64-msvc	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@rolldown/pluginutils	1.1.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@tybys/wasm-util	0.10.5	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-aix-ppc64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-darwin-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-darwin-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-freebsd-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-freebsd-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-arm	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-loong64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-mips64el	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-ppc64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-riscv64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-s390x	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-linux-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-netbsd-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-netbsd-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-openbsd-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-openbsd-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-sunos-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-win32-arm64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@typescript/typescript-win32-x64	7.0.2	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	abort-controller	3.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	acorn	8.17.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	acorn-walk	8.3.5	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	balanced-match	4.0.4	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	base64-js	1.5.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	binaryen	132.0.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	brace-expansion	5.1.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	buffer	6.0.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	commander	14.0.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	componentize-qjs	0.5.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	es-module-lexer	1.7.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	event-target-shim	5.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	events	3.3.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	fflate	0.8.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	ieee754	1.2.1	BSD-3-Clause	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	jsesc	3.1.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	minimatch	11.0.9	BlueOak-1.0.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	mkdirp	3.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	oxc-minify	0.151.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	oxc-parser	0.154.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	pathe	2.0.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	process	0.11.10	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	punycode	2.3.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	readable-stream	4.7.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	regenerate	1.5.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	regenerate-unicode-properties	10.3.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	regexpu-core	6.4.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	regjsgen	0.8.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	regjsparser	0.13.4	BSD-2-Clause	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	rolldown	1.3.3	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	@oxc-project/types	0.159.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	safe-buffer	5.2.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	string_decoder	1.3.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	tar	8.0.3	BlueOak-1.0.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	tr46	5.1.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	tslib	2.9.1	0BSD	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	typescript	6.0.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	typescript	6.0.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	unenv	2.0.0-rc.24	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	unicode-canonical-property-names-ecmascript	2.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	unicode-match-property-ecmascript	2.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	unicode-match-property-value-ecmascript	2.2.1	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	unicode-property-aliases-ecmascript	2.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	urlpattern-polyfill	10.1.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	web-streams-polyfill	4.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	webidl-conversions	7.0.0	BSD-2-Clause	host tool dependency; not a separately installed guest module
+plugins_templates_typescript	whatwg-url	14.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	junban-reference-import-typescript	0.1.0	none declared	local author input
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-darwin-arm64	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-darwin-x64	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-linux-arm64-gnu	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-linux-arm64-musl	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-linux-x64-gnu	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-linux-x64-musl	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-win32-arm64-msvc	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@andreiltd/componentize-qjs-binding-win32-x64-msvc	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@bytecodealliance/componentize-js	0.22.0	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+plugins_reference_import-typescript	@bytecodealliance/componentize-js	0.19.3	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+plugins_reference_import-typescript	@bytecodealliance/jco	1.26.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/jco-transpile	0.5.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/preview2-shim	0.19.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/preview3-shim	0.2.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/preview2-shim	0.17.9	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/preview3-shim	0.1.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/weval	0.5.1	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-darwin-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-darwin-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-linux-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-linux-s390x	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-linux-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@bytecodealliance/wizer-win32-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+plugins_reference_import-typescript	@emnapi/core	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/runtime	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/wasi-threads	2.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-android-arm-eabi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-android-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-darwin-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-darwin-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-freebsd-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-arm-gnueabihf	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-arm64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-arm64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-ppc64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-riscv64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-s390x-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-x64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-linux-x64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-wasm32-wasi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-win32-arm64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-win32-ia32-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/lzma-win32-x64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/wasm-runtime	1.2.7	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-android-arm-eabi	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-android-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-darwin-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-darwin-x64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-freebsd-x64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-arm-gnueabihf	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-arm-musleabihf	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-arm64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-arm64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-ppc64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-riscv64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-riscv64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-s390x-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-x64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-linux-x64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-openharmony-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-wasm32-wasi	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/core	1.11.1	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/runtime	1.11.1	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/wasi-threads	1.2.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-win32-arm64-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-win32-ia32-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-minify/binding-win32-x64-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-android-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-darwin-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-darwin-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-freebsd-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-arm-gnueabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-arm-musleabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-arm64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-arm64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-riscv64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-s390x-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-x64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-linux-x64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-wasm32-wasi	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/core	1.11.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/runtime	1.11.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@emnapi/wasi-threads	1.2.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@napi-rs/wasm-runtime	0.2.12	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-win32-arm64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-parser/binding-win32-x64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-project/types	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-android-arm64	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-darwin-arm64	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-darwin-x64	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-freebsd-x64	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-arm-gnueabihf	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-arm64-gnu	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-arm64-musl	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-ppc64-gnu	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-s390x-gnu	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-x64-gnu	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-linux-x64-musl	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-openharmony-arm64	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-win32-arm64-msvc	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/binding-win32-x64-msvc	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@rolldown/pluginutils	1.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@tybys/wasm-util	0.10.5	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	ansi-regex	6.2.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	binaryen	130.0.0	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	chalk	5.6.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	cli-cursor	5.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	cli-spinners	2.9.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	commander	14.0.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	componentize-qjs	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	emoji-regex	10.6.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	es-module-lexer	1.7.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	fflate	0.8.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	get-east-asian-width	1.6.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	is-interactive	2.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	is-unicode-supported	2.1.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	log-symbols	6.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	is-unicode-supported	1.3.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	mimic-function	5.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	mkdirp	3.0.1	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	onetime	7.0.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	ora	8.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	oxc-minify	0.136.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	oxc-parser	0.76.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	prettier	3.9.6	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	restore-cursor	5.1.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	rolldown	1.2.3	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	@oxc-project/types	0.143.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	signal-exit	4.1.0	ISC	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	stdin-discarder	0.2.2	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	string-width	7.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	strip-ansi	7.2.0	MIT	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	tar	8.0.3	BlueOak-1.0.0	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	tslib	2.9.1	0BSD	host tool dependency; not a separately installed guest module
+plugins_reference_import-typescript	typescript	6.0.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	junban-plugin-sdk-typescript-consumer	0.0.0	none declared	local author input
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-darwin-arm64	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-darwin-x64	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-linux-arm64-gnu	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-linux-arm64-musl	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-linux-x64-gnu	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-linux-x64-musl	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-win32-arm64-msvc	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@andreiltd/componentize-qjs-binding-win32-x64-msvc	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/componentize-js	0.22.0	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/componentize-js	0.19.3	Apache-2.0 WITH LLVM-exception (packed LICENSE)	host tool; vendors guest SpiderMonkey engine
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/jco	1.26.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/jco-transpile	0.5.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/preview2-shim	0.19.0	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/preview3-shim	0.2.1	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/preview2-shim	0.17.9	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/preview3-shim	0.1.2	(Apache-2.0 WITH LLVM-exception)	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/weval	0.5.1	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-darwin-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-darwin-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-linux-arm64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-linux-s390x	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-linux-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@bytecodealliance/wizer-win32-x64	10.0.0	Apache-2.0	host tool; proc/virtual adapter or component generation
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/core	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/runtime	2.0.0-beta.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/wasi-threads	2.2.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-android-arm-eabi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-android-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-darwin-arm64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-darwin-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-freebsd-x64	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-arm-gnueabihf	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-arm64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-arm64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-ppc64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-riscv64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-s390x-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-x64-gnu	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-linux-x64-musl	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-wasm32-wasi	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-win32-arm64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-win32-ia32-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/lzma-win32-x64-msvc	1.5.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/wasm-runtime	1.2.7	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-android-arm-eabi	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-android-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-darwin-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-darwin-x64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-freebsd-x64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-arm-gnueabihf	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-arm-musleabihf	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-arm64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-arm64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-ppc64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-riscv64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-riscv64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-s390x-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-x64-gnu	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-linux-x64-musl	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-openharmony-arm64	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-wasm32-wasi	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/core	1.11.1	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/runtime	1.11.1	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/wasi-threads	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-win32-arm64-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-win32-ia32-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-minify/binding-win32-x64-msvc	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-android-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-darwin-arm64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-darwin-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-freebsd-x64	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-arm-gnueabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-arm-musleabihf	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-arm64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-arm64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-riscv64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-s390x-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-x64-gnu	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-linux-x64-musl	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-wasm32-wasi	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/core	1.11.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/runtime	1.11.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@emnapi/wasi-threads	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@napi-rs/wasm-runtime	0.2.12	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-win32-arm64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-parser/binding-win32-x64-msvc	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-project/types	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-android-arm64	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-darwin-arm64	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-darwin-x64	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-freebsd-x64	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-arm-gnueabihf	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-arm64-gnu	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-arm64-musl	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-ppc64-gnu	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-s390x-gnu	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-x64-gnu	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-linux-x64-musl	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-openharmony-arm64	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-win32-arm64-msvc	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/binding-win32-x64-msvc	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@rolldown/pluginutils	1.0.1	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@tybys/wasm-util	0.10.5	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	ansi-regex	6.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	binaryen	130.0.0	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	chalk	5.6.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	cli-cursor	5.0.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	cli-spinners	2.9.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	commander	14.0.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	componentize-qjs	0.4.3	Apache-2.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	emoji-regex	10.6.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	es-module-lexer	1.7.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	fflate	0.8.3	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	get-east-asian-width	1.6.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	is-interactive	2.0.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	is-unicode-supported	2.1.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	log-symbols	6.0.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	is-unicode-supported	1.3.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	mimic-function	5.0.1	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	mkdirp	3.0.1	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	onetime	7.0.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	ora	8.2.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	oxc-minify	0.136.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	oxc-parser	0.76.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	restore-cursor	5.1.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	rolldown	1.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	@oxc-project/types	0.142.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	signal-exit	4.1.0	ISC	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	stdin-discarder	0.2.2	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	string-width	7.2.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	strip-ansi	7.2.0	MIT	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	tar	8.0.3	BlueOak-1.0.0	host tool dependency; not a separately installed guest module
+crates_junban-plugin-sdk_consumers_typescript	tslib	2.9.1	0BSD	host tool dependency; not a separately installed guest module

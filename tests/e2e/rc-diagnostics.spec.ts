@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
@@ -74,6 +75,10 @@ test("copies a private support report manually and clears retained errors across
   await expect(field).toHaveValue(report);
   await page.getByText("Open source credits", { exact: true }).click();
   await expect(page.getByRole("link", { name: "SQLite", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Third-party licenses" })).toHaveAttribute(
+    "href",
+    "/licenses/THIRD-PARTY.txt",
+  );
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(field).toHaveValue(report);
@@ -86,4 +91,45 @@ test("copies a private support report manually and clears retained errors across
   await expect(field).toHaveValue(/Frontend errors \(this tab\)\nNone recorded/);
   await expect(field).toHaveValue(/diagnostics_cleared/);
   expect(await field.inputValue()).not.toMatch(/script_error|server_state_created/);
+});
+
+test("the native link gesture opens only the exact local notices document", async ({ page }) => {
+  const path = "/licenses/THIRD-PARTY.txt";
+  const gestures = readFileSync("src-tauri/src/shell/gestures.js", "utf8")
+    .replace("__ORIGIN__", JSON.stringify(server.baseUrl))
+    .replace("__PROOF__", '"test"');
+  const opened: string[] = [];
+  await page.exposeFunction(
+    "recordLink",
+    (command: string, args: { action: string; link: string }) => {
+      if (command === "desktop_trusted_gesture" && args.action === "link") opened.push(args.link);
+    },
+  );
+  await page.addInitScript({
+    content: `window.__TAURI_INTERNALS__ = {invoke: (...args) => window.recordLink(...args)};\n${gestures}`,
+  });
+  await page.route(`${server.baseUrl}/`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: [
+        path + "?token=private",
+        path + "#fragment",
+        path + ".bak",
+        server.baseUrl.replace("://", "://user:pass@") + path,
+        "/api/v1/catalog",
+        path,
+      ]
+        .map((href, index) => `<a href="${href}">${index}</a>`)
+        .join(" "),
+    }),
+  );
+  await page.goto(server.baseUrl);
+  // Prevent normal navigation for the negative cases; the native handler runs in capture.
+  await page.evaluate(() => document.addEventListener("click", (event) => event.preventDefault()));
+  for (const link of await page.getByRole("link").all()) await link.click();
+  await expect.poll(() => opened).toEqual([`${server.baseUrl}${path}`]);
+  const response = await page.request.get(`${server.baseUrl}${path}`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toContain("text/plain");
+  expect(await response.text()).toContain("Junban third-party attribution");
 });

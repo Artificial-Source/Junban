@@ -11,6 +11,7 @@ const credits = [
   ["Axum", "https://github.com/tokio-rs/axum", "Rust web server"],
   ["SQLite", "https://sqlite.org", "Local workspace storage"],
   ["Tauri", "https://tauri.app", "Desktop application"],
+  ["Third-party licenses", "/licenses/THIRD-PARTY.txt", "Package notices and attributions"],
 ] as const;
 
 export function SoftwareCredits() {

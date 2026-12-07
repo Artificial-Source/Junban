@@ -474,20 +474,9 @@ fn hex_encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::temp_profile;
 
     use junban_domain::AI_SECRET_BYTES_MAX;
-
-    fn temp_profile() -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "junban-ai-secrets-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
-    }
 
     fn sample_secret() -> AiSecretBytes {
         // Deliberately non-token-looking fixture material.
@@ -497,7 +486,6 @@ mod tests {
     #[test]
     fn load_missing_file_is_empty() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load(&profile).unwrap();
         assert_eq!(store.list_metadata().len(), 0);
         assert!(!profile.join(AI_SECRETS_FILE).exists());
@@ -507,7 +495,6 @@ mod tests {
     #[test]
     fn rejects_unknown_version_fields_duplicates_oversize_and_kinds() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let path = profile.join(AI_SECRETS_FILE);
         let test_key = "00".repeat(VERIFICATION_KEY_BYTES);
 
@@ -602,7 +589,6 @@ mod tests {
     #[test]
     fn verifier_key_is_durable_and_stable_across_reload() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let secret = sample_secret();
         let first = AiSecretStore::load_or_create(&profile).unwrap();
         let first_verifier = first.receipt_verifier(&secret).unwrap();
@@ -626,7 +612,6 @@ mod tests {
     #[test]
     fn publish_list_get_delete_and_redaction() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load_or_create(&profile).unwrap();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let id = store
@@ -670,7 +655,6 @@ mod tests {
     #[test]
     fn publish_failure_leaves_prior_state() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load_or_create(&profile).unwrap();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let first = store
@@ -696,7 +680,6 @@ mod tests {
     #[test]
     fn delete_persist_failure_keeps_memory_and_durable() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load_or_create(&profile).unwrap();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let id = store
@@ -719,7 +702,6 @@ mod tests {
     #[test]
     fn reconcile_removes_only_unreferenced_ids() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load_or_create(&profile).unwrap();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let keep = store
@@ -747,7 +729,6 @@ mod tests {
     #[test]
     fn publish_and_load_reject_empty_oversize_control_and_corrupted_without_leaking() {
         let profile = temp_profile();
-        fs::create_dir_all(&profile).unwrap();
         let store = AiSecretStore::load_or_create(&profile).unwrap();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
 

@@ -1458,7 +1458,7 @@ where
             .map_err(AppError::from)
     }
 
-    // ── AI persistence (Wave 3a) ────────────────────────────────────────────
+    // AI persistence
 
     pub async fn create_ai_session(
         &self,
@@ -2754,35 +2754,15 @@ mod tests {
 
         fn with_list_pages(pages: Vec<TaskListPage>) -> Self {
             Self {
-                result: Mutex::new(Err(RepositoryError::Storage("unused".into()))),
-                calls: Mutex::new(Vec::new()),
-                commit_sink: Mutex::new(None),
                 list_pages: Mutex::new(pages),
-                timeblocking_page: Mutex::new(TimeblockingRangePage {
-                    blocks: Vec::new(),
-                    slots: Vec::new(),
-                    revision: 0,
-                }),
-                projects_by_ids: Mutex::new(crate::ProjectListPage {
-                    projects: Vec::new(),
-                    revision: 0,
-                    truncated: false,
-                }),
+                ..Self::new(Err(RepositoryError::Storage("unused".into())))
             }
         }
 
         fn with_timeblocking_page(page: TimeblockingRangePage) -> Self {
             Self {
-                result: Mutex::new(Err(RepositoryError::Storage("unused".into()))),
-                calls: Mutex::new(Vec::new()),
-                commit_sink: Mutex::new(None),
-                list_pages: Mutex::new(Vec::new()),
                 timeblocking_page: Mutex::new(page),
-                projects_by_ids: Mutex::new(crate::ProjectListPage {
-                    projects: Vec::new(),
-                    revision: 0,
-                    truncated: false,
-                }),
+                ..Self::new(Err(RepositoryError::Storage("unused".into())))
             }
         }
 

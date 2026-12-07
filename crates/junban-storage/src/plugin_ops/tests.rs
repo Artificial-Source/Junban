@@ -4905,16 +4905,20 @@ async fn bounded_worker_queue_retains_only_metadata_for_concurrent_maximum_packa
 fn package_store_cleanup_removes_only_old_unreferenced_digest_objects() {
     use std::time::{Duration, SystemTime};
 
+    let age_file = |path: &std::path::Path| {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(7_200))
+            .unwrap();
+    };
     let profile = TestProfile::new();
     let store = PluginPackageStore::open(&profile.path).unwrap();
     let (bytes, authority, _) = package("orphan-plugin", "1.0.0");
     publish_bytes(&store, &bytes).unwrap();
     let path = store.package_path(authority.package_sha256());
-    let file = fs::File::open(&path).unwrap();
-    file.set_times(
-        fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(7_200)),
-    )
-    .unwrap();
+    age_file(&path);
     let referenced = HashSet::from([authority.package_sha256().to_string()]);
     assert_eq!(store.cleanup_orphans(&referenced).unwrap().removed, 0);
     assert!(path.exists());
@@ -4923,11 +4927,7 @@ fn package_store_cleanup_removes_only_old_unreferenced_digest_objects() {
 
     let non_digest = path.parent().unwrap().join("not-a-package.jbp");
     fs::write(&non_digest, b"junk").unwrap();
-    let file = fs::File::open(&non_digest).unwrap();
-    file.set_times(
-        fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(7_200)),
-    )
-    .unwrap();
+    age_file(&non_digest);
     assert_eq!(store.cleanup_orphans(&HashSet::new()).unwrap().removed, 0);
     assert!(non_digest.exists());
 }

@@ -1,0 +1,48 @@
+import { AboutSlint, Button, LineEdit, ListView } from "std-widgets.slint";
+export struct TaskRow { id: string, title: string, due: string, project: string, tags: string, priority: int }
+export component MainWindow inherits Window {
+    title: "Junban"; width: 1200px; height: 800px;
+    in property <[TaskRow]> tasks;
+    in property <string> status;
+    in property <bool> can-undo;
+    in property <bool> busy;
+    in property <bool> dark;
+    in property <bool> has-more;
+    property <bool> about;
+    callback open-capture(); callback complete(string); callback edit(string, string); callback undo(); callback load-more();
+    MenuBar { Menu { title: "Help"; MenuItem { title: "About Junban"; activated => { root.about = !root.about; } } } }
+    VerticalLayout {
+        if root.about: AboutSlint {}
+        Text { text: "Today"; }
+        HorizontalLayout {
+            Button { text: "Add task"; clicked => { root.open-capture(); } }
+            Button { text: "Undo"; enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
+        }
+        ListView { for task in root.tasks: HorizontalLayout {
+            Button { text: "Complete"; enabled: !root.busy; accessible-label: "Complete task: " + task.title; clicked => { root.complete(task.id); } }
+            LineEdit { text: task.title; accessible-label: "Edit title: " + task.title; accepted(value) => { root.edit(task.id, value); } }
+            Text { text: task.due; } Text { text: task.project; } Text { text: task.tags; }
+        } }
+        if root.has-more: Button { text: "Load more tasks"; clicked => { root.load-more(); } }
+        Text { text: root.status; }
+    }
+}
+export component CaptureWindow inherits Window {
+    title: "Quick Capture"; width: 460px; height: 200px;
+    in-out property <string> draft;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> locked;
+    in property <bool> dark;
+    callback submit(string); callback dismiss();
+    public function focus-input() { input.focus(); }
+    VerticalLayout {
+        Text { text: "Quick Capture"; }
+        input := LineEdit { text <=> root.draft; enabled: !root.busy && !root.locked; accessible-label: "Task"; accepted(value) => { root.submit(value); } }
+        HorizontalLayout {
+            Button { text: root.locked ? "Retry save" : "Add task"; enabled: !root.busy; clicked => { root.submit(root.draft); } }
+            Button { text: "Close"; enabled: !root.busy && !root.locked; clicked => { root.dismiss(); } }
+        }
+        Text { text: root.status; }
+    }
+}

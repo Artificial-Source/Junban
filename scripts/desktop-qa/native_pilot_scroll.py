@@ -30,6 +30,15 @@ def scroll(window, root, ticks):
     # Slint uses a virtualized ListView; count a page through the owner, not instantiated widgets.
     row = access.observe("Complete task: ", prefix=True, onscreen=False)
     rect = row.get_extents(Atspi.CoordType.SCREEN)
+    # Record real list/section extents, not just the outer client resolution.
+    ancestry = []
+    node = row
+    while node is not None and node.get_role_name() != "application":
+        if node.get_component_iface() is not None:
+            bounds = node.get_extents(Atspi.CoordType.SCREEN)
+            ancestry.append({"role": node.get_role_name(), "name": node.get_name()[:80],
+                             "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
+        node = node.get_parent()
     x = min(max(20, rect.x + rect.width + 5), 3350)
     y = 700
     access.out("xdotool", "mousemove", str(x + 20), str(y + 150))
@@ -94,6 +103,7 @@ def scroll(window, root, ticks):
     segments = [sum(i * 250 <= t < (i + 1) * 250 for t in changes) for i in range(20)]
     return {
         "actual_client": list(size()),
+        "task_control_ancestry": ancestry,
         "sample_region": [x, y, 460, 180],
         "input_ms": inputs,
         "visible_change_ms": changes,

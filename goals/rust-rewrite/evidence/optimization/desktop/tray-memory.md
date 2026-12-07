@@ -1,5 +1,19 @@
 # What stays in memory after Junban is hidden?
 
+**The installed Linux change saved 74.90 MB after three minutes hidden** (median paired difference; all five pairs saved at least 72.95 MB). The trade-off is the first Quick Capture after that wait: about **0.47 s instead of 0.10 s** from shortcut to observed typed text. Rapid repeats kept the same window. This result is for a capture-only session after a confirmed save, not a hidden main window.
+
+| Production checkpoint                          | Previous release | Guarded release |
+| ---------------------------------------------- | ---------------: | --------------: |
+| Hidden process-tree PSS at +185 s, median (MB) |           264.15 |          187.81 |
+| First shortcut after +185 s, p50 / p95 (ms)    |  100.88 / 102.21 | 471.57 / 482.19 |
+| Immediate repeat shortcut, p50 / p95 (ms)      |  101.19 / 102.84 |   49.69 / 50.41 |
+
+Five alternating baseline/candidate pairs ran the real three-minute timer (185 seconds before observation; no shortened timer or debug switch). Both arms used the private session and stopped light profile described below. Each launch made four rested and four immediate reactivations, giving 20 of each per arm. Timing includes the X11 shortcut, accessibility observation and a character typed into the autofocused field; p95 is nearest rank. Immediate reopens reused the same native window ID; their observed timings are not a claim that the change speeds up warm opens. Each original owner stayed alive, served nine distinct saved tasks on readback and quit cleanly. In a separate step after the first candidate sample, an unsent draft survived another 185 seconds hidden. The paired savings ranged from 72.95 to 76.34 MB; the difference of arm medians is not the median of paired differences.
+
+[Individual installed-release observations](tray-capture-installed.csv). Candidate product source `f020ee88cad4b607973f49fbf71d0442db68bdf4` on top of `184e57d`; installed candidate deb SHA-256 `f5fcbdc0049106958b41ba864455edda2ad7f067ea3bf3a1618ebdd8f95e8ff7`, desktop ELF `44db093a2fbd4ed4988c8bb47d9917d83f6c26be0cf500b417dc7aa148e2a17f`. Neither this table nor the baseline was measured on the later advisory-bumped tree.
+
+The independent performance reviewer reproduced the gate result from all ten per-PID records and signed off on the measured Linux build and its eligibility rules. The reviewer rejected the never-opened baseline as a surrogate for destruction, required a same-owner save/readback after recreation, and challenged draft recovery, concurrent reopen and downloads. The controlled test and the installed run below address those points. The alternative is retaining the window indefinitely: faster first entry after a long idle, at the measured memory cost.
+
 A login start that never creates a window is not representative of a window closed to the tray. The earlier hidden window still owns a document; that can include unsaved work. The difference between these states is **headroom, not the amount safe eviction would actually return**.
 
 The [individual baseline samples](tray-hidden-baseline.csv) contain exact byte counts and tray-menu reopen times.

@@ -1,5 +1,5 @@
 Junban third-party attribution
-Dependency locks SHA-256: d370e1f8b30ca7ae41f844254e12aef145f29d087159f056736138b228fc3a57
+Dependency locks SHA-256: c1887e3153f379d5c98aa3c0f1519d5af6473a410a0aab5066a49c5b919df59d
 
 Generate: python3 scripts/desktop-package/third_party_notices.py
 Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop
@@ -619,81 +619,81 @@ cargo cpufeatures@0.3.1 [native]
   [e8541ea93f027a6c] LICENSE-APACHE
   [ea753cf1e3ec3e02] LICENSE-MIT
 
-cargo cranelift-assembler-x64@0.123.23 [native]
+cargo cranelift-assembler-x64@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-assembler-x64/0.123.23/download
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  Package: https://crates.io/api/v1/crates/cranelift-assembler-x64/0.123.24/download
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo cranelift-assembler-x64-meta@0.123.23 [other locked]
+cargo cranelift-assembler-x64-meta@0.123.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-assembler-x64-meta/0.123.23/download
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  Package: https://crates.io/api/v1/crates/cranelift-assembler-x64-meta/0.123.24/download
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo cranelift-bforest@0.123.23 [native]
+cargo cranelift-bforest@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-bforest/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-bforest/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-bitset@0.123.23 [native]
+cargo cranelift-bitset@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-bitset/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-bitset/0.123.24/download
   Authors: The Cranelift Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo cranelift-codegen@0.123.23 [native]
+cargo cranelift-codegen@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-codegen/0.123.23/download
-  Authors: The Cranelift Project Developers
-  [2f213ec6b1355dc8] LICENSE
-
-cargo cranelift-codegen-meta@0.123.23 [other locked]
-  Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-codegen-meta/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-codegen/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-codegen-shared@0.123.23 [native]
+cargo cranelift-codegen-meta@0.123.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-codegen-shared/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-codegen-meta/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-control@0.123.23 [native]
+cargo cranelift-codegen-shared@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-control/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-codegen-shared/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-entity@0.123.23 [native]
+cargo cranelift-control@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-entity/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-control/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-frontend@0.123.23 [native]
+cargo cranelift-entity@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-frontend/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-entity/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-isle@0.123.23 [other locked]
+cargo cranelift-frontend@0.123.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-isle/0.123.23/download
-  Authors: The Cranelift Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
-
-cargo cranelift-native@0.123.23 [native]
-  Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-native/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-frontend/0.123.24/download
   Authors: The Cranelift Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo cranelift-srcgen@0.123.23 [other locked]
+cargo cranelift-isle@0.123.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/cranelift-srcgen/0.123.23/download
+  Package: https://crates.io/api/v1/crates/cranelift-isle/0.123.24/download
+  Authors: The Cranelift Project Developers
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
+
+cargo cranelift-native@0.123.24 [native]
+  Declared license: Apache-2.0 WITH LLVM-exception
+  Package: https://crates.io/api/v1/crates/cranelift-native/0.123.24/download
+  Authors: The Cranelift Project Developers
+  [2f213ec6b1355dc8] LICENSE
+
+cargo cranelift-srcgen@0.123.24 [other locked]
+  Declared license: Apache-2.0 WITH LLVM-exception
+  Package: https://crates.io/api/v1/crates/cranelift-srcgen/0.123.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
 cargo crc32fast@1.5.6 [native]
   Declared license: MIT OR Apache-2.0
@@ -2481,16 +2481,16 @@ cargo proptest@1.12.0 [other locked]
   [954f335b8baf5e1a] LICENSE-APACHE
   [69df782a022a4c2b] LICENSE-MIT
 
-cargo pulley-interpreter@36.0.23 [native]
+cargo pulley-interpreter@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/pulley-interpreter/36.0.23/download
+  Package: https://crates.io/api/v1/crates/pulley-interpreter/36.0.24/download
   Authors: The Pulley Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo pulley-macros@36.0.23 [other locked]
+cargo pulley-macros@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/pulley-macros/36.0.23/download
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  Package: https://crates.io/api/v1/crates/pulley-macros/36.0.24/download
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
 cargo quick-error@1.2.3 [other locked]
   Declared license: MIT/Apache-2.0
@@ -2922,9 +2922,9 @@ cargo serde_derive_internals@0.30.0 [other locked]
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo serde_json@1.0.154 [native]
+cargo serde_json@1.0.157 [native]
   Declared license: MIT OR Apache-2.0
-  Package: https://crates.io/api/v1/crates/serde_json/1.0.154/download
+  Package: https://crates.io/api/v1/crates/serde_json/1.0.157/download
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
 
@@ -3843,107 +3843,107 @@ cargo wasmprinter@0.236.1 [native]
   [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasm-tools/9dd8df4fdc53597af7534b6a4d4c11d9065690d3/LICENSE-Apache-2.0_WITH_LLVM-exception
   [30fefc3a7d6a0041] https://raw.githubusercontent.com/bytecodealliance/wasm-tools/9dd8df4fdc53597af7534b6a4d4c11d9065690d3/LICENSE-MIT
 
-cargo wasmtime@36.0.23 [native]
+cargo wasmtime@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-environ@36.0.23 [native]
+cargo wasmtime-environ@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-environ/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-environ/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-internal-asm-macros@36.0.23 [native]
+cargo wasmtime-internal-asm-macros@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-asm-macros/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-asm-macros/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-component-macro@36.0.23 [other locked]
+cargo wasmtime-internal-component-macro@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-component-macro/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-component-macro/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-component-util@36.0.23 [native]
+cargo wasmtime-internal-component-util@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-component-util/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-component-util/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-cranelift@36.0.23 [native]
+cargo wasmtime-internal-cranelift@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-cranelift/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-cranelift/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-internal-fiber@36.0.23 [native]
+cargo wasmtime-internal-fiber@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-fiber/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-fiber/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-internal-jit-debug@36.0.23 [other locked]
+cargo wasmtime-internal-jit-debug@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-jit-debug/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-jit-debug/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-jit-icache-coherence@36.0.23 [native]
+cargo wasmtime-internal-jit-icache-coherence@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-jit-icache-coherence/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-jit-icache-coherence/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-math@36.0.23 [native]
+cargo wasmtime-internal-math@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-math/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-math/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-slab@36.0.23 [native]
+cargo wasmtime-internal-slab@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-slab/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-slab/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-unwinder@36.0.23 [native]
+cargo wasmtime-internal-unwinder@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-unwinder/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-unwinder/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-internal-versioned-export-macros@36.0.23 [other locked]
+cargo wasmtime-internal-versioned-export-macros@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-versioned-export-macros/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-versioned-export-macros/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-internal-winch@36.0.23 [other locked]
+cargo wasmtime-internal-winch@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-winch/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-winch/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-internal-wit-bindgen@36.0.23 [other locked]
+cargo wasmtime-internal-wit-bindgen@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-internal-wit-bindgen/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-internal-wit-bindgen/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
-cargo wasmtime-wasi@36.0.23 [native]
+cargo wasmtime-wasi@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-wasi/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-wasi/36.0.24/download
   Authors: The Wasmtime Project Developers
   [2f213ec6b1355dc8] LICENSE
 
-cargo wasmtime-wasi-io@36.0.23 [native]
+cargo wasmtime-wasi-io@36.0.24 [native]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/wasmtime-wasi-io/36.0.23/download
+  Package: https://crates.io/api/v1/crates/wasmtime-wasi-io/36.0.24/download
   Authors: The Wasmtime Project Developers
-  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/e187baafc10f3107e056fde95b1cbbcc3a64553a/LICENSE
+  [2f213ec6b1355dc8] https://raw.githubusercontent.com/bytecodealliance/wasmtime/2149bf18474fcb1f9cc64a29b424bd6d8916c289/LICENSE
 
 cargo web-sys@0.3.107 [other locked]
   Declared license: MIT OR Apache-2.0
@@ -4026,9 +4026,9 @@ cargo winapi-x86_64-pc-windows-gnu@0.4.0 [other locked]
   [2d01145596179ab6] https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT
   [2c2d9c2c66374f4b] src/lib.rs (source notice)
 
-cargo winch-codegen@36.0.23 [other locked]
+cargo winch-codegen@36.0.24 [other locked]
   Declared license: Apache-2.0 WITH LLVM-exception
-  Package: https://crates.io/api/v1/crates/winch-codegen/36.0.23/download
+  Package: https://crates.io/api/v1/crates/winch-codegen/36.0.24/download
   Authors: The Winch Project Developers
   [2f213ec6b1355dc8] LICENSE
 

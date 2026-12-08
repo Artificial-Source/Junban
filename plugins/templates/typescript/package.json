@@ -23,7 +23,7 @@
       "tar": "8.0.3"
     },
     "@bytecodealliance/jco-std": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     },
     "@bytecodealliance/jco": {
       "@bytecodealliance/componentize-js": "$@bytecodealliance/componentize-js"

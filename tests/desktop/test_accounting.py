@@ -19,11 +19,15 @@ class AccountingTest(unittest.TestCase):
             accounting.pss_bytes('Pss_Anon: 300 kB\n')
 
     def test_only_five_complete_pairs_can_produce_budget_result(self):
-        samples = [dict(render={'bytes': 160000000}, settled={'bytes': p}, render_ns=i)
+        stages = dict(owner_record=1, frame_mapped=2, first_row=3)
+        samples = [dict(render={'bytes': 160000000}, settled={'bytes': p}, render_ns=i, stages_ns=stages,
+                        warm=dict(render={'bytes': 150000000}, stages_ns=dict(owner_record=i, frame_mapped=i, first_row=i)))
                    for i, p in enumerate([100000000, 151000000, 152000000, 153000000, 300000000])]
         with self.assertRaises(ValueError):
             accounting.summarize(samples[:4])
         summary = accounting.summarize(samples)
+        self.assertEqual(summary['warm_stages_ns']['first_row'], {'min': 0, 'median': 2, 'max': 4})
+        self.assertEqual(summary['cold_stages_ns']['owner_record'], {'min': 1, 'median': 1, 'max': 1})
         self.assertEqual(summary['settled_bytes'], {'min': 100000000, 'median': 152000000, 'max': 300000000})
         self.assertTrue(summary['at_or_below_target'])
         samples[0]['settled']['bytes'] = samples[1]['settled']['bytes'] = 250_000_001

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import accounting
 import access as ui
+import stages
 import tray
 
 HERE = Path(__file__).resolve().parent
@@ -118,6 +119,21 @@ def quit_app(guard):
     require(guard.wait(timeout=15) == 0, 'Quit returned nonzero')
 
 
+def startup(display, receipt, data):
+    """Stamp the owner's runtime record, the mapped main frame and the first seeded row."""
+    pid = receipt['pid']
+    seat_mode = bool(os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'))
+
+    def frame():
+        window = display.main_window(pid)
+        # The physical seat fixes the viewport once, before the row can be observed in it.
+        return display.fixed_viewport(window) if window and seat_mode else window
+
+    values, stamps = stages.observe(dict(owner_record=lambda: runtime(data, pid), frame_mapped=frame,
+                                         first_row=lambda: display.visible_row(SEED)), receipt['spawn_ns'])
+    return values['frame_mapped'], stamps
+
+
 def measure(args, report):
     display = ui
     if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
@@ -137,8 +153,10 @@ def measure(args, report):
                 ui.task(SEED)
             quit_app(guard)
         report['protocol'] = dict(dataset=[SEED], workload=f'inline Add {WORK}; read committed row in Today',
-                                  cache='same stopped SQLite seed; empty private WebKit, XDG cache and state each run; OS page cache retained',
-                                  checkpoints='first observed visible completed-row control for seed, then fixed settle after added row',
+                                  cache='same stopped SQLite seed; empty private WebKit, XDG cache and state each cold run; '
+                                        'each warm run relaunches the cold run\'s closed profile (SQLite, WebKit data, cache and state); OS page cache retained',
+                                  checkpoints='owner runtime record, mapped main frame and first visible completed-row control for seed, '
+                                              'each polled independently from spawn; then fixed settle after added row (cold runs only)',
                                   poll_interval_ms=50, settle_seconds=SETTLE, attribution='exclusive child subreaper; all live descendants including adopted helpers; retries unstable PID/starttime inventory',
                                   units='smaps_rollup Pss kB × 1024; bytes', capture='never requested; no capture window permitted')
         if args.seed_cli:
@@ -150,12 +168,10 @@ def measure(args, report):
             profile = root / str(number)
             shutil.copytree(seed / 'data/junban', profile / 'data/junban')
             with launch(args.binary, profile=profile) as (guard, receipt):
-                seen = ui.until('visible main', lambda: display.main_window(receipt['pid']))
-                if os.environ.get('JUNBAN_QA_COMPOSITOR_RUNTIME'):
-                    seen = display.fixed_viewport(seen)
-                ui.until('rendered initial task', lambda: display.visible_row(SEED))
-                stamp = time.monotonic_ns()
-                sample = dict(number=number, **receipt, observed_render_ns=stamp, render_ns=stamp - receipt['spawn_ns'])
+                seen, stamps = startup(display, receipt, profile / 'data')
+                stamp = receipt['spawn_ns'] + stamps['first_row']
+                sample = dict(number=number, **receipt, observed_render_ns=stamp, render_ns=stamps['first_row'],
+                              stages_ns=stamps)
                 samples.append(sample)
                 sample['render'] = accounting.snapshot(guard.pid, receipt['pid'])
                 if args.mode == 'calibrate' or number == 1:
@@ -179,7 +195,15 @@ def measure(args, report):
                     import mapping
                     sample['post_checkpoint_maps'] = mapping.at_settled(sample['settled'])
                 print(f"sample {number}: render {sample['render']['bytes']} settled {sample['settled']['bytes']} bytes; "
-                      f"observation {sample['render_ns']/1e6:.1f} ms", flush=True)
+                      f"owner {stamps['owner_record']/1e6:.1f} frame {stamps['frame_mapped']/1e6:.1f} "
+                      f"row {stamps['first_row']/1e6:.1f} ms", flush=True)
+                quit_app(guard)
+            # A daily launch reopens a profile that already has WebKit caches and state.
+            with launch(args.binary, profile=profile) as (guard, receipt):
+                _, stamps = startup(display, receipt, profile / 'data')
+                sample['warm'] = dict(**receipt, stages_ns=stamps, render=accounting.snapshot(guard.pid, receipt['pid']))
+                print(f"sample {number} warm: owner {stamps['owner_record']/1e6:.1f} "
+                      f"frame {stamps['frame_mapped']/1e6:.1f} row {stamps['first_row']/1e6:.1f} ms", flush=True)
                 quit_app(guard)
             shutil.rmtree(profile)
         if args.mode == 'measure':

@@ -82,7 +82,12 @@ def summarize(samples):
     def aggregate(values):
         return dict(min=min(values), median=statistics.median(values), max=max(values))
 
+    def stages(runs):
+        return {name: aggregate([run['stages_ns'][name] for run in runs]) for name in runs[0]['stages_ns']}
+
     settled = aggregate([s['settled']['bytes'] for s in samples])
     return dict(settled_bytes=settled, render_bytes=aggregate([s['render']['bytes'] for s in samples]),
                 launch_to_observed_render_ns=aggregate([s['render_ns'] for s in samples]),
+                cold_stages_ns=stages(samples), warm_stages_ns=stages([s['warm'] for s in samples]),
+                warm_render_bytes=aggregate([s['warm']['render']['bytes'] for s in samples]),
                 target_bytes=TARGET, at_or_below_target=settled['median'] <= TARGET)

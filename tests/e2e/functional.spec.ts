@@ -2,12 +2,18 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
+import { settingsRestorer } from "./owner-api";
 
 let server: ServerContext;
+let restoreSettings: () => Promise<unknown>;
 
 test.beforeAll(async () => {
   server = await startServer({ seed: true });
+  restoreSettings = await settingsRestorer(server);
 });
+
+// Tests share one server; put settings back so each test starts from the seed.
+test.afterEach(() => restoreSettings());
 
 test.afterAll(async () => {
   await server.cleanup();

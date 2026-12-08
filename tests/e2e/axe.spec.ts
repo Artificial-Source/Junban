@@ -1,12 +1,18 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
+import { settingsRestorer } from "./owner-api";
 
 let server: ServerContext;
+let restoreSettings: () => Promise<unknown>;
 
 test.beforeAll(async () => {
   server = await startServer({ seed: true });
+  restoreSettings = await settingsRestorer(server);
 });
+
+// Tests share one server; put settings back so each test starts from the seed.
+test.afterEach(() => restoreSettings());
 
 test.afterAll(async () => {
   await server.cleanup();

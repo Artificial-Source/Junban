@@ -34,7 +34,10 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
         "create_voice_transcription",
         "create_voice_speech",
     ] {
-        assert!(!names.contains(forbidden), "{forbidden} leaked into catalog");
+        assert!(
+            !names.contains(forbidden),
+            "{forbidden} leaked into catalog"
+        );
     }
 
     // High-frequency domains must be present.

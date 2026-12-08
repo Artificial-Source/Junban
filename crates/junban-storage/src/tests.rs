@@ -7388,7 +7388,9 @@ fn bounded_catalog_sql_is_indexed_and_limited() {
         assert!(
             rows.iter().all(|row| {
                 row.starts_with("SEARCH ")
-                    || (row.starts_with("SCAN ") && row.contains(" USING ") && row.contains("INDEX "))
+                    || (row.starts_with("SCAN ")
+                        && row.contains(" USING ")
+                        && row.contains("INDEX "))
             }),
             "{sql} must read through an index: {rows:?}"
         );

@@ -5347,10 +5347,10 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
 
 // Automation credentials and route authorization
 
-#[path = "tests_api/stream_authority.rs"]
-mod stream_authority;
 #[path = "tests_api/route_scopes.rs"]
 mod route_scopes;
+#[path = "tests_api/stream_authority.rs"]
+mod stream_authority;
 
 fn bearer(method: Method, uri: &str, token: &str) -> axum::http::request::Builder {
     request(method, uri).header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -9635,6 +9635,80 @@ async fn plugin_operator_routes_are_authenticated_and_registry_is_signed() {
     assert_eq!(
         json(wrong_type).await["error"]["code"],
         "unsupported_media_type"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn local_package_install_refuses_any_difference_from_the_inspected_authority() {
+    let context = TestContext::new();
+    let package = fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../plugins/registry/sha256/14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1.jbp",
+        ),
+    )
+    .unwrap();
+    let upload = |uri: &str| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(package.clone()))
+            .unwrap()
+    };
+    let preview = context
+        .request(upload("/api/v1/plugins/packages/inspect"))
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview = json(preview).await;
+    let confirmed = [
+        ("expected_plugin_id", "plugin_id"),
+        ("expected_version", "version"),
+        ("expected_package_sha256", "package_sha256"),
+        ("expected_publisher_key_id", "publisher_key_id"),
+        ("expected_permission_hash", "permission_hash"),
+        ("expected_compatibility", "junban_compatibility"),
+    ]
+    .map(|(name, field)| (name, preview[field].as_str().unwrap().to_owned()));
+    let install = |changed: Option<(&str, &str)>| {
+        let query = confirmed
+            .iter()
+            .map(|(name, value)| {
+                let value = match changed {
+                    Some((field, wrong)) if field == *name => wrong,
+                    _ => value.as_str(),
+                };
+                let value = percent_encoding::utf8_percent_encode(
+                    value,
+                    percent_encoding::NON_ALPHANUMERIC,
+                );
+                format!("{name}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        upload(&format!("/api/v1/plugins/packages/install?{query}"))
+    };
+
+    let zeros = "0".repeat(64);
+    for changed in [
+        ("expected_plugin_id", "a-different-plugin"),
+        ("expected_version", "9.9.9"),
+        ("expected_package_sha256", zeros.as_str()),
+        ("expected_publisher_key_id", zeros.as_str()),
+        ("expected_permission_hash", zeros.as_str()),
+        ("expected_compatibility", "^2.0"),
+    ] {
+        let response = context.request(install(Some(changed))).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{changed:?}");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "plugin_confirmation_mismatch",
+            "{changed:?}"
+        );
+    }
+    // The exact inspected authority gets past this check, so the refusals above are not noise.
+    let exact = json(context.request(install(None)).await).await;
+    assert_ne!(
+        exact["error"]["code"], "plugin_confirmation_mismatch",
+        "{exact}"
     );
 }
 

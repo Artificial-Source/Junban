@@ -4,6 +4,7 @@ import type { TaskDto } from "../api/client";
 import { formatDate } from "../lib/dates";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
+import { TaskMoreButton } from "./TaskMoreButton";
 
 interface OverdueSectionProps {
   tasks: TaskDto[];
@@ -78,7 +79,7 @@ export function OverdueSection({
             <div
               key={task.id}
               {...menuProps(task)}
-              className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
+              className={`group relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
                 selectedTaskId === task.id
                   ? "bg-accent-action/5 ring-1 ring-accent-action/50"
                   : "hover:bg-surface-secondary"
@@ -142,6 +143,7 @@ export function OverdueSection({
                   {formatDate(task.due_date!)}
                 </span>
               </button>
+              <TaskMoreButton task={task} revealOnRowHover />
             </div>
           ))}
         </div>

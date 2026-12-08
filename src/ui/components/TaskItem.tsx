@@ -8,6 +8,7 @@ import type { TaskDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 import { useTaskMenu } from "../hooks/useTaskMenu";
+import { ROW_ACTION_REVEAL, TaskMoreButton } from "./TaskMoreButton";
 
 interface TaskItemProps {
   task: TaskDto;
@@ -271,7 +272,9 @@ export function TaskItem({
       </button>
 
       {/* Sibling actions */}
-      <div className="relative flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150 flex-shrink-0">
+      <div
+        className={`relative flex items-center gap-0.5 ${ROW_ACTION_REVEAL} md:has-aria-expanded:opacity-100 transition-opacity duration-150 flex-shrink-0`}
+      >
         <button
           type="button"
           onClick={(e) => {
@@ -284,6 +287,7 @@ export function TaskItem({
         >
           <Pencil size={14} />
         </button>
+        <TaskMoreButton task={task} />
       </div>
     </div>
   );

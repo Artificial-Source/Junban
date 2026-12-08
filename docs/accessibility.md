@@ -14,6 +14,7 @@ Junban preserves the approved interface, including its accessibility behavior. A
 - Screen-reader-meaningful labels, headings, and live updates stay intact for ported views.
 - Search and palette use labelled dialog/listbox semantics with one interactive surface per option.
 - In an eligible task row, Space or Ctrl/Cmd+Space toggles that row; Shift+Space selects a range. Enter opens the task. List and board movement have keyboard paths. Bulk Move/Tag menus support arrows, Home, End, Escape and return focus to the trigger.
+- A task row's actions menu opens from its **More actions** button as well as right-click, the Menu key and Shift+F10. The button is always shown on touch screens and appears on hover or focus elsewhere; it reports whether its menu is open, and closing the menu returns focus to it.
 - After a Board or Matrix move-menu choice, focus follows the card to its Move button in the destination lane unless the user has already interacted elsewhere.
 - The bulk bar is a named region and pending mutations expose busy/status feedback.
 - Global shortcuts leave editing, text selection and active input composition to the browser; keyboard help shows the current platform binding. Opening an overlay, leaving the window, entering an editor, or pressing Escape cancels a partially entered chord.

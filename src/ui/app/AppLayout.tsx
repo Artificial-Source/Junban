@@ -41,7 +41,7 @@ import { SearchModal } from "../components/SearchModal";
 import { QuickAddModal } from "../components/QuickAddModal";
 import { AddProjectModal } from "../components/AddProjectModal";
 import { ExtractTasksModal } from "../components/ExtractTasksModal";
-import { TaskMenuContext, type TaskMenuTarget } from "../hooks/useTaskMenu";
+import { TaskMenuContext, TaskMenuOpenerContext, type TaskMenuTarget } from "../hooks/useTaskMenu";
 import { OPTIONAL_VIEWS } from "../lib/workspacePresets";
 import type { ProjectDto, TaskDto } from "../api/client";
 import { DailyPlanningModal } from "../components/DailyPlanningModal";
@@ -1491,5 +1491,11 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
       <ChordIndicator chord={chord} />
     </div>
   );
-  return <TaskMenuContext.Provider value={setTaskMenu}>{shell}</TaskMenuContext.Provider>;
+  return (
+    <TaskMenuContext.Provider value={setTaskMenu}>
+      <TaskMenuOpenerContext.Provider value={taskMenu?.opener ?? null}>
+        {shell}
+      </TaskMenuOpenerContext.Provider>
+    </TaskMenuContext.Provider>
+  );
 }

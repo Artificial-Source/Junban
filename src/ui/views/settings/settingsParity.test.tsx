@@ -333,7 +333,11 @@ describe("settings parity integrations", () => {
     const editButtons = Array.from(container.querySelectorAll("button")).filter(
       (btn) => btn.textContent === "Edit",
     );
-    // First Edit is quick-add; second is search.
+    // First Edit is quick-add; second is search. Each names its own shortcut.
+    expect(editButtons.slice(0, 2).map((btn) => btn.getAttribute("aria-label"))).toEqual([
+      "Edit Quick Add shortcut",
+      "Edit Search shortcut",
+    ]);
     act(() => {
       editButtons[1]!.click();
     });

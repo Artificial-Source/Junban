@@ -69,6 +69,7 @@ import {
   sameTaskDraft,
   type TaskDraft,
 } from "./taskDraft";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
@@ -970,7 +971,11 @@ export function TaskDetailPanel({
           }
           onClick={(e) => e.stopPropagation()}
         >
-          {page && <h1 className="sr-only">{committed.title}</h1>}
+          {page && (
+            <h1 id={VIEW_HEADING_ID} className="sr-only">
+              {committed.title}
+            </h1>
+          )}
           <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
               <Inbox size={12} className="shrink-0" />
@@ -1027,7 +1032,7 @@ export function TaskDetailPanel({
                     onOpenFullPage(committed.id);
                     onClose();
                   }}
-                  aria-label="Open task actions"
+                  aria-label="Open as full page"
                   className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface max-[239px]:hidden"
                   title="Open as full page"
                 >
@@ -1225,6 +1230,9 @@ export function TaskDetailPanel({
                             }`}
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </button>
                         ) : (
                           <span
@@ -1235,6 +1243,9 @@ export function TaskDetailPanel({
                             }
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -1618,13 +1629,13 @@ export function TaskDetailPanel({
                 <div className="border-t border-border pt-4">
                   <div
                     className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
-                    role="tablist"
+                    role="group"
+                    aria-label="Comments and activity"
                   >
                     <button
                       type="button"
                       onClick={() => setActiveTab("comments")}
-                      aria-selected={activeTab === "comments"}
-                      role="tab"
+                      aria-pressed={activeTab === "comments"}
                       className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
                         activeTab === "comments"
                           ? "border-b-2 border-accent-action text-on-surface"
@@ -1645,8 +1656,7 @@ export function TaskDetailPanel({
                         setActiveTab("activity");
                         void reloadActivity();
                       }}
-                      aria-selected={activeTab === "activity"}
-                      role="tab"
+                      aria-pressed={activeTab === "activity"}
                       className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
                         activeTab === "activity"
                           ? "border-b-2 border-accent-action text-on-surface"
@@ -1954,7 +1964,7 @@ export function TaskDetailPanel({
                             Restore
                           </button>
                         )}
-                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[11px] font-medium capitalize text-on-surface-secondary">
+                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[0.6875rem] font-medium capitalize text-on-surface-secondary">
                           {committed.status}
                         </span>
                       </div>
@@ -2183,7 +2193,7 @@ export function TaskDetailPanel({
                         {reminderOccurrences.slice(0, 5).map((row) => (
                           <li
                             key={`${row.remind_at}-${row.state}`}
-                            className="text-[11px] text-on-surface-muted"
+                            className="text-[0.6875rem] text-on-surface-muted"
                           >
                             {new Date(row.remind_at).toLocaleString()} · {row.state}
                           </li>

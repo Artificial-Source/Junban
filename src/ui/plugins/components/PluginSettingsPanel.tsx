@@ -115,7 +115,7 @@ export function PluginSettingsPanel({
               />
             )}
             {decl.description ? (
-              <span className="mt-0.5 block text-[11px] text-on-surface-muted">
+              <span className="mt-0.5 block text-[0.6875rem] text-on-surface-muted">
                 {decl.description}
               </span>
             ) : null}

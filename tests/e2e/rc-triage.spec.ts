@@ -386,6 +386,6 @@ test("hidden views and chords stay out of commands without disabling task keys o
   await row.press("Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("tab", { name: "Activity" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Activity", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("Estimated minutes")).toHaveCount(0);
 });

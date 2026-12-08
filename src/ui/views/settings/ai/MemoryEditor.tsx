@@ -300,7 +300,7 @@ export function MemoryEditor() {
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-on-surface">{memory.content}</p>
-                    <p className="mt-1.5 text-[10px] text-on-surface-muted">
+                    <p className="mt-1.5 text-[0.625rem] text-on-surface-muted">
                       {new Date(memory.created_at).toLocaleDateString()}
                     </p>
                   </div>

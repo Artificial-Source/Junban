@@ -29,6 +29,7 @@ import {
   Pencil,
   Plus,
 } from "lucide-react";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 type MultiSelectHandler = (
   id: string,
@@ -403,7 +404,9 @@ function ProjectHeader({
             style={{ backgroundColor: project.color }}
           />
         )}
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">{project.name}</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          {project.name}
+        </h1>
       </div>
       <p className="mt-1 text-sm text-on-surface-muted">
         {taskCount} {taskCount === 1 ? "task" : "tasks"}

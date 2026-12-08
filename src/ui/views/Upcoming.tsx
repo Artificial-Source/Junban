@@ -14,6 +14,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
 import { calendarDayKey } from "../lib/dates";
 import type { TaskDto, TagDto } from "../api/client";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface UpcomingProps {
   onSelectTask: (id: string) => void;
@@ -145,7 +146,9 @@ export function Upcoming({
     <div>
       <div className="flex items-center gap-3 mb-1">
         <Clock size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Upcoming
+        </h1>
       </div>
       {!loading && (!error || nextCursor) && (
         <p className="text-sm text-on-surface-muted mb-4 md:mb-6">

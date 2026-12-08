@@ -10,7 +10,7 @@ import { join } from "node:path";
  *   JUNBAN_LOCAL_VOICE_ACCEPTANCE=1 pnpm test:e2e:local-voice-acceptance
  */
 export default defineConfig({
-  testDir: "./tests/e2e",
+  testDir: ".",
   // The driver supplies its own run directory via --output. Direct runs stay off-tree too.
   outputDir: join(tmpdir(), `junban-local-voice-playwright-${randomUUID()}`),
   fullyParallel: false,

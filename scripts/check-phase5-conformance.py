@@ -2633,7 +2633,7 @@ def run_self_check() -> int:
 
 
 def default_evidence_path(repo: Path, mode: str) -> Path:
-    return repo / "goals" / "rust-rewrite" / "evidence" / AUTHORITIES[mode][2]
+    return repo / "docs" / "rust-rewrite" / "evidence" / AUTHORITIES[mode][2]
 
 
 def apply_authority(mode: str) -> None:

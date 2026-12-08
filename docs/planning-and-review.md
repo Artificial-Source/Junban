@@ -1,6 +1,6 @@
 # Planning and Review Standard
 
-Create a self-contained ExecPlan under `goals/<slug>/execplan.md` for any multi-phase feature, architecture boundary, persistence change, public surface, plugin/security work, accessibility change, performance budget, or release workflow.
+Create a self-contained ExecPlan under `docs/<slug>/execplan.md` (the Rust rewrite's is `docs/rust-rewrite/execplan.md`) for any multi-phase feature, architecture boundary, persistence change, public surface, plugin/security work, accessibility change, performance budget, or release workflow.
 
 ## Required plan sections
 

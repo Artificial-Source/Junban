@@ -1,6 +1,6 @@
 # Ground-up Rust Rewrite of Junban
 
-This ExecPlan is the live authority for rebuilding Junban around a Rust application core while preserving the approved React interface. It follows `PLANS.md` and must remain current as implementation proceeds.
+This ExecPlan is the live authority for rebuilding Junban around a Rust application core while preserving the approved React interface. It follows [the planning and review standard](../planning-and-review.md) and must remain current as implementation proceeds.
 
 **Status:** approved by the user on 2026-07-28 and expanded with an evidence-driven Phase 10 on 2026-07-29. Phases 0 through 7 are complete. Phase 7 delivers signed capability-limited portable plugins, the isolated on-demand host, operator contracts, preserved Extensions UI, three offline references, and accepted cross-platform/dogfood/performance evidence. All named Phase 7 findings are closed or explicitly disposed; the single-squash exact-head CI publication gate passed. Phases 8–10 remain open.
 
@@ -102,8 +102,7 @@ crates/
 src/                   React frontend only
 src-tauri/             Thin Rust desktop shell and native lifecycle integration
 tests/                 Cross-surface and acceptance tests that do not belong beside a crate
-docs/                  Canonical architecture, contributor, security and product docs
-goals/                 Live plans and evidence
+docs/                  Canonical architecture, contributor, security and product docs, plus this plan and its evidence in docs/rust-rewrite/
 ```
 
 `junban-domain` has no dependency on HTTP, SQLite, Tauri, Wasmtime, AI vendors, or frontend tooling. `junban-app` owns application semantics and transaction boundaries through explicit storage and event ports. HTTP, CLI, MCP, desktop, AI tools, and plugins must invoke these same use cases rather than reimplement rules.
@@ -1014,7 +1013,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 0
 
 - **Outcome:** reproducible Rust workspace + frontend toolchain + narrow repo checks + docs skeletons. No product behavior.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-0-foundation.md`
+- **Evidence:** `docs/rust-rewrite/evidence/phase-0-foundation.md`
 - **Local commands passed:** `cargo fmt --all -- --check`; `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`; `cargo test --locked --workspace --all-features`; `pnpm install --frozen-lockfile`; `pnpm format:check`; `pnpm lint`; `pnpm typecheck`; `pnpm test`; `pnpm build`; `pnpm check:docs`; `pnpm check:runtime-boundary`; `pnpm check`; `pnpm audit --audit-level high`; `git diff --check`; negative Node-import boundary probe; GitHub API resolution of all Action SHA pins; manual `dist/` inspection (frontend assets only).
 - **Review ledger:** `ARCH-001` fixed by making Clippy/tests enforce the committed Cargo dependency graph with `--locked`; canonical commands were aligned. Focused architecture recheck approved the fix with no remaining blocker.
 - **Remote verification:** PR #1 required the Rust and frontend/repository checks on its exact final head; both passed before fast-forward merge and again on the main push. The fresh repository was then made public with protected required checks and secret-scanning push protection. A focused policy follow-up grouped routine Dependabot updates and disabled automatic major-version PRs after the first activation exposed that noise.
@@ -1023,7 +1022,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 1
 
 - **Outcome:** one optimized Rust server owns one SQLite profile, serves the preserved Today/Inbox shell, and provides authenticated durable create/list/edit/complete/uncomplete/delete plus revisioned live convergence. No shipped Node runtime exists.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-1-hosted-vertical-slice.md`; `phase-1-hosted-memory.json`; `phase-1-hosted-memory-budget.md`; `phase-1-tailnet-dogfood/report.md`; eight independent visual authorities under `phase-1-visual-baseline/`.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-1-hosted-vertical-slice.md`; `phase-1-hosted-memory.json`; `phase-1-hosted-memory-budget.md`; `phase-1-tailnet-dogfood/report.md`; eight independent visual authorities under `phase-1-visual-baseline/`.
 - **Memory:** five-sample authoritative result passed at 8.79 MiB median / 9.23 MiB maximum warm cgroup memory and 9.41 MiB maximum peak. The final budget is 24 MiB warm / 32 MiB peak.
 - **Local commands passed:** Rust format, Clippy with denied warnings, 44 workspace/unit/process tests, release build, `cargo-audit`, `cargo-deny`; `pnpm check` with 41 Vitest tests; 29 Playwright checks including 8 visual and 8 axe/keyboard checks; full and production npm audits; benchmark quick validation and five-sample authoritative run; docs/contract/runtime boundary/diff/privacy checks.
 - **Dogfood:** real private Tailscale Serve HTTPS passed create/edit/complete/uncomplete/restart/delete, desktop/mobile rendering and graceful cleanup. `DOGFOOD-001` same-page fragment recovery was fixed and retested.
@@ -1033,7 +1032,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 2
 
 - **Outcome:** complete Rust task and organization domain across the existing four crates and preserved React interface: full task fields, projects, sections, tags, templates, comments, relations, saved filters, search, palette, hierarchy, list/board movement, bulk actions, text/quick-entry parsers, activity, durable operations and conflict-safe undo.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-2-outcome.md`; `phase-2-hosted-memory.json`; `phase-2-scale-bench.json`; `phase-2-review-ledger.md`; `dogfood-output/phase-2/report.md`; twelve visual authorities under `phase-2-visual-baseline/`.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-2-outcome.md`; `phase-2-hosted-memory.json`; `phase-2-scale-bench.json`; `phase-2-review-ledger.md`; `phase-2-browser-dogfood/report.md`; twelve visual authorities under `phase-2-visual-baseline/`.
 - **Memory and scale:** five-sample frozen workload passed at 6.96 MiB median / 7.13 MiB maximum warm and 7.63 MiB maximum peak. Three deterministic 10,000-task samples passed at 14.87–15.18 MiB warm and 15.35 MiB maximum peak; list/view, search/filter, single-mutation and 25-task bulk/reorder p95 were 3.89, 4.25, 3.90 and 8.69 ms respectively.
 - **Validation:** 150 Rust tests, 225 frontend tests and 38 Playwright scenarios passed alongside format, Clippy, type, contract, docs, runtime-boundary, npm/Rust audit, benchmark cleanup and no-Node checks.
 - **Dogfood and review:** six browser findings plus all API, database, frontend, accessibility and final closure findings are fixed with focused regressions. Targeted re-review confirmed `P2-CLOSE-001`–`P2-CLOSE-003` fixed with no material finding remaining.
@@ -1042,7 +1041,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 3
 
 - **Outcome:** recurrence, reminders, Calendar, Matrix, planning/review rituals, Focus Mode, motivation features, Stats, Smart Nudges, and first-party timeblocking now run through the Rust authority while preserving the approved React interface.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-3-outcome.md`; `phase-3-temporal-bench.json`; `phase-3-phase1-memory-rerun.json`; `phase-3-review-ledger.md`; twelve visual authorities under `phase-3-visual-baseline/`.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-3-outcome.md`; `phase-3-temporal-bench.json`; `phase-3-phase1-memory-rerun.json`; `phase-3-review-ledger.md`; twelve visual authorities under `phase-3-visual-baseline/`.
 - **Memory and temporal scale:** five final same-head 10,000-task samples passed at 16.7812 MiB median / 23.8047 MiB maximum warm and 25.6328 MiB maximum peak. Calendar, timeblocking, Stats, Nudges, recurrence, 500-affected recurrence reversal, and reminder lease/claim p95 budgets all passed. Two preceding high-I/O Calendar-only failures are retained beside the accepted repeat under the frozen variance rule.
 - **Validation:** 314 Rust tests, 294 frontend tests, and 77 Playwright scenarios passed alongside release build, format, Clippy, type, contract, docs, runtime-boundary, npm/Rust audit, visual, accessibility, and cleanup checks.
 - **Review:** all reminder/storage findings and `P3-FINAL-001`–`P3-FINAL-016` are fixed with focused regressions; narrow final database re-review found no material issue remaining.
@@ -1051,7 +1050,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 4
 
 - **Outcome:** typed server-confirmed Settings, import/export, complete backup and fail-closed restore/recovery, hosted policy/token controls, diagnostics, and multi-client epoch recovery now run through the existing Rust authority while preserving the approved Settings modal.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-4-outcome.md`; `phase-4-data-bench.json`; retained `phase-4-data-bench-failed.json`; `phase-4-data-benchmark-protocol.md`; `phase-4-review-ledger.md`; `phase-4-dogfood/report.md`; ten immutable visual authorities under `phase-4-visual-authority/`.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-4-outcome.md`; `phase-4-data-bench.json`; retained `phase-4-data-bench-failed.json`; `phase-4-data-benchmark-protocol.md`; `phase-4-review-ledger.md`; `phase-4-dogfood/report.md`; ten immutable visual authorities under `phase-4-visual-authority/`.
 - **Memory and data scale:** three final 10,000-task samples passed at 6.6562 MiB median / 6.8516 MiB maximum post-restore warm memory and 25.2617 MiB maximum peak. Timed JSON export, backup and restore evidence plus exact transfer/restore counts, integrity, cleanup, and restart-boundary checks passed; CSV and Markdown behavior remain covered by focused transfer tests. The preceding 32.8086 MiB restore failure is retained with its root-cause correction.
 - **Validation:** 389 Rust tests, 345 frontend tests, and 91 Playwright scenarios passed alongside release build, format, denied-warning Clippy, type, contract, docs, runtime-boundary, npm/Rust supply-chain checks, visual and accessibility gates, benchmark self-check, exact backup/restore evidence, and dogfood.
 - **Dogfood and review:** the real production build completed connection, settings, feature-gate, task, export, backup, restore, restart and integrity workflows. `P4-UI-DOG-001` was fixed and rechecked. Database, security, and UI specialist gates approved all named findings with no material issue remaining.
@@ -1060,7 +1059,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 5
 
 - **Outcome:** native Rust CLI and persistent stdio MCP expose the Phase 1–4 feature set through one 87-tool OpenAPI-bound catalog, scope-filtered automation principals, and the existing single-owner HTTP/application path. No direct CLI/MCP SQLite path or runtime Node process exists.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-5-outcome.md`; `phase-5-conformance.json`; `phase-5-automation-bench.json`; retained `phase-5-automation-owner-delta-raw.json`; `phase-5-review-ledger.md`; `phase-5-dogfood/report.md`; frozen conformance and benchmark protocols.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-5-outcome.md`; `phase-5-conformance.json`; `phase-5-automation-bench.json`; retained `phase-5-automation-owner-delta-raw.json`; `phase-5-review-ledger.md`; `phase-5-dogfood/report.md`; frozen conformance and benchmark protocols.
 - **Conformance:** HTTP, attached CLI, no-owner CLI, and MCP completed the same 17 revisions and produced digest `8b511fadf02c066077e124fd7c4fe63b9d2c30df1ad45778b996c84cc7c5ca70` with state, events, errors, exports, backup, cleanup, and secret assertions passing.
 - **Performance:** accepted optimized results passed at 22.092 ms active-owner CLI p95, 62.535 ms no-owner CLI p95, 3.729/0.320 ms MCP create/get p95, 20.4648/20.9922 MiB attached MCP maximum warm/peak, and 21.9805/22.7227 MiB local-owner MCP maximum warm/peak. The raw relative owner-delta failure and explicit durable-SQLite-state disposition are both retained; no absolute ceiling was waived.
 - **Review and dogfood:** `P5-SEC-001`–`P5-SEC-004`, `P5-API-001`–`P5-API-018`, and `P5-DOG-001` are fixed with focused regressions and exact-delta approval. Manual use found and closed noisy human mutation rendering; authoritative lifecycle then found and closed the post-discovery temporary-owner exit race.
@@ -1069,7 +1068,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 6
 
 - **Outcome:** optional Rust provider, chat, tool/approval, scheduling, cloud-speech, and private-secret services now back the preserved AI/voice interface. Browser-only Whisper, Kokoro, Piper, and VAD remain dynamically isolated and hash-gated; disabled startup constructs no provider/model/media runtime.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-6-outcome.md`; `phase-6-disabled-matched-release.json`; `phase-6-enabled-benchmark.json`; `phase-6-conformance.json`; `phase-6-wave-5-local-voice-acceptance.json`; `phase-6-dogfood/report.md`; `phase-6-review-ledger.md`; sixteen immutable legacy visual authorities.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-6-outcome.md`; `phase-6-disabled-matched-release.json`; `phase-6-enabled-benchmark.json`; `phase-6-conformance.json`; `phase-6-wave-5-local-voice-acceptance.json`; `phase-6-dogfood/report.md`; `phase-6-review-ledger.md`; sixteen immutable legacy visual authorities.
 - **Performance:** five matched disabled pairs passed at 8.3711 MiB median / 8.8477 MiB maximum warm and 8.9727 MiB maximum peak, only 0.2969 MiB above the 8.0742 MiB Phase 5 parent median. Three enabled local-mock profiles passed at 11.0898 MiB maximum post-session warm and 13.3164 MiB maximum cgroup peak; first-event, completed-turn, cancellation, STT/TTS, cleanup, growth, secrecy, and process gates all passed.
 - **Validation:** 837 Rust tests, 606 frontend tests, 133 full Playwright tests, and two opt-in real local-voice acceptance tests passed alongside format, denied-warning Clippy, production build, contracts, docs, runtime/local-asset/visual checks, Rust/npm audits, schema-v6 cross-surface conformance, and both authoritative performance protocols.
 - **Dogfood:** exact optimized provider setup, chat/history/read tools, mutation approve/reject, withheld-header cancellation, focused Ask AI, preview-bound schedule application into Timeblocking, VAD call cleanup, backup/restore, and disabled-state recovery passed. `P6-DOG-001`–`P6-DOG-004` are closed with focused regressions.
@@ -1079,7 +1078,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 ### Phase 7
 
 - **Outcome:** signed JBP1 Component Model plugins run in one adjacent on-demand Rust child per active profile, with schema-v7 authority, bounded typed capabilities, generation/epoch/session fencing, operator-only lifecycle APIs, declarative host-rendered contributions, the preserved Extensions UI, and three offline signed reference plugins. Ordinary startup links no Wasmtime and launches no host or Node process.
-- **Evidence:** `goals/rust-rewrite/evidence/phase-7-outcome.md`; `phase-7-dogfood.json`; separate `phase-7-default-benchmark.json`, `phase-7-rust-benchmark.json`, and `phase-7-typescript-benchmark.json`; Linux/macOS/Windows reference-matrix and Slice 2E result JSON; `phase-7-review-ledger.md`; thirteen immutable legacy visual authorities.
+- **Evidence:** `docs/rust-rewrite/evidence/phase-7-outcome.md`; `phase-7-dogfood.json`; separate `phase-7-default-benchmark.json`, `phase-7-rust-benchmark.json`, and `phase-7-typescript-benchmark.json`; Linux/macOS/Windows reference-matrix and Slice 2E result JSON; `phase-7-review-ledger.md`; thirteen immutable legacy visual authorities.
 - **Performance:** five-sample authoritative default evidence passed at 5,484,544-byte median / 5,541,888-byte maximum warm and 8,220,672-byte maximum peak; Rust passed at 29,319,168/32,632,832 bytes maximum current/peak against 91,678,720/131,328,000; TypeScript passed at 611,205,120/715,870,208 bytes against 692,418,560/806,824,960. Every sample had zero swap, file-only reclaim, exact process composition, no runtime Node, and complete cleanup.
 - **Validation:** workspace format, denied-warning Clippy, all-feature and no-default-feature Rust tests, frontend checks/build, artifact/registry/OpenAPI/catalog checks, author SDK checks, root supply-chain checks, all 13 immutable visuals, optimized product dogfood, Linux cgroup evidence, and Linux/macOS/Windows containment/composition/reference jobs passed.
 - **Review:** all package, persistence, runtime, callback, API, UI, evidence, and final security findings are fixed/closed or explicitly disposed. `P7-FINAL-SEC-001`/`002` close terminal/cancel publication and private-body decode-panic races; focused recheck approved the final delta.

@@ -26,8 +26,8 @@
     "worktree_policy": "git worktree add --detach at pinned commit; removed after capture"
   },
   "hashes": {
-    "capture_script_sha256": "29a6a7ad7665d98395f77855c5b2c26b529959d20a41ffcfe9759364dd9302ea",
-    "capture_spec_sha256": "1c3fc9dcaafac40394384932d7cae3e579cf40af46dba5b504b99eb581e6297f",
+    "capture_script_sha256": "09b63ff8f9460d1e15ed61be6d6a9f9e691935bc4094afbb572536744a509b36",
+    "capture_spec_sha256": "9b1d3a0bb4986487c9c1d0b004f56b2273b5a73e16e61af25aed4f26d219263d",
     "harness_tree_sha256": "d9d175475b966570c11ba5624ac3ba6c199d4e12c933e5ca2f584830f1bfe696",
     "harness_files": [
       "fixture-state.ts",

@@ -11,7 +11,7 @@ import {
 
 const BASELINE_DIR = join(
   process.cwd(),
-  "goals",
+  "docs",
   "rust-rewrite",
   "evidence",
   "phase-3-visual-baseline",

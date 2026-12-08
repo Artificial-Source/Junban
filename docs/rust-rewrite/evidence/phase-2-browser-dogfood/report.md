@@ -123,4 +123,4 @@ Targeted regression checks were run after each remediation. Final integrated clo
 
 Representative multi-client evidence: [live peer convergence](screenshots/multi-client-peer-convergence.png) and [reconnect convergence](screenshots/reconnect-peer-convergence.png).
 
-The dedicated visual authorities live under `goals/rust-rewrite/evidence/phase-2-visual-baseline/`; this directory retains issue reproduction and fixed-state dogfood evidence. No production-data exposure, retained background runtime, or unreverted host change was found during cleanup.
+The dedicated visual authorities live under `docs/rust-rewrite/evidence/phase-2-visual-baseline/`; this directory retains issue reproduction and fixed-state dogfood evidence. No production-data exposure, retained background runtime, or unreverted host change was found during cleanup.

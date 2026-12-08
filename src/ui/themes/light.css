@@ -38,14 +38,16 @@
   --height-bottom-nav: 3.5rem;
 }
 
+/* Lightness is fixed per token so text contrast stays predictable; chroma follows the chosen accent,
+   so a vivid swatch stays vivid. The browser clips colours that fall outside sRGB. */
 @supports (color: oklch(from red l c h)) {
   :root {
-    --color-accent-hover: oklch(from var(--color-accent) 0.39 0.14 h);
-    --color-accent-action: oklch(from var(--color-accent) 0.44 0.14 h);
-    --color-accent-action-hover: oklch(from var(--color-accent) 0.39 0.14 h);
-    --color-accent-foreground: oklch(from var(--color-accent) 0.42 0.14 h);
-    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 0.14 h);
-    --color-focus: oklch(from var(--color-accent) 0.42 0.14 h);
+    --color-accent-hover: oklch(from var(--color-accent) 0.39 c h);
+    --color-accent-action: oklch(from var(--color-accent) 0.44 c h);
+    --color-accent-action-hover: oklch(from var(--color-accent) 0.39 c h);
+    --color-accent-foreground: oklch(from var(--color-accent) 0.42 c h);
+    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 c h);
+    --color-focus: oklch(from var(--color-accent) 0.42 c h);
     --color-on-accent: #ffffff;
     --color-on-accent-action: #ffffff;
   }

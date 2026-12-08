@@ -2,9 +2,54 @@ import { useId, useRef, useState } from "react";
 import { ApiError, createBackup, validateBackup } from "../../../api/client";
 import { isDesktop } from "../../../desktop/bridge";
 import { downloadDesktopArtifact } from "../../../desktop/download";
-import { SettingsStatusBanner } from "../settingsComponents";
+import { SettingRow, SettingsStatusBanner, SettingsToggle } from "../settingsComponents";
 import { downloadBlob, primaryButtonClass, secondaryButtonClass } from "../settingsHelpers";
 import { stagedOperationBusy, type BackupMessage, type DataSectionProps } from "./shared";
+import { lastAutomaticBackup, type AutomaticBackups } from "./useAutomaticBackups";
+
+const AUTOMATIC_LABEL = "Back up automatically every day";
+
+function AutomaticBackupRow({
+  automatic,
+  disabled,
+  native,
+}: {
+  automatic: AutomaticBackups;
+  disabled: boolean;
+  native: boolean;
+}) {
+  const { status } = automatic;
+  const where = native ? "on this computer" : "on the computer running Junban";
+  const description = automatic.loadFailed
+    ? "Couldn’t check automatic backups."
+    : !status
+      ? `Keeps the last 7 days ${where}.`
+      : status.enabled
+        ? `Keeps the last 7 days ${where}. ${lastAutomaticBackup(status)}`
+        : `Off. Turn on to keep the last 7 days ${where}.`;
+  return (
+    <div className="max-w-lg space-y-2">
+      <SettingRow label={AUTOMATIC_LABEL} description={description}>
+        <SettingsToggle
+          enabled={status?.enabled ?? false}
+          disabled={disabled || automatic.saving || !status}
+          onToggle={() => status && automatic.setEnabled(!status.enabled)}
+          label={AUTOMATIC_LABEL}
+        />
+      </SettingRow>
+      {automatic.saveFailed && (
+        <SettingsStatusBanner kind="error">
+          Couldn’t change automatic backups. Try again.
+        </SettingsStatusBanner>
+      )}
+      {status?.enabled && status.last_failure_at && (
+        <SettingsStatusBanner kind="warning">
+          The last automatic backup didn’t finish. Junban will try again later.
+        </SettingsStatusBanner>
+      )}
+    </div>
+  );
+}
 
 function backupCheckError(error: unknown): BackupMessage {
   if (error instanceof ApiError) {
@@ -27,7 +72,12 @@ function backupCheckError(error: unknown): BackupMessage {
   return { kind: "error", text: "Couldn’t finish checking. Try again." };
 }
 
-export function BackupSection({ busy, setBusy, disabled }: DataSectionProps) {
+export function BackupSection({
+  busy,
+  setBusy,
+  disabled,
+  automatic,
+}: DataSectionProps & { automatic: AutomaticBackups }) {
   const native = isDesktop();
   const checkInputRef = useRef<HTMLInputElement>(null);
   const checkHelpId = useId();
@@ -101,6 +151,7 @@ export function BackupSection({ busy, setBusy, disabled }: DataSectionProps) {
           After a restore, check your plugins before turning them on again.
         </p>
       </details>
+      <AutomaticBackupRow automatic={automatic} disabled={disabled} native={native} />
       <div className="flex flex-wrap gap-2">
         <button
           type="button"

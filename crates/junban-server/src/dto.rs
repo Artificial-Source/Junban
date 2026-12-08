@@ -3933,6 +3933,8 @@ impl PatchSettingsRequest {
         let patch = SettingsPatch {
             fields: self.fields.map(Into::into),
             capture_shortcut: None,
+            // Only the operator's backup control may change automatic backups.
+            automatic_backups: None,
             appearance,
             date_time,
             task_defaults,
@@ -4363,4 +4365,51 @@ impl From<junban_domain::BackupManifest> for BackupManifestDto {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RestoreResponse {
     pub restart_required: bool,
+}
+
+/// Daily backups Junban keeps by itself in the profile folder.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupsResponse {
+    /// Whether a backup is made each day.
+    pub enabled: bool,
+    /// Kept backups, newest day first.
+    pub backups: Vec<AutomaticBackupDto>,
+    /// When the latest attempt failed, while no backup has succeeded since.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    pub last_failure_at: Option<Timestamp>,
+}
+
+/// One kept automatic backup.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupDto {
+    /// Local calendar day the backup belongs to; also how it is chosen for restore.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: Timestamp,
+    pub size_bytes: u64,
+}
+
+impl From<junban_storage::AutomaticBackup> for AutomaticBackupDto {
+    fn from(value: junban_storage::AutomaticBackup) -> Self {
+        Self {
+            date: value.date,
+            created_at: value.created_at,
+            size_bytes: value.size_bytes,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAutomaticBackupsRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreAutomaticBackupRequest {
+    /// The `date` of a kept automatic backup.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
 }

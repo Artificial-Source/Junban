@@ -7,6 +7,17 @@
 3. Move a copy somewhere private, preferably to another device or encrypted drive. It can contain task notes, chat and plugin data. It excludes access tokens, provider keys, diagnostics and plugin packages. Keep any external `.jbp` files separately.
 4. Choose **Check a backup…**, select the file and wait for **Backup checked**. This checks it against the version running now, without replacing anything or restarting. If another transfer is busy, wait. Use the desktop or normal owner connection, not an assistant credential.
 
+## Automatic daily backups
+
+While Junban is running (the desktop app or the hosted server), it makes one complete backup a day and keeps the last 7 days. They use the same format and checks as **Create backup**. Turn this off or on with **Settings → Data → Back up automatically every day**. It is on by default, and the row shows when the last one was made.
+
+- **When:** about a minute after Junban starts if today has no backup yet, then once after each local midnight. A computer that was asleep or off catches up the next time Junban runs. Nothing runs during a restore, and a backup you start yourself waits for an automatic one already in progress.
+- **Where:** `automatic-backups/automatic-YYYY-MM-DD.junban-backup` inside your [profile folder](setup.md#find-your-data-upgrade-or-uninstall), private like the database. The location can't be changed. Each file is written completely before it replaces anything, so an interruption never leaves a half-written backup, and the oldest day is removed only after the new one is safe.
+- **If one fails:** Data shows a warning and the diagnostics list records why. Junban tries again within an hour and again the next time it starts.
+- **Limits:** these copies sit on the same disk as your tasks, so they don't protect against losing or stealing the computer. Keep your own backup somewhere else as well. Deleted tasks stay in these copies for up to 7 days, and the folder can use up to 7 times the size of your workspace. Like any backup, they exclude access tokens, provider keys, diagnostics and plugin packages.
+
+To restore one, open **Restore an automatic backup** under **Settings → Data → Restore**, choose a day and confirm. It follows the same steps as restoring a file below.
+
 ## Restore a complete copy
 
 **Restore replaces the destination workspace. It does not merge tasks.** First make and check a backup of the destination. To practice without touching your tasks, use the separate workspace below.
@@ -24,6 +35,6 @@
 
 Connect to **4220** with the **practice folder's** token. Add a task called `Only in practice`. Restore your backup in this window, then restart this test server. Find a backed-up task and verify that `Only in practice` is gone. Your original workspace should be unchanged.
 
-**If Junban opens in recovery:** preserve the original folder. Choose a complete backup in the recovery screen, enter this profile's operator token if the hosted form asks, confirm replacement, then restore and restart. Don't submit a SQLite database or task export. Without a compatible backup, stop and get help before changing the originals.
+**If Junban opens in recovery:** preserve the original folder. Choose a complete backup in the recovery screen, enter this profile's operator token if the hosted form asks, confirm replacement, then restore and restart. The most recent automatic backup in `automatic-backups/` is a good choice. Don't submit a SQLite database or task export. Without a compatible backup, stop and get help before changing the originals.
 
 **To move just your tasks:** use task export (JSON, CSV or Markdown), not restore. Preview an import, review its drafts and warnings, then apply it. Supported Todoist JSON can also be previewed. A task export isn't a complete backup.

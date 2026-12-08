@@ -223,6 +223,7 @@ impl HostedOwner {
         .await
         .map_err(io::Error::other)??;
         let mut native = None;
+        let mut automatic_backups = None;
         #[cfg(feature = "plugin-sdk")]
         let mut plugins = None;
         if let Stack::Normal(state, _) = &stack {
@@ -230,6 +231,14 @@ impl HostedOwner {
             native = presenter.map(|presenter| {
                 crate::native_reminders::start(state.clone(), presenter, stop.child_token())
             });
+            // Daily backups run with the web server and desktop app. The API-only
+            // owner exists only while the CLI or MCP borrows the profile.
+            if hosted {
+                automatic_backups = Some(crate::automatic_backups::start(
+                    state.clone(),
+                    stop.child_token(),
+                ));
+            }
             #[cfg(feature = "plugin-sdk")]
             if hosted && plugins_allowed {
                 plugins = Some(state.spawn_plugin_startup());
@@ -286,6 +295,9 @@ impl HostedOwner {
                             tracing::warn!("optional plugin startup task ended unexpectedly");
                         }
                         state.shutdown_plugin_runtime().await;
+                    }
+                    if let Some(participant) = automatic_backups {
+                        participant.stop().await;
                     }
                     if let Some(participant) = native {
                         participant.stop().await;

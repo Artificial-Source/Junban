@@ -10,6 +10,7 @@ mod ai_tool_executor;
 mod ai_tool_registry;
 mod ai_tool_transcript;
 mod authz;
+mod automatic_backups;
 mod credentials;
 mod cursor;
 mod diagnostics;
@@ -577,6 +578,7 @@ pub struct ServerState {
     shutdown: CancellationToken,
     /// Only one normal backup, restore, or export may own staged files at a time.
     staged_artifact_active: Arc<AtomicBool>,
+    pub(crate) automatic_backups: Arc<automatic_backups::AutomaticBackups>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
     sse_connections: Arc<AtomicUsize>,
     /// Live SSE forwarder tasks (revisioned events + reminder wakes); test-observable.
@@ -712,6 +714,7 @@ impl ServerState {
             automation_credentials: Arc::new(automation_credentials),
             shutdown,
             staged_artifact_active: Arc::new(AtomicBool::new(false)),
+            automatic_backups: Arc::default(),
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),
@@ -1109,6 +1112,13 @@ impl ServerState {
         Some(StagedArtifactPermit {
             active: Arc::clone(&self.staged_artifact_active),
         })
+    }
+
+    /// Take the staging permit for a user transfer, first waiting out an automatic
+    /// backup so a request is not refused because of work the user did not start.
+    pub(crate) async fn acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
+        let _automatic = self.automatic_backups.hold().await;
+        self.try_acquire_staged_artifact()
     }
 
     pub(crate) fn invalidate_sessions(&self) {
@@ -1852,6 +1862,15 @@ fn api_route_table() -> Router<ServerState> {
             post(restore_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
         )
         .route(
+            "/api/v1/backup/automatic",
+            get(routes::automatic_backups::get_automatic_backups)
+                .put(routes::automatic_backups::set_automatic_backups),
+        )
+        .route(
+            "/api/v1/backup/automatic/restore",
+            post(routes::automatic_backups::restore_automatic_backup),
+        )
+        .route(
             "/api/v1/motivation/eat-the-frog",
             get(motivation_eat_the_frog),
         )
@@ -1969,7 +1988,11 @@ async fn maintenance_guard(
     }
 
     let gate = state.maintenance();
-    let restore = *request.method() == Method::POST && path == "/api/v1/backup/restore";
+    let restore = *request.method() == Method::POST
+        && matches!(
+            path,
+            "/api/v1/backup/restore" | "/api/v1/backup/automatic/restore"
+        );
     if restore && (gate.is_normal() || gate.recovery_mode()) {
         // The restore worker owns the exclusive barrier; it must not count itself.
         return next.run(request).await;
@@ -2763,6 +2786,9 @@ impl Modify for SecurityAddon {
         routes::create_backup,
         routes::recovery::validate_backup,
         routes::restore_backup,
+        routes::automatic_backups::get_automatic_backups,
+        routes::automatic_backups::set_automatic_backups,
+        routes::automatic_backups::restore_automatic_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu,
@@ -2999,6 +3025,10 @@ impl Modify for SecurityAddon {
         dto::ExportTasksQuery,
         dto::BackupManifestDto,
         dto::RestoreResponse,
+        dto::AutomaticBackupsResponse,
+        dto::AutomaticBackupDto,
+        dto::SetAutomaticBackupsRequest,
+        dto::RestoreAutomaticBackupRequest,
         ReminderWakeEventDto
     )),
     modifiers(&SecurityAddon)

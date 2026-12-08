@@ -14,6 +14,10 @@ pub(crate) const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "preview_task_recurrence",
     "preview_extracted_tasks",
     "preview_schedule",
+    // Operator-only daily backup controls in Settings; automation must not turn them off.
+    "get_automatic_backups",
+    "set_automatic_backups",
+    "restore_automatic_backup",
     // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
     "get_principal",
     // Reminder delivery control plane (operator process ownership, not user automation).

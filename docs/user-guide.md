@@ -14,4 +14,4 @@
 
 **Finish and review.** Check off a finished task. **Undo** on the confirmation reverses that completion; **Completed** lets you find the task later. Open **More views** (on a phone, start in **Menu**) for planning and review. Missing a view? Check **Settings → Features**. Look in **Settings → Keyboard** for your shortcuts.
 
-**Keep a copy.** [Make and check a backup](backup-restore.md) before a big change. [AI and voice](ai-and-voice.md), [assistant connections](mcp.md) and [plugins](plugins.md) are optional.
+**Keep a copy.** Junban keeps a [daily automatic backup](backup-restore.md#automatic-daily-backups) of the last 7 days on the computer running it. [Make and check a backup](backup-restore.md) of your own before a big change and keep it somewhere else. [AI and voice](ai-and-voice.md), [assistant connections](mcp.md) and [plugins](plugins.md) are optional.

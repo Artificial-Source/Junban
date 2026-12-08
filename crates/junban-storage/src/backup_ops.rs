@@ -3519,18 +3519,13 @@ mod tests {
                 let mut statement = connection
                     .prepare(&format!("SELECT * FROM \"{table}\""))
                     .unwrap();
-                let columns: Vec<String> = statement
-                    .column_names()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
+                let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
                 let mut rows = statement
                     .query_map([], |row| {
                         let mut fields = Vec::with_capacity(columns.len());
                         for (index, column) in columns.iter().enumerate() {
                             let value = if REWRITTEN_BY_RESTORE
-                                .iter()
-                                .any(|rewritten| *rewritten == (table.as_str(), column.as_str()))
+                                .contains(&(table.as_str(), column.as_str()))
                             {
                                 "<rewritten>".to_owned()
                             } else {

@@ -4575,6 +4575,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_injected_restore_fault_waits_for_its_own_profile() {
+        let (faulty_dir, faulty) = temp_profile();
+        let (other_dir, other) = temp_profile();
+        let faulty_repo = faulty.repository();
+        let other_repo = other.repository();
+        let faulty_candidate = faulty_repo
+            .prepare_restore(faulty_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        let other_candidate = other_repo
+            .prepare_restore(other_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        inject_fault(&FAIL_AFTER_COPY, &faulty_dir);
+
+        other_repo.restore_backup(other_candidate).await.unwrap();
+        assert_eq!(post_copy_epoch(&faulty_dir), None);
+        assert!(post_copy_epoch(&other_dir).is_some());
+        assert!(matches!(
+            faulty_repo.restore_backup(faulty_candidate).await,
+            Err(RepositoryError::RestoreRolledBack(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn apply_and_rollback_failure_persists_recovery_across_owner_reopen() {
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
